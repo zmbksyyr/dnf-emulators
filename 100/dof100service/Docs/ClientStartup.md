@@ -34,6 +34,6 @@ config/
 
 ## 可选研究工具
 
-根LAUNCH_CLIENT.bat、Host --prepare-client与PRECHECK_INPUTS.bat保留历史同机联调/固定原始样本验收能力。它们可能检查本机客户端和固定启动器，属于可选研究路径；普通START_SERVER不调用它们，不以它们的失败判定服务无法独立启动。
+Tool/Commands/LAUNCH_CLIENT.bat、Host --prepare-client与PRECHECK_INPUTS.bat保留历史同机联调/固定原始样本验收能力。它们可能检查本机客户端和固定启动器，属于可选研究路径；普通START_SERVER不调用它们，不以它们的失败判定服务无法独立启动。
 
 服务端PVF读取和联网验证客户端PVF是两项能力。当前实现前者与本机资源预检，不包含客户端上报整份PVF哈希并由服务端强制核对的通用登录机制。

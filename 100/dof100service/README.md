@@ -6,24 +6,24 @@
 
 项目为非官方研究项目。本次仓库包含运行所需频道脚本、与匹配客户端相同的PVF、sk.dat和资源解码配置；具体来源见[配套资源](Docs/BundledResources.md)。不附游戏客户端、启动器二进制、NPK、原始抓包或玩家数据库。顶层许可证待定，见[许可状态](LICENSE_STATUS.md)和[第三方通知](THIRD_PARTY_NOTICES.md)。
 
-仓库提供源码、文档和BAT，不附.NET运行时或编译输出。下载者安装Git与.NET 10 SDK，保留完整仓库目录，然后直接双击START_SERVER.bat：它会自动编译，再启动服务。首次使用无.git的源码ZIP会自动建立本地源码快照，无需手动执行Git命令；首编译需访问NuGet。
+仓库提供源码、文档和BAT，不附.NET运行时或编译输出。日常入口统一位于 Repository 主目录：[一键启动](一键启动.bat)、[编译并启动](编译并启动.bat)、[一键关闭](一键关闭.bat)、[工具菜单](工具菜单.bat)。启动先关闭本项目旧会话，等待服务端就绪后启动配套客户端；编译并启动只编译最新代码，不执行测试。首次使用见[开始使用](开始使用.md)。
 
 ## 从这里开始
 
 | 你的目的 | 先看哪里 | 操作入口 |
 | --- | --- | --- |
-| 第一次运行 | 本页“快速编译与启动” + [配置说明](Docs/Setup.md) | 直接[START_SERVER.bat](START_SERVER.bat)，可选[MENU.bat](MENU.bat) |
-| 检查配套资源是否完整 | [配套资源说明](Docs/BundledResources.md) | [CHECK_RESOURCES.bat](CHECK_RESOURCES.bat) |
-| 只编译/测试 | [编译与测试](Docs/Testing.md) | [BUILD.bat](BUILD.bat)、[TEST.bat](TEST.bat) |
-| 启动服务端 | [配置与运行](Docs/Setup.md) | [START_SERVER.bat](START_SERVER.bat) |
+| 第一次运行 | 本页“快速编译与启动” + [配置说明](Docs/Setup.md) | [一键启动.bat](一键启动.bat)，可选[工具菜单.bat](工具菜单.bat) |
+| 检查配套资源是否完整 | [配套资源说明](Docs/BundledResources.md) | [CHECK_RESOURCES.bat](Tool/Commands/CHECK_RESOURCES.bat) |
+| 只编译/测试 | [编译与测试](Docs/Testing.md) | [BUILD.bat](Tool/Commands/BUILD.bat)、[TEST.bat](Tool/Commands/TEST.bat) |
+| 启动服务端 | [配置与运行](Docs/Setup.md) | [START_SERVER.bat](Tool/Commands/START_SERVER.bat) |
 | 独立启动客户端 | [客户端启动](Docs/ClientStartup.md) | 将[ClientTools](ClientTools/README.md)复制到客户端，再用START_CLIENT.bat |
-| 抓包和排错 | [抓包与故障定位](Docs/Capture.md) | [CAPTURE.bat](CAPTURE.bat) |
+| 抓包和排错 | [抓包与故障定位](Docs/Capture.md) | [CAPTURE.bat](Tool/Commands/CAPTURE.bat) |
 | 修复或开发某功能 | [协作指南](CONTRIBUTING.md) → [修复阅读指南](Docs/RepairGuide.md) | 选所属模块、代码入口和测试 |
 | 使用AI开发 | [AGENTS.md](AGENTS.md) → [文档索引](Docs/README.md) | [任务模板](Docs/Templates/FeatureTask.md) |
-| 生成可复制程序 | [构建与分发](Docs/Distribution.md) | [PUBLISH.bat](PUBLISH.bat) |
+| 生成可复制程序 | [构建与分发](Docs/Distribution.md) | [PUBLISH.bat](Tool/Commands/PUBLISH.bat) |
 | 将源码导入新仓库 | [仓库上传说明](Docs/RepositoryUpload.md) | 上传Repository内的完整内容，保留隐藏文件 |
 
-以下命令从仓库根目录执行，即包含README.md、BUILD.bat与Server目录的目录。所有根BAT会定位自身目录；双击MENU.bat可以保留操作结果，避免出错后窗口立即关闭。
+以下开发命令从 Repository 根目录执行。高级兼容入口集中在 Tool/Commands，底层 Server/Next 的脚本保留。四个日常入口和高级 BAT 都会定位自身目录，可以从其他工作目录调用。
 
 ## 快速编译与启动
 
@@ -53,13 +53,13 @@ Git提交身份未设置时，在此仓库配置自己的user.name/user.email。
 ### 2. 编译与基础检查
 
 ```powershell
-.\BUILD.bat
-.\TEST.bat --suite basic
+.\Tool\Commands\BUILD.bat
+.\Tool\Commands\TEST.bat --suite basic
 ```
 
-BUILD默认Release；Debug使用BUILD.bat -Configuration Debug。日常启动入口使用Release输出，修改代码后应重新BUILD。输出在Server/Next/artifacts/bin，各项目单独目录；Host主程序为Serve100.Host/release/Serve100.Host.dll。Tests是内置C#测试程序，TEST.bat是实际入口，不能把dotnet test没有测试误认成通过。
+BUILD默认Release；Debug使用Tool/Commands/BUILD.bat -Configuration Debug。日常启动入口使用Release输出，修改代码后应重新BUILD。输出在Server/Next/artifacts/bin，各项目单独目录；Host主程序为Serve100.Host/release/Serve100.Host.dll。Tests是内置C#测试程序，TEST.bat是实际入口，不能把dotnet test没有测试误认成通过。
 
-只想运行源码的用户可以跳过本节的手动BUILD/TEST：根START_SERVER会调用BUILD。修改后再次启动也会增量编译；本源码实例已经运行时会拒绝覆盖在线输出，先正常STOP再启动。
+日常用户可以直接运行“一键启动”：先关闭旧会话，再按源码摘要判断是否需要候选编译。“编译并启动”强制编译，两个入口均不执行测试。候选产物成功后原子替换，编译失败保留旧产物，安装失败回滚。手动基本测试由工具菜单或上述 TEST 命令执行。
 
 ### 3. 仓库已包含服务端资源
 
@@ -72,23 +72,23 @@ Server/Next/Data/Pvf/sk.dat
 Server/Next/Data/Pvf/Client100Profile.json
 ```
 
-Script.pvf与此次匹配客户端PVF逐字节相同，所需sk.dat和封装解码profile已配齐。Resources.ClientProfile是历史字段名，表示资源解码配置。服务端不读取或运行客户端；资源清单见[Data说明](Server/Next/Data/README.md)。可双击CHECK_RESOURCES.bat核对完整性，根START_SERVER也会自动检查。
+Script.pvf与此次匹配客户端PVF逐字节相同，所需sk.dat和封装解码profile已配齐。Resources.ClientProfile是历史字段名，表示资源解码配置。服务端不读取或运行客户端；资源清单见[Data说明](Server/Next/Data/README.md)。可在工具菜单选择7或运行 Tool/Commands/CHECK_RESOURCES.bat核对完整性，高级 Tool/Commands/START_SERVER也会自动检查。
 
-仓库提供[local.example.json](Server/Next/config/local.example.json)及[INIT_CONFIG.bat](INIT_CONFIG.bat)：
+仓库提供[local.example.json](Server/Next/config/local.example.json)及[INIT_CONFIG.bat](Tool/Commands/INIT_CONFIG.bat)：
 
 ```powershell
-.\INIT_CONFIG.bat
+.\Tool\Commands\INIT_CONFIG.bat
 ```
 
-也可在MENU.bat选择10，创建忽略的Server/Next/config/local.json。默认已指向上述Data目录；资源放在其他位置时修改Resources.Pvf、Resources.ClientProfile和Gameplay.ChannelScript。重复生成保留已有配置。默认运行无需手动创建local.json；根START_SERVER会生成它。本次指定的四个资源随仓库提交，本机配置和其他私有输入仍不提交。
+也可在工具菜单.bat选择8，创建忽略的Server/Next/config/local.json。默认已指向上述Data目录；资源放在其他位置时修改Resources.Pvf、Resources.ClientProfile和Gameplay.ChannelScript。重复生成保留已有配置。默认运行无需手动创建local.json；高级 Tool/Commands/START_SERVER会生成它。本次指定的四个资源随仓库提交，本机配置和其他私有输入仍不提交。
 
 ### 4. 独立启动服务端
 
 ```powershell
-.\START_SERVER.bat
+.\Tool\Commands\START_SERVER.bat
 ```
 
-根START_SERVER先检查配套资源，首次建立必要源码快照和默认local配置，自动编译后运行Host。等ResourceReady及FoundationReady。默认监听127.0.0.1，频道TCP7001、游戏TCP10019；服务端独立保持运行，等待客户端连接，不核对本机客户端、不要求研究抓包。
+高级 Tool/Commands/START_SERVER先检查配套资源，首次建立必要源码快照和默认local配置，自动编译后运行Host。等ResourceReady及FoundationReady。默认监听127.0.0.1，频道TCP7001、游戏TCP10019；服务端独立保持运行，等待客户端连接，不核对本机客户端、不要求研究抓包。
 
 就绪文件为Server/Next/runtime/next-ready.json，含本次PID、端口与Host身份；出错查看终端和[常见问题](Docs/Troubleshooting.md)。根启动BAT在交互窗口失败时等回车后关闭；自动化调用保留非零退出码，不等待输入。
 
@@ -110,9 +110,11 @@ Script.pvf与此次匹配客户端PVF逐字节相同，所需sk.dat和封装解�
 
 ```text
 仓库根/
-  README.md、AGENTS.md、CONTRIBUTING.md、MENU.bat
+  一键启动.bat、编译并启动.bat、一键关闭.bat、工具菜单.bat
+  README.md、开始使用.md、AGENTS.md、CONTRIBUTING.md
   Docs/                         使用、修复和模块说明
-  Tool/                         文档、抓包和发布入口工具
+  Tool/                         统一启停、候选编译及开发工具
+    Commands/                   原有高级和兼容 BAT 入口
   Server/Next/
     config/server.json          公共默认配置
     config/local.json           本机覆盖，自行创建，不提交
@@ -130,9 +132,9 @@ Script.pvf与此次匹配客户端PVF逐字节相同，所需sk.dat和封装解�
 
 ## 一键抓包与故障材料
 
-服务端现有日志已保存完整应用层RawHex，无需新增服务端协议或参数。运行[CAPTURE_START.bat](CAPTURE_START.bat)启动服务，重现操作后运行[CAPTURE.bat](CAPTURE.bat)选择“保存快照”；快照与SHA256清单写入runtime/diagnostics。
+服务端现有日志已保存完整应用层RawHex。运行[一键启动.bat](一键启动.bat)启动游戏，重现操作后在工具菜单选择“日志快照”；快照与SHA256清单写入runtime/diagnostics。
 
-需要IP/TCP头、重传及网络分段时，使用[CAPTURE_NETWORK.bat](CAPTURE_NETWORK.bat)调用自行安装的TShark/Npcap，选择实际网卡或loopback。应用帧与网络包用途不同，具体步骤和阅读方法见[Capture](Docs/Capture.md)。完整帧可能包含私有数据，公开Issue不要直接上传原始材料。
+需要IP/TCP头、重传及网络分段时，使用[CAPTURE_NETWORK.bat](Tool/Commands/CAPTURE_NETWORK.bat)调用自行安装的TShark/Npcap，选择实际网卡或loopback。应用帧与网络包用途不同，具体步骤和阅读方法见[Capture](Docs/Capture.md)。完整帧可能包含私有数据，公开Issue不要直接上传原始材料。
 
 ## 项目导航
 
@@ -163,15 +165,15 @@ AGENTS是AI协作规则，**不表示已经配置自动AI审阅机器人**。远
 | --- | --- |
 | 找不到dotnet或不支持net10.0 | 安装SDK，重开终端并核对global.json及dotnet --list-sdks |
 | BUILD提示没有Git提交 | ZIP源码先初始化并提交；远端clone无需重复初始化 |
-| START提示找不到命令或Serve100.Host.dll | 使用完整源码中的根START_SERVER；它自动编译。安装Git/.NET10 SDK，确认NuGet可访问 |
+| START提示找不到命令或Serve100.Host.dll | 使用完整源码中的高级 Tool/Commands/START_SERVER；它自动编译。安装Git/.NET10 SDK，确认NuGet可访问 |
 | NuGet还原失败 | 检查网络和NuGet源；依赖以csproj为准 |
 | 提示配套PVF/profile/频道脚本缺失或损坏 | 运行CHECK_RESOURCES.bat；完整下载仓库，恢复清单列出的文件；自定义路径再检查local.json |
-| 找不到服务端local.json | 直接运行根START_SERVER会自动生成；也可运行INIT_CONFIG.bat；默认资源已在Server/Next/Data |
+| 找不到服务端local.json | 直接运行高级 Tool/Commands/START_SERVER会自动生成；也可运行INIT_CONFIG.bat；默认资源已在Server/Next/Data |
 | 客户端启动器校验失败 | 在客户端目录核对完整匹配文件及Launcher路径；服务端普通启动不检查它们 |
 | 端口被占用 | 核对对应进程，正常停止自己的实例；不要强杀其他服务 |
 | PRECHECK_INPUTS或full要求本机客户端/原始证据 | 它们是专项兼容验收，不是普通构建/服务启动门槛 |
 | 修改代码后效果未变 | 重新BUILD Release，确认运行的是本源码输出 |
-| 启动失败 | 根START_SERVER交互失败保留窗口，读取具体错误；无SDK/Git或缺资源时不会显示FoundationReady |
+| 启动失败 | 高级 Tool/Commands/START_SERVER交互失败保留窗口，读取具体错误；无SDK/Git或缺资源时不会显示FoundationReady |
 | 日志发送成功但游戏没有变化 | Sent只代表本机发送；联查客户端消费者及实际UI |
 
 完整排错表、反馈材料和避免误用旧输出的方法见[Troubleshooting](Docs/Troubleshooting.md)。提交问题附执行命令、当前版本、错误文本及复现步骤，不上传玩家库、凭据或完整私有抓包。

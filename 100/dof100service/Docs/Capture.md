@@ -4,7 +4,7 @@
 
 ## 一键应用帧记录
 
-1. 按README编译并配置外部输入；运行CAPTURE_START.bat，现有START同样会记录完整帧。
+1. 按[开始使用](../开始使用.md)运行“一键启动.bat”，服务端会记录完整应用帧。
 2. 等FoundationReady后启动客户端，记录操作时间、技能/角色/目标数值等，重现成功或失败。
 3. 另开终端运行CAPTURE.bat选2，或CAPTURE.bat -Mode Snapshot。结果位于Server/Next/runtime/diagnostics/capture-时间-随机号。
 4. 根据manifest核对完整记录数与SHA；RawHex保持原字节，文本换行规范为LF。建议正常停服后保存快照，避免运行中未完整尾行。
@@ -18,7 +18,7 @@
 CAPTURE_NETWORK.bat调用自行安装的Wireshark/TShark与Windows抓取驱动。显示接口列表后选择实际接口，本机游戏使用loopback。默认过滤有效配置中的频道/游戏TCP端口，60秒停止；也可：
 
 ```powershell
-.\CAPTURE_NETWORK.bat -Interface 1 -Seconds 30
+.\Tool\Commands\CAPTURE_NETWORK.bat -Interface 1 -Seconds 30
 ```
 
 接口1仅示例，必须按本机列表选择。输出私有network.pcapng；不存在工具或接口不可用时明确失败，不自动安装驱动。参数依据[TShark官方说明](https://www.wireshark.org/docs/man-pages/tshark.html)。

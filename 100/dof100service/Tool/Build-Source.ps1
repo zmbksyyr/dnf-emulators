@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('Build','Check','Quick','Full','CompileRun')][string]$Mode='Build',
     [ValidateSet('Debug','Release')][string]$Configuration='Release',
@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
-$entryRoot=[IO.Path]::GetFullPath($PSScriptRoot)
+$entryRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $entryNext=Join-Path $entryRoot 'Server/Next'
 $entryShell=if($env:OS -eq 'Windows_NT'){Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'}else{Join-Path $PSHOME 'pwsh'}
 $entryExit=1
@@ -22,11 +22,10 @@ try {
         $entryAllowed=[IO.Path]::GetFullPath((Join-Path $entryRoot 'Work'))+[IO.Path]::DirectorySeparatorChar
         $entryComparison=if($env:OS -eq 'Windows_NT'){[StringComparison]::OrdinalIgnoreCase}else{[StringComparison]::Ordinal}
         if(!$entryBaseline.StartsWith($entryAllowed,$entryComparison)){throw 'Task baseline must remain in this repository Work directory.'}
-        $entryRecords=@(& git -c core.quotepath=false ls-files --cached --others --exclude-standard)
-        if($LASTEXITCODE -ne 0){throw 'Check requires a Git checkout.'}
-        $entryManifest=@($entryRecords | Sort-Object -Unique | ForEach-Object {
-            $entryPath=Join-Path $entryRoot $_
-            [ordered]@{Path=$_;Exists=[IO.File]::Exists($entryPath);SHA256=$(if([IO.File]::Exists($entryPath)){(Get-FileHash -LiteralPath $entryPath -Algorithm SHA256).Hash}else{$null})}
+        . (Join-Path $entryRoot 'Tool/Build-LocalCandidate.ps1') -Root $entryRoot
+        $entryState=Get-LocalCandidateSourceState $entryRoot
+        $entryManifest=@($entryState.Files | ForEach-Object {
+            [ordered]@{Path=$_.Path;Exists=$_.Exists;SHA256=$(if($_.Exists){$_.SHA256}else{$null})}
         })
         if($CaptureBaseline) {
             if([IO.File]::Exists($entryBaseline)){throw 'Existing task baseline will not be replaced.'}

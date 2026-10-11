@@ -5,9 +5,9 @@
 ## 下载后直接启动
 
 1. 安装Git与.NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。
-2. 保留完整仓库目录，直接双击根[START_SERVER.bat](../START_SERVER.bat)。不必先运行BUILD或INIT_CONFIG，也不必从旧项目复制资源。
+2. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 3. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留。
-4. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../STOP_SERVER.bat)或前台Ctrl+C。
+4. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
 
 不附.NET运行时或编译输出，源码首次使用仍必须编译，BAT替使用者完成这个步骤。已有Git但无提交时需要开发者先提交；源码ZIP不要嵌在其他Git仓库内。自身实例仍运行时拒绝覆盖在线DLL。启动失败的交互窗口等待回车，自动化调用返回非零退出码。
 
@@ -25,7 +25,7 @@ Data/
     Client100Profile.json
 ```
 
-PVF与此次匹配客户端使用同一份原始文件，服务端只读其副本。运行[CHECK_RESOURCES.bat](../CHECK_RESOURCES.bat)检查文件大小与SHA256；根START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+PVF与此次匹配客户端使用同一份原始文件，服务端只读其副本。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查文件大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
@@ -56,6 +56,6 @@ ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源�
 
 服务端就绪后在客户端DNF.exe旁边使用[客户端工具](../ClientTools/README.md)。当前匹配启动器与入口仅已验证本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序与启动器二进制不在此服务端源码包内。
 
-PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和根LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
+PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
 
-应用层帧记录在runtime/logs/frames.jsonl；CAPTURE_START启动同一服务，CAPTURE保存快照，网络包另用CAPTURE_NETWORK。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。
+应用层帧记录在runtime/logs/frames.jsonl；工具菜单提供日志快照和网络抓包。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。

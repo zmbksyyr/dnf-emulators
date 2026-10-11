@@ -1,7 +1,9 @@
-# Source checkout startup. Matched server resources are bundled; no runtime or client is examined.
+﻿# Source checkout startup. Matched server resources are bundled; no runtime or client is examined.
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $sourceArguments=@($args)
+$sourceSnapshotOnly=$sourceArguments -contains '--snapshot-only'
+$sourceArguments=@($sourceArguments | Where-Object {$_ -ne '--snapshot-only'})
 $sourceRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $sourceNext=Join-Path $sourceRoot 'Server/Next'
 $sourceHost=Join-Path $sourceNext 'artifacts/bin/Serve100.Host/release/Serve100.Host.dll'
@@ -86,7 +88,7 @@ try {
             if($LASTEXITCODE -ne 0){throw 'Local Git compression setup failed.'}
             & git -C $sourceRoot add -- .
             if($LASTEXITCODE -ne 0){throw 'Adding source files to the local snapshot failed.'}
-            & git -C $sourceRoot -c user.name='Source archive import' -c user.email='source-archive@localhost' commit --quiet -m 'Import downloaded source archive'
+            & git -C $sourceRoot -c user.name='Source archive import' -c user.email='source-archive@localhost' commit --quiet -m '[项目] 导入下载的源码归档'
             if($LASTEXITCODE -ne 0){throw 'Local source snapshot failed. No server was started.'}
             & git -C $sourceRoot fsck --full --no-dangling
             if($LASTEXITCODE -ne 0){throw 'Local source snapshot integrity check failed. No server was started; preserve this failure and use a fresh complete download.'}
@@ -96,12 +98,13 @@ try {
             [IO.File]::Copy((Join-Path $sourceNext 'config/local.example.json'),$sourceLocal,$false)
             Write-Host 'Created config/local.json with server Data paths; existing local configuration is preserved.'
         }
+        if($sourceSnapshotOnly){exit 0}
         Write-Host 'Building source before startup. The first build may restore NuGet dependencies.'
-        & (Join-Path $sourceRoot 'BUILD.bat')
+        & (Join-Path $sourceRoot 'Tool/Commands/BUILD.bat')
         if($LASTEXITCODE -ne 0){throw 'Source build failed. Read the build error above; the server was not started.'}
     }
     Write-Host 'Starting the independent server. Wait for ResourceReady and FoundationReady.'
-    & (Join-Path $sourceNext 'START_SERVER.bat') @sourceArguments
+    & (Join-Path $sourceNext 'Tool/Commands/START_SERVER.bat') @sourceArguments
     exit $LASTEXITCODE
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

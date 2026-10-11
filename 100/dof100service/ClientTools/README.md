@@ -4,7 +4,7 @@
 
 直接双击START_CLIENT.bat即可；首次运行会自动生成仅供本机的client-launch.local.json，已有配置不会覆盖。默认启动器路径为LocalTools/DNF100Launcher.exe；若使用其他路径，修改配置中的Launcher。INIT_CLIENT_CONFIG.bat仅供需要提前编辑配置时使用，不是启动前置步骤。按顺序：
 
-1. 在服务端机器运行服务端START_SERVER.bat，等FoundationReady。
+1. 在服务端机器运行服务端Tool/Commands/START_SERVER.bat，等FoundationReady。
 2. 在客户端目录运行START_CLIENT.bat。
 
 客户端工具不访问服务端源码、数据库、PVF路径或next-ready.json，不启动/停止服务端。启动时只探测频道TCP端口，并将既有匹配启动器需要的兼容配置写在客户端client-start目录，使用--server-verified跳过旧控制器。

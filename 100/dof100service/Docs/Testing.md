@@ -3,8 +3,8 @@
 ## 公共检查
 
 ```powershell
-.\BUILD.bat
-.\TEST.bat --suite basic
+.\Tool\Commands\BUILD.bat
+.\Tool\Commands\TEST.bat --suite basic
 python .\Tool\Check-PublicSource.py --root .
 ```
 
@@ -13,8 +13,8 @@ basic本身不依赖真实客户端/PVF/profile/原始抓包；本次完整仓�
 任务修改前保存Check基线，完成后复用原基线：
 
 ```powershell
-.\BUILD.bat -Mode Check -CaptureBaseline -TaskBaseline Work/CodeCheck/my-task.json
-.\BUILD.bat -Mode Check -TaskBaseline Work/CodeCheck/my-task.json
+.\Tool\Commands\BUILD.bat -Mode Check -CaptureBaseline -TaskBaseline Work/CodeCheck/my-task.json
+.\Tool\Commands\BUILD.bat -Mode Check -TaskBaseline Work/CodeCheck/my-task.json
 ```
 
 本候选Check记录差异并运行公共边界扫描与完整basic，不依赖旧工程的检查工具。Python3用于这个边界扫描；普通BUILD/basic不需要Python。生成器重新生成样本另需cryptography。
@@ -24,8 +24,8 @@ basic本身不依赖真实客户端/PVF/profile/原始抓包；本次完整仓�
 普通启动资源已按Setup随仓库配齐；研究专项所需额外输入按Setup准备。原始证据以冻结33文件manifest验证，不随源码发布，也不回退合成样本。
 
 ```powershell
-.\PRECHECK_INPUTS.bat --evidence-root '<实际原始证据目录>'
-.\TEST.bat --suite full --evidence-root '<实际原始证据目录>'
+.\Tool\Commands\PRECHECK_INPUTS.bat --evidence-root '<实际原始证据目录>'
+.\Tool\Commands\TEST.bat --suite full --evidence-root '<实际原始证据目录>'
 ```
 
 full读取实际资源；只有显式提供--evidence-root才加入原始回放与冻结输入用例。完整原始兼容验收必须使用上面的完整命令，未提供证据不能声称原始回放已通过。预检是输入与资源检查，不启动Host或客户端，不证明UI。
@@ -42,4 +42,4 @@ full读取实际资源；只有显式提供--evidence-root才加入原始回放�
 
 当前包的本机执行结果在外层交付收据。远端CI、Linux运行与自动AI审阅均未执行。平台文件只提供任务模板，AGENTS不等于自动审阅服务。
 
-CHECK.bat编排公开文件/Markdown链接扫描、构建与basic，另需Python3。当前C#测试套件为basic/portable/full。交付收据应注明实际代码基线、文档变化、被测快照和命令；历史报告只证明其绑定身份，不自动覆盖后续改动。当前包的源码文件摘要及本轮独立验证在外层Checks目录，导入新仓库后应生成自己的构建身份和报告。
+CHECK.bat编排公开文件/Markdown链接扫描、构建与basic，另需Python3。当前C#测试套件为basic/portable/full。交付收据应注明实际代码基线、文档变化、被测快照和命令；历史报告只证明其绑定身份，不自动覆盖后续改动。原包的 Checks 仅为历史交付清单，现已归档到本机忽略目录 Work/S9EntryCleanup/PreviousPackage；后续应生成绑定当前源码的构建身份和报告。

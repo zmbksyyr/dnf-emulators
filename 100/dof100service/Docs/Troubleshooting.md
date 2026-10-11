@@ -3,8 +3,8 @@
 | 问题 | 核对方式 |
 | --- | --- |
 | 找不到dotnet / net10.0不支持 | SDK不是仅Runtime；检查global.json与dotnet --list-sdks |
-| 找不到Serve100.Host.dll或指定命令/文件 | 完整源码中的根START_SERVER会先编译；不要只复制一个BAT或从Server/Next直接运行未编译输出 |
-| 源码ZIP首次启动 | 安装Git/.NET10 SDK、完整下载包含Data的仓库；根START_SERVER自动快照与编译，已有仓库不会自动提交 |
+| 找不到Serve100.Host.dll或指定命令/文件 | 完整源码中的高级 Tool/Commands/START_SERVER会先编译；不要只复制一个BAT或从Server/Next直接运行未编译输出 |
+| 源码ZIP首次启动 | 安装Git/.NET10 SDK、完整下载包含Data的仓库；高级 Tool/Commands/START_SERVER自动快照与编译，已有仓库不会自动提交 |
 | 提示本源码实例已运行 | 使用本目录STOP_SERVER正常停止；启动器不会覆盖在线DLL或结束其他实例 |
 | Git无提交 / 源码身份不一致 | ZIP源码先init/add/commit，改源码后重新BUILD；旧报告不代替新提交 |
 | 已有独立Git仓库，却提示inside another Git repository | 旧版启动脚本可能在中文路径及非UTF-8窗口中误读Git路径；更新Tool/Start-Source.ps1。新版按UTF-8读取，不需要删除.git或重装Git。确实位于外层仓库时，移至独立目录或自行按该仓库规则导入 |
@@ -16,7 +16,7 @@
 | 端口占用 | 查本次PID/ready，正常停本实例；不强杀其他进程 |
 | 客户端无法连接 | 服务端先FoundationReady；客户端只探测频道TCP端口，核对客户端自己的地址/版本 |
 | 历史研究LAUNCH_CLIENT无法启动 | 该工具另核对本机PID/Host与固定输入，普通启动改用客户端目录START_CLIENT |
-| 代码修改没有效果 | 重新构建Release；确认通过当前根START_SERVER运行，避免旧输出 |
+| 代码修改没有效果 | 重新构建Release；确认通过当前高级 Tool/Commands/START_SERVER运行，避免旧输出 |
 | PRECHECK_INPUTS/full缺原始证据 | 这是冻结研究专项，普通BUILD/basic/启动不需要它 |
 | 点击无变化但Sent出现 | 联查消费者、包序和实际UI；Sent不是客户端成功 |
 | 快照末尾不完整/JSON损坏 | 正常停服后再抓，保留错误，不把损坏完整行当正常数据 |

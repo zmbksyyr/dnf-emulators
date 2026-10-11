@@ -1,0 +1,225 @@
+﻿[CmdletBinding()]
+param(
+    [string]$Root=(Split-Path -Parent $PSScriptRoot),
+    [ValidateSet('Start','BuildRun','Stop','Status')][string]$Mode='Start',
+    [string]$ServerRoot='',
+    [switch]$ServerOnly,
+    [switch]$NoCapture,
+    [string]$ClientDirectory='',
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90
+)
+$ErrorActionPreference='Stop'
+$Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+$isolated=![string]::IsNullOrWhiteSpace($ServerRoot)
+$next=if($isolated){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $Root 'Server/Next'}
+if($isolated -and (!$ServerOnly -or !$next.StartsWith((Join-Path $Root 'Work')+'\',[StringComparison]::OrdinalIgnoreCase))){throw 'An overridden ServerRoot must be inside Repository/Work and requires -ServerOnly.'}
+$hostFile=Join-Path $next 'artifacts/bin/Serve100.Host/release/Serve100.Host.dll'
+$runtime=Join-Path $next 'runtime'
+$receiptFile=Join-Path $runtime 'local-run.json'
+$readyFile=Join-Path $runtime 'next-ready.json'
+$bridge=Join-Path $runtime 'client-launch'
+$shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$lifecycleLock=$null
+$attemptStarted=$false
+function Read-Json([string]$Path){if(Test-Path -LiteralPath $Path -PathType Leaf){try{return ([IO.File]::ReadAllText($Path)|ConvertFrom-Json)}catch{Write-Warning ('Ignored invalid metadata: '+$Path)}};return $null}
+function Save-Json([string]$Path,$Value){[void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path));$tmp=$Path+'.pending';[IO.File]::WriteAllText($tmp,($Value|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false));Move-Item -LiteralPath $tmp -Destination $Path -Force}
+function Same-Path([string]$A,[string]$B){return $A -and $B -and [string]::Equals([IO.Path]::GetFullPath($A),[IO.Path]::GetFullPath($B),[StringComparison]::OrdinalIgnoreCase)}
+function Process-Identity([int]$ProcessId){
+    try{
+        $p=Get-Process -Id $ProcessId -ErrorAction Stop
+        $c=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ProcessId) -ErrorAction Stop
+        if($p.HasExited -or !$c -or !$c.ExecutablePath){return $null}
+        return [pscustomobject]@{ProcessId=$ProcessId;ExecutablePath=[string]$c.ExecutablePath;StartedUtcTicks=$p.StartTime.ToUniversalTime().Ticks;CommandLine=[string]$c.CommandLine;ParentProcessId=[int]$c.ParentProcessId}
+    }catch{return $null}
+}
+function Match-Identity($Identity){
+    if(!$Identity){return $null};$live=Process-Identity ([int]$Identity.ProcessId)
+    if($live -and (Same-Path $live.ExecutablePath $Identity.ExecutablePath) -and $live.StartedUtcTicks -eq [long]$Identity.StartedUtcTicks){return $live};return $null
+}
+function Is-Server($p){
+    if(!$p -or !(Same-Path $p.ExecutablePath $dotnet)){return $false}
+    # Both positional DLL and --root must be full, exact arguments.
+    return $p.CommandLine -match ('(?:^|\s)"?'+[regex]::Escape($hostFile)+'"?(?=\s|$)') -and $p.CommandLine -match ('(?:^|\s)--root\s+"?'+[regex]::Escape($next)+'"?(?=\s|$)')
+}
+function Find-Servers{
+    $found=@{}
+    $ready=Read-Json $readyFile
+    if($ready -and (Same-Path $ready.HostPath $hostFile)){
+        $p=Process-Identity ([int]$ready.ProcessId)
+        if((Is-Server $p) -and $p.StartedUtcTicks -eq [long]$ready.StartedUtcTicks){$found[$p.ProcessId]=$p}
+    }
+    foreach($c in @(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'")){
+        $p=Process-Identity ([int]$c.ProcessId)
+        if(Is-Server $p){$found[$p.ProcessId]=$p}
+    }
+    return @($found.Values)
+}
+function Stop-Verified($Identity){
+    $live=Match-Identity $Identity
+    if(!$live){return}
+    $p=Get-Process -Id $live.ProcessId -ErrorAction Stop
+    [void]$p.CloseMainWindow()
+    if(!$p.WaitForExit(1500)){
+        if(Match-Identity $Identity){Stop-Process -Id $live.ProcessId -Force -ErrorAction Stop}
+        if(!$p.WaitForExit(10000)){throw ('Process did not exit: '+$live.ProcessId)}
+    }
+}
+function Owned-Clients($Receipt){
+    if($ServerOnly){return @()}
+    $found=@{};$parents=@{}
+    $configuration=Read-Json (Join-Path $next 'config/local.json')
+    $clientBoundary=if($configuration -and $configuration.Gameplay.ClientDirectory){[IO.Path]::GetFullPath([string]$configuration.Gameplay.ClientDirectory).TrimEnd('\')+'\'}else{''}
+    if($Receipt -and (Same-Path $Receipt.ProjectRoot $Root) -and (Same-Path $Receipt.ServerRoot $next)){
+        foreach($identity in @($Receipt.ClientProcesses)){
+            $p=Match-Identity $identity
+            if($p -and $clientBoundary -and (Same-Path $Receipt.ClientDirectory $configuration.Gameplay.ClientDirectory) -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetFileName($p.ExecutablePath) -in @('DNF.exe','DNF100Launcher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe'))){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+        }
+    }
+    # Recover this bridge's launcher after an interrupted startup, without using process names alone.
+    $all=@(Get-CimInstance Win32_Process)
+    foreach($c in $all){
+        if($c.Name -eq 'DNF100Launcher.exe' -and $c.CommandLine -match ('(?:^|\s)--project\s+"?'+[regex]::Escape($bridge)+'"?(?=\s|$)')){
+            $p=Process-Identity ([int]$c.ProcessId);if($p -and $configuration -and (Same-Path $p.ExecutablePath $configuration.Gameplay.Launcher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+        }
+    }
+    for($depth=0;$depth -lt 5;$depth++){
+        foreach($c in $all){
+            if($parents.ContainsKey([int]$c.ParentProcessId) -and $c.Name -in @('DNF.exe','GameLoader.exe','TP3Helper.exe','Noop.exe')){
+                $p=Process-Identity ([int]$c.ProcessId)
+                if($p -and $clientBoundary -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+            }
+        }
+    }
+    return @($found.Values)
+}
+function Stop-Local{
+    $receipt=Read-Json $receiptFile
+    $owned=@(Owned-Clients $receipt)
+    foreach($p in @($owned|Sort-Object @{Expression={if([IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF100Launcher.exe'){1}else{0}}})){Stop-Verified $p}
+    $servers=@(Find-Servers)
+    if($servers.Count){
+        & $dotnet $hostFile --request-stop --root $next | Out-Host
+        if($LASTEXITCODE -ne 0){throw 'Server stop request failed; existing artifacts were preserved.'}
+        foreach($identity in $servers){
+            $p=Get-Process -Id $identity.ProcessId -ErrorAction SilentlyContinue
+            if($p -and !$p.WaitForExit(25000)){
+                $live=Match-Identity $identity
+                if(Is-Server $live){Write-Warning 'Server shutdown timed out; ending the verified project process.';Stop-Verified $identity}
+            }
+        }
+    }
+    if(@(Find-Servers).Count){throw 'The project server is still running; startup was cancelled.'}
+    if(Test-Path -LiteralPath $receiptFile){Remove-Item -LiteralPath $receiptFile -Force}
+    Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
+}
+function Prepare-LocalConfig{
+    $localFile=Join-Path $next 'config/local.json'
+    if(!(Test-Path -LiteralPath $localFile)){Copy-Item -LiteralPath (Join-Path $next 'config/local.example.json') -Destination $localFile}
+    if($ServerOnly){return}
+    $config=Read-Json $localFile
+    if(!$config){throw 'Could not read config/local.json.'}
+    if(!$config.Gameplay){$config|Add-Member Gameplay ([pscustomobject]@{})}
+    $client=if($ClientDirectory){[IO.Path]::GetFullPath($ClientDirectory)}elseif($config.Gameplay.ClientDirectory){[IO.Path]::GetFullPath([string]$config.Gameplay.ClientDirectory)}else{Join-Path (Split-Path -Parent (Split-Path -Parent $Root)) 'DNF100'}
+    if(!(Test-Path -LiteralPath (Join-Path $client 'DNF.exe'))){throw 'Client DNF.exe was not found. Set -ClientDirectory or Gameplay.ClientDirectory in Server/Next/config/local.json.'}
+    $launcher=if(!$ClientDirectory -and $config.Gameplay.Launcher){[IO.Path]::GetFullPath([string]$config.Gameplay.Launcher)}else{Join-Path $client 'LocalTools/DNF100Launcher.exe'}
+    if(!(Test-Path -LiteralPath $launcher) -or (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash -ne '82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31'){throw 'A matching DNF100Launcher.exe is required in ClientDirectory/LocalTools, or configured Gameplay.Launcher.'}
+    $config.Gameplay|Add-Member ClientDirectory $client -Force
+    $config.Gameplay|Add-Member Launcher $launcher -Force
+    Save-Json $localFile $config
+    return [pscustomobject]@{Client=$client;Launcher=$launcher}
+}
+Push-Location -LiteralPath $Root
+try{
+    . (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
+    Assert-LocalCandidateNoReparse $Root $next
+    Assert-LocalCandidateNoReparse $next $runtime
+    # Shared start/stop lock prevents double clicks from starting competing sessions.
+    $lockDirectory=Join-Path $Root 'Work/LocalRun'
+    [void][IO.Directory]::CreateDirectory($lockDirectory)
+    $lockKey=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($next.ToLowerInvariant()))).Replace('-','')
+    $lifecycleLock=[IO.File]::Open((Join-Path $lockDirectory ($lockKey+'.lock')),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    if($Mode -eq 'Status'){
+        $servers=@(Find-Servers);$clients=@(Owned-Clients (Read-Json $receiptFile))
+        Write-Host ('Project status: server processes='+$servers.Count+'; client processes='+$clients.Count);exit 0
+    }
+    Stop-Local
+    if($Mode -eq 'Stop'){exit 0}
+    if(!$isolated){
+        if(!(Test-Path -LiteralPath (Join-Path $Root '.git'))){
+            & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Start-Source.ps1') --snapshot-only
+            if($LASTEXITCODE -ne 0){throw 'Could not import the source archive.'}
+        }
+        & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Check-Resources.ps1') -Root $Root -FrameworkRoot $next
+        if($LASTEXITCODE -ne 0){throw 'Resource check failed.'}
+        $installed=Read-Json (Join-Path $runtime 'installed-source.json')
+        $digest=& $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root -DigestOnly
+        if($LASTEXITCODE -ne 0){throw 'Could not identify the current source.'}
+        $reuse=$installed -and (Test-Path -LiteralPath $hostFile) -and $installed.SourceDigest -eq [string]$digest -and $installed.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash
+        if($Mode -eq 'BuildRun' -or !$reuse){
+            & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
+            if($LASTEXITCODE -ne 0){throw 'Candidate build failed; no server was started.'}
+        }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
+        $clientInfo=Prepare-LocalConfig
+    }else{$clientInfo=$null}
+    if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
+    [void][IO.Directory]::CreateDirectory($runtime)
+    # WMI creates a detached process with no inherited entry-console pipes.
+    # Start-Process redirects can keep a calling automation's output pipe alive
+    # after PowerShell exits; CMD owns only the two project log file handles.
+    $startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}
+    if($next.Contains('%') -or $dotnet.Contains('%')){throw 'Percent characters are unsupported in the server launch path.'}
+    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" 1>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
+    $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command;CurrentDirectory=$next;ProcessStartupInformation=$startup}
+    if($created.ReturnValue -ne 0){throw ('Server process creation failed: '+$created.ReturnValue)}
+    $spawnDeadline=[DateTime]::UtcNow.AddSeconds(10)
+    $server=$null
+    do{
+        foreach($child in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$created.ProcessId))){
+            $live=Process-Identity ([int]$child.ProcessId)
+            if(Is-Server $live){$server=Get-Process -Id $live.ProcessId;break}
+        }
+        if($server){break}
+        Start-Sleep -Milliseconds 100
+    }while([DateTime]::UtcNow -lt $spawnDeadline)
+    if(!$server){throw ('The server process was not created. See '+(Join-Path $runtime 'local-server.stderr.log'))}
+    $attemptStarted=$true
+    $identity=Process-Identity $server.Id
+    if(!$identity){throw 'Could not identify the new server process.'}
+    $identity|Add-Member HostPath $hostFile
+    $receipt=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;Server=$identity;ClientDirectory='';ClientProcesses=@()}
+    Save-Json $receiptFile $receipt
+    $deadline=[DateTime]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
+    do{
+        $ready=Read-Json $readyFile
+        if($ready -and $ready.ProcessId -eq $server.Id -and $ready.StartedUtcTicks -eq $identity.StartedUtcTicks -and (Same-Path $ready.HostPath $hostFile) -and $ready.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash){break}
+        if($server.HasExited){throw ('Server exited before readiness. See '+(Join-Path $runtime 'local-server.stderr.log'))}
+        if([DateTime]::UtcNow -gt $deadline){throw 'Server readiness timed out.'}
+        Start-Sleep -Milliseconds 200
+    }while($true)
+    Write-Host ('Server ready. PID='+$server.Id)
+    if(!$ServerOnly){
+        $prepared=@(& $dotnet $hostFile --prepare-client --root $next)
+        if($LASTEXITCODE -ne 0){throw 'Client launch preparation failed.'}
+        $receipt.ClientDirectory=$clientInfo.Client
+        $launcher=Start-Process -FilePath $clientInfo.Launcher -ArgumentList @('--project',('"'+$bridge+'"'),'--server-verified') -WorkingDirectory $clientInfo.Client -WindowStyle Hidden -PassThru
+        $launcherIdentity=Process-Identity $launcher.Id
+        if(!$launcherIdentity){throw 'Could not identify the client launcher.'}
+        $receipt.ClientProcesses=@($launcherIdentity);Save-Json $receiptFile $receipt
+        $deadline=[DateTime]::UtcNow.AddSeconds(15)
+        do{
+            $receipt.ClientProcesses=@(Owned-Clients ([pscustomobject]$receipt));Save-Json $receiptFile $receipt
+            if(@($receipt.ClientProcesses|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){break}
+            if($launcher.HasExited){throw 'The launcher exited before creating the game process.'}
+            Start-Sleep -Milliseconds 300
+        }while([DateTime]::UtcNow -lt $deadline)
+        if(!@($receipt.ClientProcesses|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){throw 'The game process did not appear before the startup deadline.'}
+        Write-Host 'Client launch requested. UI verification remains manual.'
+    }
+    exit 0
+}catch{
+    [Console]::Error.WriteLine($_.Exception.Message)
+    # Close only identities created by this attempt, never a name-based process set.
+    if($attemptStarted -and $lifecycleLock){try{Stop-Local}catch{[Console]::Error.WriteLine('Cleanup: '+$_.Exception.Message)}}
+    exit 1
+}finally{if($lifecycleLock){$lifecycleLock.Dispose()};Pop-Location}

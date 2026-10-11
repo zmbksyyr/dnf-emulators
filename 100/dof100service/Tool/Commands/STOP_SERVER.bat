@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "entry_root=%~dp0"
+for %%I in ("%~dp0..\..") do set "entry_root=%%~fI\"
 pushd "%entry_root%"
 if errorlevel 1 exit /b 1
 call "%entry_root%Server\Next\STOP_SERVER.bat" %*

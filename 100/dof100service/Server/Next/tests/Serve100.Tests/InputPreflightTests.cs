@@ -166,13 +166,14 @@ internal static class InputPreflightTests
         Directory.CreateDirectory(Path.Combine(next,"config"));Directory.CreateDirectory(cwd);File.WriteAllText(Path.Combine(next,"config/server.json"),Config().ToJsonString());
         BatTests.CopyHost(next);
         string repository=Path.GetFullPath("../..",Program.Root);
-        File.Copy(Path.Combine(repository,"PRECHECK_INPUTS.bat"),Path.Combine(fixture,"PRECHECK_INPUTS.bat"));
+        string commands=Path.Combine(fixture,"Tool","Commands");Directory.CreateDirectory(commands);
+        File.Copy(Path.Combine(repository,"Tool","Commands","PRECHECK_INPUTS.bat"),Path.Combine(commands,"PRECHECK_INPUTS.bat"));
         foreach(string file in new[]{"PRECHECK_INPUTS.bat","STOP_SERVER.bat"})File.Copy(Path.Combine(Program.Root,file),Path.Combine(next,file));
         bool completed=false;
         try
         {
             var before=Snapshot(next);
-            foreach(string entry in new[]{Path.Combine(fixture,"PRECHECK_INPUTS.bat"),Path.Combine(next,"PRECHECK_INPUTS.bat")})
+            foreach(string entry in new[]{Path.Combine(commands,"PRECHECK_INPUTS.bat"),Path.Combine(next,"PRECHECK_INPUTS.bat")})
             {
                 var result=await BatTests.ExitWithOutput(entry,"--evidence-root \"explicit Synthetic evidence\"",cwd);
                 Check.Equal(1,result.Exit);Check.Equal("",result.Error);using var report=JsonDocument.Parse(result.Output);

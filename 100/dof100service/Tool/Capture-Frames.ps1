@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([ValidateSet('Menu','Start','Snapshot','Network')][string]$Mode='Menu',
     [string]$Root='',[ValidateRange(0,256)][int]$Interface=0,[ValidateRange(1,3600)][int]$Seconds=60)
 $ErrorActionPreference='Stop'
@@ -13,7 +13,7 @@ try {
         Write-Host '3 Optional TShark network capture (Npcap/interface required)'
         switch(Read-Host 'Choose1/2/3') {1 {$Mode='Start'} 2 {$Mode='Snapshot'} 3 {$Mode='Network'} default {throw 'Choose1/2/3'}}
     }
-    if($Mode -eq 'Start') {& (Join-Path $taskRoot 'START_SERVER.bat');exit $LASTEXITCODE}
+    if($Mode -eq 'Start') {& (Join-Path $taskRoot 'Tool/Commands/START_SERVER.bat');exit $LASTEXITCODE}
     $taskOutput=Join-Path $taskNext ('runtime/diagnostics/capture-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
     [IO.Directory]::CreateDirectory($taskOutput)|Out-Null
     if($Mode -eq 'Network') {
@@ -34,7 +34,7 @@ try {
     $taskInputs=@(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($taskFrame)) -File | Where-Object {
         $_.Name -eq [IO.Path]::GetFileName($taskFrame) -or $_.Name -match ('^'+[Regex]::Escape([IO.Path]::GetFileName($taskFrame))+'\.\d+$')
     } | Sort-Object @{Expression={if($_.Name -eq [IO.Path]::GetFileName($taskFrame)){0}else{[int]($_.Name.Split('.')[-1])}};Descending=$true})
-    if(!$taskInputs){throw 'No frame logs yet; start with CAPTURE_START.bat, reproduce the action, then snapshot'}
+    if(!$taskInputs){throw 'No frame logs yet; start with Tool/Commands/START_SERVER.bat, reproduce the action, then snapshot'}
     foreach($taskInput in $taskInputs) {
         $taskTarget=Join-Path $taskOutput ($taskInput.Name+'.snapshot.jsonl')
         $taskStream=[IO.File]::Open($taskInput.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
@@ -60,6 +60,6 @@ try {
         Records=$taskTotal;RawRecords=$taskRaw;DroppedPartialTailLines=$taskIncomplete;Files=$taskFiles;Private=$true;ClientUI='NOT_OBSERVED'}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'manifest.json'),($taskManifest|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
     Write-Host "Private application-frame snapshot: $taskOutput; records=$taskTotal raw=$taskRaw"
-    if($taskRaw -eq 0){Write-Host 'Metadata only: restart normally with CAPTURE_START.bat to record full RawHex'}
+    if($taskRaw -eq 0){Write-Host 'Metadata only: restart normally with Tool/Commands/START_SERVER.bat to record full RawHex'}
     exit 0
 }catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}

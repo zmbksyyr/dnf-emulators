@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "CONFIG_DIR=%~dp0Server\Next\config"
+set "CONFIG_DIR=%~dp0..\..\Server\Next\config"
 if exist "%CONFIG_DIR%\local.json" (
     echo Existing local.json was preserved.
     echo "%CONFIG_DIR%\local.json"

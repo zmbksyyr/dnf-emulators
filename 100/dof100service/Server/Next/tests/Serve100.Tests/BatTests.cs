@@ -176,8 +176,8 @@ internal static class BatTests
         Check.True(OperatingSystem.IsWindows(),"Root BAT entry regression is a Windows native command boundary");
         string repository=Path.GetFullPath(Path.Combine(Program.Root,"..",".."));
         string fixture=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"Next root "+Guid.NewGuid().ToString("N")));
-        string next=Path.Combine(fixture,"Server","Next"),cwd=Path.Combine(fixture,"unrelated cwd");
-        string audit=Path.Combine(Program.Work,"root-entry-bat");Directory.CreateDirectory(audit);Directory.CreateDirectory(cwd);Directory.CreateDirectory(Path.Combine(next,"config"));
+        string next=Path.Combine(fixture,"Server","Next"),commands=Path.Combine(fixture,"Tool","Commands"),cwd=Path.Combine(fixture,"unrelated cwd");
+        string audit=Path.Combine(Program.Work,"root-entry-bat");Directory.CreateDirectory(audit);Directory.CreateDirectory(commands);Directory.CreateDirectory(cwd);Directory.CreateDirectory(Path.Combine(next,"config"));
         string host=Path.Combine(next,"artifacts/bin/Serve100.Host/release/Serve100.Host.dll");
         Check.True(host.Length<260 && fixture.Contains(' '),"This fixture isolates native relative BAT resolution from MAX_PATH");CopyHost(next);
         var dlls=Program.Build.HostOutputAssemblies.Select(assembly=>new{assembly.Project,Path=Path.Combine(next,"artifacts/bin/Serve100.Host/release",assembly.File),
@@ -185,7 +185,7 @@ internal static class BatTests
         foreach(var dll in dlls)Check.Equal(Program.Build.HostOutputAssemblies.Single(assembly=>assembly.Project==dll.Project).Sha256,dll.Sha256);
         var bats=new List<object>();
         foreach(string bat in new[]{"TEST.bat","START.bat","STOP.bat","START_SERVER.bat","STOP_SERVER.bat","MANAGE.bat","LAUNCH_CLIENT.bat"})
-        {string target=Path.Combine(fixture,bat);File.Copy(Path.Combine(repository,bat),target);bats.Add(new{Path=target,Sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)))});}
+        {string target=Path.Combine(commands,bat);File.Copy(Path.Combine(repository,"Tool","Commands",bat),target);bats.Add(new{Path=target,Sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)))});}
         foreach(string bat in new[]{"TEST.bat","START_SERVER.bat","STOP_SERVER.bat","LAUNCH_CLIENT.bat"})
         {string target=Path.Combine(next,bat);File.Copy(Path.Combine(Program.Root,bat),target);bats.Add(new{Path=target,Sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)))});}
         Check.True(!Directory.Exists(Path.Combine(fixture,"Server","Serve100")) && !Directory.Exists(Path.Combine(fixture,"LegacyEntries")),"Only actual Next outputs and current entry BATs belong in this fixture");
@@ -204,7 +204,7 @@ internal static class BatTests
         var steps=new List<object>();bool normal=false;object? started=null;string? pvfSha=null;
         async Task<(int Exit,string Output,string Error)> Run(string name,string bat,string arguments="")
         {
-            string absolute=Path.Combine(fixture,bat);var result=await ExitWithOutput(absolute,arguments,cwd);
+            string absolute=Path.Combine(commands,bat);var result=await ExitWithOutput(absolute,arguments,cwd);
             string prefix=Path.Combine(audit,name);await File.WriteAllTextAsync(prefix+".stdout.log",result.Output);await File.WriteAllTextAsync(prefix+".stderr.log",result.Error);
             steps.Add(new{Name=name,Bat=absolute,Arguments=arguments,WorkingDirectory=cwd,result.Exit,
                 Stdout=prefix+".stdout.log",StdoutSha256=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(result.Output))),
@@ -245,7 +245,7 @@ internal static class BatTests
             string pvf=Path.Combine(next,"resources/synthetic root entry.pvf");Directory.CreateDirectory(Path.GetDirectoryName(pvf)!);File.WriteAllBytes(pvf,raw);
             config["Storage"]!["Database"]="runtime/data/root entry.db";config["Resources"]!["Pvf"]=pvf;
             config["Resources"]!["Probe"]=resource.GetProperty("ResourcePath").GetString();config["Resources"]!["ClientProfile"]="";SaveConfig();
-            var lines=new ConcurrentQueue<string>();using var process=Start(Path.Combine(fixture,"START.bat"),"",cwd);
+            var lines=new ConcurrentQueue<string>();using var process=Start(Path.Combine(commands,"START.bat"),"",cwd);
             Task capture=Capture(process.StandardOutput,lines);Task<string> errors=process.StandardError.ReadToEndAsync();string stderr="";bool hostNormal=false;int[] ports=[];JsonElement? readySnapshot=null;
             try
             {

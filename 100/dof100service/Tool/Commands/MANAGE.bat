@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "entry_root=%~dp0"
+for %%I in ("%~dp0..\..") do set "entry_root=%%~fI\"
 pushd "%entry_root%"
 if errorlevel 1 exit /b 1
 set "entry_max_args=10"
@@ -20,23 +20,23 @@ echo Use MANAGE.bat [Start^|Stop^|Build^|Test] [operation arguments]. 1>&2
 set "entry_result=2"
 goto completed
 :defaultStart
-call "%entry_root%START.bat"
+call "%entry_root%Tool\Commands\START.bat"
 set "entry_result=%errorlevel%"
 goto completed
 :start
-call "%entry_root%START.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
+call "%entry_root%Tool\Commands\START.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
 set "entry_result=%errorlevel%"
 goto completed
 :stop
-call "%entry_root%STOP.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
+call "%entry_root%Tool\Commands\STOP.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
 set "entry_result=%errorlevel%"
 goto completed
 :build
-call "%entry_root%BUILD.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
+call "%entry_root%Tool\Commands\BUILD.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
 set "entry_result=%errorlevel%"
 goto completed
 :test
-call "%entry_root%TEST.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
+call "%entry_root%Tool\Commands\TEST.bat" %1 %2 %3 %4 %5 %6 %7 %8 %9
 set "entry_result=%errorlevel%"
 :completed
 popd

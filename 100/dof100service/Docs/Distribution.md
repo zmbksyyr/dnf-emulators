@@ -3,7 +3,7 @@
 源码上传集合包含代码、文档和入口。PUBLISH.bat另生成Windows x64自包含Host程序目录，目标Windows机器无需.NET Runtime，但构建机器需SDK和NuGet访问。顶层许可待定，当前输出仅为待发布候选。
 
 ```powershell
-.\PUBLISH.bat
+.\Tool\Commands\PUBLISH.bat
 ```
 
 默认创建新的dist/win-x64-时间目录，已有目录不覆盖。整个目录复制，不能只拿EXE；config/local.json和runtime不会从源码运行目录复制。本次清单列出的四个运行资源会先核对，再随Data目录复制到发布输出；按输出README使用start-server.bat、stop-server.bat、capture-start.bat。
