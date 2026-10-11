@@ -1,12 +1,17 @@
 ﻿[CmdletBinding()]
-param([ValidateSet('Menu','Start','Snapshot','Network')][string]$Mode='Menu',
-    [string]$Root='',[ValidateRange(0,256)][int]$Interface=0,[ValidateRange(1,3600)][int]$Seconds=60)
+param([ValidateSet('Menu','Start','Snapshot','Network','Watch')][string]$Mode='Menu',
+    [string]$Root='', [string]$ServerRoot='', [string]$CaptureId='',
+    [ValidateRange(0,256)][int]$Interface=0,[ValidateRange(1,3600)][int]$Seconds=60)
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server/Next'
 . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
 try {
+    if($Mode -eq 'Watch') {
+        & (Join-Path $PSScriptRoot 'Capture-Console.ps1') -Root $taskRoot -ServerRoot $ServerRoot -CaptureId $CaptureId
+        exit $LASTEXITCODE
+    }
     if($Mode -eq 'Menu') {
         Write-Host '1 Start server with full application-frame logging'
         Write-Host '2 Snapshot complete frame-log records from this runtime'

@@ -1,10 +1,30 @@
 # 抓包与故障定位
 
-当前[JsonLinesDiagnosticSink](../Server/Next/src/Serve100.Infrastructure/Diagnostics/JsonLinesDiagnosticSink.cs)保存完整应用帧RawHex、方向、class/opcode、连接、长度、Outcome和Detail。本轮只增加读取/启动脚本，不改现有记录逻辑、不增加日志轮换或新协议参数。
+当前[JsonLinesDiagnosticSink](../Server/Next/src/Serve100.Infrastructure/Diagnostics/JsonLinesDiagnosticSink.cs)保存完整应用帧RawHex、线上包体BodyHex、可解码的明文包体PlainBodyHex，以及方向、class/opcode、sequence、连接、长度、Outcome、Detail和解码/解析错误。字段不截断；沿用既有协议、压缩和频道保护解码器，无法解码的记录保留原始帧并标记Unavailable或Invalid。
+
+## 自动实时窗口与日志
+
+“一键启动.bat”和“编译并启动.bat”默认在服务端就绪后、客户端启动前打开实时抓包窗口。重复启动先关闭本项目旧窗口；“一键关闭.bat”等待最后日志写完并关闭窗口。`-NonInteractive`隐藏显示窗口，仍写日志；`-NoCapture`只禁用显示窗口，服务端完整帧记录继续。
+
+每次启动的收据`Server/Next/runtime/local-run.json`记录本次Capture.Id、窗口进程身份和日志路径：
+
+```text
+Server/Next/runtime/logs/frames.jsonl                     持续追加的完整结构化帧记录
+Server/Next/runtime/logs/captures/<id>/session.json        本次来源、服务端身份和开始偏移
+Server/Next/runtime/logs/captures/<id>/packets.log         窗口的完整可读文本，含原始包和明文
+Server/Next/runtime/logs/captures/<id>/viewer.log          窗口启动及读取/解析错误
+Server/Next/runtime/logs/captures/<id>/status.json         状态、记录数、错误数和读取偏移
+Server/Next/runtime/local-server.stdout.log               服务端标准输出
+Server/Next/runtime/local-server.stderr.log               服务端启动或运行错误
+```
+
+窗口按P暂停/恢复显示、按Q关闭显示。暂停显示时`packets.log`仍持续写入；关闭窗口后`frames.jsonl`继续记录。窗口长行显示最多1024字符，磁盘中保留完整内容。新会话从启动前记录的日志偏移开始，既有日志不清空；服务端标准输出及错误日志也持续追加，每次启动写入时间分隔行。
+
+AI分析优先读`frames.jsonl`和对应`session.json`，再结合`packets.log`、`viewer.log`及服务端错误日志。PlainBodyEncoding说明wire、zlib或channel-zlib-aes来源；DecodeStatus/DecodeError描述帧与解码结果，ParseError描述处理器字段解析失败。明文是二进制十六进制，不自动解释未知字段；频道解密结果保留原协议填充字节，日志不写解密密钥。
 
 ## 一键应用帧记录
 
-1. 按[开始使用](../开始使用.md)运行“一键启动.bat”，服务端会记录完整应用帧。
+1. 按[开始使用](../开始使用.md)运行“一键启动.bat”，实时抓包窗口就绪后启动客户端，服务端记录完整应用帧。
 2. 等FoundationReady后启动客户端，记录操作时间、技能/角色/目标数值等，重现成功或失败。
 3. 另开终端运行CAPTURE.bat选2，或CAPTURE.bat -Mode Snapshot。结果位于Server/Next/runtime/diagnostics/capture-时间-随机号。
 4. 根据manifest核对完整记录数与SHA；RawHex保持原字节，文本换行规范为LF。建议正常停服后保存快照，避免运行中未完整尾行。

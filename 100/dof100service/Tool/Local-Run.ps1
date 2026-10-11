@@ -108,6 +108,53 @@ function Merge-ClientHistory($Existing,$Live){
     foreach($item in @($Existing)+@($Live)){if($item){$history[([string]$item.ProcessId+':'+$item.StartedUtcTicks)]=$item}}
     return @($history.Values)
 }
+function Is-CaptureWindow($p){
+    if(!$p -or !(Same-Path $p.ExecutablePath $shell)){return $false}
+    $captureScript=Join-Path $Root 'Tool/Capture-Frames.ps1'
+    return $p.CommandLine -match ('(?:^|\s)-File\s+"?'+[regex]::Escape($captureScript)+'"?(?=\s|$)') -and
+        $p.CommandLine -match '(?:^|\s)-Mode\s+Watch(?=\s|$)' -and
+        $p.CommandLine -match ('(?:^|\s)-Root\s+"?'+[regex]::Escape($Root)+'"?(?=\s|$)') -and
+        $p.CommandLine -match ('(?:^|\s)-ServerRoot\s+"?'+[regex]::Escape($next)+'"?(?=\s|$)') -and
+        $p.CommandLine -match '(?:^|\s)-CaptureId\s+[0-9a-f]{32}(?=\s|$)'
+}
+function Stop-CaptureWindows{
+    foreach($candidate in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'")){
+        $identity=Process-Identity ([int]$candidate.ProcessId)
+        if(!(Is-CaptureWindow $identity)){continue}
+        $id=[regex]::Match($identity.CommandLine,'(?:^|\s)-CaptureId\s+([0-9a-f]{32})(?=\s|$)').Groups[1].Value
+        $directory=Join-Path $runtime ('logs/captures/'+$id)
+        if(Test-Path -LiteralPath (Join-Path $directory 'session.json')){
+            [IO.File]::WriteAllText((Join-Path $directory 'stop.request'),[DateTime]::UtcNow.ToString('o'),[Text.UTF8Encoding]::new($false))
+        }
+        $process=Get-Process -Id $identity.ProcessId -ErrorAction SilentlyContinue
+        if($process -and !$process.WaitForExit(5000)){Stop-Verified $identity}
+    }
+}
+function Start-CaptureWindow($Receipt,[long]$StartOffset){
+    $id=[guid]::NewGuid().ToString('N')
+    $directory=Join-Path $runtime ('logs/captures/'+$id)
+    [void][IO.Directory]::CreateDirectory($directory)
+    Save-Json (Join-Path $directory 'session.json') ([ordered]@{Schema=1;Id=$id;StartedUtc=[DateTime]::UtcNow.ToString('o');ProjectRoot=$Root;ServerRoot=$next;Server=$Receipt.Server;FramePath=(Get-FramePath $next);StartOffset=$StartOffset})
+    $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $Root 'Tool/Capture-Frames.ps1'),'-Mode','Watch','-Root',$Root,'-ServerRoot',$next,'-CaptureId',$id)
+    $argumentLine=($arguments|ForEach-Object{if($_ -match '^[-a-zA-Z0-9]+$'){[string]$_}else{ConvertTo-LocalCandidateArgument ([string]$_)}}) -join ' '
+    # The user-facing capture window is intentional; automation stays hidden.
+    $style=if($NonInteractive){'Hidden'}else{'Normal'}
+    $process=Start-Process -FilePath $shell -ArgumentList $argumentLine -WorkingDirectory $Root -WindowStyle $style -PassThru
+    $identity=Process-Identity $process.Id
+    if(!(Is-CaptureWindow $identity)){throw 'Could not identify the capture window process.'}
+    $Receipt.Capture=[ordered]@{Id=$id;Directory=$directory;Process=$identity;FrameLog=(Get-FramePath $next);PacketLog=(Join-Path $directory 'packets.log');ErrorLog=(Join-Path $directory 'viewer.log')}
+    Save-Json $receiptFile $Receipt
+    $deadline=[DateTime]::UtcNow.AddSeconds(10)
+    do{
+        $status=Read-Json (Join-Path $directory 'status.json')
+        if($status -and $status.Id -ceq $id -and $status.ProcessId -eq $process.Id -and $status.State -eq 'Ready'){break}
+        if($process.HasExited -or ($status -and $status.State -eq 'Failed')){throw ('Capture window failed. See '+(Join-Path $directory 'viewer.log'))}
+        if([DateTime]::UtcNow -ge $deadline){throw ('Capture window readiness timed out. See '+(Join-Path $directory 'viewer.log'))}
+        Start-Sleep -Milliseconds 100
+    }while($true)
+    Write-Host ('抓包已就绪；完整帧日志：'+$Receipt.Capture.FrameLog)
+    Write-Host ('本次抓包显示日志：'+$Receipt.Capture.PacketLog)
+}
 function Stop-Local{
     $receipt=Read-Json $receiptFile
     $owned=@(Owned-Clients $receipt)
@@ -125,6 +172,7 @@ function Stop-Local{
         }
     }
     if(@(Find-Servers).Count){throw 'The project server is still running; startup was cancelled.'}
+    Stop-CaptureWindows
     if(Test-Path -LiteralPath $receiptFile){Remove-Item -LiteralPath $receiptFile -Force}
     Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
 }
@@ -135,6 +183,7 @@ Push-Location -LiteralPath $Root
 try{
     . (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
     . (Join-Path $PSScriptRoot 'Client-Selection.ps1')
+    . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
     Assert-LocalCandidateNoReparse $Root $next
     Assert-LocalCandidateNoReparse $next $runtime
     # Shared start/stop lock prevents double clicks from starting competing sessions.
@@ -167,12 +216,19 @@ try{
     }else{$clientInfo=$null}
     if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
     [void][IO.Directory]::CreateDirectory($runtime)
+    $captureStartOffset=0L
+    if(!$NoCapture){
+        $framePath=Get-FramePath $next
+        if(Test-Path -LiteralPath $framePath -PathType Leaf){$captureStartOffset=(Get-Item -LiteralPath $framePath).Length}
+    }
     # WMI creates a detached process with no inherited entry-console pipes.
     # Start-Process redirects can keep a calling automation's output pipe alive
     # after PowerShell exits; CMD owns only the two project log file handles.
     $startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}
     if($next.Contains('%') -or $dotnet.Contains('%')){throw 'Percent characters are unsupported in the server launch path.'}
-    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" 1>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
+    $launchHeading='=== server launch '+[DateTime]::UtcNow.ToString('o')+' ==='+[Environment]::NewLine
+    foreach($logName in @('local-server.stdout.log','local-server.stderr.log')){[IO.File]::AppendAllText((Join-Path $runtime $logName),$launchHeading,[Text.UTF8Encoding]::new($false))}
+    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" 1>>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
     $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command;CurrentDirectory=$next;ProcessStartupInformation=$startup}
     if($created.ReturnValue -ne 0){throw ('Server process creation failed: '+$created.ReturnValue)}
     $spawnDeadline=[DateTime]::UtcNow.AddSeconds(10)
@@ -201,6 +257,8 @@ try{
         Start-Sleep -Milliseconds 200
     }while($true)
     Write-Host ('Server ready. PID='+$server.Id)
+    if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset}
+    else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
     if(!$ServerOnly){
         $prepared=@(& $dotnet $hostFile --prepare-client --root $next)
         if($LASTEXITCODE -ne 0){throw 'Client launch preparation failed.'}
