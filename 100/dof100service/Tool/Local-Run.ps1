@@ -137,9 +137,13 @@ function Start-CaptureWindow($Receipt,[long]$StartOffset){
     Save-Json (Join-Path $directory 'session.json') ([ordered]@{Schema=1;Id=$id;StartedUtc=[DateTime]::UtcNow.ToString('o');ProjectRoot=$Root;ServerRoot=$next;Server=$Receipt.Server;FramePath=(Get-FramePath $next);StartOffset=$StartOffset})
     $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $Root 'Tool/Capture-Frames.ps1'),'-Mode','Watch','-Root',$Root,'-ServerRoot',$next,'-CaptureId',$id)
     $argumentLine=($arguments|ForEach-Object{if($_ -match '^[-a-zA-Z0-9]+$'){[string]$_}else{ConvertTo-LocalCandidateArgument ([string]$_)}}) -join ' '
+    # Like the server, the viewer must survive the invoking shell's process job.
     # The user-facing capture window is intentional; automation stays hidden.
-    $style=if($NonInteractive){'Hidden'}else{'Normal'}
-    $process=Start-Process -FilePath $shell -ArgumentList $argumentLine -WorkingDirectory $Root -WindowStyle $style -PassThru
+    $captureStartup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]$(if($NonInteractive){0}else{1})}
+    $captureCommand=(ConvertTo-LocalCandidateArgument $shell)+' '+$argumentLine
+    $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$captureCommand;CurrentDirectory=$Root;ProcessStartupInformation=$captureStartup}
+    if($created.ReturnValue -ne 0){throw ('Capture window creation failed (code='+$created.ReturnValue+').')}
+    $process=Get-Process -Id ([int]$created.ProcessId) -ErrorAction Stop
     $identity=Process-Identity $process.Id
     if(!(Is-CaptureWindow $identity)){throw 'Could not identify the capture window process.'}
     $Receipt.Capture=[ordered]@{Id=$id;Directory=$directory;Process=$identity;FrameLog=(Get-FramePath $next);PacketLog=(Join-Path $directory 'packets.log');ErrorLog=(Join-Path $directory 'viewer.log')}
