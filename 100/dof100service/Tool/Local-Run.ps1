@@ -5,6 +5,7 @@ param(
     [string]$ServerRoot='',
     [switch]$ServerOnly,
     [switch]$NoCapture,
+    [switch]$NonInteractive,
     [string]$ClientDirectory='',
     [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90
 )
@@ -128,24 +129,12 @@ function Stop-Local{
     Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
 }
 function Prepare-LocalConfig{
-    $localFile=Join-Path $next 'config/local.json'
-    if(!(Test-Path -LiteralPath $localFile)){Copy-Item -LiteralPath (Join-Path $next 'config/local.example.json') -Destination $localFile}
-    if($ServerOnly){return}
-    $config=Read-Json $localFile
-    if(!$config){throw 'Could not read config/local.json.'}
-    if(!$config.Gameplay){$config|Add-Member Gameplay ([pscustomobject]@{})}
-    $client=if($ClientDirectory){[IO.Path]::GetFullPath($ClientDirectory)}elseif($config.Gameplay.ClientDirectory){[IO.Path]::GetFullPath([string]$config.Gameplay.ClientDirectory)}else{Join-Path (Split-Path -Parent (Split-Path -Parent $Root)) 'DNF100'}
-    if(!(Test-Path -LiteralPath (Join-Path $client 'DNF.exe'))){throw 'Client DNF.exe was not found. Set -ClientDirectory or Gameplay.ClientDirectory in Server/Next/config/local.json.'}
-    $launcher=if(!$ClientDirectory -and $config.Gameplay.Launcher){[IO.Path]::GetFullPath([string]$config.Gameplay.Launcher)}else{Join-Path $client 'LocalTools/DNF100Launcher.exe'}
-    if(!(Test-Path -LiteralPath $launcher) -or (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash -ne '82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31'){throw 'A matching DNF100Launcher.exe is required in ClientDirectory/LocalTools, or configured Gameplay.Launcher.'}
-    $config.Gameplay|Add-Member ClientDirectory $client -Force
-    $config.Gameplay|Add-Member Launcher $launcher -Force
-    Save-Json $localFile $config
-    return [pscustomobject]@{Client=$client;Launcher=$launcher}
+    return (Get-StartupClientConfig -Root $Root -ClientDirectory $ClientDirectory -ServerOnly:$ServerOnly -NonInteractive:$NonInteractive)
 }
 Push-Location -LiteralPath $Root
 try{
     . (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
+    . (Join-Path $PSScriptRoot 'Client-Selection.ps1')
     Assert-LocalCandidateNoReparse $Root $next
     Assert-LocalCandidateNoReparse $next $runtime
     # Shared start/stop lock prevents double clicks from starting competing sessions.
@@ -160,6 +149,7 @@ try{
     Stop-Local
     if($Mode -eq 'Stop'){exit 0}
     if(!$isolated){
+        $clientInfo=Prepare-LocalConfig
         if(!(Test-Path -LiteralPath (Join-Path $Root '.git'))){
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Start-Source.ps1') --snapshot-only
             if($LASTEXITCODE -ne 0){throw 'Could not import the source archive.'}
@@ -174,7 +164,6 @@ try{
             & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
             if($LASTEXITCODE -ne 0){throw 'Candidate build failed; no server was started.'}
         }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
-        $clientInfo=Prepare-LocalConfig
     }else{$clientInfo=$null}
     if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
     [void][IO.Directory]::CreateDirectory($runtime)
@@ -232,6 +221,9 @@ try{
         if(!@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){throw 'The game process did not appear before the startup deadline.'}
         Write-Host 'Client launch requested. UI verification remains manual.'
     }
+    exit 0
+}catch [OperationCanceledException]{
+    Write-Host $_.Exception.Message
     exit 0
 }catch{
     [Console]::Error.WriteLine($_.Exception.Message)
