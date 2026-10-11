@@ -9,6 +9,7 @@ param(
     [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
 $isolated=![string]::IsNullOrWhiteSpace($ServerRoot)
@@ -74,25 +75,37 @@ function Owned-Clients($Receipt){
     if($Receipt -and (Same-Path $Receipt.ProjectRoot $Root) -and (Same-Path $Receipt.ServerRoot $next)){
         foreach($identity in @($Receipt.ClientProcesses)){
             $p=Match-Identity $identity
-            if($p -and $clientBoundary -and (Same-Path $Receipt.ClientDirectory $configuration.Gameplay.ClientDirectory) -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetFileName($p.ExecutablePath) -in @('DNF.exe','DNF100Launcher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe'))){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+            if($clientBoundary -and (Same-Path $Receipt.ClientDirectory $configuration.Gameplay.ClientDirectory) -and $identity.ExecutablePath -and $identity.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetFileName($identity.ExecutablePath) -in @('DNF.exe','DNF100Launcher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe'))){
+                if($p){$found[$p.ProcessId]=$p}
+                # Native DNF replaces its bootstrap with a child. Retain the
+                # exited parent's identity, bounded by any later PID reuse.
+                $reused=if(!$p){Process-Identity ([int]$identity.ProcessId)}else{$null}
+                $parents[[int]$identity.ProcessId]=@{Start=[long]$identity.StartedUtcTicks;End=$(if($reused){[long]$reused.StartedUtcTicks}else{[long]::MaxValue})}
+            }
         }
     }
     # Recover this bridge's launcher after an interrupted startup, without using process names alone.
     $all=@(Get-CimInstance Win32_Process)
     foreach($c in $all){
         if($c.Name -eq 'DNF100Launcher.exe' -and $c.CommandLine -match ('(?:^|\s)--project\s+"?'+[regex]::Escape($bridge)+'"?(?=\s|$)')){
-            $p=Process-Identity ([int]$c.ProcessId);if($p -and $configuration -and (Same-Path $p.ExecutablePath $configuration.Gameplay.Launcher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+            $p=Process-Identity ([int]$c.ProcessId);if($p -and $configuration -and (Same-Path $p.ExecutablePath $configuration.Gameplay.Launcher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
         }
     }
     for($depth=0;$depth -lt 5;$depth++){
         foreach($c in $all){
             if($parents.ContainsKey([int]$c.ParentProcessId) -and $c.Name -in @('DNF.exe','GameLoader.exe','TP3Helper.exe','Noop.exe')){
                 $p=Process-Identity ([int]$c.ProcessId)
-                if($p -and $clientBoundary -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=$true}
+                $parent=$parents[[int]$c.ParentProcessId]
+                if($p -and $clientBoundary -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and $p.StartedUtcTicks -ge $parent.Start -and $p.StartedUtcTicks -lt $parent.End){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
             }
         }
     }
     return @($found.Values)
+}
+function Merge-ClientHistory($Existing,$Live){
+    $history=@{}
+    foreach($item in @($Existing)+@($Live)){if($item){$history[([string]$item.ProcessId+':'+$item.StartedUtcTicks)]=$item}}
+    return @($history.Values)
 }
 function Stop-Local{
     $receipt=Read-Json $receiptFile
@@ -208,13 +221,15 @@ try{
         if(!$launcherIdentity){throw 'Could not identify the client launcher.'}
         $receipt.ClientProcesses=@($launcherIdentity);Save-Json $receiptFile $receipt
         $deadline=[DateTime]::UtcNow.AddSeconds(15)
+        $liveClients=@()
         do{
-            $receipt.ClientProcesses=@(Owned-Clients ([pscustomobject]$receipt));Save-Json $receiptFile $receipt
-            if(@($receipt.ClientProcesses|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){break}
+            $liveClients=@(Owned-Clients ([pscustomobject]$receipt))
+            $receipt.ClientProcesses=@(Merge-ClientHistory $receipt.ClientProcesses $liveClients);Save-Json $receiptFile $receipt
+            if(@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){break}
             if($launcher.HasExited){throw 'The launcher exited before creating the game process.'}
             Start-Sleep -Milliseconds 300
         }while([DateTime]::UtcNow -lt $deadline)
-        if(!@($receipt.ClientProcesses|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){throw 'The game process did not appear before the startup deadline.'}
+        if(!@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){throw 'The game process did not appear before the startup deadline.'}
         Write-Host 'Client launch requested. UI verification remains manual.'
     }
     exit 0

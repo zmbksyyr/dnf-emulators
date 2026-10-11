@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param([ValidateSet('Menu','Build','BuildRun','Test','Start','Stop','Status','Client','Capture','Network','Check','Resources','Publish','Docs','Config','Server')][string]$Action='Menu')
 $ErrorActionPreference='Stop'
+Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $taskRoot=Split-Path -Parent $PSScriptRoot
 $taskShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 function Invoke-Choice([string]$Choice){
