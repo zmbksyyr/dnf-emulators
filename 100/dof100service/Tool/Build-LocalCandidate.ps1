@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$Root = '',
     [switch]$DigestOnly
 )
 
@@ -196,6 +196,7 @@ function Assert-LocalCandidateServerStopped([string]$Repository) {
     if ($readyMatches) { throw ('The matching repository Host is still running: PID=' + $metadata.ProcessId) }
 }
 
+if (!$Root) { $Root = Split-Path -Parent $PSScriptRoot }
 if ($MyInvocation.InvocationName -eq '.') { return }
 $ErrorActionPreference = 'Stop'
 $buildLock = $null

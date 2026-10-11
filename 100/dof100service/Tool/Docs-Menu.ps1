@@ -5,7 +5,7 @@ $taskRoot=Split-Path -Parent $PSScriptRoot
 $taskShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 function Invoke-Choice([string]$Choice){
     if($Choice -in @('Start','BuildRun','Stop','Status')){
-        & $taskShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Local-Run.ps1') -Mode $Choice
+        & $taskShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Local-Run.ps1') -Mode $Choice | Out-Host
         return $LASTEXITCODE
     }
     if($Choice -eq 'Docs'){Write-Host (Join-Path $taskRoot '开始使用.md');Write-Host (Join-Path $taskRoot 'README.md');return 0}

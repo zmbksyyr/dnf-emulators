@@ -1,6 +1,6 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$Root=(Split-Path -Parent $PSScriptRoot),
+    [string]$Root='',
     [ValidateSet('Start','BuildRun','Stop','Status')][string]$Mode='Start',
     [string]$ServerRoot='',
     [switch]$ServerOnly,
@@ -9,6 +9,7 @@ param(
     [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90
 )
 $ErrorActionPreference='Stop'
+if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
 $isolated=![string]::IsNullOrWhiteSpace($ServerRoot)
 $next=if($isolated){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $Root 'Server/Next'}
