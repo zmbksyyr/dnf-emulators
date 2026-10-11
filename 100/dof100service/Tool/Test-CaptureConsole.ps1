@@ -1,0 +1,183 @@
+[CmdletBinding()]
+param([string]$Root='')
+$ErrorActionPreference='Stop'
+if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
+$Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+$testPowerShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$testClock=[Diagnostics.Stopwatch]::StartNew()
+$testUtf8=[Text.UTF8Encoding]::new($false,$true)
+$testOutput=Join-Path $Root ('Work/CaptureConsoleTests/'+[Guid]::NewGuid().ToString('N'))
+$testServer=Join-Path $testOutput 'server'
+$testId=[Guid]::NewGuid().ToString('N')
+$testCapture=Join-Path $testServer ('runtime/logs/captures/'+$testId)
+$testFrames=Join-Path $testServer 'runtime/logs/frames.jsonl'
+$testStatus=Join-Path $testCapture 'status.json'
+$testPackets=Join-Path $testCapture 'packets.log'
+$testViewer=Join-Path $testCapture 'viewer.log'
+$testStdout=Join-Path $testOutput 'console.txt'
+$testStderr=Join-Path $testOutput 'console-error.txt'
+$testChild=$null;$testIdentity=$null;$testMaximumWorkingSet=0L;$testChecks=@();$testFailure=$null
+
+function Assert-Test([bool]$Condition,[string]$Message){
+    if(!$Condition){throw $Message}
+    $script:testChecks+=$Message
+}
+function Test-Budget{
+    if($testClock.Elapsed.TotalSeconds -ge 60){throw 'Capture-console test exceeded its 60-second deadline.'}
+    $total=(Get-Process -Id $PID -ErrorAction Stop).WorkingSet64
+    if($testChild -and !$testChild.HasExited){$testChild.Refresh();$total+=$testChild.WorkingSet64}
+    $script:testMaximumWorkingSet=[Math]::Max($testMaximumWorkingSet,$total)
+    if($total -gt 300MB){throw 'Capture-console test exceeded its 300-MiB working-set budget.'}
+}
+function Wait-Test([scriptblock]$Condition,[string]$Message,[int]$Seconds=5){
+    $deadline=[DateTime]::UtcNow.AddSeconds($Seconds)
+    do{
+        Test-Budget
+        if(& $Condition){return}
+        if($testChild -and $testChild.HasExited){throw ($Message+'; viewer exited '+$testChild.ExitCode+'; '+[IO.File]::ReadAllText($testStderr))}
+        Start-Sleep -Milliseconds 50
+    }while([DateTime]::UtcNow -lt $deadline)
+    throw ($Message+'; deadline exceeded')
+}
+function Read-TestStatus{
+    try{return ([IO.File]::ReadAllText($testStatus,$testUtf8)|ConvertFrom-Json)}catch{return $null}
+}
+function Append-TestBytes([byte[]]$Bytes){
+    $stream=[IO.FileStream]::new($testFrames,'Append','Write',[IO.FileShare]::ReadWrite)
+    try{$stream.Write($Bytes,0,$Bytes.Length);$stream.Flush()}finally{$stream.Dispose()}
+}
+function New-TestFrame([string]$Direction,[string]$Detail,[string]$Raw,[string]$Plain){
+    return ([ordered]@{
+        Time='2026-10-11T00:00:00.0000000Z';Transport='Game';Connection='fixture';
+        Direction=$Direction;Class=35;Opcode=623;Length=($Raw.Length/2);
+        Outcome='Fixture';DecodeStatus='Decoded';RawHex=$Raw;PlainBodyHex=$Plain;Detail=$Detail
+    }|ConvertTo-Json -Compress)
+}
+function Assert-TestChildIdentity{
+    $actual=Get-Process -Id $testIdentity.ProcessId -ErrorAction Stop
+    if(![string]::Equals($actual.Path,$testIdentity.Path,[StringComparison]::OrdinalIgnoreCase) -or
+        $actual.StartTime.ToUniversalTime().Ticks -ne $testIdentity.StartedUtcTicks){
+        throw 'Refusing to stop a process whose executable path, PID or start time changed.'
+    }
+    return $actual
+}
+function Assert-TestUnlocked([string]$Path){
+    $stream=[IO.FileStream]::new($Path,'Open','ReadWrite',[IO.FileShare]::None)
+    $stream.Dispose()
+}
+
+try{
+    [IO.Directory]::CreateDirectory($testCapture)|Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $testServer 'config'))|Out-Null
+    [IO.File]::WriteAllText((Join-Path $testServer 'config/server.json'),'{"Diagnostics":{"Frames":"runtime/logs/frames.jsonl"}}',$testUtf8)
+    $oldLine=New-TestFrame 'ClientToServer' 'PRE_SESSION_RECORD_MUST_BE_SKIPPED' 'AABB' 'CCDD'
+    [IO.File]::WriteAllText($testFrames,($oldLine+"`n"),$testUtf8)
+    $driver=Get-Process -Id $PID
+    $session=[ordered]@{
+        Schema=1;Id=$testId;ProjectRoot=$Root;ServerRoot=$testServer;
+        Server=@{ProcessId=$PID;StartedUtcTicks=$driver.StartTime.ToUniversalTime().Ticks};
+        FramePath=$testFrames;StartOffset=([IO.FileInfo]::new($testFrames)).Length
+    }
+    [IO.File]::WriteAllText((Join-Path $testCapture 'session.json'),($session|ConvertTo-Json -Depth 5),$testUtf8)
+    if(!(Test-Path -LiteralPath $testPowerShell -PathType Leaf)){throw 'Windows PowerShell 5 executable is missing.'}
+    $entry=Join-Path $PSScriptRoot 'Capture-Frames.ps1'
+    $command="[Console]::OutputEncoding=[Text.UTF8Encoding]::new(`$false); & '"+$entry.Replace("'","''")+"' -Mode Watch -Root '"+$Root.Replace("'","''")+"' -ServerRoot '"+$testServer.Replace("'","''")+"' -CaptureId '"+$testId+"'; exit `$LASTEXITCODE"
+    $encoded=[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    # A process-local override could redirect an otherwise isolated fixture to a real log.
+    $override=[Environment]::GetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames','Process')
+    try{
+        [Environment]::SetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames',$null,'Process')
+        $testChild=Start-Process -FilePath $testPowerShell -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr -PassThru
+        # Keep the process handle so WinPS5 can read ExitCode after a fast exit.
+        $null=$testChild.Handle
+    }finally{[Environment]::SetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames',$override,'Process')}
+    $started=Get-Process -Id $testChild.Id -ErrorAction Stop
+    if(![string]::Equals($started.Path,$testPowerShell,[StringComparison]::OrdinalIgnoreCase)){throw 'Viewer executable is not the expected Windows PowerShell.'}
+    $testIdentity=@{Path=$started.Path;ProcessId=$started.Id;StartedUtcTicks=$started.StartTime.ToUniversalTime().Ticks}
+    Wait-Test { $state=Read-TestStatus; $state -and $state.State -eq 'Ready' } 'Viewer did not become ready' 10
+    Assert-Test ((Read-TestStatus).Records -eq 0) 'StartOffset skips records from before this session'
+
+    $longRaw='A1B2'*700
+    $longPlain='C3D4'*650
+    $incoming=New-TestFrame 'ClientToServer' 'LONG_FRAME_FIXTURE' $longRaw $longPlain
+    $outgoing=New-TestFrame 'ServerToClient' 'OUTGOING_FRAME_FIXTURE' '01020304' '05060708'
+    Append-TestBytes ($testUtf8.GetBytes($incoming+"`n"+$outgoing+"`n"))
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 2 } 'Complete incoming/outgoing records were not consumed'
+
+    $chinese=[string][char]0x4E2D+[char]0x6587+[char]0x5206+[char]0x6BB5
+    $partial=New-TestFrame 'ClientToServer' $chinese '11223344' '55667788'
+    $partialBytes=$testUtf8.GetBytes($partial)
+    $unicodeOffset=$testUtf8.GetByteCount($partial.Substring(0,$partial.IndexOf($chinese)))
+    $cut=$unicodeOffset+1
+    Append-TestBytes ([byte[]]$partialBytes[0..($cut-1)])
+    $length=([IO.FileInfo]::new($testFrames)).Length
+    Wait-Test { $state=Read-TestStatus; $state -and $state.SourceOffset -eq $length } 'Split UTF-8 prefix was not read'
+    $state=Read-TestStatus
+    Assert-Test ($state.Records -eq 2 -and $state.Errors -eq 0) 'A split Chinese UTF-8 sequence is held without a false error'
+    Append-TestBytes ([byte[]]$partialBytes[$cut..($partialBytes.Length-1)])
+    $length=([IO.FileInfo]::new($testFrames)).Length
+    Wait-Test { $state=Read-TestStatus; $state -and $state.SourceOffset -eq $length } 'Incomplete JSON tail was not read'
+    $state=Read-TestStatus
+    Assert-Test ($state.Records -eq 2 -and $state.Errors -eq 0) 'A valid JSON tail without a newline is held without a false error'
+    Append-TestBytes ([byte[]]@(10))
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 3 } 'Split UTF-8/JSON record was lost after its newline'
+    $badLine='{BROKEN_JSON:'+ $chinese +'}'
+    Append-TestBytes ($testUtf8.GetBytes($badLine+"`n"))
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Errors -eq 1 } 'Invalid complete JSON was not reported'
+    [IO.File]::WriteAllText((Join-Path $testCapture 'stop.request'),'fixture stop',$testUtf8)
+    $stopDeadline=[DateTime]::UtcNow.AddSeconds(5)
+    while(!$testChild.HasExited -and [DateTime]::UtcNow -lt $stopDeadline){Test-Budget;Start-Sleep -Milliseconds 50}
+    Assert-Test $testChild.HasExited 'Viewer exits after stop.request without a hanging process'
+    Assert-Test ($testChild.ExitCode -eq 0) ('Viewer stop completes successfully; exit='+$testChild.ExitCode)
+    $state=Read-TestStatus
+    Assert-Test ($state.State -eq 'Stopped' -and $state.Records -eq 3 -and $state.Errors -eq 1) 'Final status seals the session as Stopped with exact record/error totals'
+    Assert-Test ($state.SourceOffset -eq ([IO.FileInfo]::new($testFrames)).Length) 'Stop drains every complete source record'
+
+    $packets=[IO.File]::ReadAllText($testPackets,$testUtf8)
+    $console=[IO.File]::ReadAllText($testStdout,$testUtf8)
+    $viewer=[IO.File]::ReadAllText($testViewer,$testUtf8)
+    Assert-Test ($packets.Contains('C->S') -and $packets.Contains('S->C') -and $console.Contains('C->S') -and $console.Contains('S->C')) 'Both directions appear in disk and console output'
+    Assert-Test ($packets.Contains(' raw: '+$longRaw) -and $packets.Contains(' plain: '+$longPlain)) 'Disk keeps full long RawHex and PlainBodyHex without truncation'
+    $rawDisplay=(' raw: '+$longRaw).Substring(0,1024)+' '+[char]0x2026
+    $plainDisplay=(' plain: '+$longPlain).Substring(0,1024)+' '+[char]0x2026
+    Assert-Test (!$console.Contains($longRaw) -and !$console.Contains($longPlain) -and $console.Contains($rawDisplay) -and $console.Contains($plainDisplay)) 'Console truncates each long hex line at exactly 1024 characters while retaining its prefix'
+    Assert-Test ($packets.Contains(' detail: '+$chinese) -and $console.Contains(' detail: '+$chinese) -and !$packets.Contains([string][char]0xFFFD)) 'Split Chinese UTF-8 survives intact in both outputs'
+    Assert-Test ($packets.Contains('INVALID_JSON '+$badLine) -and $viewer.Contains('Invalid complete frame-log record')) 'Invalid complete JSON keeps its original text and writes viewer.log'
+    Assert-Test (!$packets.Contains('PRE_SESSION_RECORD_MUST_BE_SKIPPED')) 'Earlier session data does not enter the packet log'
+    foreach($path in @($testFrames,$testPackets,$testViewer,$testStatus,$testStdout,$testStderr)){Assert-TestUnlocked $path}
+    Assert-Test $true 'Source, output and status files have no surviving exclusive locks'
+    Assert-Test ($null -eq (Get-Process -Id $testIdentity.ProcessId -ErrorAction SilentlyContinue)) 'The sole helper process no longer exists'
+}catch{
+    $testFailure=$_.Exception.Message
+}finally{
+    if($testChild -and !$testChild.HasExited){
+        try{
+            [IO.File]::WriteAllText((Join-Path $testCapture 'stop.request'),'test cleanup',$testUtf8)
+            if(!$testChild.WaitForExit(1000)){
+                $owned=Assert-TestChildIdentity
+                Stop-Process -Id $owned.Id -Force -ErrorAction Stop
+                if(!$testChild.WaitForExit(1000)){throw 'Owned test viewer remained alive after cleanup.'}
+            }
+        }catch{if(!$testFailure){$testFailure=$_.Exception.Message}else{$testFailure+='; cleanup: '+$_.Exception.Message}}
+    }
+    $testClock.Stop()
+    $result=[ordered]@{
+        Schema=1;State=$(if($testFailure){'Failed'}else{'Passed'});Baseline='d653afa';
+        Root=$Root;PowerShell=$testPowerShell;Output=$testOutput;Checks=$testChecks;
+        ElapsedSeconds=[Math]::Round($testClock.Elapsed.TotalSeconds,3);
+        MaximumWorkingSetMiB=[Math]::Round($testMaximumWorkingSet/1MB,2);Failure=$testFailure;
+        ClientUI='NOT_OBSERVED';Host='NOT_RUN';HelperProcesses=1;
+        ScriptSHA256=@{
+            Test=(Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash;
+            Console=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Capture-Console.ps1') -Algorithm SHA256).Hash;
+            Watch=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Capture-Frames.ps1') -Algorithm SHA256).Hash;
+            Configuration=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Runtime-Config.ps1') -Algorithm SHA256).Hash
+        }
+    }
+    [IO.Directory]::CreateDirectory($testOutput)|Out-Null
+    [IO.File]::WriteAllText((Join-Path $testOutput 'result.json'),($result|ConvertTo-Json -Depth 5),$testUtf8)
+    if($testChild){$testChild.Dispose()}
+}
+if($testFailure){[Console]::Error.WriteLine($testFailure);Write-Host ('Evidence: '+$testOutput);exit 1}
+Write-Host ('PASS: '+$testChecks.Count+' checks; '+$result.ElapsedSeconds+'s; peak '+$result.MaximumWorkingSetMiB+' MiB; '+$testOutput)
+exit 0
