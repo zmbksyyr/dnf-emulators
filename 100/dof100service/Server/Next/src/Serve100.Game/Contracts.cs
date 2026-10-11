@@ -15,8 +15,13 @@ public interface IResourceProvider : IDisposable
     byte[] Read(string path, int maximumBytes);
 }
 public sealed record ResourceProbe(string Format, int FileCount, string Path, int Bytes, string Sha256);
+/// <summary>Exact wire body and confirmed binary plaintext, including any protocol padding.
+/// DecodeStatus is Decoded, Unavailable, Invalid or NotApplicable; ParseError preserves a later route rejection.</summary>
+public sealed record FramePayload(string DecodeStatus, ushort? Sequence = null, bool? Compressed = null,
+    byte[]? Body = null, byte[]? PlainBody = null, string? PlainBodyEncoding = null,
+    string? DecodeError = null, string? ParseError = null);
 public sealed record FrameTrace(DateTimeOffset Time, string Connection, string Transport, string Direction,
-    byte? Class, ushort? Opcode, byte[] Raw, string Outcome, string? Detail = null);
+    byte? Class, ushort? Opcode, byte[] Raw, string Outcome, string? Detail = null, FramePayload? Payload = null);
 public interface IDiagnosticSink
 {
     ValueTask RecordAsync(FrameTrace trace, CancellationToken cancellationToken);

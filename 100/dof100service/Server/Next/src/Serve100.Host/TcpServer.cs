@@ -162,6 +162,7 @@ public sealed class TcpServer : IAsyncDisposable
         private int _canceled;
         private byte[] _dispatchRaw=[];
         private ushort? _dispatchSequence;
+        private FramePayload? _dispatchPayload;
         public bool IsClosing=>Volatile.Read(ref _canceled)!=0 || _closed.IsCancellationRequested;
         public string Id { get; }=Guid.NewGuid().ToString("N");
         public Task Task { get; set; }=System.Threading.Tasks.Task.CompletedTask;
@@ -174,12 +175,50 @@ public sealed class TcpServer : IAsyncDisposable
         }
         private static Channel<byte[]> Queue(int n)=>Channel.CreateBounded<byte[]>(new BoundedChannelOptions(n)
         {SingleReader=true,SingleWriter=true,FullMode=BoundedChannelFullMode.Wait,AllowSynchronousContinuations=false});
-        private async ValueTask Trace(byte[] raw,string outcome,string? detail=null,PacketDirection direction=PacketDirection.ClientToServer)
+        private async ValueTask Trace(byte[] raw,string outcome,string? detail=null,PacketDirection direction=PacketDirection.ClientToServer,
+            FramePayload? payload=null)
         {
             byte? cls=raw.Length>0?raw[0]:null;
             ushort? op=raw.Length>=(_kind==TransportKind.Channel?2:3)
                 ? _kind==TransportKind.Channel?raw[1]:System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(1)):null;
-            await _server._diagnostics.RecordAsync(new(DateTimeOffset.UtcNow,Id,_kind.ToString(),direction.ToString(),cls,op,raw,outcome,detail),CancellationToken.None);
+            await _server._diagnostics.RecordAsync(new(DateTimeOffset.UtcNow,Id,_kind.ToString(),direction.ToString(),cls,op,raw,outcome,detail,
+                payload ?? ProjectPayload(raw,direction)),CancellationToken.None);
+        }
+        private FramePayload ProjectPayload(byte[] raw,PacketDirection direction)
+        {
+            // Pre-dispatch/canceled frames have no decoded local. This diagnostic projection is
+            // bounded by the existing codec and expansion limits; it never changes acceptance.
+            if(raw.Length==0)return new("NotApplicable");
+            try {return ProjectPayload(PacketCodec.Decode(raw,_kind,direction,_server._options.MaximumFrameBytes));}
+            catch(ProtocolException ex) {return new("Invalid",DecodeError:ex.Message);}
+        }
+        private FramePayload ProjectPayload(WirePacket packet)
+        {
+            byte[] plain=packet.Body;string encoding="wire";
+            bool protectedChannel=packet.Transport==TransportKind.Channel && packet.Direction==PacketDirection.ServerToClient && packet.Opcode is 10 or 18;
+            ushort? sequence=packet.Transport==TransportKind.Game ? packet.Sequence : null;
+            bool compressed=packet.Compressed || protectedChannel;
+            try
+            {
+                if(protectedChannel)
+                {
+                    encoding="channel-zlib-aes";
+                    var state=_session.Snapshot.Get<ChannelHandshakeState>();
+                    if(state==null || string.IsNullOrEmpty(state.Key))
+                        return new("Unavailable",sequence,compressed,packet.Body,PlainBodyEncoding:encoding,
+                            DecodeError:"Channel handshake state is unavailable");
+                    plain=ChannelProtection.Unprotect(packet.Body,state.Key);
+                }
+                else if(packet.Transport==TransportKind.Channel && !(packet.Direction==PacketDirection.ClientToServer && packet.Opcode is 9 or 11 or 17
+                    || packet.Direction==PacketDirection.ServerToClient && packet.Opcode==12))
+                    return new("Unavailable",Body:packet.Body,DecodeError:"Channel payload encoding is not confirmed");
+                else if(packet.Compressed){encoding="zlib";plain=Compression.Expand(packet.Body);}
+                return new("Decoded",sequence,compressed,packet.Body,plain,encoding);
+            }
+            catch(ProtocolException ex)
+            {return new("Invalid",sequence,compressed,packet.Body,PlainBodyEncoding:encoding,DecodeError:ex.Message);}
+            catch(System.Security.Cryptography.CryptographicException)
+            {return new("Invalid",sequence,compressed,packet.Body,PlainBodyEncoding:encoding,DecodeError:"Channel payload decryption failed");}
         }
         public void Cancel()
         {
@@ -220,7 +259,7 @@ public sealed class TcpServer : IAsyncDisposable
                             Command=System.Text.Json.JsonSerializer.SerializeToElement(fault.Command,fault.Command.GetType()),
                             ExceptionType=fault.Cause.GetType().FullName,Exception=fault.Cause.ToString()
                         });
-                        await Trace(_dispatchRaw,"CommitOutcomeUnknown",detail);
+                        await Trace(_dispatchRaw,"CommitOutcomeUnknown",detail,payload:_dispatchPayload);
                     }
                     }
                     finally
@@ -281,18 +320,21 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 await foreach(var raw in _received.Reader.ReadAllAsync(_closed.Token))
                 {
+                    FramePayload? payload=null;
                     try
                     {
                         _dispatchRaw=raw;
+                        _dispatchPayload=null;
                         var packet=PacketCodec.Decode(raw,_kind,PacketDirection.ClientToServer,_server._options.MaximumFrameBytes);
                         _dispatchSequence=packet.Sequence;
-                        if(!_server._routes.TryGet(packet.Key,out var handler)) { await Trace(raw,"UnsupportedOpcode","PENDING; no reply sent");continue; }
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail)),_closed.Token);
-                        await Trace(raw,result.Outcome,result.Detail);
+                        _dispatchPayload=payload=ProjectPayload(packet);
+                        if(!_server._routes.TryGet(packet.Key,out var handler)) { await Trace(raw,"UnsupportedOpcode","PENDING; no reply sent",payload:payload);continue; }
+                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)),_closed.Token);
+                        await Trace(raw,result.Outcome,result.Detail,payload:payload);
                     }
-                    catch(ProtocolException ex) { await Trace(raw,"RejectedProtocol",ex.Message);Cancel();return; }
-                    catch(OperationCanceledException) { await Trace(raw,"CanceledDuringDispatch");throw; }
-                    catch(ChannelClosedException) when(IsClosing) { await Trace(raw,"CanceledDuringDispatch");return; }
+                    catch(ProtocolException ex) { await Trace(raw,"RejectedProtocol",ex.Message,payload:payload is {} decoded ? decoded with {ParseError=ex.Message} : null);Cancel();return; }
+                    catch(OperationCanceledException) { await Trace(raw,"CanceledDuringDispatch",payload:payload);throw; }
+                    catch(ChannelClosedException) when(IsClosing) { await Trace(raw,"CanceledDuringDispatch",payload:payload);return; }
                     catch(Exception) when(_session.UncertainCommit!=null) {return;} // Recorded once after owner cleanup.
                 }
             }
@@ -317,26 +359,27 @@ public sealed class TcpServer : IAsyncDisposable
             {
                 await foreach(var raw in _outbound.Reader.ReadAllAsync(_closed.Token))
                 {
+                    var payload=ProjectPayload(raw,PacketDirection.ServerToClient);
                     if(!_session.Snapshot.Active)
-                    {await Trace(raw,"CanceledBeforeSend",direction:PacketDirection.ServerToClient);return;}
+                    {await Trace(raw,"CanceledBeforeSend",direction:PacketDirection.ServerToClient,payload:payload);return;}
                     int sent=0;
                     try
                     {
-                        await Trace(raw,"Sending",direction:PacketDirection.ServerToClient);
+                        await Trace(raw,"Sending",direction:PacketDirection.ServerToClient,payload:payload);
                         while(sent<raw.Length)
                         {
                             if(!_session.Snapshot.Active)
                             {
-                                await Trace(raw,"SendFailed",$"retired owner after Sending; sent={sent}/{raw.Length}",PacketDirection.ServerToClient);
+                                await Trace(raw,"SendFailed",$"retired owner after Sending; sent={sent}/{raw.Length}",PacketDirection.ServerToClient,payload);
                                 return;
                             }
                             int n=await _socket.SendAsync(raw.AsMemory(sent),SocketFlags.None,_closed.Token);
                             if(n==0) throw new IOException("Socket stopped sending"); sent+=n;
                         }
-                        await Trace(raw,"Sent",direction:PacketDirection.ServerToClient);
+                        await Trace(raw,"Sent",direction:PacketDirection.ServerToClient,payload:payload);
                     }
                     catch(Exception ex) when(ex is OperationCanceledException or SocketException or ObjectDisposedException or IOException)
-                    {await Trace(raw,"SendFailed",$"sent={sent}/{raw.Length}; {ex.GetType().Name}",PacketDirection.ServerToClient);throw;}
+                    {await Trace(raw,"SendFailed",$"sent={sent}/{raw.Length}; {ex.GetType().Name}",PacketDirection.ServerToClient,payload);throw;}
                 }
             }
             catch(Exception ex) when(IsClosing && ex is OperationCanceledException or SocketException or ObjectDisposedException) { }

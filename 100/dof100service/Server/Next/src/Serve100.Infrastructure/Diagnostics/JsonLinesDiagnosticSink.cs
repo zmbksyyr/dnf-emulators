@@ -20,7 +20,15 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
     public async ValueTask RecordAsync(FrameTrace trace, CancellationToken cancellationToken)
     {
         if (_writer.IsCompleted) await _writer; // Propagate disk failure, never silently discard traces.
-        await _queue.Writer.WriteAsync(trace with { Raw = (byte[])trace.Raw.Clone() }, cancellationToken);
+        await _queue.Writer.WriteAsync(trace with
+        {
+            Raw = (byte[])trace.Raw.Clone(),
+            Payload = trace.Payload is {} payload ? payload with
+            {
+                Body = payload.Body is {} body ? (byte[])body.Clone() : null,
+                PlainBody = payload.PlainBody is {} plain ? (byte[])plain.Clone() : null
+            } : null
+        }, cancellationToken);
     }
     private async Task WriteAsync(string path)
     {
@@ -30,8 +38,18 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
             await foreach (var trace in _queue.Reader.ReadAllAsync())
             {
                 await output.WriteLineAsync(JsonSerializer.Serialize(new
-                { trace.Time, trace.Connection, trace.Transport, trace.Direction, trace.Class, trace.Opcode,
-                    RawHex = Convert.ToHexString(trace.Raw), Length = trace.Raw.Length, trace.Outcome, trace.Detail }));
+                {
+                    trace.Time, trace.Connection, trace.Transport, trace.Direction, trace.Class, trace.Opcode,
+                    RawHex = Convert.ToHexString(trace.Raw), Length = trace.Raw.Length, trace.Outcome, trace.Detail,
+                    Sequence = trace.Payload?.Sequence, Compressed = trace.Payload?.Compressed,
+                    BodyHex = trace.Payload?.Body is {} body ? Convert.ToHexString(body) : null,
+                    BodyLength = trace.Payload?.Body?.Length,
+                    PlainBodyHex = trace.Payload?.PlainBody is {} plain ? Convert.ToHexString(plain) : null,
+                    PlainBodyLength = trace.Payload?.PlainBody?.Length,
+                    PlainBodyEncoding = trace.Payload?.PlainBodyEncoding,
+                    DecodeStatus = trace.Payload?.DecodeStatus ?? (trace.Raw.Length==0 ? "NotApplicable" : "NotDecoded"),
+                    DecodeError = trace.Payload?.DecodeError, ParseError = trace.Payload?.ParseError
+                }));
                 await output.FlushAsync();
             }
         }

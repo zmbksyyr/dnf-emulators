@@ -83,11 +83,19 @@ internal static class LifecycleTests
     {
         string path=Path.Combine(Program.Work,"frames.jsonl");var sink=new JsonLinesDiagnosticSink(path,1);
         byte[] raw=ProtocolTests.Sample("retry_pcap0152_C2S_op4.bin");
-        await sink.RecordAsync(new(DateTimeOffset.UtcNow,"fixture","Game","ClientToServer",1,4,raw,"PENDING"),default);raw[0]=255;
+        byte[] body=raw[13..],plain=Enumerable.Range(0,40000).Select(i=>(byte)i).ToArray();
+        string expectedBody=Convert.ToHexString(body),expectedPlain=Convert.ToHexString(plain);
+        await sink.RecordAsync(new(DateTimeOffset.UtcNow,"fixture","Game","ClientToServer",1,4,raw,"PENDING",
+            Payload:new("Decoded",17,false,body,plain,"wire")),default);raw[0]=255;body[0]=255;plain[0]=255;
         await sink.DisposeAsync();Check.True(sink.Completion.IsCompletedSuccessfully);
         using var line=JsonDocument.Parse(File.ReadLines(path).Single());Check.Equal("fixture",line.RootElement.GetProperty("Connection").GetString());
         Check.Equal(Convert.ToHexString(ProtocolTests.Sample("retry_pcap0152_C2S_op4.bin")),line.RootElement.GetProperty("RawHex").GetString());
         Check.Equal("PENDING",line.RootElement.GetProperty("Outcome").GetString());Check.True(line.RootElement.GetProperty("Time").GetDateTimeOffset()!=default);
+        Check.Equal(expectedBody,line.RootElement.GetProperty("BodyHex").GetString());
+        Check.Equal(expectedPlain,line.RootElement.GetProperty("PlainBodyHex").GetString());Check.Equal(40000,line.RootElement.GetProperty("PlainBodyLength").GetInt32());
+        Check.Equal("Decoded",line.RootElement.GetProperty("DecodeStatus").GetString());Check.Equal(17,line.RootElement.GetProperty("Sequence").GetInt32());
+        Check.True(!line.RootElement.GetProperty("Compressed").GetBoolean());Check.Equal("wire",line.RootElement.GetProperty("PlainBodyEncoding").GetString());
+        Check.Equal(JsonValueKind.Null,line.RootElement.GetProperty("DecodeError").ValueKind);
     }
     private sealed class NoopHandler:IFrameHandler
     {public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)=>ValueTask.FromResult(new RouteResult("TestOnly"));}
