@@ -1,0 +1,54 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public sealed record RouteResult(string Outcome, string? Detail = null);
+public sealed record RouteContext(GameSession Session, Func<byte[], CancellationToken, ValueTask> SendAsync,
+    Func<string,string?,ValueTask> RecordResultAsync);
+public interface IFrameHandler
+{
+    ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken cancellationToken);
+}
+public interface IConnectionLifecycle
+{
+    ValueTask OpenedAsync(TransportKind transport, RouteContext context, CancellationToken token);
+    ValueTask ClosedAsync(TransportKind transport, GameSession session);
+}
+public sealed class RouteRegistry
+{
+    private readonly Dictionary<RouteKey, IFrameHandler> _handlers = [];
+    public RouteRegistry(IEnumerable<KeyValuePair<RouteKey, IFrameHandler>> registrations)
+    {
+        foreach (var route in registrations)
+            if (!_handlers.TryAdd(route.Key, route.Value)) throw new InvalidOperationException($"Duplicate route: {route.Key}");
+    }
+    public bool TryGet(RouteKey key, out IFrameHandler handler) => _handlers.TryGetValue(key, out handler!);
+    public static RouteRegistry Foundation(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>>? extensions=null, bool preserveEntryEvidence=true)
+    {
+        var routes = new List<KeyValuePair<RouteKey,IFrameHandler>>();
+        var extra=extensions?.ToArray() ?? [];
+        void Game(ushort op, string name, Func<WirePacket, object> parse) => routes.Add(new(
+            new(TransportKind.Game,PacketDirection.ClientToServer,1,op), new EvidenceOnlyHandler(name,parse)));
+        if(preserveEntryEvidence)Game(4,"SelectCharacter",p => RequestParser.Select(p.Body));
+        Game(19,"EquipmentMove",p => RequestParser.Move(p.Body));
+        if(!extra.Any(r=>r.Key==new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,16)))
+            Game(16,"EnterDungeon",p => RequestParser.Enter(p.Body));
+        if(!extra.Any(r=>r.Key==new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,37)))
+            Game(37,"LoadComplete",p => { var r=new PacketReader(p.Body); var x=(r.U32(),r.U32());r.End();return x; });
+        foreach (var (op,length) in preserveEntryEvidence ? new (ushort,int)[] {(11,32),(9,0),(17,24)} : [])
+            routes.Add(new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),
+                new EvidenceOnlyHandler($"Channel{op}",p => p.Body.Length == length ? p.Body : throw new ProtocolException("Channel request body length mismatch"))));
+        routes.AddRange(extra);
+        return new(routes);
+    }
+}
+internal sealed class EvidenceOnlyHandler(string name, Func<WirePacket,object> parse) : IFrameHandler
+{
+    public async ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken cancellationToken)
+    {
+        _ = parse(packet); // Protocol DTO is adapted to a foundation observation, never a gameplay command.
+        await context.Session.SubmitAsync(new ObserveFrameCommand(name),cancellationToken);
+        return new("PENDING", "Evidence parsed; gameplay is not implemented; no reply sent");
+    }
+}

@@ -1,0 +1,14 @@
+artifacts/
+runtime/
+config/local.json
+**/bin/
+**/obj/
+*.db
+*.db-shm
+*.db-wal
+*.pvf
+*.dmp
+.vs/
+
+# Matched PVF explicitly included in the resource-inclusive repository.
+!Data/Pvf/Script.pvf

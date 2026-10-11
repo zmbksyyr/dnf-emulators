@@ -1,0 +1,61 @@
+# 服务端构建、配置与运行
+
+完整仓库自带服务端需要的频道脚本、PVF、sk.dat和解码配置。服务端可以在没有DNF.exe或游戏启动器的机器上独立运行；客户端启动另见[ClientStartup](ClientStartup.md)。
+
+## 下载后直接启动
+
+1. 安装Git与.NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。
+2. 保留完整仓库目录，直接双击根[START_SERVER.bat](../START_SERVER.bat)。不必先运行BUILD或INIT_CONFIG，也不必从旧项目复制资源。
+3. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留。
+4. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../STOP_SERVER.bat)或前台Ctrl+C。
+
+不附.NET运行时或编译输出，源码首次使用仍必须编译，BAT替使用者完成这个步骤。已有Git但无提交时需要开发者先提交；源码ZIP不要嵌在其他Git仓库内。自身实例仍运行时拒绝覆盖在线DLL。启动失败的交互窗口等待回车，自动化调用返回非零退出码。
+
+## 已配齐的资源
+
+默认相对路径以源码Server/Next为根：
+
+```text
+Data/
+  channel_info.etc
+  resource-manifest.json
+  Pvf/
+    Script.pvf
+    sk.dat
+    Client100Profile.json
+```
+
+PVF与此次匹配客户端使用同一份原始文件，服务端只读其副本。运行[CHECK_RESOURCES.bat](../CHECK_RESOURCES.bat)检查文件大小与SHA256；根START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+
+## 配置与数据库
+
+公共默认配置为Server/Next/config/server.json，本机覆盖为config/local.json，优先级仍为server.json→local.json→SERVE100_NEXT_环境变量，双下划线表示层级。默认配置指向仓库已包含的Data文件，不填写客户端位置：
+
+```json
+{
+  "Gameplay": {
+    "LocalAccountEnabled": true,
+    "ChannelScript": "Data/channel_info.etc"
+  },
+  "Resources": {
+    "Pvf": "Data/Pvf/Script.pvf",
+    "ClientProfile": "Data/Pvf/Client100Profile.json"
+  }
+}
+```
+
+ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源位置才修改这三个字段；sk.dat放在PVF旁边。资源检查对自定义路径确认文件存在性，Host随后验证封装和必需业务资源。换资源后的实际兼容仍需重新验收。
+
+默认数据库runtime/data/next-local.db在首次成功运行时自动创建，不要求复制玩家库。数据处理前正常停止自己的实例并备份runtime/data。个人local.json、数据库、日志和就绪文件不上传。
+
+## 编译与修复
+
+只想编译或测试可单独运行BUILD.bat、TEST.bat --suite basic，basic仍使用独立合成资源。准备修改按[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[RepairGuide](RepairGuide.md)选择模块；实际检查见[Testing](Testing.md)。
+
+## 客户端与可选研究输入
+
+服务端就绪后在客户端DNF.exe旁边使用[客户端工具](../ClientTools/README.md)。当前匹配启动器与入口仅已验证本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序与启动器二进制不在此服务端源码包内。
+
+PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和根LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
+
+应用层帧记录在runtime/logs/frames.jsonl；CAPTURE_START启动同一服务，CAPTURE保存快照，网络包另用CAPTURE_NETWORK。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。

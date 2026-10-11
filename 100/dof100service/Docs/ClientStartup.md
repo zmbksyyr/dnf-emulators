@@ -1,0 +1,39 @@
+# 服务端与客户端分开启动
+
+服务端启动只依赖服务端配置、数据库及服务端资源。服务端机器不需要安装DNF.exe，不读取客户端文件，也不要求匹配启动器、原始抓包或客户端进程。
+
+## 服务端目录
+
+源码运行时以下路径以Server/Next为根，自包含发布时以发布目录为根：
+
+```text
+Data/
+  channel_info.etc
+  Pvf/
+    Script.pvf
+    sk.dat
+    Client100Profile.json
+runtime/
+  data/next-local.db
+config/
+  server.json
+  local.json
+```
+
+服务端Script.pvf、配套sk.dat、资源解码profile及频道脚本已随本次仓库提供；PVF与此次匹配客户端原始文件相同。Resources:ClientProfile是历史字段名，表示PVF封装解码配置，不表示服务器需要客户端程序。具体文件见[配套资源](BundledResources.md)。
+
+按[Setup](Setup.md)生成配置并放入服务端资源，运行START_SERVER.bat。看见ResourceReady与FoundationReady后，服务监听本机7001/10019，独立等待客户端连接。没有客户端连接时服务也可以保持运行。
+
+## 客户端目录
+
+复制[ClientTools](../ClientTools/README.md)中的工具文件到DNF.exe旁边，自备匹配启动器放入LocalTools，直接双击START_CLIENT.bat。首次运行自动生成client-launch.local.json，已有配置保留；不需要先运行配置BAT。
+
+客户端脚本不读取服务器的local.json、PVF、源码、DLL、数据库或就绪文件。它只按客户端自己的配置连接已启动的服务器，服务端和客户端的配置不互相复制。启动器兼容投影写在客户端的client-start目录。
+
+当前兼容启动器及业务入口只验收本机127.0.0.1:7001/10019，不将目录分离宣称为已支持远程联机。云端方案结构相同，但还需处理远程地址与频道通知并专项验收。
+
+## 可选研究工具
+
+根LAUNCH_CLIENT.bat、Host --prepare-client与PRECHECK_INPUTS.bat保留历史同机联调/固定原始样本验收能力。它们可能检查本机客户端和固定启动器，属于可选研究路径；普通START_SERVER不调用它们，不以它们的失败判定服务无法独立启动。
+
+服务端PVF读取和联网验证客户端PVF是两项能力。当前实现前者与本机资源预检，不包含客户端上报整份PVF哈希并由服务端强制核对的通用登录机制。

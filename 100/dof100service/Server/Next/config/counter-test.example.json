@@ -1,0 +1,5 @@
+{
+  "Server": { "ChannelPort": 0, "GamePort": 0 },
+  "Storage": { "TestDatabase": "runtime/test-modules/counter.db" },
+  "TestModules": { "CounterEnabled": true }
+}

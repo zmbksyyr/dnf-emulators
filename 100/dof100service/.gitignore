@@ -1,0 +1,72 @@
+# Generated output
+**/bin/
+**/obj/
+**/__pycache__/
+artifacts/
+runtime/
+Work/
+dist/
+.vs/
+*.user
+
+# Local configuration and private handoff
+config/local.json
+*.local.json
+Client100Profile.json
+PRIVATE_HANDOFF.md
+Handoff/
+*.bundle
+*.zip
+*.7z
+*.pem
+*.key
+
+# External binaries and game assets
+*.exe
+*.dll
+*.pdb
+*.pvf
+*.npk
+sk.dat
+client/
+private-client/
+private-inputs/
+private-launcher/
+private-evidence/
+
+# Databases and raw observations
+*.db
+*.db-*
+*.db3
+*.db3-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.pcap
+*.pcapng
+*.dmp
+*.dump
+*.etl
+
+**/artifacts/
+**/runtime/
+**/config/local.json
+**/Data/Pvf/
+Server/Next/Data/
+ClientTools/LocalTools/
+ClientTools/client-start/
+
+# The maintainer explicitly included these four matched runtime resources.
+# Keep every other Data input/output excluded.
+!Server/Next/Data/
+Server/Next/Data/*
+!Server/Next/Data/README.md
+!Server/Next/Data/resource-manifest.json
+!Server/Next/Data/channel_info.etc
+!Server/Next/Data/Pvf/
+Server/Next/Data/Pvf/*
+!Server/Next/Data/Pvf/Script.pvf
+!Server/Next/Data/Pvf/sk.dat
+!Server/Next/Data/Pvf/Client100Profile.json
