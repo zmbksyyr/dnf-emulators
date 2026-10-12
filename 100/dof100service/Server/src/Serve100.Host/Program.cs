@@ -108,6 +108,8 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),
                         sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                    builder.Services.AddSingleton<ILocalDungeonCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonCardRewardCatalog>());
                 }
                 byte[] script=LocalEntryModule.ReadChannelScript(Path.GetFullPath(gameplay.ChannelScript,root));
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),script,()=>sp.GetRequiredService<TcpServer>().GamePort));
@@ -139,7 +141,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCommerceCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfItemTemplates>() : null,runtimeLog,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonExperienceCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null));
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -223,7 +226,8 @@ public static class Program
         executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor);
         executor=new LocalCommerceExecutor(assets,services.GetRequiredService<ILocalCommerceCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
-        if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor);
+        if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
+            services.GetRequiredService<ILocalDungeonCardRewardCatalog>());
         return new ChannelEntryExecutor(executor);
     }
 }
@@ -232,7 +236,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     ILocalEntryStore? localStore,LocalCharacterTemplates? templates,string root,LocalTownRoutes? towns=null,
     ILocalDungeonCatalog? dungeons=null,LocalSkillCatalog? skills=null,LocalProgressionCatalog? progression=null,
     LocalQuestCatalog? quests=null,LocalCommerceCatalog? commerce=null,LocalPvfItemTemplates? items=null,RuntimeLogging? runtimeLog=null,
-    LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null) : IHostedService
+    LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null,
+    LocalDungeonCardRewardCatalog? dungeonCards=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -251,6 +256,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int townCount=towns!.Prepare();
             int dungeonCount=dungeons!.Available(2,byte.MaxValue).Length;
             dungeonExperience?.Prepare();
+            if(dungeonCards is not null)
+            {
+                int levels=dungeonCards.Prepare();
+                log.LogInformation("LocalDungeonCardsReady Policy=LocalInheritedGold/v1 Levels={Levels} Hash={Hash} ClientUI=NOT_OBSERVED",levels,dungeonCards.Hash);
+            }
             if(dungeonDrops is not null)
             {
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)

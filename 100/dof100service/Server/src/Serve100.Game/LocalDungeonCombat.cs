@@ -26,6 +26,10 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
 {
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
+    // Only the validated receipt reader supplies this provenance. Keep the
+    // original durable result grammar stable for ordinary and cleanup deaths.
+    [JsonIgnore]
+    public ushort CleanupBossActor { get; init; }
 }
 public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected }
 public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,LocalAccountSnapshot Account,
@@ -140,7 +144,7 @@ public static class LocalDungeonCombatRules
                 || !result.Drops.IsEmpty && result.DropRuleHash.Length!=64)
                 throw new InvalidDataException("Committed ground rewards lack complete rule provenance");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
-            return result;
+            return result with {CleanupBossActor=input.CleanupBossActor};
         }
         catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
         {throw new InvalidDataException("Committed death receipt is malformed",error);}

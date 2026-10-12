@@ -7,7 +7,10 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
     LocalSkillTrainingPlan? Training=null,ushort QuestId=0,uint Remaining=0,uint ExperienceAward=0,ushort Error=7,string? Reason=null,bool Apply=false) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null ? [Account,Assets] : [];
+    public LocalQuestAcceptReplay? QuestReplay { get; init; }
+    public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
+    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null
+        ? QuestReplay is {} replay ? [Account,Assets,replay] : [Account,Assets] : [];
 }
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;

@@ -17,6 +17,7 @@
 | DUNGEON-REVIVAL | 疲劳、全普通房间数据、自身死亡、复活币和真实回城确认 | LocalDungeon/LocalRevival；[合同](Modules/Revival.md) | 共同扣费、独立字节、实际十秒时钟、真实TCP恢复 | NOT_OBSERVED |
 | DUNGEON-LOCAL-COMBAT | 本地委托怪物死亡、经验/任务共同提交、清房过门与Boss结算 | LocalDungeonCombat/LocalDungeonSettlement；[合同](Modules/Dungeon.md) | 独立字节、完整永久收据、隔离SQLite、合成真实TCP全流程；实际资源由Full另核 | NOT_OBSERVED；合成TCP不代表原生刷图UI通过 |
 | DUNGEON-ORDINARY-DROPS | 本服有限池普通装备/金币地面资格、完整43拾取、永久防重及实际资产入库 | LocalDungeonDrops/LocalDungeonDropCatalog；[规则与边界](Modules/Dungeon.md#普通装备与金币掉落) | 独立38/39/43向量、SQLite失败恢复和合成真实TCP；实际PVF由Full另核 | NOT_OBSERVED；落地显示、拾取反馈和重连背包由用户验收 |
+| DUNGEON-FREE-GOLD-CARD | 通关免费金币计划、成员选牌、永久单次领取、零价下排空牌及按钮预选 | LocalDungeonSettlement/LocalDungeonCardRewardCatalog；[规则](Modules/Dungeon.md#免费翻牌金币) | 独立35/71/72字节、冻结与领取共同事务、两排独立收据、旧空计划兼容、失败恢复及合成真实TCP；实际资源由Full另核 | NOT_OBSERVED；窗口停留、两排视觉反馈、免费金币和回城由用户验收 |
 | STORAGE-MIGRATION | 模块结构版本、连续历史升级和统一武器资产 | SqliteSchemaMigrations；[存储](Modules/Storage.md) | 冻结历史DDL、整链事务、版本/结构拒绝、v4数据与兼容视图、失败重试 | NOT_APPLICABLE，内部结构升级没有独立UI |
 | PVF-CACHE | 有界文本/块缓存、并发加载与关闭等待 | PvfResourceProvider/ResourceReadCache；[资源](Modules/Resources.md) | 合成多块PVF的预算、同键共享/异键进度、源变化拒绝、故障重试及释放；实际资源由full单独核验 | NOT_APPLICABLE，读取机制没有独立UI |
 | FRAMEWORK-BOUNDARY | 队列、状态owner、取消、事务和日志 | GameSession/TcpServer/SqliteStateStore | 正常和故障边界、启停、端口与长路径 | 无客户端UI用例，NOT_APPLICABLE |

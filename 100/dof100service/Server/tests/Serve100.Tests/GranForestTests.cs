@@ -488,6 +488,7 @@ internal static class GranForestTests
         Check.Equal(58548U,d.Start.MapId);Check.Equal((byte)0,d.Start.X);Check.Equal((byte)1,d.Start.Y);
         Check.True(d.Start.Monsters.Length>0);Check.True(d.Start.Monsters.All(m=>m.Level==5));
         DungeonDropResourceTests.ActualResources(p,new LocalPvfItemTemplates(p),catalog);
+        LocalDungeonCardRewardCatalogTests.ActualResources(p);
         var routes=new LocalTownRoutes(p);routes.Prepare();var templates=new LocalCharacterTemplates(p);templates.Prepare();
         await using var f=await Fixture.Create(routes,catalog,templates);using var s=await f.Open();
         await LocalEntryTests.List(s);ushort id=await LocalEntryTests.Create(s,"ACTUALGRAN",2);await Ready(s,3);

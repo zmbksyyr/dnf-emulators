@@ -128,8 +128,10 @@ internal static class LocalGameplayRulesTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
         return(store,account,file);
     }
-    private static CommandContext Context(LocalAccountSnapshot account,LocalAssetsSnapshot? assets=null)=>new(account.OwnerGuid,new(true,0,null,
-        ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account).SetItem(typeof(LocalAssetsSnapshot),assets??new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[]))));
+    private static CommandContext Context(LocalAccountSnapshot account,LocalAssetsSnapshot? assets=null,LocalQuestAcceptReplay? replay=null)=>new(account.OwnerGuid,new(true,0,null,
+        ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account)
+            .SetItem(typeof(LocalAssetsSnapshot),assets??new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[]))
+            .SetItem(typeof(LocalQuestAcceptReplay),replay??LocalQuestAcceptReplay.Empty)));
     private static LocalGameplayOutcome Commit(CommandEffect effect)
     {
         using var prepared=effect.Prepared;var publication=prepared?.Success??effect;Check.True(prepared?.Commit() is null);return (LocalGameplayOutcome)publication.Outcome!;
@@ -168,18 +170,42 @@ internal static class LocalGameplayRulesTests
         Guid original=assets.Items.Single().InstanceId;
         var executor=new LocalQuestsExecutor(store,catalog,new ProgressionCatalog(),id=>id==123?item:null,new FoundationExecutor());
         var accepted=Commit(await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets),default));account=accepted.Account;assets=accepted.Assets!;
-        var effect=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);Check.True(effect.Prepared is not null);
-        using(effect.Prepared!){var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal((byte)3,preview.Account.Selected!.Level);}
+        Check.Equal(LocalQuestReply.FullProjection,accepted.QuestReply);
+        long acceptedRevision=account.Selected!.Revision;
+        var acknowledged=Commit(await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets,accepted.QuestReplay),default));
+        Check.Equal(LocalQuestReply.AckOnly,acknowledged.QuestReply);
+        var acceptReplay=acknowledged.QuestReplay!;Check.True(acceptReplay.Current(account));Check.True(acceptReplay.SuppressedIds.Contains(100));
+        Check.True(acknowledged.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
+        var suppressed=await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets,acceptReplay),default);
+        Check.True(suppressed.Prepared is null);Check.Equal(LocalQuestReply.Suppressed,((LocalGameplayOutcome)suppressed.Outcome!).QuestReply);
+        Check.Equal(acceptedRevision,((LocalGameplayOutcome)suppressed.Outcome!).Account.Selected!.Revision);
+        Check.True(LocalItemRules.SameAssets(assets,((LocalGameplayOutcome)suppressed.Outcome!).Assets!));
+        var effect=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.True(effect.Prepared is not null);
+        using(effect.Prepared!)
+        {
+            var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal((byte)3,preview.Account.Selected!.Level);
+            Check.True(!preview.QuestReplay!.SuppressedIds.Contains(100));
+            Check.True(!preview.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
+        }
+        // A discarded prepared completion cannot clear the live immutable replay
+        // qualification: the next accept still consumes no reply or durable write.
+        var afterDispose=await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets,acceptReplay),default);
+        Check.Equal(LocalQuestReply.Suppressed,((LocalGameplayOutcome)afterDispose.Outcome!).QuestReply);
         var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
         {
             db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
         }
-        var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
+        var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
+        Check.True(((LocalGameplayOutcome)failed.Outcome!).StateChanges.IsEmpty);
+        var afterFailureReplay=await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets,acceptReplay),default);
+        Check.Equal(LocalQuestReply.Suppressed,((LocalGameplayOutcome)afterFailureReplay.Outcome!).QuestReply);
         var afterFailure=await store.ReadAssetsAsync(account,default);Check.Equal(assets.Revision,afterFailure.Revision);Check.Equal(2U,afterFailure.Items.Single().Count);Check.Equal(0,afterFailure.Receipts.Count);
         var savedAfterFailure=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.Equal((byte)1,savedAfterFailure.Selected!.Level);Check.True(savedAfterFailure.Selected.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString())){db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER synthetic_quest_failure";sql.ExecuteNonQuery();}
-        var complete=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default));Check.Equal(LocalGameplayStatus.Completed,complete.Result);
+        var complete=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default));Check.Equal(LocalGameplayStatus.Completed,complete.Result);
+        Check.True(!complete.QuestReplay!.SuppressedIds.Contains(100));
+        Check.True(!complete.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
         Check.Equal((byte)3,complete.Account.Selected!.Level);Check.Equal((ushort)110,complete.Account.Selected.Gameplay.Progression.Sp);Check.Equal((byte)1,complete.Account.Selected.Gameplay.Quests.Cleared[100]);
         Check.Equal(1U,complete.Assets!.Items.Single().Count);Check.True(complete.Assets.Items.Single().InstanceId!=Guid.Empty);Check.True(complete.Assets.Items.Single().InstanceId!=original);
         Check.Equal(complete.Account.Selected.Revision,complete.Assets.Receipts["quest:100"].Revision);Check.Equal(1,complete.Assets.Receipts["quest:100"].Grants.Length);

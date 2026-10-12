@@ -30,6 +30,62 @@ internal static class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
+        yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
+    }
+    private static async Task QuestAcceptReplay()
+    {
+        await using var f=await Fixture.Create();using var socket=await f.Open();
+        await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"REPLAYTCP",2);
+        await SelectTown(f,socket,id,3);
+        await Accept(socket,6);
+        string accepted=CharacterFacts(f.Database);long revision=f.Character.Revision;
+        await Replay(socket,7);
+        for(ushort seq=9;seq<17;seq++)await LocalEntryTests.Send(socket,31,Convert.FromHexString("1F00490C"),seq);
+        // The next frame must be the barrier ACK, so any extra accept ACK or
+        // complete task projection fails deterministically without a timeout poll.
+        await Barrier(socket,17);Check.Equal(accepted,CharacterFacts(f.Database));
+        Check.Equal(revision,f.Character.Revision);
+        Check.True(f.Owner.Snapshot.Get<LocalQuestAcceptReplay>()!.SuppressedIds.Contains(FirstQuest));
+        await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(450,242),18);await Barrier(socket,19);
+        Check.Equal((ushort)450,f.Character.X);Check.Equal((ushort)242,f.Character.Y);
+        Check.Equal(revision+1,f.Character.Revision);
+        string moved=CharacterFacts(f.Database);
+        await LocalEntryTests.Send(socket,31,Convert.FromHexString("1F00490C"),20);await Barrier(socket,21);
+        Check.Equal(moved,CharacterFacts(f.Database));
+
+        await LocalEntryTests.Send(socket,32,Id(FirstQuest),22);
+        Check.Bytes(Convert.FromHexString("01490C"),(await LocalEntryTests.ReadExpected(socket,1,32,22)).Body);
+        await QuestProjection(socket,22,0,0,false);
+        Check.True(!f.Owner.Snapshot.Get<LocalQuestAcceptReplay>()!.SuppressedIds.Contains(FirstQuest));
+        await Accept(socket,23);await Replay(socket,24);
+        await LocalEntryTests.Send(socket,31,Convert.FromHexString("1F00490C"),26);await Barrier(socket,27);
+
+        await LocalEntryTests.Send(socket,7,[],28);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,7,28)).Body);
+        LocalEntryTests.AssertRoster(await LocalEntryTests.ReadExpected(socket,0,2,28),1,"REPLAYTCP");
+        Check.Equal(LocalQuestAcceptReplay.Empty,f.Owner.Snapshot.Get<LocalQuestAcceptReplay>()!);
+        await SelectTown(f,socket,id,29);await Replay(socket,32);
+        await LocalEntryTests.Send(socket,31,Convert.FromHexString("1F00490C"),34);await Barrier(socket,35);
+
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnected=await f.Open();await LocalEntryTests.List(reconnected);
+        await SelectTown(f,reconnected,id,36);await Replay(reconnected,39);
+        await LocalEntryTests.Send(reconnected,31,Convert.FromHexString("1F00490C"),41);await Barrier(reconnected,42);
+        Check.True(f.Owner.Snapshot.Get<LocalQuestAcceptReplay>()!.Current(f.Account));
+        Check.True(f.Character.Gameplay.Quests.Active.ContainsKey(FirstQuest));
+
+        async Task Accept(Socket client,ushort seq)
+        {
+            await LocalEntryTests.Send(client,31,Convert.FromHexString("1F00490C"),seq);
+            Check.Bytes(Convert.FromHexString("01490C0100000000"),(await LocalEntryTests.ReadExpected(client,1,31,seq)).Body);
+            await QuestProjection(client,seq,FirstQuest,1,false);
+        }
+        static async Task Replay(Socket client,ushort seq)
+        {
+            await LocalEntryTests.Send(client,31,Convert.FromHexString("1F00490C"),seq);
+            Check.Bytes(Convert.FromHexString("01490C0100000000"),(await LocalEntryTests.ReadExpected(client,1,31,seq)).Body);
+            await Barrier(client,checked((ushort)(seq+1)));
+        }
     }
     private static async Task DungeonQuestClaim()
     {
@@ -425,7 +481,9 @@ internal static class GameplayFullFlowTests
         var packet=await LocalEntryTests.ReadExpected(socket,0,561,seq);Check.Equal(active==0?4:10,packet.Body.Length);
         Check.Equal(active==0?0U:1U,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body));
         if(active!=0){Check.Equal(active,BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(4)));Check.Equal(remaining,BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(6)));}
-        var available=await LocalEntryTests.ReadExpected(socket,0,21,seq);Check.Equal(cleared,Available(available.Body).Contains(NextQuest));
+        var available=await LocalEntryTests.ReadExpected(socket,0,21,seq);var manual=Available(available.Body);
+        Check.Equal(cleared,manual.Contains(NextQuest));
+        if(active!=0)Check.True(manual.Contains(active),"The native task manual must retain the accepted quest");
         AssertCleared(await LocalEntryTests.ReadExpected(socket,0,356,0),cleared);
     }
     private static HashSet<uint> Available(byte[] body)

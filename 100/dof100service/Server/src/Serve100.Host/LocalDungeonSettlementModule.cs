@@ -26,13 +26,15 @@ public static class LocalDungeonSettlementModule
                     case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
-                    case 71:LocalDungeonSettlementPackets.ReadEmptyFreeCard(packet.Body);command=new LocalDungeonEmptyFreeCardCommand();break;
+                    case 71:var card=LocalDungeonSettlementPackets.ReadCard(packet.Body);command=card.Paid
+                        ? new LocalDungeonPaidCardCommand(card.Member,card.CompleteBody)
+                        : new LocalDungeonFreeCardCommand(card.Member,card.Automatic,card.CompleteBody);break;
                     case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 var response=await context.Session.SubmitAsync(command,token);
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
-                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; cardAwards=Unavailable; UI=NOT_OBSERVED");
+                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}; UI=NOT_OBSERVED");
                 if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
                     throw new ProtocolException(outcome.Reason??"Settlement rejected without a confirmed failure packet");
                 var character=outcome.Account.Selected??throw new ProtocolException("Settlement has no selected character");
@@ -46,18 +48,26 @@ public static class LocalDungeonSettlementModule
                         await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
+                        // A late replay must not reset an already revealed card window.
+                        if(outcome.Result==LocalDungeonSettlementStatus.ResultReplay
+                            && (outcome.Settlement?.EmptyCardRevealed==true || outcome.Settlement?.PaidCardRevealed==true))break;
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
                         var totals=receipt.MonsterExperienceTotals;
-                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3]));
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
-                    case LocalDungeonSettlementStatus.EmptyCard:await Reply(71,LocalDungeonSettlementPackets.EmptyFreeCard());break;
-                    case LocalDungeonSettlementStatus.ExitOptionConfirmed:
-                        var confirmation=(LocalDungeonSettlementExitCommand)command;
-                        await Reply(72,LocalDungeonSettlementPackets.Exit(confirmation.Action,confirmation.Option));break;
+                    case LocalDungeonSettlementStatus.FreeCard:
+                        await Reply(71,LocalDungeonSettlementPackets.FreeCard(outcome.Settlement!.PaidCardRevealed));
+                        if(outcome.Receipt?.FreeCardReward is not null)
+                            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)outcome.Assets!.Gold),[]));
+                        break;
+                    case LocalDungeonSettlementStatus.EmptyPaidCard:
+                        await Reply(71,LocalDungeonSettlementPackets.EmptyPaidCard(outcome.Settlement!.EmptyCardRevealed));break;
+                    case LocalDungeonSettlementStatus.ChoicePreview:
+                        await Reply(72,LocalDungeonSettlementPackets.Exit(2,((LocalDungeonSettlementExitCommand)command).Option));break;
                     case LocalDungeonSettlementStatus.Exited:
                     case LocalDungeonSettlementStatus.ExitReplay:
                         var option=((LocalDungeonSettlementExitCommand)command).Option;

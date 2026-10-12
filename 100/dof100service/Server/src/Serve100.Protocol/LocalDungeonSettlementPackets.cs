@@ -6,6 +6,8 @@ namespace Serve100.Protocol;
 public sealed record LocalDungeonBossConfirmation(ushort Actor,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonPlayResult(byte RankPoint,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonSettlementExit(byte Action,byte Option,ImmutableArray<byte> CompleteBody);
+public sealed record LocalDungeonCardSelection(byte Member,bool Automatic,ImmutableArray<byte> CompleteBody)
+{public bool Paid { get; init; }}
 
 /// <summary>Matching100 settlement grammar from fd59e68 and the pinned native
 /// 33D3250/3383D92 consumers. Opaque request fields remain in the durable receipt.</summary>
@@ -27,18 +29,21 @@ public static class LocalDungeonSettlementPackets
     }
     public static void ReadEmpty(ReadOnlySpan<byte> body)
     {if(!body.IsEmpty)throw new ProtocolException("Settlement card view request must be empty");}
-    public static void ReadEmptyFreeCard(ReadOnlySpan<byte> body)
+    public static LocalDungeonCardSelection ReadCard(ReadOnlySpan<byte> body)
     {
         // 18B176F free sender writes selector0, local party index0;
         // 3383EA0 automatic path writes just local party index0.
-        if(!(body.Length==1&&body[0]==0 || body.Length==2&&body[0]==0&&body[1]==0))
-            throw new ProtocolException("Only the announced empty local free-card group is supported");
+        if(!(body.Length==1&&body[0]==0 || body.Length==2&&body[0]<=1&&body[1]==0))
+            throw new ProtocolException("Card selection requires the local member and native free/paid selector");
+        // The second byte is the local member, not the visual card position.
+        // The native client retains the clicked position and remaps the reply.
+        return new(0,body.Length==1,body.ToArray().ToImmutableArray()){Paid=body.Length==2&&body[0]==1};
     }
     public static LocalDungeonSettlementExit ReadExit(ReadOnlySpan<byte> body)
     {
-        if(body.Length is not (2 or 3) || body[1]>3
-            || !(body[0]==1 || body[0]==2 && body.Length==3 && body[2]==1))
-            throw new ProtocolException("Settlement exit requires action1 or the three-byte action2 option confirmation with trailer1");
+        if(body.Length is not (2 or 3) || body[0] is not (1 or 2) || body[1]>3
+            || body[0]==2 && (body.Length!=3 || body[2]!=1))
+            throw new ProtocolException("Settlement choice requires action1/2 and native option0..3");
         return new(body[0],body[1],body.ToArray().ToImmutableArray());
     }
     public static byte[] BossConfirmed(ushort actor)=>new PacketWriter(4).U8(1).U8(1).U16(actor).Bytes();
@@ -48,16 +53,22 @@ public static class LocalDungeonSettlementPackets
             .U16(character).U32(elapsedMilliseconds).U8(0).Bytes();
     public static byte[] CharacterState(byte level,uint experience,ushort sp,ushort tp)
         =>new PacketWriter(87).U8(level).U32(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
-    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss)
+    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0)
     {
         uint monsterTotal=checked(normal+champion+superChampion+boss);
-        var w=new PacketWriter(261).U32(0).U32(1).U32(0).U32(0).U8(0);
+        var w=new PacketWriter(freeGold==0?261:269).U32(0).U32(1).U32(0).U32(0).U8(0);
         for(int i=0;i<22;i++)w.U32(0);
         w.U8(0).U8(0);
         for(int i=0;i<8;i++)w.U32(0);
         w.U32(1).U32(champion).U32(superChampion).U32(boss).U32(0);
-        // Eight empty member/card reward groups. No guessed random pool or award.
-        for(int i=0;i<8;i++)w.U8(0);
+        // Groups belong to members. Item0 is the native gold reward tuple.
+        // A real group is needed for the client to enter its card-choice stage.
+        for(int i=0;i<8;i++)
+        {
+            bool ownReward=i==0 && freeGold!=0;
+            w.U8(ownReward?(byte)1:(byte)0);
+            if(ownReward)w.U32(0).U32(freeGold);
+        }
         w.U32(0).Raw(new byte[16]);
         w.U32(0).U32(0).U8(1).U8(0).U32(monsterTotal).U32(0).U32(0).U32(0);
         w.Raw(new byte[8]).Raw(new byte[40]);
@@ -70,11 +81,14 @@ public static class LocalDungeonSettlementPackets
         for(int i=1;i<8;i++)w.U16(ushort.MaxValue);
         return w.Bytes();
     }
-    public static byte[] EmptyFreeCard()
+    public static byte[] FreeCard(bool paidRevealed=false)=>CardOwners(true,paidRevealed);
+    public static byte[] EmptyPaidCard(bool freeRevealed=false)=>CardOwners(freeRevealed,true);
+    private static byte[] CardOwners(bool freeRevealed,bool paidRevealed)
     {
         // Native337D380..337D4E3 consumes eight complete member groups.
         var w=new PacketWriter(33).U8(1);
-        for(int i=0;i<8;i++)w.U8(i==0?(byte)0:(byte)255).U8(255).U8(0).U8(0);
+        for(int i=0;i<8;i++)w.U8(i==0&&freeRevealed?(byte)0:(byte)255)
+            .U8(i==0&&paidRevealed?(byte)0:(byte)255).U8(0).U8(0);
         return w.Bytes();
     }
     public static byte[] Exit(byte action,byte option)=>[1,action,option];

@@ -40,16 +40,18 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             bool inDungeon=run is {Phase:LocalDungeonPhase.Ready}&&run.Current(outcome.Account);
             var progress=outcome.Account.Selected?.Gameplay.Progression;
             await context.RecordResultAsync("LocalQuests"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-            {outcome.QuestId,outcome.Reason,outcome.Error,outcome.Remaining,outcome.ExperienceAward,
+            {outcome.QuestId,outcome.Reason,outcome.Error,outcome.Remaining,outcome.ExperienceAward,QuestReply=outcome.QuestReply.ToString(),
                 Revision=outcome.Account.Selected?.Revision,Level=outcome.Account.Selected?.Level,
                 TotalExperience=progress?.Experience,Sp=progress?.Sp,Tp=progress?.Tp,
                 RunId=run?.RunId,DungeonPhase=run?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Quest account lease lost");
+            if(outcome.QuestReply==LocalQuestReply.Suppressed)
+                return new("LocalQuestsAcceptReplaySuppressed",outcome.Reason);
             byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure?LocalQuestsPackets.Rejected(outcome.Error)
                 :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
                     33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
-            if(outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
+            if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
                 await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
                 if(outcome.Result==LocalGameplayStatus.Completed)

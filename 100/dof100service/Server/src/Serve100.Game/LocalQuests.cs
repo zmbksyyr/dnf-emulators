@@ -248,6 +248,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var q=quests.Get(id)??throw new InvalidDataException("Unknown quest");if(q.UnsupportedReason is {} issue)throw new InvalidDataException(issue);
             if(inDungeon)LocalQuestsRules.RequireDungeonObjective(q,run!);
             var selected=account.Selected!;var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
+            var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand){character=LocalQuestsRules.Accept(selected,before,q,quests);status=LocalGameplayStatus.Accepted;}
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
             else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null);status=LocalGameplayStatus.Progressed;}
@@ -263,7 +264,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
                     if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault)throw new InvalidDataException("Quest receipt result differs from its frozen objective");
-                    return new("LocalQuests",new LocalGameplayOutcome(LocalGameplayStatus.Completed,account,before,QuestId:id,ExperienceAward:frozen.ExperienceAward,Apply:true));
+                    return new("LocalQuests",new LocalGameplayOutcome(LocalGameplayStatus.Completed,account,before,QuestId:id,ExperienceAward:frozen.ExperienceAward,Apply:true)
+                        {QuestReplay=replay with {SuppressedIds=replay.SuppressedIds.Remove(id)}});
                 }
                 if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run);
                 else if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
@@ -284,10 +286,23 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 next=LocalAssetsRules.PlanChange(account,before,LocalQuestsRules.Materials(before,q),grants.ToImmutable(),new(),new(key,input,result));status=LocalGameplayStatus.Completed;
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests);
-            if(ReferenceEquals(character,selected))return new("LocalQuests",new LocalGameplayOutcome(status,account,before,QuestId:id,Remaining:remaining,Apply:true));
+            if(ReferenceEquals(character,selected))
+            {
+                // This client's already-active op31 replay consumes one ACK,
+                // then no further replies. Full projections re-trigger its
+                // accept callback and sound indefinitely. Validate first.
+                var reply=status==LocalGameplayStatus.Accepted
+                    ? replay.SuppressedIds.Contains(id)?LocalQuestReply.Suppressed:LocalQuestReply.AckOnly
+                    : LocalQuestReply.FullProjection;
+                if(status==LocalGameplayStatus.Accepted)replay=replay with {SuppressedIds=replay.SuppressedIds.Add(id)};
+                return new("LocalQuests",new LocalGameplayOutcome(status,account,before,QuestId:id,Remaining:remaining,Apply:true)
+                    {QuestReplay=replay,QuestReply=reply});
+            }
+            if(status is LocalGameplayStatus.Accepted or LocalGameplayStatus.Abandoned or LocalGameplayStatus.Completed)
+                replay=replay with {SuppressedIds=replay.SuppressedIds.Remove(id)};
             var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
-                (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)));}
+                (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true){QuestReplay=replay}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Result(LocalGameplayStatus.LeaseLost);}

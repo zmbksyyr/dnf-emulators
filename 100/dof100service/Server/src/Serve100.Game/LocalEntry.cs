@@ -41,7 +41,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
-                ?[State,LocalDungeonState.Empty]:[State,LocalDungeonState.Empty,LocalTownRecovery.Empty] : [State];
+                ?[State,LocalDungeonState.Empty]:[State,LocalDungeonState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
 }
 public sealed record LocalLoginCommand : SessionCommand;
 public sealed record LocalListCommand : SessionCommand;
