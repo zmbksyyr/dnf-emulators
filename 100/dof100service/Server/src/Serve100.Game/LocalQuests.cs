@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
@@ -35,7 +37,15 @@ public sealed record LocalQuestAbandonCommand(ushort Id) : SessionCommand;
 public sealed record LocalQuestTriggerCommand(ushort Id,byte Trigger,byte Increment) : SessionCommand;
 public sealed record LocalQuestCompleteCommand(ushort Id,ushort Selection=ushort.MaxValue,ushort Multiplier=1,ushort Tail=ushort.MaxValue) : SessionCommand;
 public sealed record LocalQuestCompletionReceipt(ushort QuestId,string ObjectiveHash,uint ExperienceAward,byte Level,ushort Sp,byte GrowType,
-    ImmutableArray<LocalAssetGrant> Rewards);
+    ImmutableArray<LocalAssetGrant> Rewards)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid DungeonRunId { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort ParentQuestId { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort TerminalQuestId { get; init; }
+}
 
 public static class LocalQuestsRules
 {
@@ -90,7 +100,28 @@ public static class LocalQuestsRules
             for(int i=0;i<q.Materials.Length;i++)if(held.GetValueOrDefault(q.Materials[i].Template)<requirements[q.Materials[i].Template])mask|=1u<<i;
             return mask;
         }
-        if(q.Kind==LocalQuestKind.QuestClear)return (uint)q.Children.Count(id=>c.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0);
+        if(q.Kind==LocalQuestKind.QuestClear)
+        {
+            uint remaining=(uint)q.Children.Count(id=>c.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0);
+            // The native subtype-2 wrapper claims the parent for its ready last
+            // child. This projection reads committed progress; claim eligibility
+            // separately verifies the complete current-run room receipts.
+            if(remaining==1&&IsOrderedDungeonParent(q,catalog)&&q.Children.Length>1
+                &&c.Gameplay.Quests.Cleared.GetValueOrDefault(q.Children[^1])==0
+                &&c.Gameplay.Quests.Active.TryGetValue(q.Children[^1],out var terminal))
+            {
+                var child=catalog.Get(q.Children[^1])!;ValidateActive(child,terminal);
+                bool preceding=true;
+                foreach(ushort id in q.Children.Take(q.Children.Length-1))
+                {
+                    var receipt=ReadChildCompletion(c,assets,catalog.Get(id)!);
+                    if(receipt is null||receipt.DungeonRunId==Guid.Empty){preceding=false;break;}
+                }
+                if(preceding&&terminal.Remaining.All(n=>n==0)&&terminal.Receipts.Any(key=>
+                    key.StartsWith("dungeon-room-clear:",StringComparison.Ordinal)&&key.Length>"dungeon-room-clear:".Length+33))remaining=0;
+            }
+            return remaining;
+        }
         if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==1)
             return c.Town==q.Data[0]&&c.Area==q.Data[1]&&c.X>=q.Data[2]&&c.Y>=q.Data[3]
                 &&c.X<(long)q.Data[2]+q.Data[4]&&c.Y<(long)q.Data[3]+q.Data[5]?0u:1u;
@@ -98,13 +129,28 @@ public static class LocalQuestsRules
     }
     // Town NPC callbacks are an explicit inherited local dialogue policy, not
     // proof of combat, PVP, item use, cinematic completion or arbitrary increments.
-    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null)
+    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
-        if(IsDungeonObjective(q))
+        if(trigger==0x10)
+        {
+            if(run is null)
+            {
+                if(account is null)throw new InvalidDataException("Town passive confirmation has no current account");
+                RequireCompletedTownPassive(c,assets,q,catalog,account);
+            }
+            else RequireCompletedPassiveTarget(c,assets,q,run,account);
+            return c;
+        }
+        if(run is null&&IsOrderedDungeonParent(q,catalog))
+        {
+            if(trigger!=0||account is null)throw new InvalidDataException("Unsupported completed parent callback");
+            RequireCompletedTownTerminal(c,assets,q,catalog,account);return c;
+        }
+        if(IsDungeonObjective(q)||run is not null&&q.Kind==LocalQuestKind.QuestClear)
         {
             if(trigger!=0)throw new InvalidDataException("Unsupported completed dungeon quest callback");
-            RequireCompletedDungeonObjective(c,assets,q,catalog,run);
+            RequireCompletedDungeonObjective(c,assets,q,catalog,run,account);
             // The callback acknowledges progress already committed by the
             // dungeon event owner. It never writes another progress fact.
             return c;
@@ -119,9 +165,9 @@ public static class LocalQuestsRules
     }
     public static bool IsDungeonObjective(LocalQuestDefinition q)=>q.Kind is LocalQuestKind.ClearMap
         or LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition;
-    public static void RequireDungeonObjective(LocalQuestDefinition q,LocalDungeonState run)
+    public static void RequireDungeonObjective(LocalQuestDefinition q,LocalDungeonState run,ILocalQuestCatalog? catalog=null)
     {
-        if(!IsDungeonObjective(q)||!q.Materials.IsEmpty||q.AwakeningAward is not null||run.Definition is not {} definition)
+        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||q.AwakeningAward is not null||run.Definition is not {} definition)
             throw new InvalidDataException("Only ordinary server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         bool matches=q.Kind switch
         {
@@ -131,24 +177,300 @@ public static class LocalQuestsRules
             LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster=>q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4)
                 .Any(row=>row.Length==(q.Kind==LocalQuestKind.HuntEnemy?5:4)&&(row[0]==-1||row[0]==definition.Id)),
             LocalQuestKind.ClearCondition=>!q.Data.IsEmpty&&q.Data[0]==definition.Id,
+            LocalQuestKind.QuestClear=>definition.QuestConnections.Contains(q.Id)&&q.DestinationDungeons.Contains(checked((int)definition.Id))
+                &&catalog is not null&&IsOrderedDungeonParent(q,catalog),
             _=>false
         };
         if(!matches)throw new InvalidDataException("Quest objective does not belong to the current dungeon definition");
     }
-    public static void RequireCompletedDungeonObjective(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState? run=null)
+    public static void RequireCompletedDungeonObjective(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
+        if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
+        {
+            RequireCompletedDungeonTerminal(c,assets,q,catalog,run,account);
+            return;
+        }
         if(!IsDungeonObjective(q)||Remaining(c,assets,q,catalog)!=0)
             throw new InvalidDataException("Dungeon quest objective is not complete");
         // AdvanceDungeon validates event identity before these keys are saved
         // together with progress; a client callback cannot create either fact.
         if(run is not null)RequireDungeonObjective(q,run);
-        string deathPrefix=$"dungeon-death:{run?.RunId:N}:",roomPrefix=$"dungeon-room-clear:{run?.RunId:N}:";
+        string deathPrefix=$"dungeon-death:{run?.RunId:N}:",roomPrefix=$"dungeon-room-clear:{run?.RunId:N}:",passivePrefix=$"dungeon-passive-death:{run?.RunId:N}:";
         bool HasEvent(string key)=>!string.IsNullOrWhiteSpace(key)&&key.Length<=256&&(run is null
             ||key==$"dungeon-clear:{run.RunId:N}"
             ||key.Length>deathPrefix.Length&&key.StartsWith(deathPrefix,StringComparison.Ordinal)
-            ||key.Length>roomPrefix.Length&&key.StartsWith(roomPrefix,StringComparison.Ordinal));
+            ||key.Length>roomPrefix.Length&&key.StartsWith(roomPrefix,StringComparison.Ordinal)
+            ||key.Length>passivePrefix.Length&&key.StartsWith(passivePrefix,StringComparison.Ordinal));
         if(!c.Gameplay.Quests.Active[q.Id].Receipts.Any(HasEvent))
             throw new InvalidDataException("Dungeon quest completion has no saved server event");
+        if(run is not null&&q.Kind==LocalQuestKind.HuntEnemy)
+            for(int i=0;i<q.Data.Length/5;i++)if(q.Data[i*5+3]==3)RequireCompletedPassiveTarget(c,assets,q,run,account,i);
+        if(run is not null&&q.Kind==LocalQuestKind.ClearMap&&account is not null)
+        {
+            var active=c.Gameplay.Quests.Active[q.Id];
+            if(!LocalDungeonNavigation.OrderedRooms(run.Definition!).Any(room=>run.ClearedRooms.Contains((room.X,room.Y))
+                &&LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])
+                &&active.Receipts.Contains(LocalDungeonCombatRules.RoomKey(run,room)+":"+q.Data[0])
+                &&RequireCommittedRoomClear(account,c,assets,run,room)))
+                throw new InvalidDataException("Map objective lacks its committed current-run room clear");
+        }
+    }
+    public static bool IsOrderedDungeonParent(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.QuestClear
+        &&q.Subtype==2&&q.Materials.IsEmpty&&q.AwakeningAward is null&&!q.Children.IsEmpty&&q.Data.SequenceEqual(q.Children.Select(id=>(int)id))
+        &&q.Children.Distinct().Count()==q.Children.Length&&q.Children.All(id=>catalog.Get(id) is {} child
+            &&child.Parent==q.Id&&IsDungeonObjective(child)&&child.Materials.IsEmpty&&child.AwakeningAward is null&&child.UnsupportedReason is null)
+        &&catalog.Get(q.Children[^1])!.Kind==LocalQuestKind.ClearMap;
+    public static bool IsOrderedPassiveFirstChild(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.HuntEnemy
+        &&q.Data.Length>=5&&q.Data.Length%5==0&&q.Data[3]==3&&q.Parent!=0&&catalog.Get(q.Parent) is {} parent
+        &&IsOrderedDungeonParent(parent,catalog)&&parent.Children[0]==q.Id;
+    public static Guid RequireCompletedTownPassive(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
+        ILocalQuestCatalog catalog,LocalAccountSnapshot account)
+    {
+        if(!assets.Current(account)||assets.CharacterId!=c.Id||!IsOrderedPassiveFirstChild(q,catalog)
+            ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)
+            ||!c.Gameplay.Quests.Active.TryGetValue(q.Parent,out var parent))
+            throw new InvalidDataException("Town passive confirmation requires the active ordered first child");
+        ValidateActive(q,active);ValidateActive(catalog.Get(q.Parent)!,parent);Guid run=Guid.Empty;
+        for(int target=0;target<q.Data.Length/5;target++)
+        {
+            int at=target*5;if(q.Data[at+3]!=3)continue;
+            if(active.Remaining[target]!=0)throw new InvalidDataException("Town passive hunt target is not complete");
+            int facts=0;
+            foreach(string key in active.Receipts.Where(key=>key.StartsWith("dungeon-passive-death:",StringComparison.Ordinal)))
+            {
+                if(!assets.Receipts.TryGetValue(key,out var receipt))continue;
+                try
+                {
+                    var input=JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptInput>(receipt.Input);
+                    if(input is null)throw new InvalidDataException("Town passive source is missing");
+                    if(input.Code!=q.Data[at+2])continue;
+                    var result=JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(receipt.Result);
+                    if(!PermanentSource(receipt,key,assets)||JsonSerializer.Serialize(input)!=receipt.Input||result is null
+                        ||JsonSerializer.Serialize(result)!=receipt.Result||input.Source!=LocalDungeonCombatRules.Source
+                        ||input.Version!=LocalDungeonCombatRules.PassiveVersion||input.Account!=account.Account
+                        ||input.OwnerGuid==Guid.Empty||input.Epoch<=0||input.Character!=c.Id||input.RunId==Guid.Empty
+                        ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
+                        ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
+                        ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
+                        ||input.Code is 0 or >=ushort.MaxValue||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
+                        ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
+                        throw new InvalidDataException("Town passive confirmation differs from its complete permanent source");
+                    var body=Convert.FromBase64String(input.Body).ToImmutableArray();
+                    var report=new LocalDungeonDeathCommand(input.Code,ushort.MaxValue,body);
+                    if(!LocalDungeonCombatRules.PassiveBodyMatches(report))throw new InvalidDataException("Town passive death report is incomplete or inconsistent");
+                    if(run!=Guid.Empty&&run!=input.RunId)throw new InvalidDataException("Town passive targets belong to different dungeon runs");
+                    run=input.RunId;facts++;
+                }
+                catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
+                {throw new InvalidDataException("Town passive death receipt is malformed",error);}
+            }
+            if(facts<q.Data[at+4])throw new InvalidDataException("Town passive target has insufficient permanent death facts");
+        }
+        if(run==Guid.Empty)throw new InvalidDataException("Town passive confirmation has no saved permanent death source");
+        return run;
+    }
+    public static LocalQuestDefinition? RequireCompletedDungeonTerminal(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
+        ILocalQuestCatalog catalog,LocalDungeonState run,LocalAccountSnapshot? account)
+    {
+        RequireDungeonObjective(q,run,catalog);
+        if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var parent))throw new InvalidDataException("Quest is not active");
+        ValidateActive(q,parent);
+        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!);
+        var terminal=catalog.Get(q.Children[^1])!;RequireDungeonObjective(terminal,run);
+        if(c.Gameplay.Quests.Cleared.GetValueOrDefault(terminal.Id)!=0){RequireChildCompletion(c,assets,terminal,run);return null;}
+        if(account is null)throw new InvalidDataException("Dungeon parent confirmation requires the current account's committed room facts");
+        RequireCompletedDungeonObjective(c,assets,terminal,catalog,run,account);
+        return terminal;
+    }
+    public static (LocalQuestDefinition? Terminal,Guid RunId) RequireCompletedTownTerminal(LocalCharacter c,LocalAssetsSnapshot assets,
+        LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalAccountSnapshot account)
+    {
+        if(!assets.Current(account)||assets.CharacterId!=c.Id||!IsOrderedDungeonParent(q,catalog)
+            ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Town parent claim has no supported active ordered chain");
+        ValidateActive(q,active);
+        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!);
+        var terminal=catalog.Get(q.Children[^1])!;
+        if(c.Gameplay.Quests.Cleared.GetValueOrDefault(terminal.Id)!=0)
+        {RequireChildCompletion(c,assets,terminal);return(null,ReadChildCompletion(c,assets,terminal)!.DungeonRunId);}
+        if(!c.Gameplay.Quests.Active.TryGetValue(terminal.Id,out var objective))throw new InvalidDataException("Terminal child is not active");
+        ValidateActive(terminal,objective);
+        if(objective.Remaining.Any(n=>n!=0))throw new InvalidDataException("Terminal child is not ready");
+        foreach(string key in objective.Receipts)
+        {
+            string[] fields=key.Split(':');
+            if(fields.Length!=6||fields[0]!="dungeon-room-clear"||!Guid.TryParseExact(fields[1],"N",out var run)||run==Guid.Empty
+                ||!byte.TryParse(fields[2],out var maze)||!byte.TryParse(fields[3],out var x)||!byte.TryParse(fields[4],out var y)
+                ||!uint.TryParse(fields[5],out var map)||map!=terminal.Data[0]
+                ||key!=$"dungeon-room-clear:{run:N}:{maze}:{x}:{y}:{map}")continue;
+            string roomKey=$"dungeon-room-clear:{run:N}:{maze}:{x}:{y}";
+            if(assets.Receipts.TryGetValue(roomKey,out var empty))
+            {
+                if(!PermanentSource(empty,roomKey,assets)||empty.Result!="room-cleared:no-blocking-spawns")
+                    throw new InvalidDataException("Town parent claim has an invalid permanent empty-room receipt");
+                try
+                {
+                    var input=JsonSerializer.Deserialize<EmptyRoomInput>(empty.Input);
+                    if(input is null||JsonSerializer.Serialize(input)!=empty.Input||input.Source!="ServerGeneratedEmptyRoom"
+                        ||input.Version!=LocalDungeonCombatRules.Version||!HistoricalSource(input.Account,input.OwnerGuid,input.Epoch,input.Character,
+                            input.RunId,input.Id,input.MazeIndex,input.X,input.Y,input.MapId,input.Maps,input.ResourceHash,account,c,terminal,run,maze,x,y,map)
+                        ||input.Spawns.IsDefault||input.Spawns.Any(spawn=>spawn is null||spawn.BlocksRoom))
+                        throw new InvalidDataException("Town parent claim differs from its complete empty-room source");
+                    return(terminal,run);
+                }
+                catch(JsonException error){throw new InvalidDataException("Town empty-room completion receipt is malformed",error);}
+            }
+            string prefix=$"dungeon-death:{run:N}:{maze}:{x}:{y}:";
+            foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(prefix,StringComparison.Ordinal)))
+            {
+                try{if(JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(pair.Value.Result)?.RoomCleared!=true)continue;}
+                catch(JsonException){continue;}
+                var death=HistoricalDeath(pair.Key,pair.Value,assets,account,c,terminal,run,maze,x,y,map);
+                if(death.Result.RoomCleared)return(terminal,run);
+            }
+        }
+        throw new InvalidDataException("Town parent claim has no permanent terminal room completion source");
+    }
+    private sealed record EmptyRoomInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,ushort Character,
+        Guid RunId,uint Id,byte MazeIndex,byte X,byte Y,uint MapId,ImmutableArray<uint> Maps,string ResourceHash,ImmutableArray<LocalDungeonMonster> Spawns);
+    private static bool PermanentSource(LocalRewardReceipt receipt,string key,LocalAssetsSnapshot assets)=>receipt.Key==key
+        &&receipt.Revision>0&&receipt.Revision<=assets.Revision&&!receipt.Grants.IsDefault&&receipt.Grants.IsEmpty;
+    private static bool HistoricalSource(string account,Guid owner,long epoch,ushort character,Guid run,uint dungeon,byte maze,byte x,byte y,
+        uint map,ImmutableArray<uint> maps,string hash,LocalAccountSnapshot current,LocalCharacter c,LocalQuestDefinition terminal,
+        Guid expectedRun,byte expectedMaze,byte expectedX,byte expectedY,uint target)=>account==current.Account&&owner!=Guid.Empty&&epoch>0
+        &&character==c.Id&&run==expectedRun&&maze==expectedMaze&&x==expectedX&&y==expectedY&&dungeon is >0 and <=int.MaxValue
+        &&(terminal.DestinationDungeons.IsEmpty||terminal.DestinationDungeons.Contains(checked((int)dungeon)))
+        &&!maps.IsDefault&&!maps.IsEmpty&&maps.Contains(map)&&maps.Contains(target)&&maps.SequenceEqual(maps.Distinct().Order())
+        &&hash is {Length:64}&&hash.All(Uri.IsHexDigit);
+    private static (LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result) HistoricalDeath(string key,LocalRewardReceipt receipt,
+        LocalAssetsSnapshot assets,LocalAccountSnapshot account,LocalCharacter c,LocalQuestDefinition terminal,Guid run,byte maze,byte x,byte y,uint map,bool allowCleanup=true)
+    {
+        if(!PermanentSource(receipt,key,assets))throw new InvalidDataException("Town terminal death has an invalid permanent receipt");
+        try
+        {
+            var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input);
+            var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result);
+            if(input is null||result is null||JsonSerializer.Serialize(input)!=receipt.Input||input.Source!=LocalDungeonCombatRules.Source
+                ||input.Version!=(input.CleanupBossActor==0?LocalDungeonCombatRules.Version:LocalDungeonCombatRules.BossCleanupVersion)
+                ||!HistoricalSource(input.Account,input.OwnerGuid,input.Epoch,input.Character,input.RunId,input.Dungeon,input.MazeIndex,
+                    input.RoomX,input.RoomY,input.MapId,input.Maps,input.ResourceHash,account,c,terminal,run,maze,x,y,map)
+                ||key!=$"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.Actor}"||input.Actor is <402 or >=ushort.MaxValue
+                ||input.Code==0||input.Level==0||input.Type>3||input.RewardLevel==0||input.ExperienceMultiplier<=0||input.Class!=1||input.Opcode!=39
+                ||input.ExperienceHash is not {Length:64}||!input.ExperienceHash.All(Uri.IsHexDigit)||result.Actor!=input.Actor
+                ||result.ExperienceAward>input.ExperienceAward||result.Maps.IsDefault||!result.Maps.SequenceEqual(input.Maps)
+                ||result.Totals.IsDefault||result.Totals.Length!=4||result.DungeonCleared&&!result.RoomCleared||result.Drops.IsDefault
+                ||result.DropRuleHash is null||result.DropRuleHash.Length!=0&&(result.DropRuleHash.Length!=64||!result.DropRuleHash.All(Uri.IsHexDigit))
+                ||!result.Drops.IsEmpty&&result.DropRuleHash.Length!=64)
+                throw new InvalidDataException("Town terminal death differs from its complete frozen source");
+            var body=Convert.FromBase64String(input.Body).ToImmutableArray();
+            if(body.Length<74)throw new InvalidDataException("Town terminal death report is incomplete");
+            var report=new LocalDungeonDeathCommand(input.Actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
+            if(!LocalDungeonCombatRules.BodyMatches(report))throw new InvalidDataException("Town terminal death report differs from its actor");
+            if(input.CleanupBossActor==0)
+            {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
+            else
+            {
+                if(!allowCleanup||!LocalDungeonCombatRules.IsBossCleanupReport(report,new(input.Code,input.Level,input.Type,input.BlocksRoom))
+                    ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0
+                    ||input.CleanupBossActor==input.Actor||!assets.Receipts.TryGetValue($"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.CleanupBossActor}",out var boss)
+                    ||boss.Revision>=receipt.Revision)throw new InvalidDataException("Town terminal cleanup lacks its earlier boss death");
+                var proof=HistoricalDeath(boss.Key,boss,assets,account,c,terminal,run,maze,x,y,map,false);
+                if(proof.Input.CleanupBossActor!=0||proof.Input.Type!=3||proof.Input.ResourceHash!=input.ResourceHash
+                    ||proof.Input.OwnerGuid!=input.OwnerGuid||proof.Input.Epoch!=input.Epoch)
+                    throw new InvalidDataException("Town terminal cleanup differs from its boss dependency");
+            }
+            return(input,result);
+        }
+        catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
+        {throw new InvalidDataException("Town terminal death receipt is malformed",error);}
+    }
+    private static void RequireCompletedPassiveTarget(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
+        LocalDungeonState? run,LocalAccountSnapshot? account,int target=0)
+    {
+        int at=target*5;
+        if(q.Kind!=LocalQuestKind.HuntEnemy||target<0||q.Data.Length<at+5||q.Data[at+3]!=3||run?.Definition is not {} definition||account is null
+            ||q.Data[at]!=-1&&q.Data[at]!=definition.Id||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))
+            throw new InvalidDataException("Passive callback does not name the first current dungeon hunt target");
+        ValidateActive(q,active);
+        if(active.Remaining[target]!=0)throw new InvalidDataException("Passive hunt target is not complete");
+        uint code=checked((uint)q.Data[at+2]);
+        foreach(var room in LocalDungeonNavigation.OrderedRooms(definition).Where(room=>room.PassiveObjectCodes.Contains(code)))
+        {
+            string key=LocalDungeonCombatRules.PassiveKey(run,room,code);
+            if(!active.Receipts.Contains(key))continue;
+            if(LocalDungeonCombatRules.ReadCommittedPassiveDeath(account,assets,run,room,code) is not null)return;
+        }
+        throw new InvalidDataException("Passive hunt confirmation has no committed current-run object death");
+    }
+    public static void RequireDungeonChildAcceptance(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
+        ILocalQuestCatalog catalog,LocalDungeonState run)
+    {
+        RequireDungeonObjective(q,run);
+        if(q.Parent==0||!run.Definition!.QuestConnections.Contains(q.Parent)||catalog.Get(q.Parent) is not {Kind:LocalQuestKind.QuestClear} parent
+            ||!c.Gameplay.Quests.Active.TryGetValue(parent.Id,out var active))
+            throw new InvalidDataException("Dungeon acceptance requires an active parent connected to the current task maze");
+        ValidateActive(parent,active);RequireDungeonObjective(parent,run,catalog);
+        int at=parent.Children.IndexOf(q.Id);
+        if(at<0)throw new InvalidDataException("Dungeon child is absent from its parent's ordered objectives");
+        foreach(ushort id in parent.Children.Take(at))RequireChildCompletion(c,assets,catalog.Get(id)!);
+    }
+    private static void RequireChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child,LocalDungeonState? run=null)
+    {
+        if(ReadChildCompletion(c,assets,child) is not { } result||result.DungeonRunId==Guid.Empty||run is not null&&result.DungeonRunId!=run.RunId)
+            throw new InvalidDataException("Dungeon child claim does not belong to the current run and objective");
+    }
+    private static LocalQuestCompletionReceipt? ReadChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child)
+    {
+        string key="quest:"+child.Id;
+        if(assets.CharacterId!=c.Id||c.Gameplay.Quests.Cleared.GetValueOrDefault(child.Id)==0||!assets.Receipts.TryGetValue(key,out var receipt)
+            ||receipt.Key!=key||receipt.Revision<=0||receipt.Revision>assets.Revision
+            ||receipt.Input!=JsonSerializer.Serialize(new LocalQuestCompleteCommand(child.Id)))
+            return null;
+        try
+        {
+            var result=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(receipt.Result);
+            var expected=Rewards(c,child);
+            return result is not null&&result.QuestId==child.Id&&result.ObjectiveHash==child.Hash&&result.Level>0
+                &&result.GrowType<=0x3f&&(result.GrowType&15)<=5&&!result.Rewards.IsDefault&&!receipt.Grants.IsDefault
+                &&result.Rewards.All(grant=>grant is not null&&grant.Template is not null&&grant.Count>0&&LocalItemRules.ValidTemplate(grant.Template))
+                &&result.Rewards.Select(grant=>new LocalQuestItemRequirement(grant.Template.TemplateId,grant.Count)).SequenceEqual(expected)?result:null;
+        }
+        catch(JsonException){return null;}
+    }
+    public static LocalQuestCompletionReceipt? ChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child)
+        =>ReadChildCompletion(c,assets,child);
+    public static LocalCharacter ApplyClearedRoomToNewChild(LocalAccountSnapshot account,LocalCharacter c,LocalAssetsSnapshot assets,
+        LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState run)
+    {
+        if(q.Kind!=LocalQuestKind.ClearMap)return c;
+        foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!).Where(room=>LocalDungeonCombatRules.RoomMaps(room).Contains((uint)q.Data[0])
+            &&run.ClearedRooms.Contains((room.X,room.Y))))
+        {
+            RequireCommittedRoomClear(account,c,assets,run,room);
+            c=LocalDungeonCombatRules.AdvanceRoom(c,assets,run,room,catalog);
+        }
+        return c;
+    }
+    private static bool RequireCommittedRoomClear(LocalAccountSnapshot account,LocalCharacter c,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalDungeonRoom room)
+    {
+        if(room.Monsters.All(monster=>!monster.BlocksRoom))
+        {
+            string key=LocalDungeonCombatRules.RoomKey(run,room);
+            string input=JsonSerializer.Serialize(new {Source="ServerGeneratedEmptyRoom",Version=LocalDungeonCombatRules.Version,
+                account.Account,account.OwnerGuid,account.Epoch,Character=c.Id,run.RunId,run.Definition!.Id,
+                run.Definition.MazeIndex,room.X,room.Y,room.MapId,Maps=LocalDungeonCombatRules.RoomMaps(room),
+                run.Definition.ResourceHash,Spawns=room.Monsters});
+            if(!assets.Receipts.TryGetValue(key,out var receipt)||receipt.Key!=key||receipt.Revision<=0||receipt.Revision>assets.Revision
+                ||receipt.Input!=input||receipt.Result!="room-cleared:no-blocking-spawns")
+                throw new InvalidDataException("Map objective has no committed empty-room clear");
+            return true;
+        }
+        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});bool clear=false;
+        for(int i=0;i<room.Monsters.Length;i++)
+            if(room.Monsters[i].BlocksRoom)clear|=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,checked((ushort)(first+i))).RoomCleared;
+        if(!clear)throw new InvalidDataException("Map objective has no committed blocking-spawn room clear");
+        return true;
     }
     public static LocalCharacter AdvanceDungeon(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDungeonEvent evidence,ILocalQuestCatalog catalog)
     {
@@ -234,7 +556,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         bool inDungeon=run is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         if(inDungeon)
         {
-            if(command is not (LocalQuestTriggerCommand or LocalQuestCompleteCommand)
+            if(command is not (LocalQuestAcceptCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand)
                 ||run!.Phase!=LocalDungeonPhase.Ready||run.RunId==Guid.Empty||run.Definition is null
                 ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))||run.Death is not null
                 ||account.Selected is not {Gameplay.Initialized:true} selected||selected.Gameplay.Progression.Hp==0
@@ -246,12 +568,19 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var q=quests.Get(id)??throw new InvalidDataException("Unknown quest");if(q.UnsupportedReason is {} issue)throw new InvalidDataException(issue);
-            if(inDungeon)LocalQuestsRules.RequireDungeonObjective(q,run!);
+            if(inDungeon)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
             var selected=account.Selected!;var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
-            if(command is LocalQuestAcceptCommand){character=LocalQuestsRules.Accept(selected,before,q,quests);status=LocalGameplayStatus.Accepted;}
+            if(command is LocalQuestAcceptCommand)
+            {
+                if(inDungeon&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
+                    LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!);
+                character=LocalQuestsRules.Accept(selected,before,q,quests);
+                if(inDungeon&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
+                status=LocalGameplayStatus.Accepted;
+            }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
-            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null);status=LocalGameplayStatus.Progressed;}
+            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account);status=LocalGameplayStatus.Progressed;}
             else
             {
                 var complete=(LocalQuestCompleteCommand)command;
@@ -259,31 +588,75 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 string key="quest:"+id;string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
                 {
-                    if(prior.Input!=input || selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0)throw new InvalidDataException("Quest completion receipt does not match this request and durable state");
+                    if(prior.Key!=key||prior.Revision<=0||prior.Revision>before.Revision||prior.Input!=input
+                        ||selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0)throw new InvalidDataException("Quest completion receipt does not match this request and durable state");
                     LocalQuestCompletionReceipt frozen;
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
-                    if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault)throw new InvalidDataException("Quest receipt result differs from its frozen objective");
+                    if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault
+                        ||inDungeon&&frozen.DungeonRunId!=Guid.Empty&&frozen.DungeonRunId!=run!.RunId)
+                        throw new InvalidDataException("Quest receipt result differs from its frozen objective or dungeon run");
+                    if(frozen.TerminalQuestId!=0)
+                    {
+                        if(q.Kind!=LocalQuestKind.QuestClear||q.Subtype!=2||q.Children.IsEmpty||q.Children[^1]!=frozen.TerminalQuestId
+                            ||quests.Get(frozen.TerminalQuestId) is not {} terminalDefinition||terminalDefinition.Parent!=q.Id
+                            ||!before.Receipts.TryGetValue("quest:"+frozen.TerminalQuestId,out var terminalReceipt)
+                            ||terminalReceipt.Revision!=prior.Revision)
+                            throw new InvalidDataException("Joint parent completion has no matching terminal receipt");
+                        var terminalResult=LocalQuestsRules.ChildCompletion(selected,before,terminalDefinition);
+                        if(terminalResult is null||terminalResult.ParentQuestId!=id||terminalResult.DungeonRunId!=frozen.DungeonRunId)
+                            throw new InvalidDataException("Joint parent completion differs from its terminal claim");
+                    }
                     return new("LocalQuests",new LocalGameplayOutcome(LocalGameplayStatus.Completed,account,before,QuestId:id,ExperienceAward:frozen.ExperienceAward,Apply:true)
                         {QuestReplay=replay with {SuppressedIds=replay.SuppressedIds.Remove(id)}});
                 }
-                if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run);
-                else if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
-                var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
-                foreach(var reward in LocalQuestsRules.Rewards(selected,q))
+                LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
+                if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
+                else if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run,account);
+                else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
+                    (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
+                else if(LocalQuestsRules.IsOrderedPassiveFirstChild(q,quests))
                 {
-                    var template=items(reward.Template)??throw new InvalidDataException("Quest reward item is unsupported or not prepared");
-                    byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes(key+":"+q.Hash+":"+reward.Template));
-                    uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
-                    grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
+                    if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
+                    completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
-                character=LocalQuestsRules.MarkCompleted(selected,q);experience=quests.ExperienceReward(q,selected.Level);
-                var growth=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,experience,progression);
-                character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=character.Gameplay with {Progression=growth.Progression}};
+                else
+                {
+                    uint pending=LocalQuestsRules.Remaining(selected,before,q,quests);
+                    if(q.Kind==LocalQuestKind.QuestClear)pending=(uint)q.Children.Count(child=>selected.Gameplay.Quests.Cleared.GetValueOrDefault(child)==0);
+                    if(pending!=0)throw new InvalidDataException("Quest objective is not complete");
+                }
+                var claims=new List<(LocalQuestDefinition Quest,ImmutableArray<LocalAssetGrant> Grants,uint Award)>();
+                ImmutableArray<LocalQuestDefinition> objectives=terminal is null?[q]:[terminal,q];
+                foreach(var claimed in objectives)
+                {
+                    var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+                    foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
+                    {
+                        var template=items(reward.Template)??throw new InvalidDataException("Quest reward item is unsupported or not prepared");
+                        byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
+                        uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
+                        grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
+                    }
+                    uint previous=character.Gameplay.Progression.Experience;byte level=character.Level;
+                    character=LocalQuestsRules.MarkCompleted(character,claimed);
+                    var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
+                        quests.ExperienceReward(claimed,level),progression);
+                    character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=character.Gameplay with {Progression=growth.Progression}};
+                    claims.Add((claimed,grants.ToImmutable(),checked(character.Gameplay.Progression.Experience-previous)));
+                }
                 experience=checked(character.Gameplay.Progression.Experience-selected.Gameplay.Progression.Experience);
-                string result=JsonSerializer.Serialize(new LocalQuestCompletionReceipt(id,q.Hash,experience,character.Level,
-                    character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,grants.ToImmutable()));
-                next=LocalAssetsRules.PlanChange(account,before,LocalQuestsRules.Materials(before,q),grants.ToImmutable(),new(),new(key,input,result));status=LocalGameplayStatus.Completed;
+                foreach(var claim in claims)
+                {
+                    string result=JsonSerializer.Serialize(new LocalQuestCompletionReceipt(claim.Quest.Id,claim.Quest.Hash,
+                        claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
+                        {DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
+                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0});
+                    next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(),
+                        new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result));
+                }
+                status=LocalGameplayStatus.Completed;
+                if(terminal is not null)replay=replay with {SuppressedIds=replay.SuppressedIds.Remove(terminal.Id)};
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests);
             if(ReferenceEquals(character,selected))

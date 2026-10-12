@@ -10,6 +10,7 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
     public ImmutableHashSet<uint> MapAliases { get; init; }=ImmutableHashSet<uint>.Empty;
+    public ImmutableArray<uint> PassiveObjectCodes { get; init; }=[];
 }
 public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte MazeIndex, byte BossX, byte BossY, LocalDungeonRoom Start)
 {
@@ -48,6 +49,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public byte RewardLevel { get; init; }
     public long StartedAtTimestamp { get; init; }
     public ImmutableHashSet<ushort> DeadActors { get; init; }=ImmutableHashSet<ushort>.Empty;
+    public ImmutableHashSet<(byte X,byte Y,uint Code)> DeadPassiveObjects { get; init; }=ImmutableHashSet<(byte,byte,uint)>.Empty;
     public ImmutableDictionary<uint,LocalDungeonGroundDrop> GroundDrops { get; init; }=ImmutableDictionary<uint,LocalDungeonGroundDrop>.Empty;
     public int NextGroundSlot { get; init; }=1;
     public ImmutableHashSet<(byte X,byte Y)> ClearedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
@@ -212,6 +214,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 // it never creates acceptance or bypasses selector permission.
                 var started=run with {Phase=LocalDungeonPhase.Loading,Definition=definition,RunId=Guid.NewGuid(),ActorFirst=allocation.First,
                     RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),DeadActors=ImmutableHashSet<ushort>.Empty,
+                    DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4))};

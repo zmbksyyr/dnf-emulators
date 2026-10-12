@@ -72,12 +72,10 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources) : ILocalQue
             case LocalQuestKind.ReachRange: if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");break;
             case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
         }
-        var destinationDungeons=ImmutableArray<int>.Empty;
-        if(kind==LocalQuestKind.ClearMap)
-        {
-            var dungeonInfo=Data("dungeon info");if(dungeonInfo.Length%2!=0)throw new InvalidDataException("Quest dungeon info requires dungeon/difficulty pairs");
-            destinationDungeons=dungeonInfo.Where((value,index)=>index%2==0&&value>0).Distinct().ToImmutableArray();
-        }
+        var dungeonInfo=Data("dungeon info");
+        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1]!=-1))
+            throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
+        var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
         var levels=Data("level");if(levels.Length>2 || levels.Any(n=>n<1))throw new InvalidDataException("Invalid quest level restriction");int low=levels.IsEmpty?1:levels[0],high=levels.Length<2?255:Math.Min(255,levels[1]);
         if(low>255||high<low)throw new InvalidDataException("Quest level restriction exceeds native level range");
         ushort IdValue(int n)=>n is >0 and <30000?(ushort)n:throw new InvalidDataException("Quest dependency ID is out of range");

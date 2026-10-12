@@ -45,7 +45,10 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         else
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+0$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|4)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            if(match.Groups[2].Value=="4" &&
+                (!match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase) || !BasicRecoveryPotion(definition)))
+                throw new InvalidDataException("Stackable subtype requires an unsupported use/detail owner");
             (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch
             {"waste"=>(65,120),"material"=>(121,176),"material expert job"=>(233,288),"quest"=>(177,232),
                 _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
@@ -54,6 +57,19 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         }
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash){WornSlotIsNative=equipment};
         if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ordinary item template is invalid");return template;
+    }
+    // Pinned PVF 1107/1113 use waste subtype 4 with the ordinary inventory core.
+    // This qualifies acquisition and storage; item-use effects are a separate command.
+    private static bool BasicRecoveryPotion(string definition)
+    {
+        if(CommerceResourceTexts.Section(definition,"item group name").Trim()!="`potion`" ||
+            CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`")return false;
+        string hp=CommerceResourceTexts.Section(definition,"hp recovery").Trim();
+        string mp=CommerceResourceTexts.Section(definition,"mp recovery").Trim();
+        if((hp.Length==0 && Regex.IsMatch(definition,@"(?im)^\[hp recovery\][ \t]*$")) ||
+            (mp.Length==0 && Regex.IsMatch(definition,@"(?im)^\[mp recovery\][ \t]*$")))return false;
+        bool Recovery(string value)=>value.Length==0 || Regex.IsMatch(value,@"^`\+`\s+[1-9]\d*\s+[1-9]\d*\s+`myself`$");
+        return (hp.Length!=0 || mp.Length!=0) && Recovery(hp) && Recovery(mp);
     }
     private static uint Integer(string value,uint minimum,uint maximum,uint? fallback=null)
     {

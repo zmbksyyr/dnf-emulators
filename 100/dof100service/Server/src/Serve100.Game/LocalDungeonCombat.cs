@@ -39,6 +39,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public string Status=>Result.ToString();
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
+    public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
 }
 public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
@@ -47,7 +48,7 @@ public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,C
     public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return rolledBack;}}
     public void Dispose()=>write.Dispose();
 }
-public static class LocalDungeonCombatRules
+public static partial class LocalDungeonCombatRules
 {
     public const string Source="ClientDelegated",Version="TrustedLocalClientCombat/v1";
     public const string BossCleanupVersion="TrustedLocalClientBossCleanup/v1";
@@ -172,11 +173,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
-        if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey is <402 or >=ushort.MaxValue)
+        if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey is 0 or >=ushort.MaxValue)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
-        ushort actor=checked((ushort)report.ActorKey),first=LocalDungeonNavigation.ActorBase(run);
+        ushort actor=checked((ushort)report.ActorKey);
+        if(room.PassiveObjectCodes.Contains(report.ActorKey))
+            return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token);
+        ushort first=LocalDungeonNavigation.ActorBase(run);
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
@@ -205,7 +209,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             // recreates an already consumed object or re-runs random selection.
             var remaining=committed.Drops.Where(d=>run.GroundDrops.ContainsKey(d.ObjectKey)).ToImmutableArray();
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Replay,
-                account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash});
+                account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash,
+                    ProvenanceVersion=cleanup?LocalDungeonCombatRules.BossCleanupVersion:LocalDungeonCombatRules.Version});
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
@@ -249,7 +254,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             bool questChanged=!LocalItemRules.SameProfile(character.Gameplay with {Progression=nextCharacter.Gameplay.Progression},nextCharacter.Gameplay);
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
-                {Drops=ground,DropRuleHash=dropHash});
+                {Drops=ground,DropRuleHash=dropHash,
+                    ProvenanceVersion=cleanup?LocalDungeonCombatRules.BossCleanupVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }

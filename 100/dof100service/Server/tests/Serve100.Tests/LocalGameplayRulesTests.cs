@@ -15,7 +15,7 @@ internal static class LocalGameplayRulesTests
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
         yield return("Gameplay independent skill and quest native wire boundaries and clearflag compression",Wire);
-        yield return("Gameplay typed PVF synthetic skill quest EXP and explicit unsupported resource shapes",Resources);
+        yield return("Gameplay typed PVF synthetic skill quest EXP potion cores and unsupported resource shapes",Resources);
         yield return("Gameplay old-character initialize once SQLite reconnect retains level stats and exact SP",Initialization);
         yield return("Gameplay quest material reward EXP share SQLite commit receipt and bounded awakening rule",QuestTransaction);
         yield return("Gameplay authoritative quest evidence deduplicates and client increments never create kills",QuestEvidence);
@@ -78,6 +78,7 @@ internal static class LocalGameplayRulesTests
     }
     private static string OrdinarySkill=>"[type]\n`[active]`\n[required level]\n1\n[maximum level]\n5\n[purchase cost]\n10 20\n[pre required skill]\n10 1\n";
     internal static string MeetNpc=>"[grade]\n`[normal]`\n[type]\n`[meet npc]`\n[sub type]\n-1\n[int data]\n100\n[/int data]\n[level]\n1 90\n[difficulty]\n`10`\n";
+    private const string SyntheticPotion="[usable job]\n`[all]`\n[minimum level]\n6\n[stackable type]\n`[waste]` 4\n[item group name]\n`potion`\n[attach type]\n`[free]`\n[hp recovery]\n`+` 180 1000 `myself`\n";
     private static Task Resources()
     {
         var skill=LocalSkillCatalog.Parse(11,OrdinarySkill);Check.Equal(10,skill.Cost(1));Check.Equal(20,skill.Cost(3));Check.Equal((ushort)10,skill.Prerequisites.Single().Id);
@@ -93,6 +94,8 @@ internal static class LocalGameplayRulesTests
         Check.Equal(13,LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n2 4\n[/sp table]")[1]);
         Check.Throws<InvalidDataException>(()=>LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n1 4\n[/sp table]"));
         Check.Equal(LocalQuestKind.MeetNpc,LocalQuestCatalog.Parse(100,MeetNpc).Kind);
+        foreach(string invalid in new[]{"3","0 -1","-1 -1","3 0","3 7","3 -1 4"})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[dungeon info]\n"+invalid+"\n[/dungeon info]\n"));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[reward selection int data]\n10 1\n[/reward selection int data]\n"));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc.Replace("meet npc","pvp quest")));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[account quest]\n"));
@@ -114,6 +117,31 @@ internal static class LocalGameplayRulesTests
         string table="[difficulty]\n`10` 100\n[/difficulty]\n[exp reward table]\n100 -1\n200 -1\n[/exp reward table]\n";
         foreach(string name in new[]{"green","grey","epic green","epic grey"})table+="["+name+" level penalty]\n10 20 50\n";
         Check.Equal(110U,LocalQuestExperienceTable.Parse(table).Calculate(new(1,"10",false,false,false),1));
+        foreach(string potion in new[]{SyntheticPotion,SyntheticPotion.Replace("hp recovery","mp recovery"),
+            SyntheticPotion+"[mp recovery]\n`+` 150 1000 `myself`\n"})
+        {
+            var parsed=LocalPvfItemTemplates.Parse(1107,false,potion,new string('A',64));
+            Check.Equal(LocalItemKind.Stackable,parsed.Kind);Check.Equal((ushort)65,parsed.FirstBagSlot);Check.Equal((ushort)120,parsed.LastBagSlot);
+            Check.Equal((byte)6,parsed.MinimumLevel);Check.Equal(ushort.MaxValue,parsed.UsableJobs);Check.Equal(uint.MaxValue,parsed.StackLimit);
+            Check.Equal(ushort.MaxValue,parsed.WornSlot);Check.Equal((ushort)0,parsed.MaximumDurability);Check.Equal(new string('A',64),parsed.ResourceHash);
+        }
+        // Existing ordinary subtype-0 storage does not require potion fields.
+        var ordinary=LocalPvfItemTemplates.Parse(123,false,"[usable job]\n`[all]`\n[stackable type]\n`[waste]` 0\n",new string('B',64));
+        Check.Equal(LocalItemKind.Stackable,ordinary.Kind);Check.Equal((ushort)65,ordinary.FirstBagSlot);Check.Equal((ushort)120,ordinary.LastBagSlot);
+        foreach(string invalid in new[]{SyntheticPotion.Replace("[waste]` 4","[material]` 4"),
+            SyntheticPotion.Replace("[waste]` 4","[waste]` 1"),SyntheticPotion.Replace("[waste]` 4","[waste]` 5"),
+            SyntheticPotion.Replace("`potion`","`scroll`"),SyntheticPotion.Replace("[item group name]\n`potion`\n",""),
+            SyntheticPotion.Replace("[free]","[trade]"),SyntheticPotion.Replace("[attach type]\n`[free]`\n",""),
+            SyntheticPotion.Replace("[hp recovery]\n`+` 180 1000 `myself`\n",""),
+            SyntheticPotion+"[mp recovery]\n",SyntheticPotion+"[mp recovery]\n`+` 0 1000 `myself`\n",
+            SyntheticPotion+"[expiry]\n1\n",SyntheticPotion+"[contract]\n1\n",
+            SyntheticPotion+"[required skill]\n1\n"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,invalid,new string('A',64)));
+        foreach(string recovery in new[]{"", "`-` 180 1000 `myself`", "`+` 0 1000 `myself`", "`+` -1 1000 `myself`",
+            "`+` 180 0 `myself`", "`+` 180 -1 `myself`", "`+` 1.5 1000 `myself`", "`+` 180 1000 `enemy`",
+            "`+` 180 `myself`", "`+` 180 1000 `myself` 1"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,
+                SyntheticPotion.Replace("`+` 180 1000 `myself`",recovery),new string('A',64)));
         return Task.CompletedTask;
     }
     private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized)
@@ -214,6 +242,34 @@ internal static class LocalGameplayRulesTests
         string awakening=MeetNpc.Replace("normal","epic").Replace("meet npc","clear map")+"[job]\n`[swordman]`\n[grow type]\n1\n[grow number]\n0\n[job change quest]\n2\n[reward type]\n`[awakening type]`\n[reward int data]\n1\n[/reward int data]\n";
         var award=LocalQuestCatalog.Parse(101,awakening);var character=complete.Account.Selected with {Gameplay=complete.Account.Selected.Gameplay with {Progression=complete.Account.Selected.Gameplay.Progression with {GrowType=1}}};
         Check.Equal((byte)17,LocalQuestsRules.MarkCompleted(character,award).Gameplay.Progression.GrowType);
+        // A representative pair of parsed potion cores uses the existing reward
+        // transaction and permanent replay, without duplicating its fault matrix.
+        var hp=LocalPvfItemTemplates.Parse(1107,false,SyntheticPotion,new string('C',64));
+        var mp=LocalPvfItemTemplates.Parse(1113,false,SyntheticPotion.Replace("hp recovery","mp recovery"),new string('D',64));
+        var potionQuest=LocalQuestCatalog.Parse(102,MeetNpc+"[reward type]\n`[item]`\n[reward int data]\n1107 5 1113 5\n[/reward int data]\n");
+        var potionExecutor=new LocalQuestsExecutor(store,new QuestCatalog(potionQuest),new ProgressionCatalog(),
+            id=>id==1107?hp:id==1113?mp:null,new FoundationExecutor());
+        var potionAccepted=Commit(await potionExecutor.ExecuteAsync(new LocalQuestAcceptCommand(102),Context(complete.Account,complete.Assets),default));
+        var potionReady=Commit(await potionExecutor.ExecuteAsync(new LocalQuestTriggerCommand(102,0,0),Context(potionAccepted.Account,potionAccepted.Assets),default));
+        var potionComplete=Commit(await potionExecutor.ExecuteAsync(new LocalQuestCompleteCommand(102),Context(potionReady.Account,potionReady.Assets),default));
+        Check.Equal(LocalGameplayStatus.Completed,potionComplete.Result);Check.Equal(250U,potionComplete.ExperienceAward);
+        Check.Equal((byte)1,potionComplete.Account.Selected!.Gameplay.Quests.Cleared[102]);
+        Check.True(!potionComplete.Account.Selected.Gameplay.Quests.Active.ContainsKey(102));
+        var potionAssets=await store.ReadAssetsAsync(potionComplete.Account,default);
+        var potionReceipt=potionAssets.Receipts["quest:102"];Check.Equal(potionComplete.Account.Selected.Revision,potionReceipt.Revision);
+        Check.Equal(2,potionReceipt.Grants.Length);
+        foreach(uint id in new uint[]{1107,1113})
+        {
+            var row=potionAssets.Items.Single(i=>i.Template.TemplateId==id);var actual=potionReceipt.Grants.Single(g=>g.TemplateId==id);
+            Check.Equal(5U,row.Count);Check.Equal((byte)0,row.Location);Check.True(row.Slot is >=65 and <=120);
+            Check.True(row.InstanceId!=Guid.Empty);Check.Equal(row.InstanceId,actual.InstanceId);Check.Equal(5U,actual.Granted);
+        }
+        var potionReplay=await potionExecutor.ExecuteAsync(new LocalQuestCompleteCommand(102),Context(potionComplete.Account,potionAssets),default);
+        Check.True(potionReplay.Prepared is null);var replayed=(LocalGameplayOutcome)potionReplay.Outcome!;
+        Check.Equal(LocalGameplayStatus.Completed,replayed.Result);Check.Equal(250U,replayed.ExperienceAward);
+        Check.Equal(potionComplete.Account.Selected.Revision,replayed.Account.Selected!.Revision);
+        Check.True(LocalItemRules.SameAssets(potionAssets,replayed.Assets!));
+        Check.True(LocalItemRules.SameAssets(potionAssets,await store.ReadAssetsAsync(potionComplete.Account,default)));
     }
     private static Task QuestEvidence()
     {
@@ -225,7 +281,7 @@ internal static class LocalGameplayRulesTests
         var one=LocalQuestsRules.AdvanceDungeon(c,assets,new("run:room:actor1",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.Equal(1U,LocalQuestsRules.Remaining(one,assets,q,catalog));
         var replay=LocalQuestsRules.AdvanceDungeon(one,assets,new("run:room:actor1",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.True(ReferenceEquals(one,replay));
         var complete=LocalQuestsRules.AdvanceDungeon(one,assets,new("run:room:actor2",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.Equal(0U,LocalQuestsRules.Remaining(complete,assets,q,catalog));
-        var map=LocalQuestCatalog.Parse(101,MeetNpc.Replace("meet npc","clear map").Replace("100\n[/int data]","76126\n[/int data]")+"[dungeon info]\n3 7\n[/dungeon info]\n");var mapCatalog=new QuestCatalog(map);
+        var map=LocalQuestCatalog.Parse(101,MeetNpc.Replace("meet npc","clear map").Replace("100\n[/int data]","76126\n[/int data]")+"[dungeon info]\n3 -1\n[/dungeon info]\n");var mapCatalog=new QuestCatalog(map);
         Check.Equal(3,map.DestinationDungeons.Single());
         var pending=LocalQuestsRules.Accept(c with {Gameplay=Profile()},assets,map,mapCatalog);
         foreach(var wrong in new[]{new LocalQuestDungeonEvent("wrong:dungeon",76126,LocalQuestDungeonEventKind.DungeonCleared),new("wrong:map",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76127),new("wrong:destination",7,LocalQuestDungeonEventKind.RoomCleared,MapId:76126)})
@@ -238,7 +294,7 @@ internal static class LocalGameplayRulesTests
     }
     internal static LocalQuestCatalog ActualStarterQuests(PvfResourceProvider resources,LocalCharacterTemplate template)
     {
-        var catalog=new LocalQuestCatalog(resources);Check.Equal(2,catalog.Prepare([3145,4873]));
+        var catalog=new LocalQuestCatalog(resources);Check.Equal(5,catalog.Prepare([3145,4873,3146,3147,3148]));
         var start=catalog.Get(3145)!;var successor=catalog.Get(4873)!;
         Check.True(start.UnsupportedReason is null,start.UnsupportedReason??"");Check.Equal(LocalQuestKind.ClearMap,start.Kind);
         Check.Equal(76126,start.Data.Single());Check.True(start.Required.IsEmpty);Check.Equal((byte)1,start.MinimumLevel);
@@ -248,8 +304,31 @@ internal static class LocalGameplayRulesTests
         Check.True(LocalQuestsRules.AcceptanceIssue(character,start,catalog) is null);
         Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(character,successor,catalog));
         Check.True(LocalQuestsRules.Rewards(character,start).SequenceEqual(new LocalQuestItemRequirement[]{new(10165055,1)}));
-        var items=new LocalPvfItemTemplates(resources);items.Prepare(LocalQuestsRules.Rewards(character,start).Select(r=>r.Template));
+        var poison=catalog.Get(3147)!;var frost=catalog.Get(3148)!;
+        Check.True(poison.UnsupportedReason is null,poison.UnsupportedReason??"");Check.True(frost.UnsupportedReason is null,frost.UnsupportedReason??"");
+        Check.Equal(LocalQuestKind.ClearMap,poison.Kind);Check.Equal(76146,poison.Data.Single());Check.Equal(6,poison.DestinationDungeons.Single());
+        Check.Equal((byte)5,poison.MinimumLevel);Check.Equal((ushort)3146,poison.Required.Single().Single());
+        Check.Equal(LocalQuestKind.ClearMap,frost.Kind);Check.Equal(76156,frost.Data.Single());Check.Equal(9,frost.DestinationDungeons.Single());
+        Check.Equal((byte)8,frost.MinimumLevel);Check.Equal((ushort)3147,frost.Required.Single().Single());
+        Check.Equal("9BE960557D0363E4E28F2B95FBB47E9F4AC8C0FC4B36288E5E7F9796B56BDAA1",poison.Hash);
+        Check.Equal("D14757EEC28204033F81B3C8289B59BD89BFFB6C0600D26B1919667E16059985",frost.Hash);
+        Check.True(LocalQuestsRules.Rewards(character,poison).SequenceEqual(new LocalQuestItemRequirement[]{new(1107,5),new(1113,5)}));
+        Check.True(LocalQuestsRules.Rewards(character,frost).IsEmpty);
+        Check.True(catalog.RewardTemplateIds.Contains(1107));Check.True(catalog.RewardTemplateIds.Contains(1113));
+        var items=new LocalPvfItemTemplates(resources);Check.Equal(3,items.Prepare(LocalQuestsRules.Rewards(character,start).Select(r=>r.Template)
+            .Concat(LocalQuestsRules.Rewards(character,poison).Select(r=>r.Template))));
         Check.True(items.Get(10165055) is not null,"Actual starter quest bracelet template must be supported");
+        foreach(var (id,path,hash) in new[]{(1107U,"stackable/ptn_hplow.stk","439E61ABA73C02E89505F1180CDEFC3F96C6F0992B5F00251655BD9F29493372"),
+            (1113U,"stackable/ptn_mplow.stk","1C349B4B67C611D801AA3FCD5F588194C7620B9BD25CC68F927C0F138AC6FF99")})
+        {
+            var potion=items.Get(id)??throw new InvalidDataException("Actual main quest potion reward was rejected: "+id);
+            Check.Equal(id,potion.TemplateId);Check.Equal(LocalItemKind.Stackable,potion.Kind);
+            Check.Equal((ushort)65,potion.FirstBagSlot);Check.Equal((ushort)120,potion.LastBagSlot);Check.Equal((byte)6,potion.MinimumLevel);
+            Check.Equal(ushort.MaxValue,potion.WornSlot);Check.Equal((ushort)0,potion.MaximumDurability);
+            Check.Equal(ushort.MaxValue,potion.UsableJobs);Check.Equal(uint.MaxValue,potion.StackLimit);Check.Equal(hash,potion.ResourceHash);
+            Check.Equal(hash,resources.Probe(path).Sha256);
+        }
+        Check.Equal(3,items.Prepare([1107,1113]));
         var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);var accepted=LocalQuestsRules.Accept(character,assets,start,catalog);
         Check.Equal(1U,LocalQuestsRules.Remaining(accepted,assets,start,catalog));Check.True(accepted.Gameplay.Quests.Cleared.IsEmpty);
         // Synthetic rule evidence only: production must obtain its own room-clear fact.
@@ -257,6 +336,26 @@ internal static class LocalGameplayRulesTests
         Check.Equal(0U,LocalQuestsRules.Remaining(progressed,assets,start,catalog));
         Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(progressed,successor,catalog));
         Check.True(LocalQuestsRules.AcceptanceIssue(LocalQuestsRules.MarkCompleted(progressed,start),successor,catalog) is null);
+        var chapterCleared=character with {Level=8};
+        Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(chapterCleared,poison,catalog));
+        chapterCleared=chapterCleared with {Gameplay=chapterCleared.Gameplay with {Quests=chapterCleared.Gameplay.Quests with
+            {Cleared=chapterCleared.Gameplay.Quests.Cleared.Add(3146,1)}}};
+        Check.True(LocalQuestsRules.AcceptanceIssue(chapterCleared,poison,catalog) is null);
+        var poisonAccepted=LocalQuestsRules.Accept(chapterCleared,assets,poison,catalog);Check.Equal(1U,LocalQuestsRules.Remaining(poisonAccepted,assets,poison,catalog));
+        Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(poisonAccepted,frost,catalog));
+        Check.True(ReferenceEquals(poisonAccepted,LocalQuestsRules.AdvanceDungeon(poisonAccepted,assets,
+            new("synthetic:wrong-poison-map",6,LocalQuestDungeonEventKind.RoomCleared,MapId:76156),catalog)));
+        Check.True(ReferenceEquals(poisonAccepted,LocalQuestsRules.AdvanceDungeon(poisonAccepted,assets,
+            new("synthetic:wrong-poison-dungeon",9,LocalQuestDungeonEventKind.RoomCleared,MapId:76146),catalog)));
+        var poisonReady=LocalQuestsRules.AdvanceDungeon(poisonAccepted,assets,
+            new("synthetic:actual-poison-map",6,LocalQuestDungeonEventKind.RoomCleared,MapId:76146),catalog);
+        Check.Equal(0U,LocalQuestsRules.Remaining(poisonReady,assets,poison,catalog));
+        Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(poisonReady,frost,catalog));
+        var poisonCompleted=LocalQuestsRules.MarkCompleted(poisonReady,poison);Check.True(LocalQuestsRules.AcceptanceIssue(poisonCompleted,frost,catalog) is null);
+        var frostAccepted=LocalQuestsRules.Accept(poisonCompleted,assets,frost,catalog);Check.Equal(1U,LocalQuestsRules.Remaining(frostAccepted,assets,frost,catalog));
+        var frostReady=LocalQuestsRules.AdvanceDungeon(frostAccepted,assets,
+            new("synthetic:actual-frost-map",9,LocalQuestDungeonEventKind.RoomCleared,MapId:76156),catalog);
+        Check.Equal(0U,LocalQuestsRules.Remaining(frostReady,assets,frost,catalog));
         return catalog;
     }
 }

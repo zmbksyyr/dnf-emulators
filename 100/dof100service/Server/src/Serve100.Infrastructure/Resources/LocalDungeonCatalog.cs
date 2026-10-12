@@ -119,7 +119,8 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
-            rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A')){MapAliases=aliases.Remove(map)});
+            rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
+                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText)});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
@@ -143,6 +144,26 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
             ||values.Skip(1).Chunk(2).Any(row=>row[0] is <=0 or >=30000||row[1]!=-1))
             throw new InvalidDataException("Unsupported quest-maze connection qualification");
         return values.Skip(1).Chunk(2).Select(row=>(ushort)row[0]).ToImmutableHashSet();
+    }
+    private static ImmutableArray<uint> PassiveObjects(string map)
+    {
+        bool declared=Match(map,@"^\[passive object\]").Success;
+        string[] tokens=Block(map,"passive object",optional:!declared).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length%4!=0||tokens.Length>4*1024)
+            throw new InvalidDataException("Passive objects require complete bounded code/x/y/z rows");
+        var codes=ImmutableArray.CreateBuilder<uint>(tokens.Length/4);
+        for(int at=0;at<tokens.Length;at+=4)
+        {
+            if(!uint.TryParse(tokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint code)||code==0
+                ||!int.TryParse(tokens[at+1],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)
+                ||!int.TryParse(tokens[at+2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)
+                ||!int.TryParse(tokens[at+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
+                throw new InvalidDataException("Passive object identity or coordinate exceeds its integer range");
+            // Multiple decorations can share a template code. Retain each
+            // declaration in order so event owners can reject ambiguous targets.
+            codes.Add(code);
+        }
+        return codes.MoveToImmutable();
     }
     private static string Section(string text,string tag,bool optional=false)
     {var m=Match(text,@"^\["+Regex.Escape(tag)+@"\]\s*(.*?)(?=^\[|\z)");return m.Success?m.Groups[1].Value:optional?"":throw new InvalidDataException("Maze section missing: "+tag);}

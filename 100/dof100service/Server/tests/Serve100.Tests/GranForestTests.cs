@@ -55,6 +55,7 @@ internal static class GranForestTests
         yield return("Gran connection actor high-water rejects exhaustion and a different connection owner",ActorHighWater);
         yield return("Gran real SQLite rollback and real TCP roster reselection preserve nonreused run actor ranges",ActorHighWaterLoop);
         yield return("Gran native death-report grammar retains opaque fields and rejects inconsistent complete lengths",DeathReportGrammar);
+        yield return("Gran synthetic chapter quest destinations and passive objects retain the task maze without accepting malformed rows",ChapterQuestResources);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Gran actual PVF worldmap2 and real TCP entry use the actual initial map and monster rows",ActualResources);}
@@ -136,6 +137,88 @@ internal static class GranForestTests
         var empty=LocalDungeonPackets.ReadDeathReport(passive);Check.Equal(0,empty.Entries.Length);Check.Equal(ushort.MaxValue,empty.ReportedOwnerKey);
         var maximum=new byte[74+14*255];maximum[30]=255;
         Check.Equal(255,LocalDungeonPackets.ReadDeathReport(maximum).Entries.Length);
+        return Task.CompletedTask;
+    }
+    private static Task ChapterQuestResources()
+    {
+        string Quest(string type,int subtype,string data,ushort parent=0)=>
+            $"[grade]\n`[{(parent==0?"epic":"sub")}]`\n[type]\n`[{type}]`\n[sub type]\n{subtype}\n"
+            +$"[int data]\n{data}\n[/int data]\n[level]\n3 10000\n[dungeon info]\n3 -1\n[/dungeon info]\n"
+            +(parent==0?"[pre required quest]\n4873\n[/pre required quest]\n":$"[main quest]\n{parent}\n");
+        var chapter=LocalQuestCatalog.Parse(3146,Quest("quest clear",2,"3157 3054"));
+        var passive=LocalQuestCatalog.Parse(3157,Quest("hunt enemy",-1,"3 -1 13099 3 1",3146));
+        var terminal=LocalQuestCatalog.Parse(3054,Quest("clear map",-1,"76136",3146));
+        Check.Equal(LocalQuestKind.QuestClear,chapter.Kind);Check.True(chapter.Children.SequenceEqual(new ushort[]{3157,3054}));
+        Check.Equal((ushort)4873,chapter.Required.Single().Single());
+        Check.Equal(LocalQuestKind.HuntEnemy,passive.Kind);Check.True(passive.Data.SequenceEqual(new[]{3,-1,13099,3,1}));
+        Check.Equal(LocalQuestKind.ClearMap,terminal.Kind);Check.Equal(76136,terminal.Data.Single());
+        foreach(var quest in new[]{chapter,passive,terminal})Check.Equal(3,quest.DestinationDungeons.Single());
+        Check.Equal((ushort)3146,passive.Parent);Check.Equal((ushort)3146,terminal.Parent);
+        const string dungeon="""
+            [minimum required level]
+            1
+            [basis level]
+            5
+            [maze info]
+            [size]
+            1 1
+            [greed]
+            `AA`
+            [map specification]
+            `boss` 0 0 58548
+            [/map specification]
+            [start map]
+            0 0
+            [/start map]
+            [boss map]
+            0 0
+            [/boss map]
+            [maze info]
+            [quest connection]
+            0 3145 -1
+            [size]
+            1 1
+            [greed]
+            `AA`
+            [map specification]
+            `boss` 0 0 76126
+            [/map specification]
+            [start map]
+            0 0
+            [/start map]
+            [boss map]
+            0 0
+            [/boss map]
+            [maze info]
+            [quest connection]
+            0 3146 -1
+            [size]
+            2 1
+            [greed]
+            `BBEE`
+            [map specification]
+            `map` 0 0 76131 `boss` 1 0 76136
+            [/map specification]
+            [start map]
+            0 0
+            [/start map]
+            [boss map]
+            1 0
+            [/boss map]
+            """;
+        LocalDungeonDefinition Parse(string rows)=>LocalDungeonCatalog.ParseDefinition(3,dungeon,
+            map=>map==76131?$"[passive object]\n{rows}\n[/passive object]\n":"",_=>true,2)!;
+        var definition=Parse("245 1 2 0 13099 563 411 0 245 -1 2 400");
+        Check.Equal((byte)2,definition.MazeIndex);Check.True(definition.QuestConnections.SetEquals(new ushort[]{3146}));
+        Check.Equal(76131U,definition.Start.MapId);Check.Equal(76136U,definition.Rooms.Single(r=>r.X==1).MapId);
+        Check.True(definition.Start.PassiveObjectCodes.SequenceEqual(new uint[]{245,13099,245}));
+        Check.True(definition.Start.Monsters.IsEmpty);Check.True(definition.Rooms.Single(r=>r.X==1).PassiveObjectCodes.IsEmpty);
+        foreach(string rows in new[]{"13099 1 2","0 1 2 0","-1 1 2 0","4294967296 1 2 0","13099 2147483648 2 0","13099 x 2 0"})
+            Check.Throws<InvalidDataException>(()=>Parse(rows));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,dungeon,
+            _=>"[passive object]\n13099 1 2 0",_=>true,2));
+        Check.Equal(1024,Parse(string.Concat(Enumerable.Repeat("245 1 2 0 ",1024))).Start.PassiveObjectCodes.Length);
+        Check.Throws<InvalidDataException>(()=>Parse(string.Concat(Enumerable.Repeat("245 1 2 0 ",1025))));
         return Task.CompletedTask;
     }
     private static Task RoomIdentities()
@@ -352,11 +435,11 @@ internal static class GranForestTests
     private static LocalGameplayRulesTests.QuestCatalog HintQuests()
     {
         string text=LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal)
-            .Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n3 7\n[/dungeon info]\n";
+            .Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n3 -1\n[/dungeon info]\n";
         // Synthetic tasks100/101 test preference order, without attributing a
         // maze connection to the unrelated native quest3146.
         return new(LocalQuestCatalog.Parse(100,text),LocalQuestCatalog.Parse(101,text),
-            LocalQuestCatalog.Parse(4000,text.Replace("3 7","99 7",StringComparison.Ordinal)));
+            LocalQuestCatalog.Parse(4000,text.Replace("3 -1","99 -1",StringComparison.Ordinal)));
     }
     private static async Task QuestHintQualification()
     {
@@ -525,6 +608,32 @@ internal static class GranForestTests
             foreach(var monster in boss.Monsters.Where(monster=>monster.BlocksRoom))
                 Check.True(experience.Reward(monster.Level,fresh.Level,monster.Type,task.ExperienceMultiplier)>0);
         }
+        // Reuse the caller's open provider and explicitly prepare both children
+        // needed by this continuation chain.
+        var chapterCatalog=new LocalQuestCatalog(provider);Check.Equal(5,chapterCatalog.Prepare([3145,4873,3146,3157,3054]));
+        var chapter=chapterCatalog.Get(3146)??throw new InvalidDataException("Actual chapter quest is missing");
+        var passive=chapterCatalog.Get(3157)??throw new InvalidDataException("Actual passive-object child is missing");
+        var terminal=chapterCatalog.Get(3054)??throw new InvalidDataException("Actual terminal map child is missing");
+        Check.Equal(LocalQuestKind.QuestClear,chapter.Kind);Check.True(chapter.Children.SequenceEqual(new ushort[]{3157,3054}));
+        Check.Equal((ushort)4873,chapter.Required.Single().Single());
+        Check.Equal(LocalQuestKind.HuntEnemy,passive.Kind);Check.True(passive.Data.SequenceEqual(new[]{3,-1,13099,3,1}));
+        Check.Equal(LocalQuestKind.ClearMap,terminal.Kind);Check.Equal(76136,terminal.Data.Single());
+        foreach(var objective in new[]{chapter,passive,terminal})Check.Equal(3,objective.DestinationDungeons.Single());
+        Check.Equal((ushort)3146,passive.Parent);Check.Equal((ushort)3146,terminal.Parent);
+        var continuation=fresh with {Level=3,Gameplay=fresh.Gameplay with {Quests=LocalQuestState.Empty with
+            {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3145,1).Add(4873,1)}}};
+        continuation=LocalQuestsRules.Accept(continuation,assets,chapter,chapterCatalog);
+        continuation=LocalQuestsRules.Accept(continuation,assets,passive,chapterCatalog);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Accept(continuation,assets,terminal,chapterCatalog));
+        var next=catalog.GetForCharacter(2,3,continuation,3146,[3146,3157])!;
+        Check.Equal(next,catalog.GetForCharacter(2,3,continuation,0,[3146,3157])!);
+        Check.Equal((byte)2,next.MazeIndex);Check.Equal(76131U,next.Start.MapId);
+        Check.True(next.QuestConnections.SetEquals(new ushort[]{3146}));Check.Equal(6,next.Rooms.Length);
+        Check.True(next.Start.PassiveObjectCodes.Take(4).SequenceEqual(new uint[]{3,4,109006903,109006903}));
+        Check.Equal(1,next.Start.PassiveObjectCodes.Count(code=>code==13099));
+        Check.True(next.Start.PassiveObjectCodes.Count(code=>code==245)>1);
+        Check.Equal(76136U,next.Rooms.Single(room=>room.X==next.BossX&&room.Y==next.BossY).MapId);
+        Check.True(!next.Rooms.Any(room=>room.MapAliases.Contains(58553)));
     }
     private static byte[] EntryBody(uint id=3)
     {var b=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(b,id);b[9]=255;b[10]=255;return b;}
