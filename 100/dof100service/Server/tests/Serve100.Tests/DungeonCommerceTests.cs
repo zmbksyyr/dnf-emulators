@@ -196,7 +196,11 @@ internal static class DungeonCommerceTests
         var template=new CommerceIntegrationTests.Characters().Get(0)! with
             {Gameplay=new([],new(0,13,3,0,144,156,20261012,100,80),LocalQuestState.Empty,true)};
         using(var write=await store.PrepareCreateAsync(account,"副本商务",template,1,default)){write.Commit();account=write.Proposed;}
-        var character=account.Characters[0] with {Town=38,Area=2,X=80,Y=211,State=0,RoomReturnPoint=new(38,0,699,284,5),Revision=account.Characters[0].Revision+1};
+        // Selection preserves the persisted character revision. Only an
+        // already selected TownReady owner can commit a separate town motion.
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters[0]},false,default)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
+        var character=account.Selected! with {Town=38,Area=2,X=80,Y=211,State=0,RoomReturnPoint=new(38,0,699,284,5),Revision=account.Selected!.Revision+1};
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=character,Characters=[character]},false,default)){write.Commit();account=write.Proposed;}
         var assets=await store.ReadAssetsAsync(account,default);var items=new Items();var item=items.Get(20)!;
         ImmutableArray<LocalAssetGrant> grants=[new(item,1,new(1234567,45)),new(item,1,new(2345678,45))];
