@@ -91,9 +91,11 @@ internal static class LocalDungeonSelectionReturnTests
             // New characters start in the home room (Area1); qualify the outdoor
             // origin through the real room-return command before changing gate.
             (new LocalRoomReturnCommand(),"RoomReturned"),(new LocalTownChangeCommand(38,2,84,249,5,38,0),"TownAreaChanged"),
-            (new FixtureState(0,new(38,0,699,284,5)),"Fixture"),(new Seed(),"Fixture")})
+            (new FixtureState(0,new(38,0,699,284,5)),"PositionSaved"),(new Seed(),"Fixture")})
         {
             var result=await session.SubmitAsync(command);
+            Check.True(command is Seed?result.Outcome is SeedOutcome:result.Outcome is LocalEntryOutcome,
+                $"Selector fixture {command.GetType().Name}: unexpected outcome {result.Outcome?.GetType().Name}");
             Check.True(result.Status==status,$"Selector fixture {command.GetType().Name}: expected {status}, received {result.Status}");
         }
         var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
@@ -152,7 +154,9 @@ internal static class LocalDungeonSelectionReturnTests
         string path=Path.Combine(Program.Work,"selector-rollback-"+Guid.NewGuid().ToString("N")+".sqlite");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         await using var session=new GameSession(8,new Executor(store));await Initialize(session);
-        Check.Equal("Fixture",(await session.SubmitAsync(new FixtureState(3))).Status);
+        var fixture=await session.SubmitAsync(new FixtureState(3));
+        Check.True(fixture.Outcome is LocalEntryOutcome {Status:LocalEntryStatus.PositionSaved});
+        Check.Equal("PositionSaved",fixture.Status);
         Check.Equal((byte)3,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.State);
         Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
         string before=Facts(path);var selector=session.Snapshot.Get<LocalDungeonState>()!;
