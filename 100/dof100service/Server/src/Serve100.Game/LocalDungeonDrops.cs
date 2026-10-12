@@ -1,0 +1,196 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Template=null,uint QualitySeed=0,ushort Durability=0);
+public interface ILocalDungeonDropCatalog
+{
+    string Hash { get; }
+    ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
+}
+// A ground object is a frozen reward qualification. Inventory UID allocation belongs to the pickup transaction.
+public sealed record LocalDungeonGroundDrop(uint ObjectKey,byte RoomX,byte RoomY,ushort MonsterActor,
+    ushort OwnerActorKey,string DeathKey,LocalDungeonDropReward Reward)
+{
+    public ushort SceneSlot { get; init; }
+}
+public sealed record LocalDungeonPickupCommand(uint ObjectKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public enum LocalDungeonPickupStatus { Accepted,Replay,Rejected }
+public sealed record LocalDungeonPickupOutcome(LocalDungeonPickupStatus Result,LocalAccountSnapshot Account,
+    LocalAssetsSnapshot? Assets,LocalDungeonState Run,LocalDungeonGroundDrop? Drop=null,
+    LocalAssetGrantResult? Granted=null,bool Apply=false,string? Reason=null) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
+}
+public sealed record LocalDungeonPickupReceiptInput(string Version,string Account,Guid OwnerGuid,long Epoch,
+    ushort Character,Guid RunId,uint Dungeon,byte Maze,uint MapId,LocalDungeonGroundDrop Drop,
+    string DropRuleHash,string DeathInput,string DeathResult,string Body);
+public sealed record LocalDungeonPickupReceiptResult(LocalDungeonGroundDrop Drop,ushort DestinationSlot);
+
+public static class LocalDungeonDropRules
+{
+    public const int MaximumDropsPerDeath=16;
+    public const string PickupVersion="local100-ground-pickup/v1";
+    public static uint ObjectKey(ushort actor,int index)
+    {
+        if(actor is <402 or ushort.MaxValue || index is <0 or >=MaximumDropsPerDeath)
+            throw new InvalidDataException("Ground object identity is outside the generated actor space");
+        return ((uint)actor<<16)|checked((uint)(index+1));
+    }
+    public static void ValidateReward(LocalDungeonDropReward reward)
+    {
+        if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Template is null)
+        {
+            if(reward.Gold==0 || reward.QualitySeed!=0 || reward.Durability!=0)
+                throw new InvalidDataException("Ground gold qualification is invalid");
+            return;
+        }
+        var template=reward.Template;
+        if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)
+            || template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
+            || reward.Durability>template.MaximumDurability
+            || reward.QualitySeed is 0 or >=999999999)
+            throw new InvalidDataException("Ground item requires a complete supported ordinary reward");
+    }
+    public static ImmutableArray<LocalDungeonGroundDrop> Freeze(LocalDungeonState run,LocalDungeonRoom room,
+        ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards)
+    {
+        if(rewards.IsDefault || rewards.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
+            throw new InvalidDataException("Ground reward owner or capacity is invalid");
+        if(run.NextGroundSlot<1 || (long)run.NextGroundSlot+rewards.Length>ushort.MaxValue)
+            throw new InvalidDataException("This run has exhausted its ground scene slots");
+        string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        return rewards.Select((reward,index)=>
+        {
+            ValidateReward(reward);
+            return new LocalDungeonGroundDrop(ObjectKey(actor,index),room.X,room.Y,actor,ownerActorKey,deathKey,reward)
+                {SceneSlot=checked((ushort)(run.NextGroundSlot+index))};
+        }).ToImmutableArray();
+    }
+    public static void ValidateDrops(LocalDungeonState run,LocalDungeonRoom room,ushort actor,ushort ownerActorKey,
+        ImmutableArray<LocalDungeonGroundDrop> drops)
+    {
+        if(drops.IsDefault || drops.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
+            throw new InvalidDataException("Committed ground reward collection is unavailable");
+        string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        var slots=new HashSet<ushort>();
+        for(int i=0;i<drops.Length;i++)
+        {
+            var drop=drops[i];
+            if(drop is null || drop.ObjectKey!=ObjectKey(actor,i) || drop.RoomX!=room.X || drop.RoomY!=room.Y
+                || drop.MonsterActor!=actor || drop.OwnerActorKey!=ownerActorKey || drop.DeathKey!=deathKey
+                || drop.SceneSlot is 0 or ushort.MaxValue || !slots.Add(drop.SceneSlot))
+                throw new InvalidDataException("Committed ground object differs from its generated death qualification");
+            ValidateReward(drop.Reward);
+        }
+    }
+    public static bool BodyMatches(LocalDungeonPickupCommand command)=>!command.CompleteBody.IsDefault
+        && command.CompleteBody.Length==20 && command.CompleteBody[4]==0
+        && BinaryPrimitives.ReadUInt32LittleEndian(command.CompleteBody.AsSpan())==command.ObjectKey;
+    public static string PickupKey(LocalDungeonState run,LocalDungeonRoom room,uint objectKey)
+        =>$"dungeon-pickup:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{objectKey}";
+    public static string PickupInput(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
+        LocalDungeonGroundDrop drop,LocalDungeonDeathReceiptResult death,LocalRewardReceipt deathReceipt,
+        LocalDungeonPickupCommand command)=>JsonSerializer.Serialize(new LocalDungeonPickupReceiptInput(PickupVersion,
+            account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,run.Definition!.Id,
+            run.Definition.MazeIndex,room.MapId,drop,death.DropRuleHash,deathReceipt.Input,deathReceipt.Result,
+            Convert.ToBase64String(command.CompleteBody.AsSpan())));
+    internal static LocalAssetGrantResult? ReadPickupReceipt(LocalRewardReceipt receipt,string key,string input,
+        LocalDungeonGroundDrop drop,long revision)
+    {
+        if(receipt.Key!=key || receipt.Input!=input || receipt.Revision<=0 || receipt.Revision>revision)
+            throw new InvalidDataException("Pickup conflicts with its permanent complete-input receipt");
+        LocalDungeonPickupReceiptResult result;
+        try{result=JsonSerializer.Deserialize<LocalDungeonPickupReceiptResult>(receipt.Result)
+            ??throw new InvalidDataException("Pickup receipt result is absent");}
+        catch(JsonException error){throw new InvalidDataException("Pickup receipt result is malformed",error);}
+        if(result.Drop!=drop || receipt.Result!=JsonSerializer.Serialize(result) || receipt.Grants.IsDefault)
+            throw new InvalidDataException("Pickup receipt differs from the frozen ground reward");
+        if(drop.Reward.Template is null)
+        {
+            if(result.DestinationSlot!=0 || !receipt.Grants.IsEmpty)
+                throw new InvalidDataException("Gold pickup receipt contains an item grant");
+            return null;
+        }
+        if(receipt.Grants.Length!=1 || receipt.Grants[0] is not {} granted
+            || granted.InstanceId==Guid.Empty || granted.TemplateId!=drop.Reward.Template.TemplateId
+            || granted.Location!=0 || granted.Slot!=result.DestinationSlot || granted.Granted!=1
+            || granted.Slot<drop.Reward.Template.FirstBagSlot || granted.Slot>drop.Reward.Template.LastBagSlot)
+            throw new InvalidDataException("Pickup receipt lacks its actual committed inventory identity");
+        return granted;
+    }
+}
+
+/// <summary>Consumes a committed ground qualification once through the same owner and actual asset transaction.</summary>
+public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalDungeonPickupCommand pickup)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Reject(string reason)=>new("LocalDungeonPickup",
+            new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Rejected,account,assets,run,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId) || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready
+            || run.RunId==Guid.Empty || run.Death is not null || account.Selected is not {Gameplay.Initialized:true} character
+            || character.Gameplay.Progression.Hp==0 || !LocalDungeonDropRules.BodyMatches(pickup))
+            return Reject("Pickup requires a living current loaded player and complete native input");
+        var room=run.Room??run.Definition!.Start;
+        if(!run.InitializedRooms.Contains((room.X,room.Y)))return Reject("The pickup room was not confirmed loaded");
+        try
+        {
+            // This read also fences a stale durable owner, epoch or current revision before any replay.
+            assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
+            LocalAssetsRules.Validate(assets,account);
+            ushort actor=checked((ushort)(pickup.ObjectKey>>16));
+            var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
+            if(death.DropRuleHash is not {Length:64} || !death.DropRuleHash.All(Uri.IsHexDigit))
+                return Reject("The ground reward lacks frozen rule provenance");
+            LocalDungeonDropRules.ValidateDrops(run,room,actor,character.Id,death.Drops);
+            var drop=death.Drops.SingleOrDefault(row=>row.ObjectKey==pickup.ObjectKey);
+            if(drop is null)return Reject("The object is not a reward of this room's committed monster death");
+            var deathReceipt=assets.Receipts[drop.DeathKey];
+            if(deathReceipt.Revision>assets.Revision || deathReceipt.Key!=drop.DeathKey || !deathReceipt.Grants.IsEmpty)
+                return Reject("The death reward qualification has an invalid committed revision or grant");
+            string key=LocalDungeonDropRules.PickupKey(run,room,pickup.ObjectKey);
+            string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,death,deathReceipt,pickup);
+            if(assets.Receipts.TryGetValue(key,out var prior))
+            {
+                var granted=LocalDungeonDropRules.ReadPickupReceipt(prior,key,input,drop,assets.Revision);
+                if(run.GroundDrops.TryGetValue(pickup.ObjectKey,out var remaining) && remaining!=drop)
+                    return Reject("The published ground object conflicts with its committed source");
+                // Historical grants only describe the original result; publish no old snapshot or new asset increment.
+                return new("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Replay,
+                    account,assets,run,drop,granted));
+            }
+            if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
+                return Reject("The current ground object is absent or differs from its permanent death receipt");
+            ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
+                ?[new(template,1,new(drop.Reward.QualitySeed,drop.Reward.Durability))]:[];
+            var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
+            ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next).Single().Slot;
+            string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));
+            next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new(key,input,result));
+            var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
+            var write=await store.PrepareGameplayChangeAsync(account,assets,character,next,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,character,next);
+                var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision);
+                var success=new CommandEffect("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Accepted,
+                    write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true));
+                return new("LocalDungeonPickup",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Pickup commit rolled back")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Reject("Pickup account owner or revision is stale");}
+        catch(LocalEntryPersistenceException error){return Reject("Pickup persistence rolled back: "+error.Phase);}
+        catch(InvalidDataException error){return Reject(error.Message);}
+        catch(OverflowException){return Reject("Pickup wallet or quantity exceeds its capacity");}
+    }
+}

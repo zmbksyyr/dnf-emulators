@@ -1,0 +1,61 @@
+using System.Buffers.Binary;
+
+namespace Serve100.Protocol;
+
+public sealed record LocalSkillTrainingRow(ushort Id,byte Levels,bool Refund);
+public sealed record LocalSkillTrainingDto(byte Tree,byte Mode,LocalSkillTrainingRow[] Entries,byte[] Suffix);
+public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level);
+public static class LocalSkillsPackets
+{
+    public static LocalSkillTrainingDto ReadTraining(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<3)throw new ProtocolException("Skill training header is truncated");
+        int count=body[1],length=3+4*count;
+        if(count==0 || body.Length!=length && body.Length!=length+4)throw new ProtocolException("Skill training row boundary mismatch");
+        if(body[0] is not (0 or 255))throw new ProtocolException("Alternate skill tree is unsupported");
+        var rows=new LocalSkillTrainingRow[count];
+        for(int i=0;i<count;i++)
+        {
+            int at=2+4*i;ushort id=BinaryPrimitives.ReadUInt16LittleEndian(body[at..]);byte refund=body[at+2],levels=body[at+3];
+            if(id==0 || refund>1 || levels==0)throw new ProtocolException("Invalid skill training row");rows[i]=new(id,levels,refund==1);
+        }
+        byte mode=body[length-1];if(mode!=0 || rows.Select(r=>r.Id).Distinct().Count()!=count)throw new ProtocolException("Unsupported skill mode or duplicate rows");
+        return new(body[0],mode,rows,body[length..].ToArray());
+    }
+    public static (byte Tree,byte Source,byte Destination) ReadSlot(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=12 || body[0] is not (0 or 255) || body[1]>11 || body[2]>11 || body[1]==body[2])
+            throw new ProtocolException("Unsupported native active-skill slot body");
+        return(body[0],body[1],body[2]);
+    }
+    public static byte[] TrainingAccepted(byte tree,ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> changed,byte mode=0)
+    {
+        if(changed.Count>255 || tree is not (0 or 255) || mode!=0 || changed.Any(r=>r.Slot>254 || r.Id==0))throw new ProtocolException("Invalid skill ACK projection");
+        var w=new PacketWriter(9+changed.Count*5).U8(1).U8(tree).U16(sp).U16(tp).U8((byte)changed.Count);
+        foreach(var row in changed)w.U8((byte)row.Slot).U16(row.Id).U8(row.Level).U8(0);
+        return w.U8(mode).Bytes();
+    }
+    public static byte[] Rejected(ushort code=7)=>new PacketWriter(3).U8(0).U16(code==0?(ushort)7:code).Bytes();
+    public static byte[] SlotAccepted(byte tree,byte source,byte destination)=>new PacketWriter(4).U8(1).U8(tree).U8(source).U8(destination).Bytes();
+    public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)
+    {
+        if(rows.Count>255 || rows.Any(r=>r.Slot>254 || r.Id==0 || r.Level==0) || rows.Select(r=>r.Id).Distinct().Count()!=rows.Count
+            || rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count)throw new ProtocolException("Invalid learned skill projection");
+        var tree=new LocalGameplayProto().UInt(1,sp).UInt(2,tp);
+        foreach(var row in rows.OrderBy(r=>r.Id))tree.Message(3,new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level).Bytes());
+        // The proven native projection mirrors this one ordinary set into both
+        // visual trees; it does not grant separate saved builds or TP training.
+        byte[] normal=tree.Bytes();
+        byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,normal).Bytes();
+        return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();
+    }
+}
+// Small bounded protobuf encoder for the verified native100 gameplay messages.
+internal sealed class LocalGameplayProto
+{
+    private readonly List<byte> _bytes=[];
+    private void Var(ulong value){do{byte b=(byte)(value&127);value>>=7;_bytes.Add(value==0?b:(byte)(b|128));}while(value!=0);if(_bytes.Count>1024*1024)throw new ProtocolException("Gameplay protobuf exceeds its bound");}
+    public LocalGameplayProto UInt(int field,ulong value){if(field<=0)throw new ArgumentOutOfRangeException(nameof(field));Var((ulong)field<<3);Var(value);return this;}
+    public LocalGameplayProto Message(int field,byte[] value){Var(((ulong)field<<3)|2);Var((ulong)value.Length);_bytes.AddRange(value);return this;}
+    public byte[] Bytes()=>_bytes.ToArray();
+}

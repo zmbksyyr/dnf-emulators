@@ -1,0 +1,98 @@
+using System.Buffers.Binary;
+
+namespace Serve100.Protocol;
+
+public sealed record LocalNpcBuyRequest(uint TemplateId,uint Count,uint Shop,uint Npc);
+public sealed record LocalSaleRow(byte List,ushort Slot,uint Count,uint Checksum);
+public sealed record LocalSaleRequest(uint Npc,uint Shop,LocalSaleRow[] Rows);
+public sealed record LocalDisassemblyRequest(byte List,ushort ToolSlot,uint Npc,ushort[] Slots);
+public sealed record LocalMailRequest(long[] Ids,ushort State);
+public sealed record LocalCommerceItemView(ushort Slot,uint TemplateId,uint CountOrQuality,ushort Durability,byte[] Raw119);
+
+/// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
+public static class LocalCommercePackets
+{
+    public static LocalNpcBuyRequest ReadBuy(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=17 || body[16]!=0)throw new ProtocolException("Ordinary NPC buy requires17 bytes and kind0");
+        var r=new PacketReader(body);uint item=r.U32(),count=r.U32(),shop=r.U32(),npc=r.U32();r.U8();r.End();
+        if(item is 0 or uint.MaxValue || count>ushort.MaxValue)throw new ProtocolException("NPC buy identity/count outside native range");
+        return new(item,count,shop,npc);
+    }
+    public static LocalSaleRequest ReadSale(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<9 || body[8]==0 || body.Length!=9+11*body[8])throw new ProtocolException("Sale batch length/count mismatch");
+        var r=new PacketReader(body);uint npc=r.U32(),shop=r.U32();var rows=new LocalSaleRow[r.U8()];var keys=new HashSet<(byte,ushort)>();
+        for(int i=0;i<rows.Length;i++)
+        {
+            byte list=r.U8();ushort slot=r.U16();uint count=r.U32(),checksum=r.U32(),expected=unchecked(((uint)list+slot+count)*2);
+            if(list!=0 || slot is <3 or >344 || count==0 || !keys.Add((list,slot)) || checksum!=expected && checksum!=unchecked(expected+1))
+                throw new ProtocolException("Sale source/count/checksum is invalid");
+            rows[i]=new(list,slot,count,checksum);
+        }
+        r.End();return new(npc,shop,rows);
+    }
+    public static LocalDisassemblyRequest ReadDisassembly(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<8 || body[0]!=0 || body[7] is <1 or >56 || body.Length!=8+2*body[7])throw new ProtocolException("Disassembly length/count/list mismatch");
+        var r=new PacketReader(body);byte list=r.U8();ushort tool=r.U16();uint npc=r.U32();var slots=new ushort[r.U8()];
+        for(int i=0;i<slots.Length;i++)slots[i]=r.U16();r.End();
+        if(slots.Any(x=>x is <9 or >64) || slots.Distinct().Count()!=slots.Length)throw new ProtocolException("Disassembly source slots are invalid or repeated");
+        return new(list,tool,npc,slots);
+    }
+    public static uint ReadCash(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=19 || body[0]!=0 || body[1]!=0 || body[2]!=1 || body[3]!=0 || body[4]!=0 || body[5]!=255
+            || body[6] is not (0 or 255) || body[11..].IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Cash purchase requires one ordinary CERA product without gift/coupon/options");
+        uint item=BinaryPrimitives.ReadUInt32LittleEndian(body[7..]);if(item==0)throw new ProtocolException("Cash commodity is zero");return item;
+    }
+    public static LocalMailRequest ReadMail(ReadOnlySpan<byte> body,bool withState)
+    {
+        if(body.Length<4)throw new ProtocolException("Mail request count is missing");
+        var r=new PacketReader(body);uint count=r.U32();
+        if(count is <1 or >100 || body.Length!=4+count*8+(withState?2:0))throw new ProtocolException("Mail request length/count mismatch");
+        var ids=new long[count];for(int i=0;i<ids.Length;i++){ids[i]=r.I64();if(ids[i]<=0)throw new ProtocolException("Mail identity outside native range");}
+        ushort state=withState?r.U16():(ushort)0;r.End();if(ids.Distinct().Count()!=ids.Length)throw new ProtocolException("Mail request duplicates identities");
+        return new(ids,state);
+    }
+    // Reader339CD70: success+fourU32+native153+tail-count. Native fresh153 clears its last34 bytes.
+    public static byte[] Bought(uint gold,uint medal,uint cera,LocalCommerceItemView first)
+        =>new PacketWriter(171).U8(1).U32(GoldView(gold)).U32(medal).U32(0).U32(cera).Raw(Item119(first)).Raw(new byte[34]).U8(0).Bytes();
+    public static byte[] Rejected(ushort error=4)=>new PacketWriter(3).U8(0).U16(error).Bytes();
+    public static byte[] Sold(uint gold,IReadOnlyList<LocalSaleRow> rows)
+    {
+        if(rows.Count is <1 or >255)throw new ProtocolException("Sale reply count invalid");
+        var w=new PacketWriter().U8(1).U32(GoldView(gold)).U32((uint)rows.Count);
+        foreach(var row in rows)w.U8(row.List).U16(row.Slot).U32(row.Count);return w.Bytes();
+    }
+    public static byte[] Disassembled(byte list,ushort tool,IReadOnlyList<ushort> slots,IReadOnlyList<(ushort Slot,uint Template,uint Granted)> grants)
+    {
+        if(slots.Count is <1 or >56 || grants.Count is <1 or >255)throw new ProtocolException("Disassembly reply count invalid");
+        var w=new PacketWriter().U8(1).U8((byte)slots.Count);foreach(ushort slot in slots)w.U16(slot);
+        w.U8(list).U16(tool).U8((byte)grants.Count);foreach(var row in grants)w.U16(row.Slot).U32(row.Template).U32(row.Granted);return w.Bytes();
+    }
+    public static byte[] CashBought(uint commodity)=>new PacketWriter(24).U8(1).U8(0).I32(-1).U32(commodity).U32(0).U32(0).U32(0).U16(0).Bytes();
+    public static byte[] CashRejected(uint commodity,ushort error=20)
+    {
+        if(error is not (4 or 11 or 20 or 21))throw new ProtocolException("Unsupported cash error");
+        return new PacketWriter(24).U8(0).U16(error).U8(0).I32(-1).U32(commodity).U32(0).U32(0).U32(0).Bytes();
+    }
+    public static byte[] Claimed(IReadOnlyList<(long Mail,long Claim)> claims)
+    {
+        if(claims.Count is <1 or >100)throw new ProtocolException("Mail reply count invalid");
+        var w=new PacketWriter().U8(1).U32((uint)claims.Count);foreach(var row in claims)w.I64(row.Mail).I64(row.Claim).U32(0);return w.Bytes();
+    }
+    public static byte[] MailChanged(IReadOnlyList<long> ids,ushort state)
+    {
+        var w=new PacketWriter().U8(1).U32((uint)ids.Count);foreach(long id in ids)w.I64(id).U16(state);return w.Bytes();
+    }
+    public static byte[] Item119(LocalCommerceItemView item)
+    {
+        if(item.TemplateId is 0 or uint.MaxValue || item.CountOrQuality==0 || item.Raw119.Length!=119)throw new ProtocolException("Invalid ordinary commerce row");
+        var row=(byte[])item.Raw119.Clone();BinaryPrimitives.WriteUInt16LittleEndian(row,item.Slot);
+        BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),item.TemplateId);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(6),item.CountOrQuality);
+        BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(11),item.Durability);return row;
+    }
+    public static uint GoldView(uint stored)=>Math.Min(stored,int.MaxValue);
+}

@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $entryRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
-$entryNext=Join-Path $entryRoot 'Server/Next'
+$entryNext=Join-Path $entryRoot 'Server'
 $entryShell=if($env:OS -eq 'Windows_NT'){Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'}else{Join-Path $PSHOME 'pwsh'}
 $entryExit=1
 Push-Location -LiteralPath $entryRoot
@@ -35,7 +35,7 @@ try {
             exit 0
         }
         if(![IO.File]::Exists($entryBaseline)){throw 'Capture the task baseline before editing.'}
-        $entryBefore=Get-Content -LiteralPath $entryBaseline -Raw|ConvertFrom-Json
+        $entryBefore=Get-Content -LiteralPath $entryBaseline -Raw -Encoding UTF8|ConvertFrom-Json
         if($entryBefore.Schema -ne 1 -or !$entryBefore.Files){throw 'Invalid task baseline.'}
         $entryBeforePaths=@($entryBefore.Files|ForEach-Object{$_.Path+'='+$_.SHA256+'='+$_.Exists})
         $entryAfterPaths=@($entryManifest|ForEach-Object{$_.Path+'='+$_.SHA256+'='+$_.Exists})

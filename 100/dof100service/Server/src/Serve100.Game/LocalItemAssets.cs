@@ -1,0 +1,170 @@
+using System.Collections.Immutable;
+using System.Buffers.Binary;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Serve100.Game;
+
+public enum LocalItemKind { Weapon, Equipment, Stackable }
+public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort FirstBagSlot,ushort LastBagSlot,
+    ushort WornSlot,uint StackLimit,ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
+{
+    // Existing first-wave Equipment rows used unverified internal slots. Never reinterpret them on load.
+    public bool WornSlotIsNative { get; init; }
+}
+public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
+    byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false);
+public sealed record LocalItemAsset(Guid InstanceId,LocalItemTemplate Template,uint Count,byte Location,ushort Slot,
+    LocalItemAttributes Attributes,ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
+public sealed record LocalAssetGrant(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes,
+    ImmutableArray<byte> Raw119=default,ImmutableArray<byte> Detail=default,Guid PreserveIdentity=default);
+public sealed record LocalAssetDebit(Guid InstanceId,uint Count,LocalItemAsset? Expected=null);
+public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
+// Each business supplies its own stable source identity and full input/result, never a frame sequence.
+public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
+{
+    public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
+}
+public sealed record LocalAssetGrantResult(Guid InstanceId,uint TemplateId,byte Location,ushort Slot,uint Granted);
+
+public static class LocalItemRules
+{
+    public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
+    public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
+        item.Template.Kind==LocalItemKind.Equipment && item.Template.WornSlotIsNative && item.Slot==item.Template.WornSlot
+            && item.Slot!=12 && OrdinaryWearSlots.Contains(item.Slot);
+    public static bool ValidTemplate(LocalItemTemplate t)=>t.TemplateId is >0 and <uint.MaxValue
+        && Enum.IsDefined(t.Kind) && t.FirstBagSlot<=t.LastBagSlot && t.FirstBagSlot>=3 && t.LastBagSlot<=344
+        && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit)
+        && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
+            : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
+    public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Location switch
+    {
+        0=>item.Slot>=item.Template.FirstBagSlot && item.Slot<=item.Template.LastBagSlot,
+        2=>item.Slot<assets.PersonalCargoCapacity,
+        12=>item.Slot<assets.AccountCargoCapacity,
+        3=>WearSlot(item),
+        _=>false
+    };
+    public static bool Same(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId && a.Template==b.Template
+        && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
+        && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
+    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template
+        && a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
+        && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
+    public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
+    public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
+    {
+        if((!pending && item.InstanceId==Guid.Empty) || !ValidTemplate(item.Template) || item.Count==0 || item.Count>item.Template.StackLimit
+            || !Position(item,assets) || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault
+            || item.Detail.Length>65536 || item.Attributes.Durability>item.Template.MaximumDurability
+            || item.Template.Kind!=LocalItemKind.Stackable && (item.Count!=1 || item.Attributes.QualitySeed is 0 or >=999999999))
+            throw new InvalidDataException("Invalid asset identity, core, detail, quantity or container");
+    }
+    public static LocalItemAsset FromWeapon(LocalWeaponAsset row)=>new(row.Weapon.InstanceId,
+        new(row.Weapon.TemplateId,LocalItemKind.Weapon,9,64,12,1,row.Weapon.MaximumDurability,row.Weapon.MinimumLevel,row.Weapon.UsableJobs,row.Weapon.ResourceHash),
+        1,row.Location,row.Slot,row.Attributes??new(row.Weapon.QualitySeed,row.Weapon.Durability,
+            row.Raw119.Length==119?row.Raw119[10]:(byte)0,row.Raw119.Length==119?row.Raw119[0x57]:(byte)0,
+            row.Raw119.Length==119?row.Raw119[19]:(byte)0,row.Raw119.Length==119?BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2)):(ushort)0,
+            Binding:row.Raw119.Length==119?row.Raw119[13]:(byte)0),row.Raw119,row.Detail.IsDefault?[]:row.Detail);
+    public static LocalWeaponAsset ToWeapon(LocalItemAsset row)=>new(new(row.InstanceId,row.Template.TemplateId,row.Attributes.QualitySeed,
+        row.Attributes.Durability,row.Template.MaximumDurability,row.Template.MinimumLevel,row.Template.UsableJobs,row.Template.ResourceHash),
+        row.Location,row.Slot,row.Raw119,row.Attributes,row.Detail);
+    public static ImmutableArray<LocalItemAsset> All(LocalAssetsSnapshot assets)=>assets.Weapons.Select(FromWeapon).Concat(assets.Items).ToImmutableArray();
+    public static LocalAssetsSnapshot WithItems(LocalAssetsSnapshot assets,IEnumerable<LocalItemAsset> rows)
+    {
+        var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
+            Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
+    }
+    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
+        && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
+        && a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r))
+        && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
+    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>a.Key==b.Key && a.Input==b.Input
+        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
+    public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
+        =>JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
+    public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
+    {
+        static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new
+            {row.Template,row.Attributes,row.Raw119,row.Detail})).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
+        var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
+    }
+    public static bool OrdinaryNew(LocalItemAsset row)=>row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+        && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
+        && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && row.Attributes.ExpiresAt is null && !row.Attributes.Locked
+        && row.Raw119.Length==119 && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0);
+}
+
+public static class LocalAssetMutations
+{
+    public static LocalGameplayProfile PlanSpecialGrant(LocalGameplayProfile before,params LocalSpecialAssetGrant[] grants)
+        =>LocalSpecialAssetsRules.PlanGrant(before,grants.ToImmutableArray());
+    public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
+        LocalRewardReceipt? receipt=null)
+    {
+        if(!before.Current(account))throw new LocalEntryLeaseException();
+        if(receipt is not null && before.Receipts.TryGetValue(receipt.Key,out var prior))
+        {
+            if(prior.Input!=receipt.Input || prior.Result!=receipt.Result)throw new InvalidDataException("Reward receipt conflicts with its original frozen input or result");
+            return before;
+        }
+        var items=LocalItemRules.All(before).ToList();
+        foreach(var debit in debits)
+        {
+            var row=items.SingleOrDefault(x=>x.InstanceId==debit.InstanceId)??throw new InvalidDataException("Asset source is absent");
+            if(debit.Count==0 || debit.Count>row.Count || row.Attributes.Locked || row.Attributes.ExpiresAt is {} end && end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+                || debit.Expected is {} expected && !LocalItemRules.Same(row,expected))throw new InvalidDataException("Asset source quantity, lock, expiry or identity changed");
+            items.Remove(row);if(debit.Count<row.Count)items.Add(row with {Count=row.Count-debit.Count});
+        }
+        foreach(var grant in grants)
+        {
+            var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
+            var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,0,grant.Template.FirstBagSlot,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
+            if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0
+                || grant.PreserveIdentity==Guid.Empty && !LocalItemRules.OrdinaryNew(sample))
+                throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
+            if(grant.PreserveIdentity!=Guid.Empty)
+            {
+                var original=account.Selected!.Gameplay.ReservedAssets().SingleOrDefault(x=>x.InstanceId==grant.PreserveIdentity);
+                if(original is null || !LocalItemRules.Same(original,sample with {Count=grant.Count,Location=original.Location,Slot=original.Slot}))
+                    throw new InvalidDataException("Identity-preserving grant must transfer an exact committed reserved asset");
+            }
+            LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
+            if(grant.Template.Kind==LocalItemKind.Stackable && grant.PreserveIdentity==Guid.Empty)
+                foreach(var row in items.Where(x=>x.Location==0 && LocalItemRules.Stack(x,sample) && x.Count<x.Template.StackLimit).OrderBy(x=>x.Slot).ToArray())
+                {uint take=Math.Min(left,row.Template.StackLimit-row.Count);items[items.IndexOf(row)]=row with {Count=row.Count+take};left-=take;if(left==0)break;}
+            while(left>0)
+            {
+                int slot=Enumerable.Range(grant.Template.FirstBagSlot,grant.Template.LastBagSlot-grant.Template.FirstBagSlot+1)
+                    .FirstOrDefault(n=>items.All(x=>x.Location!=0 || x.Slot!=n),-1);
+                if(slot<0)throw new InvalidDataException("Asset destination category is full");
+                uint take=Math.Min(left,grant.Template.StackLimit);
+                if(grant.PreserveIdentity!=Guid.Empty && (left!=grant.Count || take!=grant.Count || items.Any(x=>x.InstanceId==grant.PreserveIdentity)))
+                    throw new InvalidDataException("Identity-preserving transfer must retain one complete instance");
+                items.Add(sample with {Slot=checked((ushort)slot),Count=take});left-=take;
+            }
+        }
+        static long Balance(long value,long delta,long maximum){long next=checked(value+delta);return next>=0&&next<=maximum?next:throw new InvalidDataException("Wallet funds are insufficient or overflow");}
+        var next=LocalItemRules.WithItems(before,items) with {Gold=Balance(before.Gold,wallet.Gold,uint.MaxValue),Coin=Balance(before.Coin,wallet.Coin,uint.MaxValue),Cera=Balance(before.Cera,wallet.Cera,int.MaxValue)};
+        if(receipt is not null)
+        {
+            if(string.IsNullOrWhiteSpace(receipt.Key)||receipt.Key.Length>256||receipt.Input.Length>65536||receipt.Result.Length>65536)
+                throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
+            next=next with {Receipts=next.Receipts.Add(receipt.Key,receipt)};
+        }
+        return next;
+    }
+    public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
+        =>PlanChange(account,before,[],grants.ToImmutableArray(),new());
+    public static LocalAssetsSnapshot Consume(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetDebit[] debits)
+        =>PlanChange(account,before,debits.ToImmutableArray(),[],new());
+    public static ImmutableArray<LocalAssetGrantResult> Granted(LocalAssetsSnapshot before,LocalAssetsSnapshot after)
+    {
+        var previous=LocalItemRules.All(before).ToDictionary(x=>x.InstanceId);
+        return LocalItemRules.All(after).OrderBy(row=>row.Location).ThenBy(row=>row.Slot).Select(row=>new LocalAssetGrantResult(row.InstanceId,row.Template.TemplateId,row.Location,row.Slot,
+            previous.TryGetValue(row.InstanceId,out var old)?row.Count>old.Count?row.Count-old.Count:0:row.Count))
+            .Where(x=>x.Granted>0).ToImmutableArray();
+    }
+}

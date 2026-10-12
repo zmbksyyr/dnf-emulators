@@ -1,0 +1,37 @@
+{
+  "Server": {
+    "Address": "127.0.0.1",
+    "ChannelPort": 7001,
+    "GamePort": 10019,
+    "MaximumConnections": 16,
+    "ReceiveChunkBytes": 8192,
+    "MaximumFrameBytes": 1048576,
+    "ReceiveQueueCapacity": 16,
+    "SendQueueCapacity": 8,
+    "SessionQueueCapacity": 16
+  },
+  "Storage": {
+    "Database": "runtime/data/next-local.db",
+    "TestDatabase": "runtime/test-modules/counter.db"
+  },
+  "TestModules": {
+    "CounterEnabled": false,
+    "SharedBoundaryEnabled": false
+  },
+  "Gameplay": {
+    "LocalAccountEnabled": true,
+    "ClientDelegatedCombatEnabled": true,
+    "ChannelScript": "Data/channel_info.etc"
+  },
+  "Diagnostics": {
+    "Frames": "runtime/logs/frames.jsonl"
+  },
+  "Resources": {
+    "Pvf": "Data/Pvf/Script.pvf",
+    "Probe": "character/exptable.tbl",
+    "ClientProfile": "Data/Pvf/Client100Profile.json"
+  },
+  "Lifecycle": {
+    "StopFile": "runtime/stop.request"
+  }
+}

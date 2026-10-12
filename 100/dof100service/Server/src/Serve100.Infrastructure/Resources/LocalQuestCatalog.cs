@@ -1,0 +1,191 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed class LocalQuestCatalog(PvfResourceProvider resources) : ILocalQuestCatalog
+{
+    private ImmutableDictionary<ushort,LocalQuestDefinition> _quests=ImmutableDictionary<ushort,LocalQuestDefinition>.Empty;
+    private ImmutableDictionary<ushort,LocalQuestExperiencePolicy> _experience=ImmutableDictionary<ushort,LocalQuestExperiencePolicy>.Empty;
+    private LocalQuestExperienceTable? _table;
+    public ImmutableArray<LocalQuestDefinition> All=>_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
+    public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item))).Select(r=>r.Template).Distinct().Order().ToImmutableArray();
+    public LocalQuestDefinition? Get(ushort id)=>_quests.GetValueOrDefault(id);
+    public int Prepare(IEnumerable<ushort>? ids=null)
+    {
+        // Native100 indexes quests in list/quest.lst. Its full entries point
+        // into n_quest/; the script directory is not the index category.
+        var index=resources.ReadIndex("quest",1024*1024);var selected=ids?.ToHashSet();
+        var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
+        _table=LocalQuestExperienceTable.Parse(resources.ReadText("n_quest/questparameter.etc",1024*1024));
+        foreach(var entry in index.Entries)
+        {
+            if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
+            ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
+            try{rows.Add(id,Parse(id,text));policies.Add(id,ExperiencePolicy(text));}
+            catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
+        }
+        _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
+    }
+    public uint ExperienceReward(LocalQuestDefinition quest,byte level)
+    {
+        if(_table is null || !_experience.TryGetValue(quest.Id,out var policy))throw new InvalidDataException("Quest experience policy is unsupported or unprepared");
+        return _table.Calculate(policy,level);
+    }
+    private static readonly string[] Jobs=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
+    private static int Job(string text){string tag=LocalGameplayResourceText.Tag(text);int value=Array.IndexOf(Jobs,tag);return tag is "" or "all"?-1:value>=0?value:throw new InvalidDataException("Unknown quest job restriction");}
+    public static LocalQuestDefinition Parse(ushort id,string text)
+    {
+        string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
+        ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
+        int Scalar(string name,int fallback)=>LocalGameplayResourceText.Scalar(text,name,fallback);
+        foreach(string name in new[]{"depend give item","reward selection int data","clear reward item","account collision quest","event quest","is account quest","expertjob level","monster reward item","enemy reward item"})
+            if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
+        // Native [account quest] is a presence flag and is commonly empty.
+        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0
+            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
+            throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
+        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system"))throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
+        string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
+            "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
+            "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
+            "condition under clear"=>LocalQuestKind.ClearCondition,_=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
+        var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;
+        switch(kind)
+        {
+            case LocalQuestKind.MeetNpc: if(subtype!=-1||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");break;
+            case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
+            case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
+                int stride=kind==LocalQuestKind.HuntEnemy?5:4;
+                if(subtype!=-1||data.Length%stride!=0||data.Length/stride is <1 or >3 || data.Chunk(stride).Any(r=>(r[0]!=-1&&r[0]<=0)||r[1]!=-1||r[2]<=0||r[^1] is <1 or >511||stride==5&&r[3] is not (1 or 2 or 3)))
+                    throw new InvalidDataException("Hunt objective requires ordinary difficulty, positive monster codes and one to three bounded rows");break;
+            case LocalQuestKind.Seeking: case LocalQuestKind.SeekAndMeetNpc:
+                int length=data.Length-(kind==LocalQuestKind.SeekAndMeetNpc?1:0);
+                if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>31||data.Any(n=>n<=0))throw new InvalidDataException("Invalid collection objective");
+                materials=Enumerable.Range(0,length/2).Select(i=>new LocalQuestItemRequirement((uint)data[i*2],(uint)data[i*2+1])).ToImmutableArray();break;
+            case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
+            case LocalQuestKind.ReachRange: if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");break;
+            case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
+        }
+        var destinationDungeons=ImmutableArray<int>.Empty;
+        if(kind==LocalQuestKind.ClearMap)
+        {
+            var dungeonInfo=Data("dungeon info");if(dungeonInfo.Length%2!=0)throw new InvalidDataException("Quest dungeon info requires dungeon/difficulty pairs");
+            destinationDungeons=dungeonInfo.Where((value,index)=>index%2==0&&value>0).Distinct().ToImmutableArray();
+        }
+        var levels=Data("level");if(levels.Length>2 || levels.Any(n=>n<1))throw new InvalidDataException("Invalid quest level restriction");int low=levels.IsEmpty?1:levels[0],high=levels.Length<2?255:Math.Min(255,levels[1]);
+        if(low>255||high<low)throw new InvalidDataException("Quest level restriction exceeds native level range");
+        ushort IdValue(int n)=>n is >0 and <30000?(ushort)n:throw new InvalidDataException("Quest dependency ID is out of range");
+        var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray()).ToImmutableArray();
+        if(required.Any(g=>g.IsEmpty))throw new InvalidDataException("Empty prerequisite group would broaden eligibility");
+        var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
+        foreach(string block in LocalGameplayResourceText.Blocks(text,"pre required quest answer"))
+        {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}
+        var collisions=LocalGameplayResourceText.Blocks(text,"collision quest").SelectMany(b=>LocalGameplayResourceText.Integers(b)).Select(IdValue).ToImmutableArray();
+        int job=Job(LocalGameplayResourceText.Section(text,"job")),grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=Scalar("main quest",0);
+        if(grow is <-1 or >5 || awakening is <-1 or >3 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
+        var targets=Targets(text,"target character");var nonTargets=Targets(text,"non target character");
+        string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
+        var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
+        int chain=Scalar("job change quest",0);
+        if(reward=="awakening type")
+        {
+            var rewardData=LocalGameplayResourceText.Integers(rewardText);
+            if(grade!="epic"||kind!=LocalQuestKind.ClearMap||rewardData.Length!=1||rewardData[0]!=1||!nonTargets.IsEmpty)throw new InvalidDataException("Unsupported advancement reward shape");
+            if(chain==2&&job>=0&&job is not (9 or 10)&&grow is >=1 and <=5&&awakening==0&&targets.IsEmpty)award=new((byte)job,(byte)grow);
+            else if(chain==0&&job==-1&&grow==-1&&awakening==-1&&targets.Length==1&&targets[0] is {Job:9 or 10,Grow:0,Awakening:-1} target)award=new((byte)target.Job,0);
+            else throw new InvalidDataException("Only exact PVF first-awakening branches are supported");
+        }
+        else
+        {
+            if(chain!=0)throw new InvalidDataException("Class change or later awakening is unsupported");
+            if(reward=="item")
+            {
+                (rewards,rewardRows)=ItemRewards(rewardText);
+            }
+            else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
+        }
+        return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
+            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons};
+    }
+    // Native100/fd59e68 QuestItemRewards: template [job] job grow count;
+    // unconditioned rows are template count, and only0 0 is a gold placeholder.
+    // Validate every row before character filtering, including unselected jobs.
+    private static (ImmutableArray<LocalQuestItemRequirement>,ImmutableArray<LocalQuestRewardRow>) ItemRewards(string text)
+    {
+        var tokens=Regex.Matches(text,@"\G\s*(?<token>-?\d+|`\[job\]`)\s*");
+        if(tokens.Count==0?text.Length!=0:tokens[^1].Index+tokens[^1].Length!=text.Length)throw new InvalidDataException("Quest item reward contains unsupported syntax");
+        var plain=ImmutableArray.CreateBuilder<LocalQuestItemRequirement>();var rows=ImmutableArray.CreateBuilder<LocalQuestRewardRow>();int at=0;
+        long Integer()=>at<tokens.Count&&long.TryParse(tokens[at++].Groups["token"].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long value)
+            ?value:throw new InvalidDataException("Quest item reward requires complete integer rows");
+        while(at<tokens.Count)
+        {
+            long template=Integer();int job=-1,grow=-1;
+            if(at<tokens.Count&&tokens[at].Groups["token"].Value=="`[job]`")
+            {
+                at++;long jobValue=Integer(),growValue=Integer();
+                if(jobValue is <0 or >15||growValue is <-1 or >5)throw new InvalidDataException("Quest reward job/grow condition is out of range");
+                job=(int)jobValue;grow=(int)growValue;
+            }
+            long count=Integer();if(template==0&&count==0&&job==-1)continue;
+            if(template is <=0 or >uint.MaxValue||count is <=0 or >uint.MaxValue)throw new InvalidDataException("Gold or invalid item reward is unsupported");
+            var item=new LocalQuestItemRequirement((uint)template,(uint)count);
+            if(job==-1)plain.Add(item);rows.Add(new(item,job,grow));
+        }
+        return (plain.ToImmutable(),rows.ToImmutable());
+    }
+    private static ImmutableArray<LocalQuestTarget> Targets(string text,string tag)
+    {
+        var result=ImmutableArray.CreateBuilder<LocalQuestTarget>();
+        foreach(string block in LocalGameplayResourceText.Blocks(text,tag))
+        {
+            int offset=0;var matches=Regex.Matches(block,@"\G\s*`\[([^\]]+)\]`\s+(-?\d+)\s+(-?\d+)\s*");
+            foreach(Match row in matches){int grow=int.Parse(row.Groups[2].Value),awake=int.Parse(row.Groups[3].Value);if(grow is <-1 or >5||awake is <-1 or >3)throw new InvalidDataException("Invalid target character tuple");result.Add(new(Job(row.Groups[1].Value),grow,awake));offset=row.Index+row.Length;}
+            if(matches.Count==0||offset!=block.Length)throw new InvalidDataException("Malformed target character tuple");
+        }
+        return result.ToImmutable();
+    }
+    private static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static LocalQuestDefinition Unsupported(ushort id,string text,string reason)=>new(id,LocalQuestKind.Unsupported,-1,[],Hash(text),1,255,-1,-1,-1,"",0,[],[],[],[],[],[],[],[],null,reason);
+    public static LocalQuestExperiencePolicy ExperiencePolicy(string text)
+    {
+        var levels=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"level"));
+        return new(levels.IsEmpty?1:levels[0],LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"difficulty")),
+            LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,"grade"))=="epic",
+            Regex.IsMatch(text,@"(?im)^\s*\[ignore quest level 4 exp\]"),LocalGameplayResourceText.Section(text,"attribute").Contains("not give exp quest",StringComparison.OrdinalIgnoreCase));
+    }
+}
+public sealed record LocalQuestExperiencePolicy(int Level,string Difficulty,bool Epic,bool IgnoreLevel,bool NoExperience);
+public sealed class LocalQuestExperienceTable
+{
+    private readonly ImmutableArray<long> _base;
+    private readonly ImmutableDictionary<string,long> _difficulty;
+    private readonly ImmutableDictionary<string,ImmutableArray<int>> _penalties;
+    private readonly int _basic;
+    private LocalQuestExperienceTable(ImmutableArray<long> values,ImmutableDictionary<string,long> difficulty,ImmutableDictionary<string,ImmutableArray<int>> penalties,int basic)
+    {_base=values;_difficulty=difficulty;_penalties=penalties;_basic=basic;}
+    public static LocalQuestExperienceTable Parse(string text)
+    {
+        var difficulty=ImmutableDictionary.CreateBuilder<string,long>(StringComparer.OrdinalIgnoreCase);string raw=LocalGameplayResourceText.Section(text,"difficulty");int end=0;
+        foreach(Match row in Regex.Matches(raw,@"\G\s*`([^`]+)`\s+(-?\d+)\s*")){long rate=long.Parse(row.Groups[2].Value);if(rate< -1000||!difficulty.TryAdd(row.Groups[1].Value,rate))throw new InvalidDataException("Invalid quest EXP difficulty");end=row.Index+row.Length;}
+        var pairs=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"exp reward table"));
+        if(end!=raw.Length||difficulty.Count==0||pairs.IsEmpty||pairs.Length%2!=0||pairs.Where((n,i)=>i%2==0?n<0:n!=-1).Any())throw new InvalidDataException("Quest EXP table requires complete explicit level rows");
+        var penalties=ImmutableDictionary.CreateBuilder<string,ImmutableArray<int>>();
+        foreach(string name in new[]{"green","grey","epic green","epic grey"}){var row=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name+" level penalty"));if(row.Length!=3||row[0]>row[1]||row[2]<0)throw new InvalidDataException("Invalid quest EXP penalty");penalties.Add(name,row);}
+        int basic=LocalGameplayResourceText.Scalar(text,"basic level penalty",100);if(basic<0)throw new InvalidDataException("Negative basic quest EXP penalty");
+        return new(pairs.Where((_,i)=>i%2==0).Select(n=>(long)n).ToImmutableArray(),difficulty.ToImmutable(),penalties.ToImmutable(),basic);
+    }
+    public uint Calculate(LocalQuestExperiencePolicy policy,byte playerLevel)
+    {
+        if(policy.NoExperience)return 0;int level=policy.IgnoreLevel?playerLevel:policy.Level;
+        if(level<1||level>_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
+        long penalty=policy.IgnoreLevel?100:_basic;int difference=playerLevel-level;
+        if(!policy.IgnoreLevel)foreach(string color in new[]{"green","grey"}){var p=_penalties[(policy.Epic?"epic ":"")+color];if(difference>=p[0]&&difference<=p[1]){penalty=p[2];break;}}
+        return checked((uint)(checked(_base[level-1]*checked(1000+rate))/1000*penalty/100));
+    }
+}

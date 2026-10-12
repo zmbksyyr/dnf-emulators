@@ -1,0 +1,72 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalDungeonSettlementModule
+{
+    // Wrap with LocalRevivalModule.Routes so its one existing scene projection
+    // gate serializes combat, settlement and town recovery exactly once.
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    {
+        foreach(var route in inner)
+            if(route.Key.Transport!=TransportKind.Game || route.Key.Direction!=PacketDirection.ClientToServer
+                || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72))yield return route;
+        foreach(ushort opcode in new ushort[]{117,46,69,70,71,72})
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
+    }
+    private sealed class Handler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+                SessionCommand command;
+                switch(packet.Opcode)
+                {
+                    case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.CompleteBody);break;
+                    case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
+                    case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
+                    case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
+                    case 71:LocalDungeonSettlementPackets.ReadEmptyFreeCard(packet.Body);command=new LocalDungeonEmptyFreeCardCommand();break;
+                    case 72:var exit=LocalDungeonSettlementPackets.ReadExit(packet.Body);command=new LocalDungeonSettlementExitCommand(exit.Action,exit.Option,exit.CompleteBody);break;
+                    default:throw new ProtocolException("Unexpected settlement request");
+                }
+                var response=await context.Session.SubmitAsync(command,token);
+                var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
+                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; cardAwards=Unavailable; UI=NOT_OBSERVED");
+                if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
+                    throw new ProtocolException(outcome.Reason??"Settlement rejected without a confirmed failure packet");
+                var character=outcome.Account.Selected??throw new ProtocolException("Settlement has no selected character");
+                var profile=character.Gameplay.Progression;
+                switch(outcome.Result)
+                {
+                    case LocalDungeonSettlementStatus.Entered:
+                        await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
+                        await Notice(31,LocalDungeonSettlementPackets.Entry());break;
+                    case LocalDungeonSettlementStatus.EntryReplay:
+                        await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
+                    case LocalDungeonSettlementStatus.Completed:
+                    case LocalDungeonSettlementStatus.ResultReplay:
+                        var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
+                        await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
+                        await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
+                        var totals=receipt.MonsterExperienceTotals;
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3]));
+                        await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
+                    case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
+                    case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
+                    case LocalDungeonSettlementStatus.EmptyCard:await Reply(71,LocalDungeonSettlementPackets.EmptyFreeCard());break;
+                    case LocalDungeonSettlementStatus.Exited:
+                    case LocalDungeonSettlementStatus.ExitReplay:
+                        var option=((LocalDungeonSettlementExitCommand)command).Option;
+                        if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                        await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
+                        if(option is 2 or 3)
+                            await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token);
+                        break;
+                }
+                return new("LocalDungeonSettlement"+outcome.Result);
+                ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
+                ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+        }
+    }
+}

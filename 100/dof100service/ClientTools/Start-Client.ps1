@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$ClientRoot='', [switch]$CheckOnly, [switch]$PrepareOnly)
 $ErrorActionPreference='Stop'
 if(!$ClientRoot){$ClientRoot=$PSScriptRoot}
@@ -52,6 +52,8 @@ try {
         }
     }
     $clientBridge=Join-Path $clientRootPath 'client-start'
+    . (Join-Path $PSScriptRoot 'Resource-Launcher.ps1')
+    $clientResourceLauncher=Get-ClientResourceLauncher -ClientRoot $clientRootPath -DelegateLauncher $clientLauncher -Project $clientBridge
     $clientBridgeConfig=Join-Path $clientBridge 'runtime/config'
     [IO.Directory]::CreateDirectory($clientBridgeConfig) | Out-Null
     $clientInstance=@{
@@ -77,15 +79,33 @@ try {
     Write-Host 'Connecting to the independently running server at 127.0.0.1:7001/10019.'
     Write-Host 'The external client launcher requires administrator permission; canceling that dialog cancels client startup.'
     # This flag skips the old launcher server controller; the channel connection above is the client-side readiness check.
-    $clientArguments=@('--project',('"'+$clientBridge+'"'),'--server-verified')
+    $clientArguments=$clientResourceLauncher.Arguments
+    $clientLaunchStarted=[DateTime]::UtcNow.Ticks
     $clientPrincipal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     if($clientPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){
-        $clientProcess=Start-Process -FilePath $clientLauncher -ArgumentList $clientArguments -WorkingDirectory $clientRootPath -WindowStyle Hidden -PassThru -Wait
+        $clientProcess=Start-Process -FilePath $clientResourceLauncher.Path -ArgumentList $clientArguments -WorkingDirectory $clientRootPath -WindowStyle Hidden -PassThru
     }else{
-        $clientProcess=Start-Process -FilePath $clientLauncher -ArgumentList $clientArguments -WorkingDirectory $clientRootPath -Verb RunAs -WindowStyle Hidden -PassThru -Wait
+        $clientProcess=Start-Process -FilePath $clientResourceLauncher.Path -ArgumentList $clientArguments -WorkingDirectory $clientRootPath -Verb RunAs -WindowStyle Hidden -PassThru
     }
-    $clientExit=$clientProcess.ExitCode
-    $clientProcess.Dispose()
+    try {
+        # Start-Process -Wait includes the delegate and the whole running game
+        # tree. WaitForExit waits only for this bounded compatibility process.
+        if(!$clientProcess.WaitForExit(65000)){throw ('Resource compatibility timed out; see '+(Join-Path $clientLogDirectory 'texture-path-latest.log'))}
+        $clientExit=$clientProcess.ExitCode
+        if($clientExit -ne 0){throw ('Resource compatibility failed; see '+(Join-Path $clientLogDirectory 'texture-path-latest.log'))}
+    } finally {$clientProcess.Dispose()}
+    if(![string]::IsNullOrWhiteSpace([string]$clientConfig.QuickTestDirectory)){
+        try{
+            . (Join-Path $PSScriptRoot 'QuickTest-Plugin.ps1')
+            Invoke-QuickTestPlugin -PluginRoot ([string]$clientConfig.QuickTestDirectory) -ClientRoot $clientRootPath -ResourceLog (Join-Path $clientLogDirectory 'texture-path-latest.log') -StartedAfterUtcTicks $clientLaunchStarted
+        }catch{
+            $pluginError='QuickTest auto-load failed: '+$_.Exception.Message
+            [IO.File]::AppendAllText($clientLog,$pluginError+"`r`n")
+            Write-Warning $pluginError
+            # Keep the successfully started game/server; report the optional plugin failure.
+            exit 2
+        }
+    }
     exit $clientExit
 }catch{
     $clientError=$_.Exception.Message

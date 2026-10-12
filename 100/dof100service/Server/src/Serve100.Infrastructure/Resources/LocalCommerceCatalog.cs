@@ -1,0 +1,96 @@
+using System.Collections.Immutable;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Preheated PVF shop/NPC edges and ordinary recovery products. No handler interprets resource tokens.</summary>
+public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
+{
+    private readonly CommerceResourceTexts _resources;
+    private readonly Dictionary<(ushort Town,ushort Area,uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
+    private readonly Dictionary<(ushort Town,ushort Area,uint Npc),byte> _placements=[];
+    private readonly Dictionary<uint,LocalCashOffer> _cash=[];
+    private readonly Dictionary<uint,uint> _sale=[];
+    private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
+    private bool _prepared;
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Select(o=>o.TemplateId).Concat(_cash.Values.Select(o=>o.TemplateId))
+        .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
+    public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
+    public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
+        =>new(new CommerceResourceTexts(texts,indices));
+    private LocalCommerceCatalog(CommerceResourceTexts resources)=>_resources=resources;
+    public int Prepare()
+    {
+        if(_prepared)return _npc.Count+_cash.Count;
+        string town=_resources.Text(_resources.Resolve("town",38));var npcCatalog=new LocalPvfNpcShopCatalog(_resources);
+        var supported=new HashSet<uint>();
+        foreach(Match block in Regex.Matches(town,@"(?ims)^\[area\]\s*(.*?)^\[/area\]"))
+        {
+            string body=block.Groups[1].Value;var header=Regex.Match(body,@"^\s*(\d+)\s+`([^`]+\.map)`");
+            if(!header.Success || !ushort.TryParse(header.Groups[1].Value,out ushort area) || area>2 || Regex.IsMatch(body,@"(?im)^\[(?:phase|need quest|need quest or|except quest)\]"))continue;
+            double level=CommerceResourceTexts.Number(body,"need level",-1);if(level is <1 or >255 || level!=Math.Truncate(level))continue;
+            string path=header.Groups[2].Value.Replace('\\','/');if(!path.StartsWith("map/",StringComparison.OrdinalIgnoreCase))path="map/"+path;
+            string placement=CommerceResourceTexts.Block(_resources.Text(path),"NPC");
+            var placementRows=Regex.Matches(placement,@"\G\s*(\d+)\s+`\[(?:left|right)\]`\s+-?\d+\s+-?\d+\s+-?\d+");
+            int consumed=placementRows.Count==0?0:placementRows[^1].Index+placementRows[^1].Length;
+            if(!string.IsNullOrWhiteSpace(placement[consumed..]))continue;
+            foreach(Match row in placementRows)
+            {
+                uint npc=uint.Parse(row.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);_placements[(38,area,npc)]=(byte)level;
+                string script=_resources.Text(_resources.Resolve("npc",npc));
+                foreach(Match role in Regex.Matches(CommerceResourceTexts.Block(script,"role"),@"`\[item shop\]`\s+(\d+)",RegexOptions.IgnoreCase))
+                {
+                    uint shop=uint.Parse(role.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);string shopScript=_resources.Text(_resources.Resolve("itemshop",shop));
+                    for(byte job=0;job<16;job++)
+                    {
+                        HashSet<long> items;try{items=LocalPvfNpcShopCatalog.ParseProducts(shopScript,job);}catch(InvalidDataException){continue;}
+                        var character=new LocalCharacter(1,0,"catalog",job,255,0,0,new(ImmutableDictionary<string,long>.Empty),38,area,0,0,0,0,"");
+                        foreach(long id in items)
+                        {
+                            try{var offer=npcCatalog.Resolve(character,npc,shop,id);_npc[(38,area,npc,shop,job,(uint)id)]=new((uint)id,checked((uint)offer.UnitPrice),offer.Equipment);supported.Add((uint)id);}
+                            catch(InvalidDataException){/* Unsupported products remain unavailable; no partial delivery. */}
+                        }
+                    }
+                }
+            }
+        }
+        var cashCatalog=new LocalPvfCashShopCatalog(_resources);
+        foreach(uint commodity in cashCatalog.Commodities)
+        {
+            var character=new LocalCharacter(1,0,"catalog",0,255,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
+            try{var offer=cashCatalog.Resolve(character,commodity);_cash.Add(commodity,new(commodity,(uint)offer.Item,(uint)offer.Count,(uint)offer.Cera));supported.Add((uint)offer.Item);}
+            catch(InvalidDataException){ }
+        }
+        _resources.Text("etc/disjoint.etc");
+        foreach(uint id in supported)PreheatItem(id);
+        _prepared=true;return _npc.Count+_cash.Count;
+    }
+    // Explicit startup preload also covers already saved ordinary instances and reward inputs.
+    public void PreheatItem(uint id)
+    {
+        bool equipment=_resources.TryResolve("equipment",id) is {};string text=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
+        double raw=CommerceResourceTexts.Number(text,"value",CommerceResourceTexts.Number(text,"price",-1));
+        if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)return;
+        long value=(long)raw;if(equipment)
+        {var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))throw new InvalidDataException("Equipment sell rate invalid");_sale[id]=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);
+            try{var recipe=LocalDisassemblyRecipe.Parse(id,text,_resources.Text("etc/disjoint.etc"));foreach(uint reward in recipe.Additional.Append(recipe.Cube).Append(recipe.Expanded).Where(x=>x!=0))
+                    if(_resources.TryResolve("equipment",reward)!=null || _resources.TryResolve("stackable",reward)==null)throw new InvalidDataException("Disassembly reward is not stackable");
+                _disassembly[id]=recipe;}catch(InvalidDataException){ }}
+        else _sale[id]=(uint)(value/5);
+    }
+    private void Ready(){if(!_prepared)throw new InvalidOperationException("Commerce catalog must be prepared before accepting requests");}
+    public void RequireNpc(LocalCharacter character,uint npc)
+    {Ready();if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");}
+    public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
+    {RequireNpc(character,npc);return _npc.GetValueOrDefault((character.Town,character.Area,npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
+    public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
+    {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}
+    public uint SalePrice(uint template)
+    {Ready();return _sale.TryGetValue(template,out uint price)?price:throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");}
+    public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)
+    {
+        Ready();if(!_disassembly.TryGetValue(template,out var recipe))throw new InvalidDataException("Equipment disassembly product is unavailable or has unsupported rules");
+        return recipe.Roll(random);
+    }
+}

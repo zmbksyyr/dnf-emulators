@@ -1,0 +1,122 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public enum LocalGameplayStatus { Initialized, Unchanged, Learned, Slotted, Accepted, Abandoned, Progressed, Completed, Rejected, LeaseLost, PersistenceFailure }
+public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    LocalSkillTrainingPlan? Training=null,ushort QuestId=0,uint Remaining=0,uint ExperienceAward=0,ushort Error=7,string? Reason=null,bool Apply=false) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null ? [Account,Assets] : [];
+}
+public sealed record LocalGameplayInitializeCommand : SessionCommand;
+public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
+public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination) : SessionCommand;
+
+public static class LocalGameplayInitialization
+{
+    // Explicit one-time local migration policy. Missing fields use level-one grants,
+    // even for an old high-level character; no historical SP/items are awarded.
+    public static LocalGameplayProfile Initialize(byte job,LocalCharacterStats saved,LocalGameplayProfile before,
+        ILocalSkillCatalog skills,ILocalProgressionCatalog progression,DateTimeOffset now)
+    {
+        if(before.Initialized)return before;
+        long Read(string name,long fallback)=>saved.Values.TryGetValue(name,out long value)?value:fallback;
+        uint hpMax=checked((uint)saved.Get("hp_max")),mpMax=checked((uint)saved.Get("mp_max"));
+        var state=new LocalProgressionState(checked((uint)Read("exp",0)),checked((ushort)Read("sp",progression.SkillPointsAtLevel(1))),
+            checked((ushort)Read("tp",0)),checked((byte)Read("grow_type",0)),checked((ushort)Read("fatigue",156)),
+            checked((ushort)Read("fatigue_limit",156)),Read("fatigue_day",LocalProgressionRules.DayKey(now)),
+            checked((uint)Read("hp",hpMax)),checked((uint)Read("mp",mpMax)));
+        if(state.Hp>hpMax || state.Mp>mpMax || state.GrowType>0x3f || (state.GrowType&15)>5 || state.Fatigue>state.FatigueLimit || state.FatigueDay<0)
+            throw new InvalidDataException("Saved gameplay fields exceed their supported limits");
+        var learned=before.Skills.IsDefaultOrEmpty?skills.Initial(job):before.Skills;
+        LocalSkillsRules.Validate(learned);
+        return before with {Skills=learned,Progression=state,Initialized=true};
+    }
+}
+
+public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inner,ILocalSkillCatalog skills,
+    ILocalProgressionCatalog progression,Func<DateTimeOffset>? clock=null) : ILocalCharacterTemplates
+{
+    public LocalCharacterTemplate? Get(byte job)
+    {
+        var template=inner.Get(job);
+        return template is null?null:template with {Gameplay=LocalGameplayInitialization.Initialize(job,template.Stats,
+            template.Gameplay,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))())};
+    }
+}
+
+public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatalog skills,ILocalProgressionCatalog progression,
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not (LocalGameplayInitializeCommand or LocalSkillTrainCommand or LocalSkillSlotCommand))return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Reject(LocalGameplayStatus result,string? reason=null,ushort error=7)=>new("LocalSkills",new LocalGameplayOutcome(result,account,assets,Error:error,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalGameplayStatus.LeaseLost);
+        if(account.Selected is not {} selected)return Reject(LocalGameplayStatus.Rejected,"No selected character");
+        bool initialize=command is LocalGameplayInitializeCommand;
+        if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
+            : !LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires the selected initialization phase or a ready town");
+        try
+        {
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            var profile=selected.Gameplay;LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
+            if(initialize)
+            {
+                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
+                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
+                profile=initialized;status=LocalGameplayStatus.Initialized;
+            }
+            else if(command is LocalSkillTrainCommand train)
+            {
+                training=LocalSkillsRules.Train(selected.Job,selected.Level,profile,train.Request,skills);
+                profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};status=LocalGameplayStatus.Learned;
+            }
+            else
+            {
+                var move=(LocalSkillSlotCommand)command;
+                profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills)};status=LocalGameplayStatus.Slotted;
+            }
+            var character=selected with {Gameplay=profile};
+            var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
+            try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
+                (next,items)=>new LocalGameplayOutcome(status,next,items,training,Apply:true)));}
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalSkillRuleException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message,ex.Code);}
+        catch(LocalEntryLeaseException){return Reject(LocalGameplayStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Reject(LocalGameplayStatus.PersistenceFailure,ex.Phase);}
+        catch(InvalidDataException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message);}
+        catch(OverflowException){return Reject(LocalGameplayStatus.Rejected,"Gameplay value exceeds native limits");}
+    }
+}
+
+// A complete immutable outcome is read and validated before the session commits.
+internal sealed class LocalGameplayPrepared : IPreparedCommandEffect
+{
+    private readonly IPreparedLocalAssetsWrite _write;
+    private readonly CommandEffect _failure;
+    private int _disposed;
+    public CommandEffect Success {get;}
+    public LocalGameplayPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot planned,Func<LocalAccountSnapshot,LocalAssetsSnapshot,LocalGameplayOutcome> outcome)
+    {
+        _write=write;var next=write.ProposedAccount;var items=write.ProposedAssets;
+        var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,planned);
+        LocalAssetsRules.Validate(items,next);
+        if(!LocalItemRules.SameProfile(next.Selected!.Gameplay,expected.Selected!.Gameplay))throw new InvalidDataException("Prepared gameplay differs from its complete plan");
+        // Account records include immutable collections whose JSON restore need not retain reference equality.
+        var comparable=next with {Selected=next.Selected with {Gameplay=expected.Selected!.Gameplay},
+            Characters=next.Characters.Select(c=>c.Id==character.Id?c with {Gameplay=expected.Selected!.Gameplay}:c).ToImmutableArray()};
+        if(!LocalAssetsRules.SameAccountFacts(comparable,expected))throw new InvalidDataException("Prepared gameplay changed unrelated account facts");
+        if(!LocalAssetsRules.MatchesMaterialization(before,planned,items))throw new InvalidDataException("Prepared gameplay assets differ from the frozen plan");
+        Success=new("LocalGameplay",outcome(next,items));
+        _failure=new("LocalGameplay",new LocalGameplayOutcome(LocalGameplayStatus.PersistenceFailure,account,before,Reason:"Commit"));
+    }
+    public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+    public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+}

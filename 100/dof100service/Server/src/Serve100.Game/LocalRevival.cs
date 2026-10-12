@@ -1,0 +1,123 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalPlayerDeath(ushort X,ushort Y,ushort RelatedActor,long Started,string Input);
+public sealed record LocalPlayerDeathCommand(ushort X,ushort Y,ushort RelatedActor) : SessionCommand;
+public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
+public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand;
+public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionCommand;
+public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,Guid RunId) : IModuleState
+{
+    public static LocalTownRecovery Empty { get; }=new(Guid.Empty,0,0,Guid.Empty);
+    public bool Current(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
+        && Epoch==account.Epoch && CharacterId==account.Selected?.Id && account.Phase==LocalEntryPhase.TownReady;
+}
+public sealed record LocalTownRecoveryConfirmedCommand : SessionCommand;
+public sealed record LocalTownRecoveryOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,bool Restored) : IModuleOutcome
+{
+    public string Status=>Restored?"Restored":"Ignored";
+    public ImmutableArray<IModuleState> StateChanges=>Restored && Assets is not null?[Assets,LocalTownRecovery.Empty]:[];
+}
+public enum LocalRevivalStatus { Dead, Revived, Replay, Returned, Ignored, Rejected }
+public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountSnapshot Account,
+    LocalAssetsSnapshot? Assets,LocalDungeonState Run,bool Apply=false,string? Reason=null) : IModuleOutcome
+{
+    public LocalTownRecovery? Recovery { get; init; }
+    public string Status=>Result.ToString();
+    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null ? Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery] : [];
+}
+public static class LocalRevivalRules
+{
+    public static bool Active(LocalAccountSnapshot account,LocalDungeonState run)=>run.Current(account)
+        && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
+    public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
+        && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=10;
+    public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
+    {Version=1,run.RunId,run.CharacterId,Room=run.Room??run.Definition!.Start,run.DeathCycle,command.X,command.Y,command.RelatedActor});
+}
+
+// Self-reported player death is an explicit local forfeiture policy. It never
+// proves a monster death, completes a task or grants a drop/clear reward.
+public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecutor inner,
+    Func<long>? clock=null) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is LocalTownRecoveryConfirmedCommand)
+        {
+            var current=context.Snapshot.Get<LocalAccountSnapshot>();
+            var recovery=context.Snapshot.Get<LocalTownRecovery>();
+            var active=context.Snapshot.Get<LocalDungeonState>();
+            if(current is null || recovery is null || !recovery.Current(current)
+                || !LocalEntryRules.Owns(current,context.SessionId) || active is {Phase:not LocalDungeonPhase.Idle})
+                return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current??LocalAccountSnapshot.Empty(context.SessionId),null,false));
+            var durableAssets=await store.ReadAssetsAsync(current,token);
+            LocalAssetsRules.Validate(durableAssets,current);
+            return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,durableAssets,true));
+        }
+        if(command is not (LocalPlayerDeathCommand or LocalCoinRevivalCommand or LocalDungeonReturnCommand or LocalDeathExpiryCommand))
+            return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
+        if(command is LocalDungeonReturnCommand && LocalEntryRules.Owns(account,context.SessionId)
+            && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
+        {
+            // Native timeout and the server clock can request the same return.
+            // Recheck the durable lease and replay only teardown while awaiting C35.
+            assets=await store.ReadAssetsAsync(account,token);
+            return Result(LocalRevivalStatus.Returned,"Already awaiting native town confirmation");
+        }
+        if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
+        if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
+            && context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
+            return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
+        long now=(clock??Stopwatch.GetTimestamp)();
+        if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
+            return Result(LocalRevivalStatus.Ignored);
+        if(assets is null || !assets.Current(account))assets=await store.ReadAssetsAsync(account,token);
+        var character=account.Selected!;
+        if(!character.Gameplay.Initialized)return Result(LocalRevivalStatus.Rejected,"Gameplay profile is not initialized");
+        var progression=character.Gameplay.Progression;
+        LocalRevivalStatus status;LocalDungeonState nextRun;LocalAssetsSnapshot nextAssets=assets;
+        switch(command)
+        {
+            case LocalPlayerDeathCommand death:
+                if(death.RelatedActor!=0 && death.RelatedActor!=character.Id)return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+                if(run.Death is not null)return LocalRevivalRules.Input(run,death)==run.Death.Input?Result(LocalRevivalStatus.Replay):Result(LocalRevivalStatus.Rejected,"Conflicting death report");
+                nextRun=run with {DeathCycle=checked(run.DeathCycle+1),LastRevived=false};
+                string input=LocalRevivalRules.Input(nextRun,death);
+                nextRun=nextRun with {Death=new(death.X,death.Y,death.RelatedActor,now,input)};
+                nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"death:{run.RunId:N}:{nextRun.DeathCycle}",input,"self-forfeit-hp0"));
+                progression=progression with {Hp=0};status=LocalRevivalStatus.Dead;break;
+            case LocalCoinRevivalCommand revive:
+                if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
+                if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
+                if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
+                if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
+                nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));
+                progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};
+                nextRun=run with {Death=null,LastRevived=true};status=LocalRevivalStatus.Revived;break;
+            default:
+                nextRun=LocalDungeonState.Empty;status=LocalRevivalStatus.Returned;
+                progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};break;
+        }
+        var nextCharacter=character with {Revision=checked(character.Revision+1),State=status==LocalRevivalStatus.Returned?(byte)0:character.State,
+            Gameplay=character.Gameplay with {Progression=progression}};
+        var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
+        var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId):null;
+        try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}
+    }
+    private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
+        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun) : IPreparedCommandEffect
+    {
+        public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true){Recovery=recovery});
+        public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
+            new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
+        public void Dispose()=>write.Dispose();
+    }
+}

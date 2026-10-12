@@ -4,7 +4,7 @@ param([ValidateSet('win-x64')][string]$Rid='win-x64',
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
-$taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server/Next'
+$taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server'
 $taskShell=if($env:OS -eq 'Windows_NT'){Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'}else{'pwsh'}
 try {
     & (Join-Path $taskRoot 'Tool/Check-Resources.ps1') -Root $taskRoot
@@ -63,7 +63,7 @@ try {
         }
     }
     $taskNotices=Get-Content -LiteralPath (Join-Path $taskRoot 'THIRD_PARTY_NOTICES.md') -Raw
-    $taskNotices=$taskNotices.Replace('Server/Next/src/Serve100.Infrastructure/Resources/NativePvf100/LICENSE','Licenses/NativePvf100-LICENSE').Replace('[SourceOrigin](Docs/SourceOrigin.json)','source repository Docs/SourceOrigin.json')
+    $taskNotices=$taskNotices.Replace('Server/src/Serve100.Infrastructure/Resources/NativePvf100/LICENSE','Licenses/NativePvf100-LICENSE').Replace('[SourceOrigin](Docs/SourceOrigin.json)','source repository Docs/SourceOrigin.json')
     $taskNotices=$taskNotices.Replace('(Licenses/Apache-2.0.txt)','(Licenses/Apache-2.0.txt)')
     [IO.File]::WriteAllText((Join-Path $taskOutput 'THIRD_PARTY_NOTICES.md'),$taskNotices,[Text.UTF8Encoding]::new($false))
     $taskResourceManifest=Get-Content -LiteralPath (Join-Path $taskNext 'Data/resource-manifest.json') -Raw|ConvertFrom-Json

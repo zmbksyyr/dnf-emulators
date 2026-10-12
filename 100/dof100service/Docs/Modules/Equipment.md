@@ -1,23 +1,31 @@
-# 已保存普通武器的装备投影
+# 普通装备与专用穿戴投影
 
-当前范围为一把已配备的普通、无强化武器：数据库读取、角色列表外观、城镇Mode0/Mode3，以及副本完整Mode1均读取同一个角色快照。没有默认发放行为，也未接入背包、穿脱请求19、商店、强化、耐久消耗或完整战斗属性计算。
+当前范围包括普通武器、护甲、首饰、辅助装备的完整实例与已证实原生槽，以及[时装、宠物与宠物装备](SpecialAssets.md)的专用详情。数据库、角色列表、Mode0/1/3、首轮城镇与回城投影读取同一个角色快照。城镇请求19接入背包/仓库/穿戴移动与交换，详细合同见[Assets](Assets.md)。[商店和任务](../GameplayMigration.md)经共同事务授予普通物品；不默认发装备，不提供强化/增幅/附魔、耐久消耗或装备战斗加成汇总。
 
-入口：[LocalEquippedWeapon](../../Server/Next/src/Serve100.Game/LocalEquippedWeapon.cs)、[角色存储](../../Server/Next/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)、[Host角色适配](../../Server/Next/src/Serve100.Host/LocalEntryModule.cs)、[装备字节](../../Server/Next/src/Serve100.Protocol/LocalEntryPackets.cs)。
+入口：[LocalEquippedWeapon](../../Server/src/Serve100.Game/LocalEquippedWeapon.cs)、[角色存储](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)、[Host角色适配](../../Server/src/Serve100.Host/LocalEntryModule.cs)、[装备字节](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs)。
 
 ## 保存与读取
 
-`local_equipped_weapons`按character_id保留一把武器，并保存独立instance_id、template_id、quality_seed、耐久上限/当前耐久、最低等级、职业mask及物品脚本hash。原生Actor武器槽为12，本表仅表示这一槽；不能把旧服务端内部槽11直接当作线上槽。
+`local_weapon_assets`统一保存包内和穿戴武器的独立instance_id、template_id、quality_seed、耐久上限/当前耐久、最低等级、职业mask、物品脚本hash和原始119字节行。原生Actor武器槽为12；不能把旧服务端内部槽11直接当作线上槽。旧九列`local_equipped_weapons`为list3/slot12的兼容视图，既有LocalCharacter读取继续得到同一武器事实，不维护第二份武器实例。
 
-初始化在原有角色结构事务内创建装备表，保留原角色和返回点。角色与武器在同一读取事务中成为一个不可变LocalCharacter，由既有账号owner、epoch和revision管理。读取拒绝不合职业/等级的存档；位置保存只更新原位置字段，不移除或重新创建武器。替换登录、断线或正常重启后读回原实例。
+初始化由角色schema显式迁移v4统一资产表，保留原角色、返回点和历史武器实例。角色与穿戴武器在同一读取事务中成为一个不可变LocalCharacter，由既有账号owner、epoch和revision管理。读取拒绝不合职业/等级的穿戴存档；城镇穿脱由既有串行owner在同一prepared事务移动实例并增加角色revision。位置保存继续保留资产；替换登录、断线或正常重启后读回实例的实际包格或穿戴位置。
 
-当前没有在线发放接口。维护存档须正常停服、确认账号owner已释放、备份完整数据目录，然后验证服务端PVF的物品定义，并在同一事务内维护角色revision和装备记录。不得在线直接改表。最低等级、职业mask和资源hash是经资源校验后的保存事实；此阶段没有通用物品目录或任意模板的在线授权规则。更换PVF后需重新验收资源与已有物品兼容性。
+普通创建只经已验证商店、任务或系统邮件的共同业务入口，没有任意模板的客户端授予接口。维护存档须正常停服、确认账号owner已释放、备份完整数据，再核对资源及实际事务规则；不得在线直接改表。模板目录在监听前准备，存量属性保持冻结，不随资源更换默认重算。
+
+## 后续资产功能接入
+
+完整背包、穿脱、获取、改造及特殊 detail 的统一规则见[资产功能接入约束](../AssetRules.md)。这些规则约束当前及后续资产业务；角色投影不是资产写入或奖励发放入口。后续获取调用统一的实际资产能力，实例 UID、完整核心/detail、角色金币、账号点券与领取资格/receipt 在所属业务同一事务维护；移动和存取保留原实例，不能只凭模板再造物品或用 SQL `REPLACE` 改变 UID。
+
+强化、增幅、附魔等特殊数值、成功/失败规则及字段必须确认匹配 100 客户端和本版 PVF，不能直接套用 95 的阈值、概率或字节。读取、位置保存、登录和迁移继续保留既有武器身份与属性，不默认重算或推断补发奖励。临时占用、批量规划和提交后投影的 owner/epoch/revision 边界见[并发、事务与响应延迟](../ConcurrencyAndLatency.md)及[Storage](Storage.md)；按实际功能接入，不预建空平台。
 
 ## 字节与验证
 
-角色列表和Mode0使用槽12的19字节外观行。Mode1绑定形式不重复创建装备，Mode1完整形式及Mode3包含完整56字节普通穿戴行。穿戴行来自匹配100客户端的33EDC30消费路径，包含所有空条件计数和块长度；它不同于op13/op14的119字节背包物品行。质量种子仅接受1～999999998，不能把未迁移的强化、附魔或其他特殊字段随意填入零字段。
+角色列表与Mode0使用已核证的摘要行，Mode1完整形式及Mode3使用独立条件装备语法。匹配100客户端33EDC30的普通全空条件向量为56字节，实际存量可有变长条件尾；不能将op13/op14的119核心截断或用零尾代替完整详情。普通穿戴槽、清空通知与Raw119字段依据详见[Assets](Assets.md)和[Protocol](../Protocol.md)。
 
-实现入口在LocalEntryPackets的WeaponSummary/WeaponRows；独立条件消费者及原始兼容回放见LocalEntryTests。新增[LocalWeaponTests](../../Server/Next/tests/Serve100.Tests/LocalWeaponTests.cs)验证独立56字节向量、32角色列表边界、旧schema升级保留、失败事务回滚、重复实例/耐久约束、真实TCP城镇/副本/替换登录及重启恢复。basic使用合成物品，不能证明真实武器画面。
+实现入口为LocalEntryPackets及LocalEquipmentPackets；独立条件消费者与旧武器向量见LocalEntryTests/LocalWeaponTests，完整普通槽与真实SQLite/TCP穿脱见EquipmentAssetsTests。特殊详情另有SpecialAssetsTests及IntegrationTests。合成物品和TCP通过不能证明客户端画面。
 
 2026-10-11匹配客户端已观察物品27601“生锈的武士刀”和27712“屠戮之刃”的穿戴及物攻面板。前者最低3级、耐久45，物品脚本为`equipment/character/swordman/weapon/katana/kat_worn.equ`；后者最低55级、耐久45。对应测试角色的面板物攻分别为30和1504，这些数值仅适用于当次等级、基础属性和资源组合，不能作为任意角色的固定预期。
 
 测试角色的等级与武器通过维护者授权的离线存档操作准备，不是在线发放、升级、经验或职业成长功能。本仓库不包含这些玩家存档；正常新建角色仍为1级且没有武器。特殊出血、条件增伤及全部物品效果没有完整验收，不能由武器显示成功推导其全部属性已实现。首房间普通攻击和伤害压缩的观察范围见[Combat](Combat.md)。实际存档、资源探查和运行诊断保留在私有目录。
+
+本次Assets普通武器背包与穿脱是后续实现，尚未实际运行客户端画面验收。op19、op13清包格和op14清穿戴格已追到匹配原生消费者；新增自动用例与目标UI须分别记录结果，不能把以上旧穿戴截图、Sent日志或合成TCP测试当作本次拖动、双击与失败提示已通过。

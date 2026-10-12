@@ -1,0 +1,86 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static partial class CommerceTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
+        yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
+    }
+    private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void Wire()
+    {
+        var buy=LocalCommercePackets.ReadBuy(Convert.FromHexString("7856341201000000020000000100000000"));
+        Check.Equal(0x12345678u,buy.TemplateId);Check.Equal(2u,buy.Shop);Check.Equal(1u,buy.Npc);
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadBuy(new byte[21]));
+        var bad=Convert.FromHexString("7856341201000000020000000100000001");Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadBuy(bad));
+        byte[] raw=Enumerable.Range(0,119).Select(n=>(byte)n).ToArray();
+        byte[] ack=LocalCommercePackets.Bought(uint.MaxValue,7,11,new(9,0x12345678,13,17,raw));
+        Check.Equal(171,ack.Length);Check.Equal(0x7FFFFFFFu,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(1)));
+        Check.Equal(7u,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(5)));Check.Equal(11u,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(13)));
+        Check.Equal((ushort)9,BinaryPrimitives.ReadUInt16LittleEndian(ack.AsSpan(17)));Check.Equal(13u,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(23)));
+        Check.Equal(raw[118],ack[135]);Check.True(ack.AsSpan(136,35).IndexOfAnyExcept((byte)0)<0);
+        Check.Bytes([0,4,0],LocalCommercePackets.Rejected());
+        var sale=LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000016000000"));
+        Check.Equal(2u,sale.Rows[0].Count);Check.Equal(16,LocalCommercePackets.Sold(100,sale.Rows).Length);
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000015000000")));
+        var dis=LocalCommercePackets.ReadDisassembly(Convert.FromHexString("00FFFF010000000209000A00"));Check.Equal((ushort)65535,dis.ToolSlot);
+        Check.Equal(20,LocalCommercePackets.Disassembled(0,65535,dis.Slots,[(121,10,5)]).Length);
+        byte[] cash=Convert.FromHexString("0000010000FF00329E01000000000000000000");Check.Equal(106034u,LocalCommercePackets.ReadCash(cash));
+        cash[6]=255;Check.Equal(106034u,LocalCommercePackets.ReadCash(cash));cash[6]=1;Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadCash(cash));
+        Check.Equal(24,LocalCommercePackets.CashBought(10).Length);Check.Equal(24,LocalCommercePackets.CashRejected(10,11).Length);
+        var mail=LocalCommercePackets.ReadMail(Convert.FromHexString("0100000001000000010000000200"),true);Check.Equal(4294967297L,mail.Ids[0]);Check.Equal((ushort)2,mail.State);
+        Check.Equal(25,LocalCommercePackets.Claimed([(mail.Ids[0],2)]).Length);Check.Equal(15,LocalCommercePackets.MailChanged(mail.Ids,2).Length);
+    }
+    internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null)
+    {
+        var texts=new Dictionary<string,string>
+        {
+            ["town/local.twn"]="[area]\n0 `local.map`\n[need level]\n1\n[/area]\n",
+            ["map/local.map"]="[NPC]\n1 `[left]` 100 100 0\n[/NPC]\n",
+            ["npc/local.npc"]="[role]\n`[item shop]` 2\n[/role]\n",
+            ["itemshop/local.shp"]="[NPC]\n1\n[type]\n`[etc shop]`\n[sell info]\n[use category]\n`basic job`\n[category entry]\n[id]\n0\n[item list]\n10\n[/item list]\n[/category entry]\n[/sell info]\n"+shopSuffix,
+            ["stackable/local.stk"]="[price]\n5\n[value]\n10\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n"+priceSuffix,
+            ["equipment/pricetable.tbl"]="[rate]\n200\n",
+            ["etc/disjoint.etc"]="",
+            ["etc/(r)cerashop.etc"]="[recoveryitem]\n"+(recoveryRows??"99 10 3 0 0 7 `ordinary` 0 0")+"\n[/recoveryitem]\n"+cashSuffix,
+            ["etc/chn_cerashop_multibonus.etc"]=""
+        };
+        var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
+        { ["town"]=new Dictionary<long,string>{{38,"town/local.twn"}},["npc"]=new Dictionary<long,string>{{1,"npc/local.npc"}},
+          ["itemshop"]=new Dictionary<long,string>{{2,"itemshop/local.shp"}},["equipment"]=new Dictionary<long,string>(),["stackable"]=new Dictionary<long,string>{{10,"stackable/local.stk"}} };
+        if(equipment)
+        {
+            texts["itemshop/local.shp"]=texts["itemshop/local.shp"].Replace("10\n[/item list]","10 20\n[/item list]");
+            texts["equipment/local.equ"]="[price]\n100\n[value]\n100\n[rarity]\n0\n[minimum level]\n1\n[usable job]\n`[all]`\n[equipment type]\n`[weapon]`\n[durability]\n45\n"+equipmentSuffix;
+            indices["equipment"]=new Dictionary<long,string>{{20,"equipment/local.equ"}};
+            texts["etc/disjoint.etc"]="[cube creation const]\n100 2 2 2 2 2 2 2 2\n[cube index]\n`[no element]` 10\n[/cube index]\n[additional result]\n0 0 0 0 0 0 0 0\n[additional result const]\n0 0 0 0 0 0 0 0\n[additional result expand]\n0 0 0 0 0 0 0 0\n[additional result expand const]\n0 0 0 0 0 0 0 0\n"+disassemblySuffix;
+        }
+        var catalog=LocalCommerceCatalog.Parse(texts.ToDictionary(p=>p.Key,p=>p.Value.Replace("\n","\r\r\n")),indices);catalog.Prepare();return catalog;
+    }
+    private static void Catalog()
+    {
+        var c=new LocalCharacter(1,0,"test",0,1,0,1,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");var catalog=FixtureCatalog();
+        Check.Equal(5u,catalog.ResolveNpc(c,1,2,10).UnitPrice);Check.Equal(2u,catalog.SalePrice(10));Check.Equal(7u,catalog.ResolveCash(c,99).Cera);
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,2,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c,1,3,10));
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Job=1},1,2,10));Check.Throws<InvalidDataException>(()=>catalog.ResolveNpc(c with {Area=1},1,2,10));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog("[purchase limit]\n1\n").ResolveNpc(c,1,2,10));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(priceSuffix:"[expiration date]\n2021 12 9\n").ResolveNpc(c,1,2,10));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(cashSuffix:"[discount list]\n99 50\n[/discount list]\n").ResolveCash(c,99));
+        var sameLine=FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 100 10 2 0 0 9 `second` 0 0 101 10 1 0 0 11 `special` 1 0");
+        Check.Equal(2u,sameLine.ResolveCash(c,100).Count);Check.Equal(9u,sameLine.ResolveCash(c,100).Cera);
+        Check.Throws<InvalidDataException>(()=>sameLine.ResolveCash(c,101));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 99 10 2 0 0 9 `duplicate` 0 0"));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:"99 10 3 0 0 7 `ordinary` 0 0 truncated"));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(recoveryRows:""));
+        Check.Equal(2u,FixtureCatalog(equipment:true).DisassemblyRewards(20,new Random(1))[10]);
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:"[impossible contents]\n`disjoint`\n[/impossible contents]\n").DisassemblyRewards(20));
+        Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,disassemblySuffix:"[event result]\n20 10 100\n[/event result]\n").DisassemblyRewards(20));
+    }
+}

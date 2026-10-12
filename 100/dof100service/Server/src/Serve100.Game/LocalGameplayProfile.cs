@@ -1,0 +1,24 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+// One durable value on LocalCharacter; this is not a second session owner.
+public sealed partial record LocalGameplayProfile(ImmutableArray<LocalLearnedSkill> Skills,
+    LocalProgressionState Progression, LocalQuestState Quests, bool Initialized=false)
+{
+    public static LocalGameplayProfile Empty { get; }=new([],LocalProgressionState.Empty,LocalQuestState.Empty);
+}
+public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
+public sealed record LocalProgressionState(uint Experience,ushort Sp,ushort Tp,byte GrowType,
+    ushort Fatigue,ushort FatigueLimit,long FatigueDay,uint Hp,uint Mp)
+{
+    public static LocalProgressionState Empty { get; }=new(0,0,0,0,156,156,0,0,0);
+}
+public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> Remaining,
+    ImmutableHashSet<string> Receipts,ushort? Answer=null,bool NpcMet=false,uint UsedItemCount=0);
+public sealed record LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest> Active,
+    ImmutableDictionary<ushort,byte> Cleared)
+{
+    public static LocalQuestState Empty { get; }=new(ImmutableDictionary<ushort,LocalActiveQuest>.Empty,
+        ImmutableDictionary<ushort,byte>.Empty);
+}

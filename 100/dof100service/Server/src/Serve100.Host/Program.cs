@@ -1,0 +1,290 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Serve100.Game;
+using Serve100.Infrastructure.Diagnostics;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        RuntimeLogging? runtimeLog=null;
+        UnhandledExceptionEventHandler? fatalHandler=null;
+        EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
+        try
+        {
+            string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false;string? evidenceRoot=null,runId=null;
+            for(int i=0;i<args.Length;i++)
+            {
+                // BAT supplies its own default root; a later explicit root keeps the existing override contract.
+                if(args[i]=="--root" && i+1<args.Length)root=Path.GetFullPath(args[++i]);
+                else if(args[i]=="--request-stop" && !requestStop)requestStop=true;
+                else if(args[i]=="--prepare-client" && !prepareClient)prepareClient=true;
+                else if(args[i]=="--check-inputs" && !checkInputs)checkInputs=true;
+                else if(args[i]=="--evidence-root" && evidenceRoot==null && i+1<args.Length)evidenceRoot=args[++i];
+                else if(args[i]=="--run-id" && runId==null && i+1<args.Length)runId=args[++i];
+                else throw new ArgumentException("Supported arguments: [--root <directory>] [--request-stop | --prepare-client | --check-inputs [--evidence-root <readonly directory>]]");
+            }
+            if((requestStop?1:0)+(prepareClient?1:0)+(checkInputs?1:0)>1 || evidenceRoot!=null && !checkInputs)
+                throw new ArgumentException("Stop, client preparation and input precheck are separate operations; --evidence-root is for --check-inputs only");
+            if(runId!=null && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--run-id is for a server run only");
+            using var effective=EffectiveConfiguration.Load(root);
+            if(checkInputs)
+            {
+                var report=await InputPreflight.CheckAsync(effective,evidenceRoot);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report));return report.Passed?0:1;
+            }
+            if(requestStop)
+            {
+                string stopPath=await effective.RequestStopAsync();
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Outcome="StopRequested",Path=stopPath}));return 0;
+            }
+            if(prepareClient){await ClientLaunchPreparation.PrepareAsync(effective);return 0;}
+            var builder=Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new HostApplicationBuilderSettings {ContentRootPath=root,Args=[]});
+            builder.Configuration.Sources.Clear();
+            builder.Configuration.AddConfiguration(effective.Settings);
+            builder.Logging.ClearProviders();builder.Logging.AddJsonConsole(o=> {o.IncludeScopes=true;o.UseUtcTimestamp=true;o.TimestampFormat="yyyy-MM-ddTHH:mm:ss.fffZ";});
+            var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
+            var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
+            var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
+            string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
+            string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
+            if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
+                || string.Equals(testDatabase,database,StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Test counter database must be separate and under Next/runtime/test-modules");
+            if(!requestStop && !prepareClient && !checkInputs)
+            {
+                runtimeLog=new RuntimeLogging(root,runId:runId);
+                fatalHandler=(_,eventArgs)=>WriteFatal(runtimeLog,eventArgs.ExceptionObject as Exception ?? new Exception(eventArgs.ExceptionObject?.ToString()),"AppDomain.UnhandledException");
+                unobservedHandler=(_,eventArgs)=>WriteFatal(runtimeLog,eventArgs.Exception,"TaskScheduler.UnobservedTaskException");
+                AppDomain.CurrentDomain.UnhandledException+=fatalHandler;
+                TaskScheduler.UnobservedTaskException+=unobservedHandler;
+            }
+            builder.Logging.AddProvider(runtimeLog!);
+            string pvf=effective.PvfPath,probe=effective.PvfProbe;
+            if(File.Exists(stop)) File.Delete(stop); // Owned stop request only; never touches the original service.
+            builder.Services.Configure<HostOptions>(o=>o.ShutdownTimeout=TimeSpan.FromSeconds(15));
+            var stateStore=new SqliteStateStore(database);
+            builder.Services.AddSingleton<IStateStore>(stateStore);
+            if(gameplay.LocalAccountEnabled)
+            {
+                builder.Services.AddSingleton<ILocalEntryStore>(stateStore);
+                builder.Services.AddSingleton<ILocalAssetsStore>(stateStore);
+            }
+            if(testDatabase!=null)
+            {
+                var testStore=new SqliteStateStore(testDatabase);builder.Services.AddSingleton<ICounterStore>(testStore);
+                if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
+            }
+            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
+            builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
+            if(gameplay.LocalAccountEnabled)
+            {
+                builder.Services.AddSingleton(sp=>new LocalCharacterTemplates(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton(sp=>new LocalSkillCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalSkillCatalog>(sp=>sp.GetRequiredService<LocalSkillCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalProgressionCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalProgressionCatalog>(sp=>sp.GetRequiredService<LocalProgressionCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalQuestCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalQuestCatalog>(sp=>sp.GetRequiredService<LocalQuestCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalCommerceCatalog>(sp=>sp.GetRequiredService<LocalCommerceCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalPvfItemTemplates(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalItemTemplates>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>());
+                builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>()));
+                builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalTownRoutes>(sp=>sp.GetRequiredService<LocalTownRoutes>());
+                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                if(gameplay.ClientDelegatedCombatEnabled)
+                {
+                    builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                    builder.Services.AddSingleton<ILocalDungeonExperienceCatalog>(sp=>sp.GetRequiredService<LocalDungeonExperienceCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalDungeonDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>()));
+                    builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
+                }
+                byte[] script=LocalEntryModule.ReadChannelScript(Path.GetFullPath(gameplay.ChannelScript,root));
+                builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),script,()=>sp.GetRequiredService<TcpServer>().GamePort));
+                builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>()));
+            }
+            builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics));
+            builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
+            builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
+                    ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
+                    : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
+                sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
+                    ? ()=>new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled))
+                    : testModules.CounterEnabled
+                    ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
+                        ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
+                        : new CounterExecutor(sp.GetRequiredService<ICounterStore>())) : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDeathLifecycle>() : null,runId:runtimeLog!.RunId));
+            builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
+                sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
+                testModules.CounterEnabled ? sp.GetRequiredService<ICounterStore>() : null,
+                testModules.SharedBoundaryEnabled ? sp.GetRequiredService<IAdjustmentStore>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<ILocalEntryStore>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCharacterTemplates>() : null,root,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalTownRoutes>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<ILocalDungeonCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalSkillCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalProgressionCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalQuestCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCommerceCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfItemTemplates>() : null,runtimeLog,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonExperienceCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null));
+            var host=builder.Build();Exception? primaryFailure=null;
+            try
+            {
+                var log=host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Serve100.Runtime");
+                log.LogInformation("ServerRunStarting {RunId} {EventsPath} {HostPath}",runtimeLog!.RunId,runtimeLog.EventsPath,typeof(Program).Assembly.Location);
+                await host.StartAsync();
+                await ObserveDiagnosticsAsync(host,runtimeLog);
+                log.LogInformation("ServerRunStopped {RunId}",runtimeLog.RunId);
+            }
+            catch(Exception error){primaryFailure=error;throw;}
+            finally{await DisposeHostAsync(host,runtimeLog!,primaryFailure);}
+            await runtimeLog!.DisposeAsync();return 0;
+        }
+        catch(Exception ex) { if(runtimeLog!=null)WriteFatal(runtimeLog,ex,"Main.StartupOrShutdownFailed");Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Outcome="StartupOrShutdownFailed",RunId=runtimeLog?.RunId,Error=ex.ToString()}));return 1; }
+        finally
+        {
+            if(fatalHandler!=null)AppDomain.CurrentDomain.UnhandledException-=fatalHandler;
+            if(unobservedHandler!=null)TaskScheduler.UnobservedTaskException-=unobservedHandler;
+            if(runtimeLog!=null){try{await runtimeLog.DisposeAsync();}catch(Exception error){Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="RuntimeLogDrainFailed",RunId=runtimeLog.RunId,Error=error.ToString()}));}}
+        }
+    }
+    private static void WriteFatal(RuntimeLogging logger,Exception error,string origin)
+    {try{logger.Fatal(error,origin);}catch(Exception failure){Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="FatalLogWriteFailed",RunId=logger.RunId,Origin=origin,OriginalError=error.ToString(),LoggingError=failure.ToString()}));}}
+    internal static async Task DisposeHostAsync(IHost host,RuntimeLogging runtimeLog,Exception? primaryFailure)
+    {
+        try
+        {
+            if(host is IAsyncDisposable asyncHost)await asyncHost.DisposeAsync();
+            else host.Dispose();
+        }
+        catch(Exception cleanup) when(primaryFailure!=null)
+        {
+            WriteFatal(runtimeLog,cleanup,"HostDisposeSecondaryFailure");
+            Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="HostDisposeSecondaryFailure",RunId=runtimeLog.RunId,
+                OriginalError=primaryFailure.ToString(),CleanupError=cleanup.ToString()}));
+        }
+    }
+    internal static async Task ObserveDiagnosticsAsync(IHost host,RuntimeLogging runtimeLog)
+    {
+        Task shutdown=host.WaitForShutdownAsync();
+        Task completed=await Task.WhenAny(shutdown,runtimeLog.Completion,host.Services.GetRequiredService<JsonLinesDiagnosticSink>().Completion);
+        if(completed!=shutdown)
+        {
+            Exception failure;
+            try{await completed;failure=new InvalidOperationException("A diagnostic writer stopped while the server was still running");}
+            catch(Exception error){failure=error;}
+            WriteFatal(runtimeLog,failure,"DiagnosticsWriterFailure");
+            // Logging itself may be broken: stop network ownership directly, then preserve the first disk failure.
+            try{await host.Services.GetRequiredService<TcpServer>().StopAsync();}
+            catch(Exception cleanup){Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="DiagnosticFailureNetworkCleanup",RunId=runtimeLog.RunId,Error=cleanup.ToString()}));}
+            try{host.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();await shutdown;}
+            catch(Exception cleanup){Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="DiagnosticFailureHostCleanup",RunId=runtimeLog.RunId,Error=cleanup.ToString()}));}
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+        await shutdown;
+    }
+    private static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> GameplayRoutes(IServiceProvider services,bool delegatedCombat)
+    {
+        var quests=services.GetRequiredService<ILocalQuestCatalog>();
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
+            .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes())))).Concat(LocalCommerceModule.Routes());
+        if(delegatedCombat)routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)));
+        return LocalRevivalModule.Routes(routes,quests);
+    }
+    private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
+    {
+        var assets=services.GetRequiredService<ILocalAssetsStore>();
+        ICommandExecutor executor=new LocalEntryExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalCharacterTemplates>(),services.GetRequiredService<ILocalTownRoutes>());
+        var quests=services.GetRequiredService<ILocalQuestCatalog>();
+        var progression=services.GetRequiredService<ILocalProgressionCatalog>();
+        executor=new LocalDungeonExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalDungeonCatalog>(),executor,assets,quests,delegatedCombat);
+        if(delegatedCombat)
+        {
+            executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
+                executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>());
+            executor=new LocalDungeonPickupExecutor(assets,executor);
+        }
+        executor=new LocalAssetsExecutor(assets,executor);
+        executor=new LocalSpecialAssetsExecutor(assets,executor);
+        executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor);
+        executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor);
+        executor=new LocalCommerceExecutor(assets,services.GetRequiredService<ILocalCommerceCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalRevivalExecutor(assets,executor);
+        if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor);
+        return new ChannelEntryExecutor(executor);
+    }
+}
+internal sealed class FoundationService(TcpServer server,IStateStore store,IResourceProvider resources,
+    IHostApplicationLifetime lifetime,ILogger log,string probe,string stopFile,ICounterStore? counterStore,IAdjustmentStore? adjustmentStore,
+    ILocalEntryStore? localStore,LocalCharacterTemplates? templates,string root,LocalTownRoutes? towns=null,
+    ILocalDungeonCatalog? dungeons=null,LocalSkillCatalog? skills=null,LocalProgressionCatalog? progression=null,
+    LocalQuestCatalog? quests=null,LocalCommerceCatalog? commerce=null,LocalPvfItemTemplates? items=null,RuntimeLogging? runtimeLog=null,
+    LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null) : IHostedService
+{
+    private readonly CancellationTokenSource _watchStop=new();
+    private Task _watch=Task.CompletedTask;
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await store.InitializeAsync(cancellationToken);
+        if(counterStore!=null)
+        {await counterStore.InitializeCounterAsync(cancellationToken);log.LogInformation("TestCounterReady Mode=TEST_ONLY FormalGameplay=PENDING");}
+        if(adjustmentStore!=null)
+        {await adjustmentStore.InitializeAdjustmentAsync(cancellationToken);log.LogInformation("TestSharedBoundaryReady Mode=TEST_ONLY FormalGameplay=PENDING");}
+        ResourceProbe result=resources.Probe(probe);log.LogInformation("ResourceReady {Format} {Count} {Path} {Bytes} {Sha256}",result.Format,result.FileCount,result.Path,result.Bytes,result.Sha256);
+        if(localStore!=null)
+        {
+            await localStore.InitializeLocalEntryAsync(cancellationToken);
+            int count=templates!.Prepare();
+            int townCount=towns!.Prepare();
+            int dungeonCount=dungeons!.Available(2,byte.MaxValue).Length;
+            dungeonExperience?.Prepare();
+            if(dungeonDrops is not null)
+            {
+                if(dungeons is not LocalDungeonCatalog preparedDungeons)
+                    throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
+                int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
+                log.LogInformation("LocalDungeonDropsReady Policy=LocalInherited/v1 Candidates={Candidates} Unsupported={Unsupported} Hash={Hash} ClientUI=NOT_OBSERVED",
+                    pool,dungeonDrops.UnsupportedCount,dungeonDrops.Hash);
+            }
+            byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
+            int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
+            int questCount=quests!.Prepare();int commerceCount=commerce!.Prepare();
+            uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
+            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
+            foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
+                commerce.PreheatItem(id);
+            itemCount=items.Prepare(commerce.TemplateIds);
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach(var townResource in towns.ResourceProbes)
+                log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);
+            log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",count);
+            log.LogInformation("LocalTownRoutesReady Areas={Count} SupportedAreas=38/0:38/1:38/2 CollisionGeometry=PENDING",townCount);
+            log.LogInformation("LocalDungeonCatalogReady Gate=2 OrdinaryDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
+            log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,questCount,commerceCount,itemCount);
+        }
+        await server.StartAsync(cancellationToken);
+        await ClientLaunchPreparation.WriteReadyAsync(root,server,localStore!=null,cancellationToken,runtimeLog?.RunId,runtimeLog?.EventsPath);
+        _watch=WatchAsync();log.LogInformation("FoundationReady LocalEntry={LocalEntry} OtherGameplay=PENDING ClientUI=NOT_OBSERVED",localStore!=null);
+    }
+    private async Task WatchAsync()
+    {
+        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+        try { while(await timer.WaitForNextTickAsync(_watchStop.Token)) if(File.Exists(stopFile)) {lifetime.StopApplication();return;} }
+        catch(OperationCanceledException) when(_watchStop.IsCancellationRequested) { }
+    }
+    public async Task StopAsync(CancellationToken cancellationToken)
+    { _watchStop.Cancel();await _watch;await server.StopAsync();File.Delete(ClientLaunchPreparation.ReadyPath(root));_watchStop.Dispose(); }
+}

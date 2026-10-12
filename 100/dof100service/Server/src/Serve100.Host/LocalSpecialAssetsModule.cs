@@ -1,0 +1,89 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalSpecialAssetsModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    {
+        foreach(var route in routes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:19}
+                ?new(route.Key,new MoveHandler(route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
+                    ?new(route.Key,new ProjectionHandler(route.Value)):route;
+    }
+    // Pure adapter: root builds ordinary/stat facts first. This method never calls root View and cannot recurse.
+    public static LocalCharacterView Decorate(LocalCharacter c,LocalCharacterView basic)
+    {
+        var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
+        var ordinary=basic.Worn.Where(r=>r.Slot>11 && r.Slot is not (>=27 and <=29)).ToList();
+        if(ordinary.Count==0)ordinary.AddRange(c.Worn.Select(LocalAssetsModule.EquipmentView));
+        if(ordinary.All(r=>r.Slot!=12) && basic.Weapon is {} weapon)ordinary.Add(new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119]));
+        var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
+        var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
+        return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,state.TownDisplay),
+            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
+    }
+    public static LocalEquipmentView EquipmentView(LocalSpecialAsset row)
+    {
+        if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
+        return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
+        {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
+            AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
+    }
+    public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
+    {var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");return new(row.Template.TemplateId,p.NativeSerial,p.Name,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,display);}
+    public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
+        row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
+        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
+    // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
+    public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c)
+    {
+        var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);var rows=state.Items;
+        return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray())),
+            (13,LocalSpecialAssetsPackets.PetBag(rows.Where(r=>r.Location==7).Select(ItemView).ToArray())),
+            (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay)).ToArray())),
+            (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),
+            (14,LocalSpecialAssetsPackets.AvatarWorn(rows.Where(r=>r.Location==3 && r.Avatar is not null).Select(ItemView).ToArray()))];
+    }
+    private sealed class ProjectionHandler(IFrameHandler inner) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();var result=await inner.HandleAsync(packet,context,token);var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if(result.Outcome!="LocalEntryTownLoading" || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
+                || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} character} || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=character.Id)return result;
+            var read=await context.Session.SubmitAsync(new LocalSpecialAssetsReadCommand(),token);
+            if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected})throw new ProtocolException("Special town projection lost its account lease");
+            foreach(var body in BuildProjection(character))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+            foreach(var body in LocalCommerceModule.MailboxProjection(account))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+            return result;
+        }
+    }
+    private sealed class MoveHandler(IFrameHandler ordinary) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalAssetsPackets.ReadMove(packet.Body);var request=new LocalAssetMove(packet.Sequence,dto.SourceList,dto.SourceSlot,dto.SourceInstance,dto.Count,
+                dto.DestinationList,dto.DestinationSlot,dto.DestinationInstance,dto.DestinationStack,dto.ActorIndex,dto.State0,dto.State1);
+            if(!LocalSpecialMoveRules.IsSpecialRoute(request))return await ordinary.HandleAsync(packet,context,token);
+            var effect=await context.Session.SubmitAsync(new LocalSpecialAssetsMoveCommand(request),token);
+            var result=effect.Outcome as LocalSpecialAssetsOutcome??throw new ProtocolException("Special owner returned an unexpected result");
+            await context.RecordResultAsync("LocalSpecialAssets"+result.Result,System.Text.Json.JsonSerializer.Serialize(new{result.Reason,
+                Character=result.Account.Selected?.Id,Revision=result.Account.Selected?.Revision,request.SourceList,request.SourceSlot,request.DestinationList,request.DestinationSlot,ClientUI="NOT_OBSERVED"}));
+            if(result.Result==LocalSpecialAssetsStatus.LeaseLost)throw new ProtocolException("Special asset owner is retired");
+            if(result.Result is LocalSpecialAssetsStatus.Rejected or LocalSpecialAssetsStatus.PersistenceFailure)
+            {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssets"+result.Result,result.Reason);}
+            if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
+                throw new ProtocolException("Special move omitted its committed complete projection");
+            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c);
+            var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalEntryPackets.Mode1(view,true))};
+            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[4]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
+            foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
+        }
+    }
+    private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+}

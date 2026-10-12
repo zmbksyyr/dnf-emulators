@@ -1,0 +1,102 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public sealed partial record LocalGameplayProfile
+{
+    public LocalGameplayProfile MaterializePendingAssets(Func<Guid> allocate)
+    {var next=this;MaterializeReservedAssets(allocate,ref next);return next;}
+    public ImmutableArray<LocalItemAsset> ReservedAssets()
+    {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);return rows.ToImmutableArray();}
+    partial void MaterializeReservedAssets(Func<Guid> allocate,ref LocalGameplayProfile next);
+    partial void AppendReservedAssets(List<LocalItemAsset> assets);
+}
+
+public static partial class LocalAssetsRules
+{
+    public static LocalAccountSnapshot ProposedGameplayAccount(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next)
+    {
+        Validate(before,account);
+        if(character.Id!=account.Selected!.Id || character.Revision!=before.Revision && character.Revision!=checked(before.Revision+1)
+            || next.Owner!=before.Owner || next.Epoch!=before.Epoch || next.CharacterId!=before.CharacterId
+            || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1))
+            throw new InvalidDataException("Gameplay change does not retain the selected owner and revision");
+        var selected=character with {Revision=checked(before.Revision+1),Weapon=next.Equipped,Worn=next.Worn};
+        return account with {Selected=selected,Cera=next.Cera,
+            AssetRevision=next.AccountRevision,Characters=account.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+    }
+    public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
+        =>LocalAssetMutations.PlanGrant(account,before,grants);
+    public static LocalAssetsSnapshot Consume(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetDebit[] debits)
+        =>LocalAssetMutations.Consume(account,before,debits);
+    public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,LocalRewardReceipt? receipt=null)
+        =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt);
+
+    public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) PlanContainerMove(LocalAccountSnapshot account,
+        LocalAssetsSnapshot before,LocalAssetMove request)
+    {
+        Validate(before,account);
+        if(request.ActorIndex!=uint.MaxValue || request.State0!=0 || request.State1!=0
+            || request.SourceList is not (0 or 2 or 3 or 12) || request.DestinationList is not (0 or 2 or 3 or 12)
+            || request.SourceList==request.DestinationList && request.SourceSlot==request.DestinationSlot)
+            throw new InvalidDataException("Unsupported inventory/container move fields");
+        var rows=LocalItemRules.All(before).ToList();
+        var source=rows.SingleOrDefault(x=>x.Location==request.SourceList && x.Slot==request.SourceSlot);
+        ushort destination=request.DestinationSlot;
+        if(destination==ushort.MaxValue)
+        {
+            if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
+                throw new InvalidDataException("Automatic container destination is invalid");
+            int first=request.DestinationList==0?source.Template.FirstBagSlot:0;
+            int last=request.DestinationList==0?source.Template.LastBagSlot:(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
+            if(last<first)throw new InvalidDataException("Destination container has no capacity");
+            int free=Enumerable.Range(first,last-first+1).FirstOrDefault(n=>rows.All(x=>x.Location!=request.DestinationList||x.Slot!=n),-1);
+            if(free<0)throw new InvalidDataException("Destination container is full");destination=checked((ushort)free);
+        }
+        var target=rows.SingleOrDefault(x=>x.Location==request.DestinationList&&x.Slot==destination);
+        if((source?.Template.TemplateId??0)!=request.SourceTemplate || (target?.Template.TemplateId??0)!=request.DestinationTemplate
+            || source is null && target is null || request.DestinationStack!=0 && request.DestinationStack!=target?.Count)
+            throw new InvalidDataException("Move templates or destination count do not match the complete current snapshot");
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        foreach(var item in new[]{source,target}.OfType<LocalItemAsset>())
+            if(item.Attributes.Locked || item.Attributes.ExpiresAt is {} end&&end<=now)throw new InvalidDataException("Move source is locked or expired");
+        void Position(LocalItemAsset row,byte list,ushort slot)
+        {
+            var moved=row with {Location=list,Slot=slot};
+            if(!LocalItemRules.Position(moved,before) || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
+                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
+        }
+        uint count=request.Count;
+        if(count==0)
+        {
+            if(source is not null)Position(source,request.DestinationList,destination);
+            if(target is not null)Position(target,request.SourceList,request.SourceSlot);
+            if(source is not null)rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
+            if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
+        }
+        else
+        {
+            if(source is null || count>source.Count)throw new InvalidDataException("Move quantity exceeds its current source");
+            Position(source,request.DestinationList,destination);
+            if(source.Template.Kind==LocalItemKind.Stackable && (target is null || LocalItemRules.Stack(source,target)))
+            {
+                uint total=checked((target?.Count??0)+count);if(total>source.Template.StackLimit)throw new InvalidDataException("Merged stack exceeds template capacity");
+                rows.Remove(source);if(target is not null)rows.Remove(target);
+                if(count<source.Count)rows.Add(source with {Count=source.Count-count});
+                rows.Add((target??source) with {InstanceId=target?.InstanceId??(count==source.Count?source.InstanceId:Guid.Empty),
+                    Location=request.DestinationList,Slot=destination,Count=total});
+            }
+            else
+            {
+                if(count!=source.Count)throw new InvalidDataException("Partial equipment or incompatible stack swap is unsupported");
+                if(target is not null)Position(target,request.SourceList,request.SourceSlot);
+                rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
+                if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
+            }
+        }
+        long revision=checked(before.Revision+1);var result=new LocalAssetMoveResult(request.SourceList,request.SourceSlot,count,request.DestinationList,destination);
+        return(LocalItemRules.WithItems(before,rows) with {Revision=revision,LastMove=new(request,result,revision)},result);
+    }
+}

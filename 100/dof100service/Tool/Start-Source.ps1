@@ -5,7 +5,7 @@ $sourceArguments=@($args)
 $sourceSnapshotOnly=$sourceArguments -contains '--snapshot-only'
 $sourceArguments=@($sourceArguments | Where-Object {$_ -ne '--snapshot-only'})
 $sourceRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
-$sourceNext=Join-Path $sourceRoot 'Server/Next'
+$sourceNext=Join-Path $sourceRoot 'Server'
 $sourceHost=Join-Path $sourceNext 'artifacts/bin/Serve100.Host/release/Serve100.Host.dll'
 $sourceReadyRoot=$sourceNext
 for($sourceIndex=0;$sourceIndex -lt $sourceArguments.Count-1;$sourceIndex++) {
@@ -104,7 +104,7 @@ try {
         if($LASTEXITCODE -ne 0){throw 'Source build failed. Read the build error above; the server was not started.'}
     }
     Write-Host 'Starting the independent server. Wait for ResourceReady and FoundationReady.'
-    & (Join-Path $sourceNext 'Tool/Commands/START_SERVER.bat') @sourceArguments
+    & (Join-Path $sourceNext 'START_SERVER.bat') @sourceArguments
     exit $LASTEXITCODE
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

@@ -1,0 +1,58 @@
+# 通用资产、容器与共同事务
+
+普通物品、装备与原有武器复用同一资产快照和 `GameSession` owner。当前支持按模板类别放入背包、堆叠与拆分、普通授予/扣除、角色金币与复活币、账号 CERA，以及背包和个人仓库/账号仓库之间的移动。普通武器、护甲、首饰和辅助装备支持已证实原生槽的穿脱交换、资格检查、完整实例保存与外观投影。typed装扮、宠物和神器详情使用同一角色profile和prepared事务保存，专用业务和协议由特殊资产模块组织。强化/增幅/附魔等创建或打造规则尚未接入，不能从保存字段或协议投影推断这些玩法已完成。
+
+入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
+
+## 一份资产事实
+
+`LocalItemAsset`保存独立 Guid、冻结模板事实、数量、容器/槽、typed属性、完整119字节核心和detail。武器兼容 `LocalWeaponAsset`，`LocalItemRules.All`统一读取。客户端请求所谓instance字段是模板号，与持久 Guid分开。模板包括类别、背包格区间、堆叠上限、耐久、职业/等级条件和资源hash；客户端模板号不能指定实例身份。
+
+| 位置 | 规则 |
+| --- | --- |
+| list0 | 使用冻结模板的背包格区间，格3～344；原有普通武器格9～64 |
+| list2 | 所选角色个人仓库，容量0～152，默认152 |
+| list12 | 全账号共享仓库，容量0～256，默认0；容量未开通时拒绝移动 |
+| list3 | 武器12、称号13、上衣14、肩15、下装16、鞋17、腰18、项链19、手镯20、戒指21、辅助22、魔法石23、耳环25、旗32；核对职业和等级 |
+
+个人仓库和背包属于角色。账号仓库行有账号外键，`character_id=NULL`，所有角色读取同一实例集；取出时转为当前角色归属，不复制一份角色仓库。共享仓库/CERA/容量变化增加账号 `AssetRevision`，事务核对相同owner、epoch与旧账号revision，角色变化增加角色revision。兼容穿戴视图继续供角色外观读取。
+
+位置变化以UPDATE保留行身份。交换时只在同一未提交事务内部使用location255暂存避开UNIQUE，提交前逐行重读并确认不存在该位置；失败完整回滚。只有实际消耗的UID删除，新增实例INSERT；不用REPLACE或删除重插模拟移动。存储检查跨武器/普通物品的UID唯一，以及账号共享格唯一。
+
+普通Equipment模板只有 `WornSlotIsNative=true` 才能穿戴；已有未标记模板继续保留在背包/仓库，不把旧Serve100内部槽或第一阶段未核证槽静默解释为原生槽。type24尚无完整资源/旧业务映射，明确拒绝。`LocalCharacter.Worn`同事务读取全部普通穿戴行，武器旧字段保持兼容。穿脱不改变UID、质量、耐久、冻结属性、Raw119/detail，也不重新计算已保存基础Stats：来源InventoryMoves只保存Inventory/Equipment；CharacterStatCatalog只拥有职业/等级基础属性，没有已核证的装备战斗加成汇总规则。
+
+## 规划与提交
+
+`LocalAssetsRules.PlanGrant/Consume/PlanChange`是纯规则，支持批量授予、完整expected实例扣除、Gold/Coin/Cera增量与稳定 `LocalRewardReceipt`。金币/复活币在持久化uint32范围内，CERA在signed32范围内；余额不足或溢出拒绝。锁定和过期实例拒绝扣除/移动。堆叠只在模板、typed属性、Raw119和detail完全一致时合并；邮件保身份授予不合堆，必须有一整格空间。
+
+新普通资产禁止未知Raw119尾、detail以及强化、锻造、增幅、附魔、绑定、期限或锁定属性；保留存量的完整实例转移及堆叠拆分保留这些冻结事实。非空新增UID必须来自已提交的邮箱reserved实例，不能由调用者自造。新UID在规划阶段为Guid.Empty，只能由prepared实际事务分配，不预取序列，不把临时UID发送客户端。
+
+唯一持久化入口为 `ILocalAssetsStore.PrepareGameplayChangeAsync(account,before,nextCharacter,nextAssets,token)`，供商店、邮件、技能、成长、任务和复活共用。它在一个SQLite事务中同时保存角色等级/stats/typed Gameplay、钱包、库存、邮箱附件与receipt；没有独立发奖owner或第二套事务。旧角色schema升级保留 `Gameplay.Empty/Initialized=false`，不重算资源属性、不补历史奖励。新角色模板可以保存完整初始profile，后续初始化policy由成长模块执行。
+
+存储先核对完整已保存账号/所有角色/profile/资产与before，再检查计划没有修改无关角色事实、伪造UID或覆盖历史receipt。prepared对外只给实际UID的 `ProposedAccount/ProposedAssets`；模块在COMMIT前核对全部授权事实，确定COMMIT后一次发布。事务写完重读全部实际事实，可发现触发器偷偷改变资产、profile或无关角色字段并回滚。零变化只开只读事务重新核对租约，不增加revision或取得写锁。
+
+永久reward receipt保存稳定业务key、完整原文Input、冻结Result、提交revision和实际授予结果 `Grants(UID/template/location/slot/quantity)`。重放要求Input和Result都与历史完全一致；相同key不同冻结结果拒绝，旧receipt的revision/实际UID结果不能覆盖。消息序号不是业务receipt。邮件投递在同事务给reserved附件分配真实UID；领取时把该UID完整移入背包，并同事务保存claimed状态与金币。
+
+prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5/6/19异常仅在实际ROLLBACK成功后转为已知失败；未知COMMIT保留异常并退休owner，重连读实际持久事实。提交后ACK发送失败不撤销、不重跑业务。详见[Storage](Storage.md)和[Framework](Framework.md)。
+
+特殊资产保持完整153字节核心、独立详情Guid以及宠物原生uint32序号。新实例与详情Guid在相同事务分配；schema6序号表通过事务内UPDATE RETURNING分配非零pet serial，释放或SQL故障同时回滚序号。读写核对所有角色、普通表、邮箱reserved的UID/detail唯一和宠物serial唯一。统一 `LocalAssetMutations.PlanSpecialGrant`只接受完整pending baseline详情，未知特殊字段拒绝新增，旧实例只允许完整移动。回城共同变更允许State保持原值或清0，坐标与其他身份事实仍冻结，钱包/profile/receipt在一次提交内保存。
+
+## 请求与投影
+
+请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照。count0整实例交换；堆叠count>0支持部分移动、拆分和容量内合并。目标FFFF自动选择当前容器首个空格。移动须TownReady，当前副本Loading/Ready拒绝。原有空包格→非空穿戴格的卸下方向保持对称交换行为。
+
+成功ACK19为11字节：`01 / sourceList U8 / sourceSlot U16 / count U32 / destinationList U8 / destinationSlot U16`。失败为9字节：`00 / error U16(4) / sourceList U8 / destinationList U8 / opaque U32(0)`。源Serve100 handler的早期4字节失败体未复制。
+
+首次选角的Selected→TownLoading转换追加一次完整bag/worn/CERA和已支持容量的仓库快照；入口120/143、重复同步和副本同步边界沿用原合同。`OrdinaryBag`发送Gold槽0、Coin槽1及所有普通list0资产；购买、奖励、领取和移动不得用仅武器列表覆盖完整库存。客户端gold checkout按signed32读余额，因此仅wire视图上限int.MaxValue，存储uint32金币不丢失。`GameplayPackets`在第一次发送前构造所有body，回城全部Encode后在投影门内逐帧连续发送；现有SendAsync接口只接受单帧。`ProjectGameplayAsync`发送同一完整集合。actor/技能/任务投影由所属模块组织。
+
+119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送14个原生槽，空槽FFFFFFFF清除旧对象。
+
+Actor Mode1/3使用 `LocalEquipmentView` 与独立 `LocalEquipmentPackets.ActorRow`逐字段构造；普通空向量行56字节，非空记录/插槽/选中列/晚段blob产生可变长度。记录和DWORD向量最多2、索引列最多3，晚段blob上限4/8/5；装扮socket/color上限30/4，光环借用详情有独立条件。依据源NativeEquipmentFields100与匹配33EDC30消费者，不能将Raw119截断成56字节。Mode0保留固定0..13摘要，Roster与Mode1/3使用完整wear；宠物槽26由特殊专尾读取，不能放入一般装备行。
+
+Cargo13使用来源已证实的list2 `U16(8)/count U16/rows/U8(0)`，list12 `U16(0)/U32(0)/count U16/rows`；容量用于服务端校验，不写入未知字段。配套启动器在NOTI13的34022A7及NOTI14的3418486应用ItemRaw119，原始未适配reader的153字节不能直接用于此处。ACK19消费者33B21E0、失败公共消费者3A4201E与33B397A、穿戴清槽341871F/341873E/3418768沿用既有核证。来源参考固定Serve100 `fd59e68`，本迁移不复制独立owner、JSON存档或旧发奖入口。
+
+## 验证边界
+
+[AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP护甲穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
+
+以上只使用合成数据和隔离数据库。自动测试、真实资源/full回放和原生客户端UI分开记录；新增穿戴、堆叠、仓库、wallet及typed特殊字段效果的客户端UI均NOT_OBSERVED。装备战斗加成汇总、打造、交易/拍卖/公会与多人团本不能作为本资产层的已迁移能力交付。

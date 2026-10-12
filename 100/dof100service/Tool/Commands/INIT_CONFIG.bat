@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "CONFIG_DIR=%~dp0..\..\Server\Next\config"
+set "CONFIG_DIR=%~dp0..\..\Server\config"
 if exist "%CONFIG_DIR%\local.json" (
     echo Existing local.json was preserved.
     echo "%CONFIG_DIR%\local.json"
@@ -16,7 +16,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo CREATED: "%CONFIG_DIR%\local.json"
-echo Place server resources in Server\Next\Data, or edit their paths in local.json.
+echo Place server resources in Server\Data, or edit their paths in local.json.
 echo Server startup does not need a local client or launcher.
 echo See Docs\Setup.md for configuration instructions.
 exit /b 0

@@ -1,6 +1,6 @@
 # 传输帧与分发视图
 
-入口：Server/Next/src/Serve100.Protocol/PacketCodec.cs、FrameAccumulator.cs、LauncherCompatibility.cs、PacketFields.cs。所有多字节整数按该codec小端实现；总长度包含帧头。协议登记见[Registry](Registry.json)。
+入口：Server/src/Serve100.Protocol/PacketCodec.cs、FrameAccumulator.cs、LauncherCompatibility.cs、PacketFields.cs。所有多字节整数按该codec小端实现；总长度包含帧头。协议登记见[Registry](Registry.json)。
 
 | 传输 | 帧头 | 帧头字段 |
 | --- | --- | --- |

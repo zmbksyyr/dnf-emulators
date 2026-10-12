@@ -171,8 +171,132 @@ function Assert-LocalCandidateSourceFrozen($Initial) {
     }
 }
 
+function Assert-LocalCandidateStoppedDataBackup([string]$Root, [string]$Backup) {
+    # Callers hold the existing LocalRun lifecycle lock. This is a deployment
+    # prerequisite for the default database, not an online maintenance API.
+    $repository = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
+    $work = Get-LocalCandidateChildPath $repository 'Work'
+    if ([string]::IsNullOrWhiteSpace($Backup)) { throw 'A stopped-data backup directory is required.' }
+    $backupPath = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Backup)) { $Backup } else { Join-Path $repository $Backup })).TrimEnd('\', '/')
+    if (!$backupPath.StartsWith($work + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The stopped-data backup must be a directory under this repository Work.'
+    }
+    Assert-LocalCandidateNoReparse $repository $backupPath
+    if (![IO.Directory]::Exists($backupPath)) { throw 'The stopped-data backup directory is absent.' }
+    $intentPath = Get-LocalCandidateChildPath $backupPath 'intent.json'
+    $savedData = Get-LocalCandidateChildPath $backupPath 'data'
+    $liveData = Get-LocalCandidateChildPath $repository 'Server/runtime/data'
+    $database = Get-LocalCandidateChildPath $liveData 'next-local.db'
+    $readDatabaseTarget = {
+        $configured = $null
+        foreach ($relative in @('Server/config/server.json', 'Server/config/local.json')) {
+            $configurationPath = Get-LocalCandidateChildPath $repository $relative
+            if (![IO.File]::Exists($configurationPath)) {
+                if ($relative.EndsWith('/server.json')) { throw 'The required server configuration is absent.' }
+                continue
+            }
+            try { $configuration = [IO.File]::ReadAllText($configurationPath) | ConvertFrom-Json }
+            catch { throw 'The database configuration cannot be parsed.' }
+            $values = New-Object 'Collections.Generic.List[object]'
+            foreach ($property in $configuration.PSObject.Properties) {
+                if ($property.Name -ieq 'Storage:Database') { $values.Add($property.Value) }
+                if ($property.Name -ieq 'Storage' -and $null -ne $property.Value) {
+                    foreach ($child in $property.Value.PSObject.Properties) {
+                        if ($child.Name -ieq 'Database') { $values.Add($child.Value) }
+                    }
+                }
+            }
+            if ($values.Count -gt 1) { throw 'The database configuration key is duplicated.' }
+            if ($values.Count -eq 1) { $configured = $values[0] }
+        }
+        # .NET normalizes double underscores to colons and ignores key case.
+        # Reject multiple environment aliases rather than relying on enumeration order.
+        $environment = [Environment]::GetEnvironmentVariables()
+        $overrides = @($environment.Keys | Where-Object { ([string]$_).Replace('__', ':') -ieq 'SERVE100_NEXT_Storage:Database' })
+        if ($overrides.Count -gt 1) { throw 'The database environment override is duplicated.' }
+        if ($overrides.Count -eq 1) { $configured = $environment[$overrides[0]] }
+        if ([string]::IsNullOrWhiteSpace([string]$configured)) { throw 'The effective database target is absent.' }
+        $target = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted([string]$configured)) { [string]$configured } else { Join-Path (Join-Path $repository 'Server') ([string]$configured) }))
+        if (![string]::Equals($target, $database, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The effective database target differs from the backed-up default database.'
+        }
+    }
+    & $readDatabaseTarget
+    if (![IO.File]::Exists($intentPath) -or ![IO.Directory]::Exists($savedData) -or ![IO.Directory]::Exists($liveData)) {
+        throw 'The stopped-data backup intent or data directory is absent.'
+    }
+    try { $intent = [IO.File]::ReadAllText($intentPath) | ConvertFrom-Json }
+    catch { throw 'The stopped-data backup intent cannot be parsed.' }
+    if ($intent.Kind -cne 'SchemaDeployment' -or ![IO.Path]::IsPathRooted([string]$intent.Root) -or
+        ![IO.Path]::IsPathRooted([string]$intent.Database) -or
+        ![string]::Equals([IO.Path]::GetFullPath([string]$intent.Root).TrimEnd('\', '/'), $repository, [StringComparison]::OrdinalIgnoreCase) -or
+        ![string]::Equals([IO.Path]::GetFullPath([string]$intent.Database), $database, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The stopped-data backup intent does not identify this default database deployment.'
+    }
+    $source = Get-LocalCandidateSourceState $repository
+    if ($intent.SourceDigest -notmatch '^[0-9a-fA-F]{64}$' -or $intent.SourceDigest -ne $source.SourceDigest) {
+        throw 'The stopped-data backup source differs from the current source.'
+    }
+    $records = @($intent.BackupFiles)
+    $expected = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
+    if (!$records.Count) { throw 'The stopped-data backup has no file identities.' }
+    foreach ($record in $records) {
+        $name = [string]$record.File
+        if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or
+            $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or $name.EndsWith('.') -or $name.EndsWith(' ') -or
+            $name -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)' -or
+            $expected.ContainsKey($name) -or ($record.Bytes -isnot [int] -and $record.Bytes -isnot [long]) -or
+            $record.Bytes -lt 0 -or $record.SHA256 -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'The stopped-data backup has an invalid or duplicate file identity.'
+        }
+        $expected.Add($name, $record)
+    }
+    if (!$expected.ContainsKey('next-local.db')) { throw 'The stopped-data backup omits the default database.' }
+    $streams = New-Object 'Collections.Generic.List[object]'
+    try {
+        Assert-LocalCandidateServerStopped $repository
+        foreach ($directory in @($liveData, $savedData)) {
+            $entries = @([IO.Directory]::GetFileSystemEntries($directory))
+            if ($entries.Count -ne $expected.Count) { throw 'The stopped-data file set differs from its backup intent.' }
+            foreach ($entry in $entries) {
+                Assert-LocalCandidateNoReparse $directory $entry
+                $name = [IO.Path]::GetFileName($entry)
+                if (![IO.File]::Exists($entry) -or !$expected.ContainsKey($name)) {
+                    throw 'The stopped-data directory contains an unexpected file or directory.'
+                }
+                # Keep every live file exclusively open until all files, directory
+                # sets and source have been checked. Backup files are held too.
+                $stream = [IO.File]::Open($entry, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+                $streams.Add([pscustomobject]@{ Stream = $stream; Record = $expected[$name] })
+            }
+        }
+        foreach ($held in $streams) {
+            if ($held.Stream.Length -ne $held.Record.Bytes) { throw 'Stopped-data file size differs from the backup intent.' }
+            $algorithm = [Security.Cryptography.SHA256]::Create()
+            try { $sha = [BitConverter]::ToString($algorithm.ComputeHash($held.Stream)).Replace('-', '') }
+            finally { $algorithm.Dispose() }
+            if ($sha -ne $held.Record.SHA256) { throw 'Stopped-data file hash differs from the backup intent.' }
+        }
+        foreach ($directory in @($liveData, $savedData)) {
+            $entries = @([IO.Directory]::GetFileSystemEntries($directory))
+            if ($entries.Count -ne $expected.Count) { throw 'The stopped-data file set changed while being checked.' }
+            foreach ($entry in $entries) {
+                Assert-LocalCandidateNoReparse $directory $entry
+                if (![IO.File]::Exists($entry) -or !$expected.ContainsKey([IO.Path]::GetFileName($entry))) {
+                    throw 'The stopped-data file set changed while being checked.'
+                }
+            }
+        }
+        Assert-LocalCandidateSourceFrozen $source
+        & $readDatabaseTarget
+        Assert-LocalCandidateServerStopped $repository
+    } finally {
+        foreach ($held in $streams) { $held.Stream.Dispose() }
+    }
+}
+
 function Assert-LocalCandidateServerStopped([string]$Repository) {
-    $next = Get-LocalCandidateChildPath $Repository 'Server/Next'
+    $next = Get-LocalCandidateChildPath $Repository 'Server'
     $hostDll = Get-LocalCandidateChildPath $next 'artifacts/bin/Serve100.Host/release/Serve100.Host.dll'
     $hostExe = [IO.Path]::ChangeExtension($hostDll, '.exe')
     # Catch a live Host even when readiness is absent or stale. Match the complete
@@ -258,11 +382,11 @@ try {
     Assert-LocalCandidateSourceFrozen $initial
     Assert-LocalCandidateServerStopped $initial.Root
 
-    $candidateArtifacts = Get-LocalCandidateChildPath $candidate 'Server/Next/artifacts'
+    $candidateArtifacts = Get-LocalCandidateChildPath $candidate 'Server/artifacts'
     $candidateHost = Get-LocalCandidateChildPath $candidateArtifacts 'bin/Serve100.Host/release/Serve100.Host.dll'
     if (![IO.File]::Exists($candidateHost)) { throw 'Candidate compilation did not produce the Release Host DLL.' }
     $hostHash = Get-LocalCandidateFileHash $candidateHost
-    $next = Get-LocalCandidateChildPath $initial.Root 'Server/Next'
+    $next = Get-LocalCandidateChildPath $initial.Root 'Server'
     $installedArtifacts = Get-LocalCandidateChildPath $next 'artifacts'
     $previousArtifacts = Get-LocalCandidateChildPath $run 'previous-artifacts'
     $failedArtifacts = Get-LocalCandidateChildPath $run 'failed-artifacts'

@@ -1,0 +1,11 @@
+{
+  "Gameplay": {
+    "LocalAccountEnabled": true,
+    "ClientDelegatedCombatEnabled": true,
+    "ChannelScript": "Data/channel_info.etc"
+  },
+  "Resources": {
+    "Pvf": "Data/Pvf/Script.pvf",
+    "ClientProfile": "Data/Pvf/Client100Profile.json"
+  }
+}

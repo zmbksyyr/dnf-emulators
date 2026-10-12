@@ -1,10 +1,12 @@
 # 将完整源码导入仓库
 
+当前本地主仓库为 `S9A1`，主分支为 `main`；服务端直接放在 `Server/`，测试插件源码放在 `Plugins/QuickTest100/`。本机 `origin` 指向 `https://codeberg.org/hongye/Server100.git`，远端上传另行执行。
+
 ## 应上传哪些文件
 
 交付ZIP的`Repository/`是完整上传集合。将其中全部内容放到仓库根目录，包含`.gitignore`、`.gitattributes`和`.forgejo`等隐藏文件。不要再增加一级Repository目录，也不要把外层交付说明和Checks当作服务端源码依赖。
 
-集合包含五项目源码与测试、README、AGENTS、CONTRIBUTING、Docs、第三方来源/许可状态、配置示例、Tool、BAT入口、ClientTools，以及[资源清单](../Server/Next/Data/resource-manifest.json)明确登记的四个运行资源。PVF约300MB，是包体主要部分；未使用Git LFS或外部资源下载，不要只上传文本而漏掉Data。
+集合包含五项目源码与测试、README、AGENTS、CONTRIBUTING、Docs、第三方来源/许可状态、配置示例、Tool、BAT入口、ClientTools、[测试插件源码](../Plugins/QuickTest100/README.md)，以及[资源清单](../Server/Data/resource-manifest.json)明确登记的四个运行资源。PVF约300MB，是包体主要部分；未使用Git LFS或外部资源下载，不要只上传文本而漏掉Data。
 
 不含原Git对象/私有历史、编译输出、.NET运行时、玩家数据库、个人配置、抓包、dump、客户端或启动器二进制。`SourceOrigin.json`保留初始来源和历史摘要，当前文件身份以当前 Git 提交和源码摘要为准；原包外层清单仅作为历史记录保留。后续不要整目录压缩已经运行过的仓库作为公开源包，应按Git跟踪范围导出。
 

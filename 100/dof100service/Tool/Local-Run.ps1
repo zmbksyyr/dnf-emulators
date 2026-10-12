@@ -7,14 +7,18 @@ param(
     [switch]$NoCapture,
     [switch]$NonInteractive,
     [string]$ClientDirectory='',
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90,
+    [string]$StoppedDataBackup=''
 )
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
+. (Join-Path $PSScriptRoot 'Read-MiniDump.ps1') -Library
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
 $isolated=![string]::IsNullOrWhiteSpace($ServerRoot)
-$next=if($isolated){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $Root 'Server/Next'}
+if($PSBoundParameters.ContainsKey('StoppedDataBackup') -and [string]::IsNullOrWhiteSpace($StoppedDataBackup)){throw 'StoppedDataBackup must name a backup directory.'}
+if($StoppedDataBackup -and ($isolated -or $Mode -notin @('Start','BuildRun'))){throw 'StoppedDataBackup requires a normal default-root Start or BuildRun.'}
+$next=if($isolated){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $Root 'Server'}
 if($isolated -and (!$ServerOnly -or !$next.StartsWith((Join-Path $Root 'Work')+'\',[StringComparison]::OrdinalIgnoreCase))){throw 'An overridden ServerRoot must be inside Repository/Work and requires -ServerOnly.'}
 $hostFile=Join-Path $next 'artifacts/bin/Serve100.Host/release/Serve100.Host.dll'
 $runtime=Join-Path $next 'runtime'
@@ -25,8 +29,143 @@ $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe
 $dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $lifecycleLock=$null
 $attemptStarted=$false
-function Read-Json([string]$Path){if(Test-Path -LiteralPath $Path -PathType Leaf){try{return ([IO.File]::ReadAllText($Path)|ConvertFrom-Json)}catch{Write-Warning ('Ignored invalid metadata: '+$Path)}};return $null}
-function Save-Json([string]$Path,$Value){[void][IO.Directory]::CreateDirectory((Split-Path -Parent $Path));$tmp=$Path+'.pending';[IO.File]::WriteAllText($tmp,($Value|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false));Move-Item -LiteralPath $tmp -Destination $Path -Force}
+$diagnosticSession=$null
+$diagnosticSessionFile=''
+function File-Length([string]$Path){if(Test-Path -LiteralPath $Path -PathType Leaf){return [long](Get-Item -LiteralPath $Path).Length};return 0L}
+function Save-DiagnosticSession{if($diagnosticSessionFile -and $diagnosticSession){Save-Json $diagnosticSessionFile $diagnosticSession}}
+function Start-DiagnosticMonitor($Receipt){
+    $script=Join-Path $Root 'Tool/Client-Diagnostics.ps1'
+    if(!(Test-Path -LiteralPath $script -PathType Leaf)){throw 'Missing lifetime diagnostic monitor.'}
+    $args=@('-NoProfile','-ExecutionPolicy','Bypass','-File',$script,'-Root',$Root,'-ServerRoot',$next,'-RunId',$Receipt.RunId,'-SessionFile',$Receipt.DiagnosticSessionFile)
+    $line=($args|ForEach-Object{ConvertTo-LocalCandidateArgument ([string]$_)}) -join ' '
+    $startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}
+    $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=((ConvertTo-LocalCandidateArgument $shell)+' '+$line);CurrentDirectory=$Root;ProcessStartupInformation=$startup}
+    if($created.ReturnValue -ne 0){throw ('Diagnostic monitor creation failed: '+$created.ReturnValue)}
+    $identity=Process-Identity ([int]$created.ProcessId)
+    if(!$identity -or !(Same-Path $identity.ExecutablePath $shell) -or $identity.CommandLine -notmatch [regex]::Escape($script)){throw 'Could not identify the diagnostic monitor.'}
+    $Receipt.DiagnosticMonitor=$identity;Save-Json $receiptFile $Receipt
+    $deadline=[DateTime]::UtcNow.AddSeconds(15)
+    do{
+        $status=Read-Json (Join-Path (Split-Path -Parent $Receipt.DiagnosticSessionFile) 'status.json')
+        if($status -and $status.State -eq 'Ready' -and $status.RunId -eq $Receipt.RunId -and $status.ProcessId -eq $identity.ProcessId){break}
+        if(!(Match-Identity $identity) -or ($status -and $status.State -eq 'Failed')){throw 'Diagnostic monitor failed before readiness; see session monitor log.'}
+        if([DateTime]::UtcNow -ge $deadline){throw 'Diagnostic monitor readiness timed out.'}
+        Start-Sleep -Milliseconds 100
+    }while($true)
+    Write-Host ('Lifetime diagnostics ready: '+(Split-Path -Parent $Receipt.DiagnosticSessionFile))
+}
+function Get-DiagnosticSessionPath($Receipt){
+    if(!$Receipt -or !$Receipt.DiagnosticSessionFile){return $null}
+    if(!(Same-Path $Receipt.ProjectRoot $Root) -or !(Same-Path $Receipt.ServerRoot $next) -or [string]$Receipt.RunId -cnotmatch '^[0-9a-f]{32}$'){throw 'Diagnostic receipt does not belong to this project and run.'}
+    $sessionPath=[IO.Path]::GetFullPath([string]$Receipt.DiagnosticSessionFile)
+    $expected=Join-Path $runtime ('diagnostics/sessions/'+$Receipt.RunId+'/session.json')
+    if(!(Same-Path $sessionPath $expected)){throw 'Diagnostic session path does not match this run.'}
+    Assert-LocalCandidateNoReparse $runtime $sessionPath
+    return $sessionPath
+}
+function Request-DiagnosticStop($Receipt){
+    $sessionPath=Get-DiagnosticSessionPath $Receipt
+    if(!$sessionPath){return}
+    $markerPath=Join-Path (Split-Path -Parent $sessionPath) 'stop.request'
+    Assert-LocalCandidateNoReparse $runtime $markerPath
+    [IO.File]::WriteAllText($markerPath,[DateTime]::UtcNow.ToString('o'),[Text.UTF8Encoding]::new($false))
+}
+function Wait-DiagnosticStop($Receipt){
+    if(!$Receipt -or !$Receipt.DiagnosticMonitor){return}
+    $sessionPath=Get-DiagnosticSessionPath $Receipt
+    if(!$sessionPath){throw 'Diagnostic monitor has no session receipt.'}
+    $identity=$Receipt.DiagnosticMonitor
+    $script=Join-Path $Root 'Tool/Client-Diagnostics.ps1'
+    if(!(Same-Path $identity.ExecutablePath $shell) -or $identity.CommandLine -notmatch [regex]::Escape($script) -or $identity.CommandLine -notmatch [regex]::Escape([string]$Receipt.RunId)){throw 'Diagnostic monitor identity does not match this session.'}
+    $exitCode=$null
+    $process=Get-DiagnosticProcessHandle $identity
+    if($process){
+        try{
+            if(!$process.WaitForExit(45000)){throw 'Diagnostic monitor drain timed out; original evidence and stop marker were preserved.'}
+            $exitCode=$process.ExitCode
+        }finally{$process.Dispose()}
+    }
+    $statusPath=Join-Path (Split-Path -Parent $sessionPath) 'status.json'
+    Assert-LocalCandidateNoReparse $runtime $statusPath
+    $status=Read-Json $statusPath
+    if(($null -ne $exitCode -and $exitCode -ne 0) -or !$status -or $status.RunId -ne $Receipt.RunId -or $status.ProcessId -ne $identity.ProcessId -or $status.StartedUtcTicks -ne $identity.StartedUtcTicks -or $status.State -ne 'Stopped' -or $status.PendingIncidents -ne 0){
+        Recover-InterruptedDiagnostics $Receipt $status $exitCode $sessionPath
+    }
+}
+function Get-DiagnosticProcessHandle($Identity){
+    if(!$Identity){return $null}
+    if([int]$Identity.ProcessId -le 0 -or [long]$Identity.StartedUtcTicks -le 0 -or !$Identity.ExecutablePath){throw 'Incomplete process identity prevents diagnostic recovery.'}
+    $rows=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Identity.ProcessId) -ErrorAction Stop)
+    if(!$rows.Count){return $null}
+    $process=$null
+    try{
+        try{$process=Get-Process -Id ([int]$Identity.ProcessId) -ErrorAction Stop;[void]$process.Handle}
+        catch{
+            if(!@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Identity.ProcessId) -ErrorAction Stop).Count){return $null}
+            throw
+        }
+        if($process.HasExited -or $process.StartTime.ToUniversalTime().Ticks -ne [long]$Identity.StartedUtcTicks){$process.Dispose();return $null}
+        if(!$rows[0].ExecutablePath -or !(Same-Path $rows[0].ExecutablePath $Identity.ExecutablePath)){throw 'Process path could not be verified for diagnostic recovery.'}
+        return $process
+    }catch{if($process){$process.Dispose()};throw}
+}
+function Test-DiagnosticIdentityAlive($Identity){
+    $process=Get-DiagnosticProcessHandle $Identity
+    if(!$process){return $false}
+    try{return $true}finally{$process.Dispose()}
+}
+function Recover-InterruptedDiagnostics($Receipt,$Status,$ExitCode,[string]$SessionPath){
+    # An interrupted observer cannot certify a drain. Preserve its facts and
+    # retire only the active receipt after proving all recorded owners exited.
+    if(Test-DiagnosticIdentityAlive $Receipt.DiagnosticMonitor){throw 'Diagnostic monitor is still running; recovery was cancelled.'}
+    $session=Read-Json $SessionPath
+    if(!$session -or $session.RunId -cne $Receipt.RunId -or !(Same-Path $session.ProjectRoot $Root) -or !(Same-Path $session.ServerRoot $next)){throw 'Diagnostic session identity mismatch; original receipt was preserved.'}
+    if($Status -and ($Status.RunId -cne $Receipt.RunId -or $Status.ProcessId -ne $Receipt.DiagnosticMonitor.ProcessId -or $Status.StartedUtcTicks -ne $Receipt.DiagnosticMonitor.StartedUtcTicks)){throw 'Diagnostic status identity mismatch; original receipt was preserved.'}
+    foreach($record in @($Receipt.Server,$Receipt.Launcher,$Receipt.Capture.Process)+@($Receipt.ClientProcesses)+@($Status.Tracked)+@($Status.LivingIdentities)){
+        if(Test-DiagnosticIdentityAlive $record){throw ('Recorded project process is still running; diagnostic recovery was cancelled: '+$record.ProcessId)}
+    }
+    if(@(Find-Servers).Count -or @(Owned-Clients $Receipt).Count){throw 'Project processes are still running; diagnostic recovery was cancelled.'}
+    $directory=Split-Path -Parent $SessionPath
+    $archive=Join-Path $directory 'interrupted-local-run.json'
+    $recoveryPath=Join-Path $directory 'stop-recovery.json'
+    Assert-LocalCandidateNoReparse $runtime $receiptFile
+    Assert-LocalCandidateNoReparse $runtime $archive
+    Assert-LocalCandidateNoReparse $runtime $recoveryPath
+    $receiptHash=(Get-FileHash -LiteralPath $receiptFile -Algorithm SHA256 -ErrorAction Stop).Hash
+    if(Test-Path -LiteralPath $archive){
+        if((Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash -ne $receiptHash){throw 'Interrupted diagnostic receipt archive differs; no evidence was overwritten.'}
+    }else{
+        $pendingArchive=Join-Path $directory ('.interrupted-receipt-'+[guid]::NewGuid().ToString('N')+'.tmp')
+        Assert-LocalCandidateNoReparse $runtime $pendingArchive
+        try{
+            [IO.File]::Copy((Convert-DiagnosticIOPath $receiptFile),(Convert-DiagnosticIOPath $pendingArchive),$false)
+            if((Get-FileHash -LiteralPath $pendingArchive -Algorithm SHA256 -ErrorAction Stop).Hash -ne $receiptHash){throw 'Interrupted diagnostic receipt copy is incomplete.'}
+            [IO.File]::Move((Convert-DiagnosticIOPath $pendingArchive),(Convert-DiagnosticIOPath $archive))
+        }finally{if([IO.File]::Exists((Convert-DiagnosticIOPath $pendingArchive))){[IO.File]::Delete((Convert-DiagnosticIOPath $pendingArchive))}}
+    }
+    if((Get-FileHash -LiteralPath $archive -Algorithm SHA256 -ErrorAction Stop).Hash -ne $receiptHash){throw 'Interrupted diagnostic receipt archive is incomplete; active receipt was preserved.'}
+    if(Test-Path -LiteralPath $recoveryPath){
+        $recovery=Read-Json $recoveryPath
+        if(!$recovery -or $recovery.RunId -cne $Receipt.RunId -or $recovery.ReceiptSHA256 -ne $receiptHash -or $recovery.State -ne 'RecoveredAfterMonitorFailure' -or !$recovery.ObservationGap -or $recovery.Drained -ne $false){throw 'Existing diagnostic recovery does not match; active receipt was preserved.'}
+    }else{
+        Save-Json $recoveryPath ([ordered]@{Schema=1;RunId=$Receipt.RunId;State='RecoveredAfterMonitorFailure';ObservationGap=$true;Drained=$false;RecoveredUtc=[DateTime]::UtcNow.ToString('o');ProcessId=$Receipt.DiagnosticMonitor.ProcessId;StartedUtcTicks=$Receipt.DiagnosticMonitor.StartedUtcTicks;ExitCode=$ExitCode;PreviousState=$(if($Status){$Status.State}else{'Unavailable'});ReceiptSHA256=$receiptHash;ArchivedReceipt=$archive;SessionFile=$SessionPath;Reason='The observer exited without a valid completed drain; original status, logs and incidents are unchanged.'})
+    }
+    Write-Warning ('旧诊断监视已异常结束，原始记录已保留；此会话未确认正常排空。恢复记录：'+$recoveryPath)
+}
+function Read-Json([string]$Path){
+    $stream=$null;$reader=$null
+    if([IO.File]::Exists((Convert-DiagnosticIOPath $Path))){
+        try{$stream=[IO.FileStream]::new((Convert-DiagnosticIOPath $Path),'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete));$reader=[IO.StreamReader]::new($stream,[Text.UTF8Encoding]::new($false,$true));return ($reader.ReadToEnd()|ConvertFrom-Json)}
+        catch{Write-Warning ('Ignored invalid metadata: '+$Path+'; '+$_.Exception.Message)}
+        finally{if($reader){$reader.Dispose()}elseif($stream){$stream.Dispose()}}
+    };return $null
+}
+function Save-Json([string]$Path,$Value){
+    [void][IO.Directory]::CreateDirectory((Convert-DiagnosticIOPath (Split-Path -Parent $Path)))
+    $tmp=Join-Path (Split-Path -Parent $Path) ('.entry-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    try{[IO.File]::WriteAllText((Convert-DiagnosticIOPath $tmp),($Value|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false));Move-DiagnosticAtomicFile $tmp $Path}
+    finally{if([IO.File]::Exists((Convert-DiagnosticIOPath $tmp))){[IO.File]::Delete((Convert-DiagnosticIOPath $tmp))}}
+}
 function Same-Path([string]$A,[string]$B){return $A -and $B -and [string]::Equals([IO.Path]::GetFullPath($A),[IO.Path]::GetFullPath($B),[StringComparison]::OrdinalIgnoreCase)}
 function Process-Identity([int]$ProcessId){
     try{
@@ -76,7 +215,7 @@ function Owned-Clients($Receipt){
     if($Receipt -and (Same-Path $Receipt.ProjectRoot $Root) -and (Same-Path $Receipt.ServerRoot $next)){
         foreach($identity in @($Receipt.ClientProcesses)){
             $p=Match-Identity $identity
-            if($clientBoundary -and (Same-Path $Receipt.ClientDirectory $configuration.Gameplay.ClientDirectory) -and $identity.ExecutablePath -and $identity.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetFileName($identity.ExecutablePath) -in @('DNF.exe','DNF100Launcher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe'))){
+            if($clientBoundary -and (Same-Path $Receipt.ClientDirectory $configuration.Gameplay.ClientDirectory) -and $identity.ExecutablePath -and $identity.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and ([IO.Path]::GetFileName($identity.ExecutablePath) -in @('DNF.exe','DNF100Launcher.exe','DNF100ResourceLauncher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe'))){
                 if($p){$found[$p.ProcessId]=$p}
                 # Native DNF replaces its bootstrap with a child. Retain the
                 # exited parent's identity, bounded by any later PID reuse.
@@ -88,13 +227,15 @@ function Owned-Clients($Receipt){
     # Recover this bridge's launcher after an interrupted startup, without using process names alone.
     $all=@(Get-CimInstance Win32_Process)
     foreach($c in $all){
-        if($c.Name -eq 'DNF100Launcher.exe' -and $c.CommandLine -match ('(?:^|\s)--project\s+"?'+[regex]::Escape($bridge)+'"?(?=\s|$)')){
-            $p=Process-Identity ([int]$c.ProcessId);if($p -and $configuration -and (Same-Path $p.ExecutablePath $configuration.Gameplay.Launcher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
+        if($c.Name -in @('DNF100Launcher.exe','DNF100ResourceLauncher.exe') -and $c.CommandLine -match ('(?:^|\s)--project\s+"?'+[regex]::Escape($bridge)+'"?(?=\s|$)')){
+            $p=Process-Identity ([int]$c.ProcessId)
+            $expectedLauncher=if($c.Name -eq 'DNF100ResourceLauncher.exe' -and $configuration){Join-Path $configuration.Gameplay.ClientDirectory 'LocalTools/DNF100ResourceLauncher.exe'}elseif($configuration){$configuration.Gameplay.Launcher}else{''}
+            if($p -and $expectedLauncher -and (Same-Path $p.ExecutablePath $expectedLauncher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
         }
     }
     for($depth=0;$depth -lt 5;$depth++){
         foreach($c in $all){
-            if($parents.ContainsKey([int]$c.ParentProcessId) -and $c.Name -in @('DNF.exe','GameLoader.exe','TP3Helper.exe','Noop.exe')){
+            if($parents.ContainsKey([int]$c.ParentProcessId) -and $c.Name -in @('DNF.exe','DNF100Launcher.exe','GameLoader.exe','TP3Helper.exe','Noop.exe')){
                 $p=Process-Identity ([int]$c.ProcessId)
                 $parent=$parents[[int]$c.ParentProcessId]
                 if($p -and $clientBoundary -and $p.ExecutablePath.StartsWith($clientBoundary,[StringComparison]::OrdinalIgnoreCase) -and $p.StartedUtcTicks -ge $parent.Start -and $p.StartedUtcTicks -lt $parent.End){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
@@ -161,6 +302,7 @@ function Start-CaptureWindow($Receipt,[long]$StartOffset){
 }
 function Stop-Local{
     $receipt=Read-Json $receiptFile
+    Request-DiagnosticStop $receipt
     $owned=@(Owned-Clients $receipt)
     foreach($p in @($owned|Sort-Object @{Expression={if([IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF100Launcher.exe'){1}else{0}}})){Stop-Verified $p}
     $servers=@(Find-Servers)
@@ -177,6 +319,7 @@ function Stop-Local{
     }
     if(@(Find-Servers).Count){throw 'The project server is still running; startup was cancelled.'}
     Stop-CaptureWindows
+    Wait-DiagnosticStop $receipt
     if(Test-Path -LiteralPath $receiptFile){Remove-Item -LiteralPath $receiptFile -Force}
     Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
 }
@@ -201,6 +344,7 @@ try{
     }
     Stop-Local
     if($Mode -eq 'Stop'){exit 0}
+    if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     if(!$isolated){
         $clientInfo=Prepare-LocalConfig
         if(!(Test-Path -LiteralPath (Join-Path $Root '.git'))){
@@ -219,12 +363,38 @@ try{
         }else{Write-Host 'Current source matches the installed build; reusing artifacts.'}
     }else{$clientInfo=$null}
     if(!(Test-Path -LiteralPath $hostFile)){throw 'Missing server host artifact.'}
+    # Config preparation and a requested build must not invalidate the frozen
+    # backup. The lifecycle lock remains held before the Host can open its DB.
+    if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     [void][IO.Directory]::CreateDirectory($runtime)
-    $captureStartOffset=0L
-    if(!$NoCapture){
-        $framePath=Get-FramePath $next
-        if(Test-Path -LiteralPath $framePath -PathType Leaf){$captureStartOffset=(Get-Item -LiteralPath $framePath).Length}
+    $framePath=Get-FramePath $next
+    $captureStartOffset=File-Length $framePath
+    $runId=[guid]::NewGuid().ToString('N')
+    $sessionDir=Join-Path $runtime ('diagnostics/sessions/'+$runId)
+    Assert-LocalCandidateNoReparse $runtime $sessionDir
+    [void][IO.Directory]::CreateDirectory($sessionDir)
+    Assert-LocalCandidateNoReparse $runtime $sessionDir
+    $diagnosticSessionFile=Join-Path $sessionDir 'session.json'
+    $launcherLog=Join-Path $bridge 'runtime/logs/client-launcher-latest.log'
+    $launcherArchives=@()
+    if(Test-Path -LiteralPath $launcherLog -PathType Leaf){
+        $archive=Join-Path $sessionDir 'archived-launcher-before-start.log'
+        [IO.File]::Copy($launcherLog,$archive,$false)
+        $launcherArchives=@([ordered]@{Path=$archive;Kind='PreviousRunArchive';CreatedUtc=[DateTime]::UtcNow.ToString('o')})
     }
+    $installed=Read-Json (Join-Path $runtime 'installed-source.json')
+    $buildIdentity=Read-Json (Join-Path $next 'artifacts/build/identity.json')
+    $diagnosticSession=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;StartUtc=[DateTime]::UtcNow.ToString('o');ClientDirectory=$(if($ServerOnly){''}else{$clientInfo.Client});Server=$null;Launcher=$null;ClientProcesses=@();
+        SourceCommit=(& git -C $Root rev-parse HEAD 2>$null);SourceDigest=$installed.SourceDigest;BuildId=$buildIdentity.BuildId;
+        FrameLogPath=$framePath;FrameStartOffset=$captureStartOffset;StandardOutPath=(Join-Path $runtime 'local-server.stdout.log');StandardOutStartOffset=(File-Length (Join-Path $runtime 'local-server.stdout.log'));
+        StandardErrPath=(Join-Path $runtime 'local-server.stderr.log');StandardErrStartOffset=(File-Length (Join-Path $runtime 'local-server.stderr.log'));
+        ServerEventsPath=(Join-Path $runtime ('logs/server/'+$runId+'/events.jsonl'));ServerEventsStartOffset=0;
+        ClientMonitorLogPath=(Join-Path $sessionDir 'monitor.jsonl');ClientMonitorStartOffset=0;LauncherLogPath=$launcherLog;LauncherLogStartOffset=0;LauncherLogSnapshots=$launcherArchives;Capture=$null}
+    Save-DiagnosticSession
+    $receipt=[ordered]@{Schema=2;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;Server=$null;ClientDirectory=$diagnosticSession.ClientDirectory;ClientProcesses=@();DiagnosticSessionFile=$diagnosticSessionFile;DiagnosticMonitor=$null}
+    Save-Json $receiptFile $receipt
+    $attemptStarted=$true
+    Start-DiagnosticMonitor $receipt
     # WMI creates a detached process with no inherited entry-console pipes.
     # Start-Process redirects can keep a calling automation's output pipe alive
     # after PowerShell exits; CMD owns only the two project log file handles.
@@ -232,7 +402,7 @@ try{
     if($next.Contains('%') -or $dotnet.Contains('%')){throw 'Percent characters are unsupported in the server launch path.'}
     $launchHeading='=== server launch '+[DateTime]::UtcNow.ToString('o')+' ==='+[Environment]::NewLine
     foreach($logName in @('local-server.stdout.log','local-server.stderr.log')){[IO.File]::AppendAllText((Join-Path $runtime $logName),$launchHeading,[Text.UTF8Encoding]::new($false))}
-    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" 1>>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
+    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" --run-id '+$runId+' 1>>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
     $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command;CurrentDirectory=$next;ProcessStartupInformation=$startup}
     if($created.ReturnValue -ne 0){throw ('Server process creation failed: '+$created.ReturnValue)}
     $spawnDeadline=[DateTime]::UtcNow.AddSeconds(10)
@@ -250,12 +420,14 @@ try{
     $identity=Process-Identity $server.Id
     if(!$identity){throw 'Could not identify the new server process.'}
     $identity|Add-Member HostPath $hostFile
-    $receipt=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;Server=$identity;ClientDirectory='';ClientProcesses=@()}
+    $identity|Add-Member HostSHA256 ((Get-FileHash -LiteralPath $hostFile).Hash)
+    $identity|Add-Member BuildId $buildIdentity.BuildId
+    $receipt.Server=$identity;$diagnosticSession.Server=$identity;Save-DiagnosticSession
     Save-Json $receiptFile $receipt
     $deadline=[DateTime]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
     do{
         $ready=Read-Json $readyFile
-        if($ready -and $ready.ProcessId -eq $server.Id -and $ready.StartedUtcTicks -eq $identity.StartedUtcTicks -and (Same-Path $ready.HostPath $hostFile) -and $ready.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash){break}
+        if($ready -and $ready.RunId -eq $runId -and $ready.ProcessId -eq $server.Id -and $ready.StartedUtcTicks -eq $identity.StartedUtcTicks -and (Same-Path $ready.HostPath $hostFile) -and $ready.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash){break}
         if($server.HasExited){throw ('Server exited before readiness. See '+(Join-Path $runtime 'local-server.stderr.log'))}
         if([DateTime]::UtcNow -gt $deadline){throw 'Server readiness timed out.'}
         Start-Sleep -Milliseconds 200
@@ -263,25 +435,43 @@ try{
     Write-Host ('Server ready. PID='+$server.Id)
     if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset}
     else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
+    if($receipt.Capture){$diagnosticSession.Capture=[ordered]@{PacketLogPath=$receipt.Capture.PacketLog;ViewerLogPath=$receipt.Capture.ErrorLog;StatusPath=(Join-Path $receipt.Capture.Directory 'status.json')};Save-DiagnosticSession}
     if(!$ServerOnly){
         $prepared=@(& $dotnet $hostFile --prepare-client --root $next)
         if($LASTEXITCODE -ne 0){throw 'Client launch preparation failed.'}
         $receipt.ClientDirectory=$clientInfo.Client
-        $launcher=Start-Process -FilePath $clientInfo.Launcher -ArgumentList @('--project',('"'+$bridge+'"'),'--server-verified') -WorkingDirectory $clientInfo.Client -WindowStyle Hidden -PassThru
+        . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
+        $resourceLauncher=Get-ClientResourceLauncher -ClientRoot $clientInfo.Client -DelegateLauncher $clientInfo.Launcher -Project $bridge
+        $clientLaunchStarted=[DateTime]::UtcNow.Ticks
+        $launcher=Start-Process -FilePath $resourceLauncher.Path -ArgumentList $resourceLauncher.Arguments -WorkingDirectory $clientInfo.Client -WindowStyle Hidden -PassThru
         $launcherIdentity=Process-Identity $launcher.Id
         if(!$launcherIdentity){throw 'Could not identify the client launcher.'}
-        $receipt.ClientProcesses=@($launcherIdentity);Save-Json $receiptFile $receipt
-        $deadline=[DateTime]::UtcNow.AddSeconds(15)
+        $receipt.ClientProcesses=@($launcherIdentity);$diagnosticSession.Launcher=$launcherIdentity;$diagnosticSession.ClientProcesses=$receipt.ClientProcesses;Save-DiagnosticSession;Save-Json $receiptFile $receipt
+        $deadline=[DateTime]::UtcNow.AddSeconds(65)
         $liveClients=@()
+        $resourceReady=$false
         do{
             $liveClients=@(Owned-Clients ([pscustomobject]$receipt))
-            $receipt.ClientProcesses=@(Merge-ClientHistory $receipt.ClientProcesses $liveClients);Save-Json $receiptFile $receipt
-            if(@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){break}
-            if($launcher.HasExited){throw 'The launcher exited before creating the game process.'}
+            $receipt.ClientProcesses=@(Merge-ClientHistory $receipt.ClientProcesses $liveClients);$diagnosticSession.ClientProcesses=$receipt.ClientProcesses;Save-DiagnosticSession;Save-Json $receiptFile $receipt
+            if($launcher.HasExited){
+                if($launcher.ExitCode -ne 0){throw ('Resource compatibility launcher failed; see '+(Join-Path $bridge 'runtime/logs/texture-path-latest.log'))}
+                if(@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){$resourceReady=$true;break}
+                throw 'The resource launcher completed without a live owned game process.'
+            }
             Start-Sleep -Milliseconds 300
         }while([DateTime]::UtcNow -lt $deadline)
-        if(!@($liveClients|Where-Object{[IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF.exe'}).Count){throw 'The game process did not appear before the startup deadline.'}
-        Write-Host 'Client launch requested. UI verification remains manual.'
+        if(!$resourceReady){throw ('Resource compatibility did not complete before the startup deadline; see '+(Join-Path $bridge 'runtime/logs/texture-path-latest.log'))}
+        Write-Host 'Client resource path compatibility installed. UI verification remains manual.'
+        $quickTestRoot=Join-Path $Root 'runtime/plugins/QuickTest100'
+        if(Test-Path -LiteralPath (Join-Path $quickTestRoot 'current.json') -PathType Leaf){
+            try{
+                . (Join-Path $Root 'ClientTools/QuickTest-Plugin.ps1')
+                Invoke-QuickTestPlugin -PluginRoot $quickTestRoot -ClientRoot $clientInfo.Client -ResourceLog (Join-Path $bridge 'runtime/logs/texture-path-latest.log') -StartedAfterUtcTicks $clientLaunchStarted
+            }catch{
+                Write-Warning ('QuickTest auto-load failed; game and server remain running: '+$_.Exception.Message)
+                exit 2
+            }
+        }
     }
     exit 0
 }catch [OperationCanceledException]{
@@ -289,6 +479,13 @@ try{
     exit 0
 }catch{
     [Console]::Error.WriteLine($_.Exception.Message)
+    if($diagnosticSessionFile){
+        try{
+            $incidentPath=Join-Path (Split-Path -Parent $diagnosticSessionFile) ('startup-failure-'+[guid]::NewGuid().ToString('N')+'.json')
+            Save-Json $incidentPath ([ordered]@{Schema=1;Id=[guid]::NewGuid().ToString('N');RunId=$diagnosticSession.RunId;TimeUtc=[DateTime]::UtcNow.ToString('o');Classification='STARTUP_FAILURE';Reason=$_.Exception.ToString();RootCause='UNKNOWN';Process=$receipt.Server;Artifacts=@()})
+            & (Join-Path $Root 'Tool/New-DiagnosticBundle.ps1') -SessionFile $diagnosticSessionFile -IncidentFile $incidentPath -OutputDirectory (Join-Path (Split-Path -Parent $diagnosticSessionFile) ('bundles/'+[IO.Path]::GetFileNameWithoutExtension($incidentPath))) | Out-Host
+        }catch{[Console]::Error.WriteLine('Startup diagnostic bundle failed: '+$_.Exception.ToString())}
+    }
     # Close only identities created by this attempt, never a name-based process set.
     if($attemptStarted -and $lifecycleLock){try{Stop-Local}catch{[Console]::Error.WriteLine('Cleanup: '+$_.Exception.Message)}}
     exit 1

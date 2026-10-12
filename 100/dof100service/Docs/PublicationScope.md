@@ -2,7 +2,7 @@
 
 当前候选包含五项目、入口、文档、通用配置、必要工具、独立合成测试材料，以及维护者明确指定的四个配套运行资源。顶层许可待定，已有第三方许可证与署名保留。
 
-已携带Server/Next/Data/resource-manifest.json中的频道脚本、PVF、sk.dat及配套解码配置。精确范围见[BundledResources](BundledResources.md)；其余客户端/启动器/脱壳二进制、NPK、其他profile/密钥、玩家库、原始抓包/完整解码JSON、转储、运行产物和本机配置仍不携带。交付ZIP不包含原.git对象或私有历史。
+已携带Server/Data/resource-manifest.json中的频道脚本、PVF、sk.dat及配套解码配置。精确范围见[BundledResources](BundledResources.md)；其余客户端/启动器/脱壳二进制、NPK、其他profile/密钥、玩家库、原始抓包/完整解码JSON、转储、运行产物和本机配置仍不携带。交付ZIP不包含原.git对象或私有历史。
 
 PublicSamples全部由显式测试字段独立生成，普通序号属于测试值，内联原始帧已改为读取合成样本。保留字段、CRC、长度、边界、业务、事务和TCP验证；原始兼容验证从显式外部目录读原字节，继续使用固定manifest和原帧哈希。
 

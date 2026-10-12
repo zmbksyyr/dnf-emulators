@@ -1,0 +1,402 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLevel,int Rarity,uint CreationWeight,
+    string DefinitionHash,LocalItemTemplate? Template);
+
+/// <summary>
+/// Explicit local compatibility policy, not native probability reconstruction.
+/// 35% gold / 8% equipment are inherited local triggers. The first ground rarity
+/// profile and level-window interpretation are local rules over unchanged PVF values.
+/// Preparation borrows the shared provider; Roll uses only the immutable snapshot.
+/// </summary>
+public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
+{
+    public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
+    public const byte MinimumPoolLevel=3,MaximumPoolLevel=18;
+    private const int Budget=1024*1024,MaximumCandidates=1024;
+    private readonly PvfResourceProvider? _resources;
+    private readonly LocalPvfItemTemplates? _items;
+    private readonly object _gate=new();
+    private Snapshot? _snapshot;
+    private sealed record GoldRow(uint Amount,int Variance);
+    private sealed record Window(int Down,int Up);
+    private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
+        ImmutableDictionary<(byte Level,int Rarity),ImmutableArray<LocalDungeonDropCandidate>> Pools,
+        ImmutableArray<uint> Rarity,ImmutableDictionary<(uint Id,byte Maze),LocalDungeonDefinition> Definitions,
+        ImmutableArray<byte> Levels,int Candidates,int Unsupported);
+    public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    {_resources=resources;_items=items;}
+    private LocalDungeonDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
+    public string Hash=>Current.Hash;
+    public ImmutableArray<byte> PreparedLevels=>Current.Levels;
+    public int PoolCount=>Current.Candidates;
+    public int UnsupportedCount=>Current.Unsupported;
+    private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
+
+    public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        lock(_gate)
+        {
+            if(_snapshot is not null)return _snapshot.Candidates;
+            if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
+            var frozen=Definitions(definitions);
+            Levels(frozen); // Reject unsupported expansion before resource I/O.
+            string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
+            string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
+            var index=_resources.ReadCommerceIndex("equipment").Entries;
+            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length);
+            // Small batches reuse the provider's bounded text cache between
+            // centralized template preparation and metadata/hash verification.
+            foreach(uint[] batch in CompatibilityEquipmentIds.Chunk(32))
+            {
+                _items.Prepare(batch);
+                foreach(uint id in batch)
+                {
+                    if(!index.TryGetValue(id,out string? path))throw new InvalidDataException("Compatibility equipment is absent from current PVF: "+id);
+                    string script=_resources.ReadText(path,Budget);
+                    string hash=_resources.Probe(path).Sha256;
+                    // Get never loads. Unsupported detail retains its creation weight and produces no item if selected.
+                    var candidate=ParseEquipment(id,script,hash);
+                    // The shared inventory parser cannot override this drop owner's narrower detail policy.
+                    if(candidate.Template is not null)candidate=candidate with {Template=_items.Get(id)};
+                    candidates.Add(candidate);
+                }
+            }
+            _snapshot=Create(common,ground,candidates.ToImmutable(),frozen);
+            return _snapshot.Candidates;
+        }
+    }
+
+    public static LocalDungeonDropCatalog Parse(string common,string ground,
+        IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions)
+        =>new(Create(common,ground,candidates,Definitions(definitions)));
+
+    public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash)
+    {
+        int grade=Scalar(script,"grade"),rarity=Scalar(script,"rarity"),weight=Scalar(script,"creation rate");
+        int minimum=Scalar(script,"minimum level");
+        if(id==0 || grade is <1 or >255 || minimum is <1 or >255 || rarity is <0 or >7 || weight<0 || !HashValid(definitionHash))
+            throw new InvalidDataException("Equipment drop metadata is invalid");
+        LocalItemTemplate? template;
+        try
+        {
+            RequireOrdinaryDrop(script);
+            template=LocalPvfItemTemplates.Parse(id,true,script,definitionHash);
+        }
+        catch(InvalidDataException){template=null;}
+        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template);
+    }
+
+    private static void RequireOrdinaryDrop(string script)
+    {
+        // New ordinary instances have binding=0, no detail and zero special core bytes.
+        // A sealed or random-option template therefore needs an independent detail owner.
+        // Scan unquoted tags, including inline and padded declarations. Quoted PVF
+        // values such as `[free]` and explain text cannot establish a declaration.
+        var tags=new List<(string Name,int Start,int End)>();
+        for(int at=0;at<script.Length;at++)
+        {
+            if(script[at]=='`')
+            {
+                int close=script.IndexOf('`',at+1);
+                if(close<0)throw new InvalidDataException("Ground template contains an unterminated quoted value");
+                at=close;continue;
+            }
+            if(script[at]!='[')continue;
+            int end=script.IndexOf(']',at+1);
+            if(end<0 || end-at>130)throw new InvalidDataException("Ground template tag exceeds its grammar budget");
+            string name=script[(at+1)..end].Trim();
+            if(name.Length==0 || name.IndexOfAny(['[','`','\r','\n'])>=0)
+                throw new InvalidDataException("Ground template contains a malformed tag");
+            tags.Add((name,at,end+1));at=end;
+            if(tags.Count>4096)throw new InvalidDataException("Ground template exceeds its declaration budget");
+        }
+        string Section(string name)
+        {
+            int found=-1;
+            for(int index=0;index<tags.Count;index++)
+                if(tags[index].Name.Equals(name,StringComparison.OrdinalIgnoreCase))
+                {
+                    if(found>=0)throw new InvalidDataException("Ground template contains an ambiguous declaration");
+                    found=index;
+                }
+            return found<0?"":script[tags[found].End..(found+1<tags.Count?tags[found+1].Start:script.Length)].Trim();
+        }
+        if(LocalGameplayResourceText.Tag(Section("attach type"))!="free")
+            throw new InvalidDataException("Ground template requires unimplemented attachment rules");
+        string random=Section("random option");
+        if(random.Length>0 && random!="0")
+            throw new InvalidDataException("Ground template requires unimplemented random-option detail");
+        foreach(var tag in tags)
+            if(Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
+                throw new InvalidDataException("Ground template requires unimplemented permission or instance detail");
+    }
+
+    private static Snapshot Create(string common,string ground,IEnumerable<LocalDungeonDropCandidate> candidates,
+        ImmutableArray<LocalDungeonDefinition> definitions)
+    {
+        if(common.Length>Budget || ground.Length>Budget)throw new InvalidDataException("Drop table text exceeds preparation budget");
+        var levels=Levels(definitions);
+        var gold=ImmutableDictionary.CreateBuilder<byte,GoldRow>();
+        var goldTokens=Integers(common,"gold drop ref table");
+        if(goldTokens.Length is 0 or >768 || goldTokens.Length%3!=0)throw new InvalidDataException("Gold table requires complete level/amount/variance rows");
+        for(int at=0;at<goldTokens.Length;at+=3)
+        {
+            int level=goldTokens[at],amount=goldTokens[at+1],variance=goldTokens[at+2];
+            if(level is <1 or >255 || amount<=0 || variance is <0 or >99 || !gold.TryAdd((byte)level,new((uint)amount,variance)))
+                throw new InvalidDataException("Gold drop table has invalid or repeated rows");
+        }
+        var windows=ImmutableDictionary.CreateBuilder<byte,Window>();
+        var ranges=Integers(ground,"item drop ref table");
+        if(ranges.Length is 0 or >768 || ranges.Length%3!=0)throw new InvalidDataException("Equipment table requires complete level/down/up rows");
+        for(int at=0;at<ranges.Length;at+=3)
+        {
+            int level=ranges[at],down=ranges[at+1],up=ranges[at+2];
+            if(level is <1 or >255 || down is <0 or >255 || up is <0 or >255 || !windows.TryAdd((byte)level,new(down,up)))
+                throw new InvalidDataException("Equipment drop table has invalid or repeated rows");
+        }
+        var allRarity=Integers(ground,"basis of rarity dicision");
+        if(allRarity.Length is not (8 or 32))throw new InvalidDataException("Ground rarity table requires complete eight-column profiles");
+        foreach(int[] profile in allRarity.Chunk(8))
+            if(profile.Any(value=>value is <0 or >1000004) || !profile.SequenceEqual(profile.Order())
+                || profile[^1]<1000000)throw new InvalidDataException("Ground rarity thresholds are invalid");
+        var rarity=allRarity.Take(8).Select(value=>(uint)value).ToImmutableArray();
+        var rows=candidates.Take(MaximumCandidates+1).OrderBy(row=>row.Id).ToImmutableArray();
+        if(rows.IsEmpty || rows.Length>MaximumCandidates || rows.Select(row=>row.Id).Distinct().Count()!=rows.Length)
+            throw new InvalidDataException("Equipment compatibility candidate count or identities are invalid");
+        foreach(var row in rows)
+        {
+            if(row.Id==0 || row.Grade is <1 or >255 || row.MinimumLevel is <1 or >255 || row.Rarity is <0 or >7
+                || !HashValid(row.DefinitionHash) || row.Template is {} template &&
+                    (template.TemplateId!=row.Id || !LocalItemRules.ValidTemplate(template)
+                        || template.Kind==LocalItemKind.Stackable || template.MinimumLevel!=row.MinimumLevel
+                        || template.ResourceHash!=row.DefinitionHash))
+                throw new InvalidDataException("Drop candidate metadata or ordinary qualification is invalid");
+        }
+        var pools=ImmutableDictionary.CreateBuilder<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>();
+        foreach(byte level in levels)
+        {
+            if(!gold.ContainsKey(level) || !windows.TryGetValue(level,out var window))
+                throw new InvalidDataException("Supported monster level is missing its drop table rows");
+            for(int r=0;r<8;r++)
+                pools[(level,r)]=rows.Where(row=>row.CreationWeight>0 && row.Rarity==r
+                    && row.Grade>=Math.Max(1,level-window.Down) && row.Grade<level+window.Up
+                    && row.MinimumLevel<=level+2).ToImmutableArray();
+        }
+        var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Append(string text)
+        {
+            byte[] bytes=Encoding.UTF8.GetBytes(text);
+            Span<byte> length=stackalloc byte[4];BinaryPrimitives.WriteInt32LittleEndian(length,bytes.Length);
+            hash.AppendData(length);hash.AppendData(bytes);
+        }
+        Append(Policy);Append(common);Append(ground);
+        foreach(var row in rows)Append(JsonSerializer.Serialize(row));
+        foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
+        {
+            definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
+            StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
+            QuestConnections=definition.QuestConnections.Order().ToArray(),
+            Rooms=LocalDungeonNavigation.OrderedRooms(definition).Select(room=>new
+            {
+                room.X,room.Y,room.MapId,room.Gates,MapAliases=room.MapAliases.Order().ToArray(),room.Monsters
+            }).ToArray()
+        }));
+        return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
+            definitions.ToImmutableDictionary(d=>(d.Id,d.MazeIndex)),levels,eligible.Length,eligible.Count(row=>row.Template is null));
+    }
+
+    public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        var snapshot=Current;
+        if(run.RunId==Guid.Empty || run.Definition is not {} definition
+            || !snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared) || prepared!=definition)
+            throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
+        var room=run.Room??definition.Start;
+        int offset=actor-LocalDungeonNavigation.ActorBase(run);
+        if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(monster.Level,out var gold))
+            throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
+        var random=new StableDraw(run.Seed,run.RunId,actor,monster,snapshot.Hash);
+        ulong trigger=random.Next(100);
+        if(trigger<35)
+        {
+            long percent=100+checked((int)random.Next(checked((ulong)(gold.Variance*2+1))))-gold.Variance;
+            uint amount=checked((uint)Math.Max(1,(long)gold.Amount*percent/100));
+            return [new(amount)];
+        }
+        if(trigger>=43)return [];
+        uint roll=checked((uint)random.Next(1000000));
+        int rarity=0;while(rarity<snapshot.Rarity.Length && roll>=snapshot.Rarity[rarity])rarity++;
+        if(rarity>=snapshot.Rarity.Length || !snapshot.Pools.TryGetValue((monster.Level,rarity),out var pool) || pool.IsEmpty)return [];
+        ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
+        ulong weighted=random.Next(total);
+        foreach(var row in pool)
+        {
+            if(weighted<row.CreationWeight)
+                return row.Template is {} template
+                    ?[new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability)]:[];
+            weighted-=row.CreationWeight;
+        }
+        throw new InvalidDataException("Prepared equipment weights are inconsistent");
+    }
+
+    private sealed class StableDraw
+    {
+        private readonly byte[] _seed;private uint _counter;
+        public StableDraw(uint seed,Guid run,ushort actor,LocalDungeonMonster monster,string hash)
+        {
+            Span<byte> input=stackalloc byte[60];
+            BinaryPrimitives.WriteUInt32LittleEndian(input,seed);run.TryWriteBytes(input[4..20]);
+            BinaryPrimitives.WriteUInt16LittleEndian(input[20..],actor);
+            BinaryPrimitives.WriteUInt32LittleEndian(input[22..],monster.Code);
+            input[26]=monster.Level;input[27]=monster.Type;Convert.FromHexString(hash).CopyTo(input[28..]);
+            _seed=SHA256.HashData(input);
+        }
+        public ulong Next(ulong upper)
+        {
+            if(upper==0)throw new InvalidDataException("Drop sampling range is empty");
+            ulong threshold=unchecked(0UL-upper)%upper;
+            Span<byte> input=stackalloc byte[36];_seed.CopyTo(input);
+            for(int attempt=0;attempt<16;attempt++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(input[32..],_counter++);
+                ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
+                if(sample>=threshold)return sample%upper;
+            }
+            throw new InvalidDataException("Drop sampling exhausted its bounded rejection attempts");
+        }
+    }
+    private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        var rows=definitions.Take(257).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
+        if(rows.IsEmpty || rows.Length>256 || rows.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count()!=rows.Length)
+            throw new InvalidDataException("Drop definition identities or preparation capacity are invalid");
+        foreach(var row in rows)
+            if(!HashValid(row.ResourceHash))throw new InvalidDataException("Drop definition resource identity is absent");
+        return rows;
+    }
+    private static ImmutableArray<byte> Levels(ImmutableArray<LocalDungeonDefinition> definitions)
+    {
+        var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
+            .Select(monster=>monster.Level).Distinct().Order().ToImmutableArray();
+        if(levels.IsEmpty || levels.Any(level=>level is <MinimumPoolLevel or >MaximumPoolLevel))
+            throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
+        return levels;
+    }
+    private static bool HashValid(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);
+    private static int[] Integers(string text,string tag)
+    {
+        string body=LocalGameplayResourceText.Section(text,tag);
+        if(string.IsNullOrWhiteSpace(body))throw new InvalidDataException("Drop table declaration is missing: "+tag);
+        return LocalGameplayResourceText.Integers(body).ToArray();
+    }
+    private static int Scalar(string text,string tag)
+    {
+        int[] values=Integers(text,tag);
+        return values.Length==1?values[0]:throw new InvalidDataException("Drop scalar has extra values: "+tag);
+    }
+
+    // Explicit local finite compatibility pool, selected from matching source
+    // metadata and revalidated against every current candidate definition.
+    // C54B5AE9...8348 resource export: grade1..<21, minimum<=20, rarity0..3,
+    // creation>0. Only IDs are retained. Every current script is revalidated.
+    // Adding supported levels requires updating this entire pool, not truncating
+    // the live equipment index or silently renormalizing unknown candidates.
+    private static readonly uint[] CompatibilityEquipmentIds=
+    [
+        10058,10059,10400,10401,10402,10403,10405,10407,10411,10412,
+        10444,10449,10450,10843,10848,10849,11243,11248,11249,11600,
+        11602,12057,12058,12400,12401,12402,12403,12405,12407,12411,
+        12412,12444,12449,12450,12843,12848,12849,13243,13248,13249,
+        13600,13602,14056,14057,14400,14401,14402,14403,14405,14407,
+        14411,14412,14444,14449,14450,14843,14848,14849,15243,15248,
+        15249,15600,15602,16044,16049,16050,16400,16401,16402,16403,
+        16405,16407,16411,16412,16444,16449,16450,16843,16848,16849,
+        17244,17248,17249,17600,17603,18050,18051,18400,18401,18402,
+        18403,18405,18407,18411,18412,18444,18450,18451,18843,18849,
+        18850,19244,19249,19250,19600,19603,20001,20002,20007,20008,
+        20054,20058,20059,20061,20062,22001,22002,22004,22006,22051,
+        22056,22057,22059,22060,24001,24002,24006,24007,24051,24053,
+        24058,24059,24061,24062,27046,27049,27050,27301,27302,27307,
+        27308,27344,27500,27504,27505,27601,27602,27607,27608,27610,
+        27611,27648,27649,27800,27945,27948,27949,28200,28226,29047,
+        29051,29052,29346,29644,29648,29649,29901,29902,29904,29907,
+        29908,29910,29911,29944,29949,29950,30200,30225,31002,31050,
+        31051,31302,31303,31307,31308,31310,31311,31344,31348,31349,
+        31644,31647,31648,31948,31949,32247,32248,33010,33011,33024,
+        33310,33311,33324,33601,33602,33603,33604,33605,33608,33609,
+        33610,33611,33624,33911,33912,33925,34200,34201,35002,35003,
+        35004,35005,35006,35007,35008,35009,35010,35308,35309,35608,
+        35609,35908,35909,36208,36209,37003,37004,37005,37007,37008,
+        37010,37011,37013,37014,37037,37311,37312,37335,37611,37612,
+        37635,39350,39351,100050243,100050624,100050625,100060156,100060157,100060503,100060504,
+        100070196,100070470,100070471,100080179,100080440,100080441,100090112,100100174,100100536,100100537,
+        100110145,100110146,100110490,100110491,100120190,100120463,100120464,100130172,100130432,100130433,
+        100140108,100150163,100160109,100160110,100170180,100180160,100190093,100200142,100210131,100210132,
+        100220173,100230161,100240096,100250148,100260137,100260138,100270172,100280146,100290103,100300542,
+        100300543,100310580,100310581,100310839,100310840,100312236,100312237,100320648,100320649,100322105,
+        100322106,101000264,101000538,101000597,101000598,101010372,101010373,101010698,101010754,101010755,
+        101020323,101020502,101020566,101020567,101030286,101030476,101030479,101030635,101030636,101040160,
+        101040161,101040191,101040376,102000231,102000372,102000452,102000453,102010286,102010438,102010516,
+        102010517,102020218,102020341,102020422,102020423,102030192,102030193,102030223,102030373,102040172,
+        102040173,102040409,102040487,102040488,104000224,104000391,104000488,104000489,104010183,104010184,
+        104010373,104010474,104010475,104020207,104020375,104020472,104020473,104030209,104030377,104030476,
+        104030477,104040221,104040391,104040492,104040493,106000158,106000329,106000379,106000380,106010192,
+        106010357,106010408,106010409,106020134,106020135,106020421,106020470,106020471,106030194,106030454,
+        106030504,106040039,106040107,106040108,106040109,106040110,106040111,106040112,106040145,106040146,
+        106040337,106040338,108000147,108000148,108000356,108000358,108000405,108000406,108010162,108010326,
+        108010375,108010376,108020151,108020306,108020357,108020358,108030156,108030361,108030409,108030410,
+        108040170,108040318,108040363,108040364,109000150,109000151,109000305,109000412,109000413,109010168,
+        109010292,109010379,109010380,109030063,109030191,109030271,109030272,109040005,109040006,109040019,
+        109040020,109040033,109040199,114000002,114000003,114000004,114000005,114000006,114000020,114000023,
+        114000025,114000026,114000041,114000042,114000059,114000060,114000075,114000076,114010000,114010014,
+        114010045,114010046,114010061,114010062,114010074,114010093,114010094,114020000,114020001,114020016,
+        114020017,114020032,114020050,114020080,114030000,114030001,114030016,114030017,114030032,114030048,
+        114030080,116000001,116000002,116000003,116000004,116000006,116000008,116000009,116000010,116000012,
+        116000013,116000028,116000029,116000044,116000060,116000084,116010002,116010003,116010018,116010019,
+        116010034,116010050,116010080,116020002,116020003,116020018,116020019,116020034,116020050,116020080,
+        116030000,116030032,116030033,116030048,116030063,116030079,116030109,400050187,400050188,400050189,
+        400050190,400050191,400050192,400050193,400050194,400070174,400070175,400070176,400070177,400070178,
+        400070179,400070180,400070181,400080184,400080185,400080186,400080187,400080188,400080189,400080190,
+        400080191,400090160,400090161,400090162,400090163,400090164,400090165,400090166,400090167,400100179,
+        400100180,400100181,400100182,400100183,400100184,400100185,400100186,400120169,400120170,400120171,
+        400120172,400120173,400120174,400120175,400120176,400130181,400130182,400130183,400130184,400130185,
+        400130186,400130187,400130188,400140158,400140159,400140160,400140161,400140162,400140163,400140164,
+        400140165,400150176,400150177,400150178,400150179,400150180,400150181,400150182,400150183,400170168,
+        400170169,400170170,400170171,400170172,400170173,400170174,400170175,400180181,400180182,400180183,
+        400180184,400180185,400180186,400180187,400180188,400190158,400190159,400190160,400190161,400190162,
+        400190163,400190164,400190165,400200176,400200177,400200178,400200179,400200180,400200181,400200182,
+        400200183,400220168,400220169,400220170,400220171,400220172,400220173,400220174,400220175,400230179,
+        400230180,400230181,400230182,400230183,400230184,400230185,400230186,400240158,400240159,400240160,
+        400240161,400240162,400240163,400240164,400240165,400250182,400250183,400250184,400250185,400250186,
+        400250187,400250188,400250189,400270172,400270173,400270174,400270175,400270176,400270177,400270178,
+        400270179,400280186,400280187,400280188,400280189,400280190,400280191,400280192,400280193,400290164,
+        400290165,400290166,400290167,400290168,400290169,400290170,400290171,401000103,401000104,401000105,
+        401000107,401000108,401000110,401000111,401020094,401020095,401020096,401020098,401020099,401020101,
+        401020102,401030104,401030105,401040092,401040093,401040094,401040096,401040097,402000090,402000091,
+        402000092,402000094,402000095,402000097,402000098,402010091,402010092,402010093,402010095,402010096,
+        402010098,402010099,402020091,402020092,402020093,402020095,402020096,402020098,402020099,402030088,
+        402030089,402030090,402030092,402030093,404000090,404000091,404000093,404000094,404000096,404000097,
+        404010090,404020086,404020087,404020088,404020090,404020091,404020093,404020094,404030090,404030091,
+        404030092,404030094,404030095,404030097,404030098,404040088,404040089,404040090,404040092,404040093,
+        404040095,404040096,406000083,406000084,406000085,406000087,406000088,406000090,406000091,406010081,
+        406010082,406010083,406010085,406010086,406010088,406010089,406030092,406030093,406030094,406030096,
+        406030097,406030099,406030100,408010086,408010087,408010088,408010090,408010091,408010093,408010094,
+        408020082,408020083,408020084,408020086,408020087,408020089,408020090,408030086,408030087,408030088,
+        408030090,408030091,408030093,408030094,408040087,408040088,408040089,408040091,408040092,408040094,
+        408040095,409010086,409010087,409010088,409010090,409010091,409010093,409010094,409030060,409030061,
+        409030062,409030064,409030065,409030067,409030068,409040103,409040104,409040105,409040107,409040108,
+        414010091,414010092,414010093,414010095,414010096,414020075,414020076,414020077,414020079,414020080,
+        414030065,414030066,414030067,414030069,414030070,416010054,416010055,416010056,416010058,416010059,
+        416020054,416020055,416020056,416020058,416020059,416030054,416030055,416030056,416030058,416030059,
+    ];
+}

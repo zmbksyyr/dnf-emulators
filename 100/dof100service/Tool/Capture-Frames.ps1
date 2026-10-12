@@ -5,7 +5,7 @@ param([ValidateSet('Menu','Start','Snapshot','Network','Watch')][string]$Mode='M
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
-$taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server/Next'
+$taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server'
 . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
 try {
     if($Mode -eq 'Watch') {

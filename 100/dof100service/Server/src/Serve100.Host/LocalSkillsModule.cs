@@ -1,0 +1,63 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalSkillsModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
+    {
+        foreach(var route in entryRoutes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
+                ?new(route.Key,new InitializationHandler(route.Value)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler());
+    }
+    private sealed class InitializationHandler(IFrameHandler entry) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if(before is {Phase:LocalEntryPhase.Selected,Selected:{}})
+            {
+                // Validate the native sync body before creating the durable migration marker.
+                if(packet.Opcode==143)_=LocalEntryPackets.ReadBootstrapRequest(packet.Body);else LocalEntryPackets.ReadEmptyRequest(packet.Body);
+                var initialized=await context.Session.SubmitAsync(new LocalGameplayInitializeCommand(),token);
+                if(initialized.Outcome is not LocalGameplayOutcome {Result:LocalGameplayStatus.Initialized or LocalGameplayStatus.Unchanged})
+                    throw new ProtocolException("Selected character gameplay initialization failed");
+            }
+            var result=await entry.HandleAsync(packet,context,token);
+            if(result.Outcome=="LocalEntryTownLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
+                await ProjectAsync(context,packet.Sequence,character,token);
+            return result;
+        }
+    }
+    private sealed class SkillHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            SessionCommand command;byte tree=0,source=0,destination=0;
+            if(packet.Opcode==29)
+            {var dto=LocalSkillsPackets.ReadTraining(packet.Body);command=new LocalSkillTrainCommand(new(dto.Tree,dto.Mode,dto.Entries.Select(r=>new LocalSkillTrainingEntry(r.Id,r.Levels,r.Refund)).ToImmutableArray()));}
+            else{(tree,source,destination)=LocalSkillsPackets.ReadSlot(packet.Body);command=new LocalSkillSlotCommand(tree,source,destination);}
+            var result=await context.Session.SubmitAsync(command,token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill executor returned an unexpected result");
+            await context.RecordResultAsync("LocalSkills"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new {outcome.Reason,outcome.Error,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure ?LocalSkillsPackets.Rejected(outcome.Error)
+                :packet.Opcode==28?LocalSkillsPackets.SlotAccepted(tree,source,destination)
+                :outcome.Training is {} training?LocalSkillsPackets.TrainingAccepted(training.Tree,training.Sp,training.Tp,Rows(training.Changed),training.Mode)
+                :throw new ProtocolException("Skill outcome omitted the committed training projection");
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(outcome.Result is LocalGameplayStatus.Learned or LocalGameplayStatus.Slotted)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+            return new("LocalSkills"+outcome.Result,outcome.Reason);
+        }
+    }
+    public static ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,
+            SkillsBody(character)),token);
+    public static byte[] SkillsBody(LocalCharacter character)=>LocalSkillsPackets.Skills(character.Gameplay.Progression.Sp,
+        character.Gameplay.Progression.Tp,Rows(character.Gameplay.Skills));
+    private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows)=>rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level)).ToArray();
+}

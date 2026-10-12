@@ -1,0 +1,58 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>Included inside LocalRevivalModule's existing shared projection gate.</summary>
+public static class LocalDungeonDropsModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    {
+        foreach(var route in inner)
+            if(route.Key is not {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:43})yield return route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler());
+    }
+    public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
+        drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:1,
+        drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability);
+    private sealed class Handler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalDungeonDropPackets.ReadPickup(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalDungeonPickupCommand(dto.ObjectKey,dto.CompleteBody),token);
+            var outcome=result.Outcome as LocalDungeonPickupOutcome??throw new ProtocolException("Unexpected ground pickup owner result");
+            await context.RecordResultAsync("LocalDungeonPickup"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {
+                outcome.Run.RunId,dto.ObjectKey,outcome.Reason,Revision=outcome.Account.Selected?.Revision,
+                Template=outcome.Drop?.Reward.Template?.TemplateId,Gold=outcome.Drop?.Reward.Gold,
+                Instance=outcome.Granted?.InstanceId,Slot=outcome.Granted?.Slot,UI="NOT_OBSERVED"
+            }));
+            if(outcome.Result==LocalDungeonPickupStatus.Rejected)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,43,packet.Sequence,
+                    LocalDungeonDropPackets.PickupRejected()),token);
+                return new("LocalDungeonPickupRejected",outcome.Reason);
+            }
+            if(outcome.Assets is not {} assets||outcome.Drop is not {} drop)
+                throw new ProtocolException("Pickup omitted its committed asset projection");
+            // If a duplicate arrives after that item was moved/sold, do not
+            // resurrect its historical inventory row. Always replace with the
+            // current complete bag following the ground-object acknowledgement.
+            var current=outcome.Granted is {} granted?LocalItemRules.All(assets)
+                .SingleOrDefault(row=>row.InstanceId==granted.InstanceId&&row.Location==0):null;
+            LocalBagItemView[] updates=current is null?[]:[LocalAssetsModule.ItemView(current)];
+            var packets=new List<(byte Class,ushort Opcode,byte[] Body)>{(1,43,LocalDungeonDropPackets.PickupAccepted())};
+            // NOTI39 is an increment/ground feedback, not an absolute snapshot.
+            // Once the native object is gone, its gold reader falls back to a
+            // 19-byte absent-object branch. Do not replay a55-byte gold update.
+            if(outcome.Result==LocalDungeonPickupStatus.Accepted)
+                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,outcome.Granted?.Slot??0)));
+            packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.Template is null?checked((uint)assets.Gold):null,updates)));
+            packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+            var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            foreach(var frame in frames)await context.SendAsync(frame,token);
+            return new("LocalDungeonPickup"+outcome.Result,outcome.Reason);
+        }
+    }
+}

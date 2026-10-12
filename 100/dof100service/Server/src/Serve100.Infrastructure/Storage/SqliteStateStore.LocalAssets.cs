@@ -1,0 +1,212 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Storage;
+
+public sealed partial class SqliteStateStore : ILocalAssetsStore
+{
+    public async Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)
+    {
+        try
+        {
+            using var db=await OpenLocal(token);using var transaction=db.BeginTransaction(deferred:true);
+            var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,expected);
+            var assets=await ReadAssets(db,transaction,current,token);LocalAssetsRules.Validate(assets,current);
+            token.ThrowIfCancellationRequested();transaction.Commit();return assets;
+        }
+        catch(SqliteException ex){throw new LocalEntryPersistenceException("AssetsQuery",ex);}
+    }
+    private static void FenceAssets(LocalAccountSnapshot current,LocalAccountSnapshot expected)
+    {
+        Fence(current,expected);
+        if(current.Selected is not {} selected || expected.Selected is not {} previous
+            || selected.Revision!=previous.Revision || selected.Weapon!=previous.Weapon
+            || current.AssetRevision!=expected.AssetRevision || current.Cera!=expected.Cera)
+            throw new LocalEntryLeaseException();
+    }
+    private static async Task<LocalAssetsSnapshot> ReadAssets(SqliteConnection db,SqliteTransaction transaction,
+        LocalAccountSnapshot account,CancellationToken token)
+    {
+        var weapons=ImmutableArray.CreateBuilder<LocalWeaponAsset>();var items=ImmutableArray.CreateBuilder<LocalItemAsset>();
+        using(var command=db.CreateCommand())
+        {
+            command.Transaction=transaction;
+            command.CommandText="""
+                SELECT instance_id,template_id,quality_seed,durability,maximum_durability,minimum_level,usable_jobs,resource_hash,
+                    location,slot,raw119,attributes_json,detail FROM local_weapon_assets
+                WHERE account='local' AND (character_id=$id OR location=12) ORDER BY location,slot;
+                """;
+            command.Parameters.AddWithValue("$id",account.Selected!.Id);
+            using var reader=await command.ExecuteReaderAsync(token);
+            while(await reader.ReadAsync(token))
+            {
+                var weapon=new LocalEquippedWeapon(Guid.ParseExact(reader.GetString(0),"N"),checked((uint)reader.GetInt64(1)),
+                    checked((uint)reader.GetInt64(2)),checked((ushort)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
+                    checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(7));
+                var attributes=reader.GetString(11)=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(11));
+                weapons.Add(new(weapon,checked((byte)reader.GetInt32(8)),checked((ushort)reader.GetInt32(9)),
+                    ImmutableArray.CreateRange((byte[])reader.GetValue(10)),attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(12))));
+            }
+        }
+        using(var command=db.CreateCommand())
+        {
+            command.Transaction=transaction;command.CommandText="""
+                SELECT instance_id,template_json,count,location,slot,attributes_json,raw119,detail FROM local_item_assets
+                WHERE account='local' AND (character_id=$id OR location=12) ORDER BY location,slot;
+                """;
+            command.Parameters.AddWithValue("$id",account.Selected!.Id);using var reader=await command.ExecuteReaderAsync(token);
+            while(await reader.ReadAsync(token))items.Add(new(Guid.ParseExact(reader.GetString(0),"N"),
+                JsonSerializer.Deserialize<LocalItemTemplate>(reader.GetString(1))??throw new InvalidDataException("Saved item template is absent"),
+                checked((uint)reader.GetInt64(2)),checked((byte)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
+                JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(5))??throw new InvalidDataException("Saved item attributes are absent"),
+                ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7))));
+        }
+        var selected=account.Selected!;
+        using var wallet=db.CreateCommand();wallet.Transaction=transaction;
+        wallet.CommandText="SELECT gold,coin,personal_capacity,receipts_json,(SELECT cargo_capacity FROM local_entry_accounts WHERE account='local') FROM local_entry_characters WHERE id=$id";
+        wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
+        if(!await values.ReadAsync(token))throw new LocalEntryLeaseException();
+        return new(account.OwnerGuid,account.Epoch,selected.Id,selected.Revision,weapons.ToImmutable())
+        {
+            Items=items.ToImmutable(),Gold=values.GetInt64(0),Coin=values.GetInt64(1),PersonalCargoCapacity=checked((ushort)values.GetInt32(2)),
+            Receipts=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(values.GetString(3))??throw new InvalidDataException("Saved reward receipts are absent"),
+            AccountCargoCapacity=checked((ushort)values.GetInt32(4)),Cera=account.Cera,AccountRevision=account.AssetRevision
+        };
+    }
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+    {
+        if(next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Receipts!=before.Receipts)
+            throw new InvalidDataException("Inventory move cannot change a wallet or receipt");
+        if(next.PersonalCargoCapacity!=before.PersonalCargoCapacity || next.AccountCargoCapacity!=before.AccountCargoCapacity
+            || !LocalItemRules.SameQuantities(before,next))throw new InvalidDataException("Inventory move must conserve every frozen asset quantity and container capacity");
+        return PrepareGameplayChangeAsync(expected,before,expected.Selected! with {Weapon=next.Equipped},next,token);
+    }
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
+    {
+        LocalAssetsRules.Validate(before,expected);
+        if(next.Owner!=before.Owner||next.Epoch!=before.Epoch||next.CharacterId!=before.CharacterId||nextCharacter.Id!=before.CharacterId)
+            throw new InvalidDataException("Gameplay plan changes the owner identity");
+        LocalAssetsRules.ValidateGameplayPlan(expected,before,nextCharacter,next);
+        bool unchanged=LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
+            && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
+            && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay);
+        SqliteConnection? db=null;SqliteTransaction? transaction=null;
+        try
+        {
+            db=await OpenLocal(token);transaction=db.BeginTransaction(deferred:unchanged);
+            var current=await ReadLocalSnapshot(db,transaction,token);FenceAssets(current,expected);
+            if(!LocalAssetsRules.SameAccountFacts(current with {EmptyRosterProbe=expected.EmptyRosterProbe,LastSceneTransition=expected.LastSceneTransition},expected))
+                throw new LocalEntryLeaseException();
+            var actual=await ReadAssets(db,transaction,current,token);
+            if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
+            if(unchanged)
+            {token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,expected,before);}
+            var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;
+            Guid Allocate(){Guid id;do{id=Guid.NewGuid();}while(!used.Add(id));return id;}
+            uint AllocatePetSerial()
+            {
+                // The allocator belongs to this same SQLite transaction: dispose/fault rolls it back with the grant.
+                using var command=db.CreateCommand();command.Transaction=transaction;
+                command.CommandText="""
+                    UPDATE local_asset_sequences SET next=MAX(next,$minimum)+1
+                    WHERE name='pet_serial' AND MAX(next,$minimum)<=4294967295 RETURNING next-1;
+                    """;
+                command.Parameters.AddWithValue("$minimum",identityIndex.Serials.Count==0?1L:checked((long)identityIndex.Serials.Max()+1));
+                object? value=command.ExecuteScalar();token.ThrowIfCancellationRequested();
+                if(value is null || value is DBNull)throw new InvalidDataException("Native pet serial allocator is exhausted or absent");
+                uint serial=checked((uint)Convert.ToInt64(value));
+                if(!identityIndex.Serials.Add(serial))throw new InvalidDataException("Native pet serial duplicates a saved pet");return serial;
+            }
+            var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty?x with {InstanceId=Allocate()}:x));
+            long revision=checked(before.Revision+1);
+            bool shared=next.Cera!=before.Cera||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next);
+            materialized=materialized with {Revision=revision,LastMove=next.LastMove,
+                AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
+                Receipts=materialized.Receipts.ToImmutableDictionary(p=>p.Key,p=>before.Receipts.ContainsKey(p.Key)?p.Value:
+                    p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})};
+            var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
+                .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
+            if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
+                throw new InvalidDataException("Prepared special assets differ from their complete frozen plan");
+            var proposed=LocalAssetsRules.ProposedGameplayAccount(expected,before,character,materialized);
+            LocalAssetsRules.Validate(materialized,proposed);
+            var reserved=proposed.Selected!.Gameplay.ReservedAssets();
+            if(reserved.Any(x=>x.InstanceId==Guid.Empty)||reserved.Select(x=>x.InstanceId).Distinct().Count()!=reserved.Length
+                || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
+                throw new InvalidDataException("Reserved assets duplicate an inventory identity");
+            using(var update=db.CreateCommand())
+            {
+                update.Transaction=transaction;update.CommandText="""
+                    UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
+                        gold=$gold,coin=$coin,personal_capacity=$capacity,receipts_json=$receipts,state=$state
+                    WHERE id=$id AND account='local' AND revision=$revision
+                    AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
+                        AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
+                    """;
+                update.Parameters.AddWithValue("$id",character.Id);update.Parameters.AddWithValue("$revision",before.Revision);
+                update.Parameters.AddWithValue("$nextRevision",revision);update.Parameters.AddWithValue("$level",character.Level);
+                update.Parameters.AddWithValue("$state",character.State);
+                update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(character.Gameplay));
+                update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
+                update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);update.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(materialized.Receipts));
+                update.Parameters.AddWithValue("$assetRevision",before.AccountRevision);update.Parameters.AddWithValue("$oldCera",before.Cera);LocalExpected(update,expected);
+                if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+            if(shared)
+            {
+                using var wallet=db.CreateCommand();wallet.Transaction=transaction;wallet.CommandText="""
+                    UPDATE local_entry_accounts SET cera=$cera,asset_revision=$next,cargo_capacity=$capacity
+                    WHERE account='local' AND owner=$owner AND epoch=$epoch AND asset_revision=$old AND cera=$before;
+                    """;
+                wallet.Parameters.AddWithValue("$cera",materialized.Cera);wallet.Parameters.AddWithValue("$next",materialized.AccountRevision);
+                wallet.Parameters.AddWithValue("$capacity",materialized.AccountCargoCapacity);wallet.Parameters.AddWithValue("$old",before.AccountRevision);
+                wallet.Parameters.AddWithValue("$before",before.Cera);wallet.Parameters.AddWithValue("$owner",expected.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",expected.Epoch);
+                if(await wallet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+            await SaveAssetRows(db,transaction,before,materialized,token);
+            var saved=await ReadLocalSnapshot(db,transaction,token);var savedAssets=await ReadAssets(db,transaction,saved,token);
+            _=await ReadGlobalAssetIdentityIndex(db,transaction,saved,token);
+            LocalAssetsRules.Validate(savedAssets,saved);
+            var facts=saved with {EmptyRosterProbe=proposed.EmptyRosterProbe,LastSceneTransition=proposed.LastSceneTransition};
+            if(!LocalAssetsRules.SameAccountFacts(facts,proposed)||!LocalItemRules.SameAssets(savedAssets,materialized))
+                throw new InvalidDataException("Stored gameplay facts differ from the authorized complete mutation");
+            token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,proposed,materialized);
+        }
+        catch(Exception ex)
+        {
+            try{transaction?.Dispose();}finally{db?.Dispose();}
+            if(ex is SqliteException)throw new LocalEntryPersistenceException("AssetsPrepare",ex);throw;
+        }
+    }
+    private static bool SameCargo(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
+    {
+        var a=LocalItemRules.All(before).Where(x=>x.Location==12).ToArray();var b=LocalItemRules.All(next).Where(x=>x.Location==12).ToArray();
+        return a.Length==b.Length&&a.All(x=>b.Any(y=>LocalItemRules.Same(x,y)));
+    }
+    private sealed class AssetsWrite(SqliteConnection db,SqliteTransaction transaction,
+        LocalAccountSnapshot proposed,LocalAssetsSnapshot assets) : IPreparedLocalAssetsWrite
+    {
+        private bool _finished;private int _disposed;
+        public LocalAccountSnapshot ProposedAccount=>proposed;
+        public LocalAssetsSnapshot ProposedAssets=>assets;
+        public void Commit()
+        {
+            try{transaction.Commit();_finished=true;}
+            catch(SqliteException ex) when(ex.SqliteErrorCode is 5 or 6 or 19)
+            {
+                bool rolledBack=false;try{transaction.Rollback();rolledBack=true;}catch(Exception){ }
+                if(!rolledBack)throw;_finished=true;throw new LocalEntryPersistenceException("AssetsCommit",ex);
+            }
+        }
+        public void Dispose()
+        {
+            if(Interlocked.Exchange(ref _disposed,1)!=0)return;
+            try{if(!_finished)transaction.Rollback();}
+            finally{try{transaction.Dispose();}finally{db.Dispose();}}
+        }
+    }
+}

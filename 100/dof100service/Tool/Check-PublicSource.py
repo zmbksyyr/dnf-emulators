@@ -16,13 +16,13 @@ if result.returncode:
 paths = sorted(set(result.stdout.decode("utf-8").strip("\0").split("\0")))
 findings = []
 approved_resources = {
-    "Server/Next/Data/channel_info.etc",
-    "Server/Next/Data/Pvf/Script.pvf",
-    "Server/Next/Data/Pvf/sk.dat",
-    "Server/Next/Data/Pvf/Client100Profile.json",
+    "Server/Data/channel_info.etc",
+    "Server/Data/Pvf/Script.pvf",
+    "Server/Data/Pvf/sk.dat",
+    "Server/Data/Pvf/Client100Profile.json",
 }
-manifest = json.loads((root / "Server/Next/Data/resource-manifest.json").read_text(encoding="utf-8"))
-resource_rows = {"Server/Next/Data/" + row["Path"]: row for row in manifest["Files"]}
+manifest = json.loads((root / "Server/Data/resource-manifest.json").read_text(encoding="utf-8"))
+resource_rows = {"Server/Data/" + row["Path"]: row for row in manifest["Files"]}
 if manifest.get("Schema") != 1 or len(manifest["Files"]) != 4 or set(resource_rows) != approved_resources:
     raise SystemExit("Invalid resource distribution manifest")
 for relative, row in resource_rows.items():
@@ -46,8 +46,8 @@ for relative in paths:
         continue
     if relative in approved_resources:
         continue  # Only the maintainer-designated four files; never print profile contents.
-    if relative.startswith("Server/Next/Data/") and relative not in {
-        "Server/Next/Data/README.md", "Server/Next/Data/resource-manifest.json"
+    if relative.startswith("Server/Data/") and relative not in {
+        "Server/Data/README.md", "Server/Data/resource-manifest.json"
     }:
         findings.append({"Path": relative, "Rule": "Unapproved Data resource"})
     if path.suffix.lower() in blocked_suffixes or any(part in blocked_segments for part in Path(relative).parts) or path.name in blocked_names:
@@ -69,8 +69,18 @@ for relative in paths:
             target = target.split("#", 1)[0]
             if target and not (path.parent / target).is_file():
                 findings.append({"Path": relative, "Rule": "Missing Markdown target", "Target": target})
-samples = json.loads((root / "Server/Next/tests/Serve100.Tests/Fixtures/PublicSamples.json").read_text(encoding="utf-8"))
+samples = json.loads((root / "Server/tests/Serve100.Tests/Fixtures/PublicSamples.json").read_text(encoding="utf-8"))
 if samples.get("SchemaVersion") != 2 or samples.get("Captures") != [] or any(row.get("Origin") != "Synthetic" for row in samples["Samples"]):
     findings.append({"Path": "PublicSamples.json", "Rule": "Public sample provenance must remain independently synthetic"})
-print(json.dumps({"FilesChecked": len(paths), "Passed": not findings, "Findings": findings}, ensure_ascii=False, indent=2))
+template_result = subprocess.run([sys.executable, str(root / "Tool/Check-Templates.py"), "--root", str(root)], capture_output=True, text=True, encoding="utf-8")
+templates_checked = 0
+try:
+    template_report = json.loads(template_result.stdout)
+    templates_checked = template_report["TemplatesChecked"]
+    findings.extend(template_report["Findings"])
+    if template_result.returncode != (0 if template_report["Passed"] else 1):
+        raise ValueError("Unexpected template checker exit status")
+except (ValueError, KeyError, TypeError):
+    findings.append({"Path": "Tool/Check-Templates.py", "Rule": "Template checker could not complete"})
+print(json.dumps({"FilesChecked": len(paths), "TemplatesChecked": templates_checked, "Passed": not findings, "Findings": findings}, ensure_ascii=False, indent=2))
 sys.exit(1 if findings else 0)

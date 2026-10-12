@@ -3,7 +3,7 @@ param([string]$Root='', [string]$FrameworkRoot='')
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
-if(!$FrameworkRoot){$FrameworkRoot=Join-Path $Root 'Server/Next'}
+if(!$FrameworkRoot){$FrameworkRoot=Join-Path $Root 'Server'}
 $resourceNext=[IO.Path]::GetFullPath($FrameworkRoot)
 . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
 function Resolve-Resource([string]$Value) {
@@ -19,7 +19,7 @@ function Resource-SHA256([string]$Path) {
 }
 try {
     $resourceManifestPath=Join-Path $resourceNext 'Data/resource-manifest.json'
-    if(![IO.File]::Exists($resourceManifestPath)){throw 'Missing Data/resource-manifest.json. Download the complete repository, including Server/Next/Data.'}
+    if(![IO.File]::Exists($resourceManifestPath)){throw 'Missing Data/resource-manifest.json. Download the complete repository, including Server/Data.'}
     $resourceManifest=[IO.File]::ReadAllText($resourceManifestPath)|ConvertFrom-Json
     $resourceNames=@('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json')
     if($resourceManifest.Schema -ne 1 -or @($resourceManifest.Files).Count -ne 4){throw 'Invalid bundled resource manifest.'}

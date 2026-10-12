@@ -1,0 +1,48 @@
+using System.Buffers.Binary;
+
+namespace Serve100.Protocol;
+
+public sealed record LocalQuestTriggerDto(ushort Id,byte Trigger,byte Increment);
+public sealed record LocalQuestCompleteDto(ushort Id,ushort Selection,ushort Multiplier,ushort Tail);
+public sealed record LocalActiveQuestWire(ushort Id,uint Remaining);
+public static class LocalQuestsPackets
+{
+    public static ushort ReadId(ReadOnlySpan<byte> body,ushort opcode)
+    {
+        if(body.Length==2)return BinaryPrimitives.ReadUInt16LittleEndian(body);
+        if(body.Length==4&&BinaryPrimitives.ReadUInt16LittleEndian(body)==opcode)return BinaryPrimitives.ReadUInt16LittleEndian(body[2..]);
+        throw new ProtocolException("Quest identity request boundary mismatch");
+    }
+    public static LocalQuestTriggerDto ReadTrigger(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (6 or 7)||BinaryPrimitives.ReadUInt16LittleEndian(body)!=33)throw new ProtocolException("Quest trigger boundary mismatch");
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body[4],body[5]);
+    }
+    public static LocalQuestCompleteDto ReadComplete(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=10||BinaryPrimitives.ReadUInt16LittleEndian(body)!=34)throw new ProtocolException("Quest completion boundary mismatch");
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),BinaryPrimitives.ReadUInt16LittleEndian(body[4..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(body[6..]),BinaryPrimitives.ReadUInt16LittleEndian(body[8..]));
+    }
+    public static byte[] Accepted(ushort id,uint remaining)=>new PacketWriter(8).U8(1).U16(id).U32(remaining).U8(0).Bytes();
+    public static byte[] Abandoned(ushort id)=>new PacketWriter(3).U8(1).U16(id).Bytes();
+    public static byte[] Triggered(ushort id,uint remaining)=>new PacketWriter(7).U8(1).U16(id).U32(remaining).Bytes();
+    public static byte[] Completed(ushort id,uint experience)=>new PacketWriter(11).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(0).U8(0).Bytes();
+    public static byte[] Rejected(ushort error=7)=>LocalSkillsPackets.Rejected(error);
+    public static byte[] Active(IReadOnlyList<LocalActiveQuestWire> rows)
+    {
+        if(rows.Count>20 || rows.Any(r=>r.Id is 0 or >=30000) || rows.Select(r=>r.Id).Distinct().Count()!=rows.Count)throw new ProtocolException("Quest active projection exceeds native bounds");
+        var w=new PacketWriter(4+rows.Count*6).U32((uint)rows.Count);foreach(var row in rows.OrderBy(r=>r.Id))w.U16(row.Id).U32(row.Remaining);return w.Bytes();
+    }
+    public static byte[] Available(byte level,IReadOnlyList<ushort> ids)
+    {
+        if(level==0 || ids.Any(id=>id is 0 or >=30000) || ids.Distinct().Count()!=ids.Count)throw new ProtocolException("Invalid quest manual projection");
+        var p=new LocalGameplayProto().UInt(1,21).UInt(2,level);foreach(ushort id in ids.Order())p.UInt(4,id);byte[] body=p.Bytes();
+        return new PacketWriter(body.Length+4).U32((uint)body.Length).Raw(body).Bytes();
+    }
+    public static byte[] Cleared(IReadOnlyDictionary<ushort,byte> rows)
+    {
+        var flags=new byte[30000];foreach(var row in rows){if(row.Key is 0 or >=30000 || row.Value==0)throw new ProtocolException("Invalid cleared quest flag");flags[row.Key]=row.Value;}
+        return Compression.Compress(new PacketWriter(30004).U32(30000).Raw(flags).Bytes());
+    }
+}

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Root='')
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
@@ -46,11 +46,13 @@ function Append-TestBytes([byte[]]$Bytes){
     $stream=[IO.FileStream]::new($testFrames,'Append','Write',[IO.FileShare]::ReadWrite)
     try{$stream.Write($Bytes,0,$Bytes.Length);$stream.Flush()}finally{$stream.Dispose()}
 }
-function New-TestFrame([string]$Direction,[string]$Detail,[string]$Raw,[string]$Plain){
+function New-TestFrame([string]$Direction,[string]$Detail,[string]$Raw,[string]$Plain,
+    [string]$Decode='Decoded',[string]$Encoding='wire',[string]$Transport='Game',[int]$Opcode=623){
     return ([ordered]@{
-        Time='2026-10-11T00:00:00.0000000Z';Transport='Game';Connection='fixture';
-        Direction=$Direction;Class=35;Opcode=623;Length=($Raw.Length/2);
-        Outcome='Fixture';DecodeStatus='Decoded';RawHex=$Raw;PlainBodyHex=$Plain;Detail=$Detail
+        Time='2026-10-11T00:00:00.0000000Z';Transport=$Transport;Connection='fixture';
+        Direction=$Direction;Class=35;Opcode=$Opcode;Length=($Raw.Length/2);
+        Outcome='Fixture';DecodeStatus=$Decode;PlainBodyEncoding=$Encoding;
+        RawHex=$Raw;PlainBodyHex=$Plain;Detail=$Detail
     }|ConvertTo-Json -Compress)
 }
 function Assert-TestChildIdentity{
@@ -86,11 +88,16 @@ try{
     # A process-local override could redirect an otherwise isolated fixture to a real log.
     $override=[Environment]::GetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames','Process')
     try{
-        [Environment]::SetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames',$null,'Process')
+        # .NET9+ preserves null as an empty environment entry. WinPS5 then sees
+        # a nonnull empty override and correctly rejects it, hiding our fixture.
+        Remove-Item Env:SERVE100_NEXT_Diagnostics__Frames -ErrorAction SilentlyContinue
         $testChild=Start-Process -FilePath $testPowerShell -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand',$encoded) -WindowStyle Hidden -RedirectStandardOutput $testStdout -RedirectStandardError $testStderr -PassThru
         # Keep the process handle so WinPS5 can read ExitCode after a fast exit.
         $null=$testChild.Handle
-    }finally{[Environment]::SetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames',$override,'Process')}
+    }finally{
+        if($null -eq $override){Remove-Item Env:SERVE100_NEXT_Diagnostics__Frames -ErrorAction SilentlyContinue}
+        else{[Environment]::SetEnvironmentVariable('SERVE100_NEXT_Diagnostics__Frames',$override,'Process')}
+    }
     $started=Get-Process -Id $testChild.Id -ErrorAction Stop
     if(![string]::Equals($started.Path,$testPowerShell,[StringComparison]::OrdinalIgnoreCase)){throw 'Viewer executable is not the expected Windows PowerShell.'}
     $testIdentity=@{Path=$started.Path;ProcessId=$started.Id;StartedUtcTicks=$started.StartTime.ToUniversalTime().Ticks}
@@ -121,6 +128,19 @@ try{
     Assert-Test ($state.Records -eq 2 -and $state.Errors -eq 0) 'A valid JSON tail without a newline is held without a false error'
     Append-TestBytes ([byte[]]@(10))
     Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 3 } 'Split UTF-8/JSON record was lost after its newline'
+    # These are independent display fixtures, not production encoder output.
+    $scriptText='[server][/server]'
+    $scriptPlain='5B7365727665725D5B2F7365727665725D'+('00'*15)
+    $textRecords=@(
+        (New-TestFrame 'ServerToClient' 'SCRIPT_TEXT' 'AABB' $scriptPlain 'Decoded' 'channel-zlib-aes' 'Channel' 10),
+        (New-TestFrame 'ServerToClient' 'BAD_UTF8_SCRIPT' 'BBCC' ('FF'+$scriptPlain.Substring(2)) 'Decoded' 'channel-zlib-aes' 'Channel' 10),
+        (New-TestFrame 'ServerToClient' 'EXCESS_SCRIPT_PADDING' 'CCDD' ($scriptPlain+('00'*16)) 'Decoded' 'channel-zlib-aes' 'Channel' 10),
+        (New-TestFrame 'ServerToClient' 'MISSING_PLAIN' 'DDEE' 'DEADBEEF' 'Unavailable' 'channel-zlib-aes' 'Channel' 18),
+        (New-TestFrame 'ServerToClient' 'INVALID_PLAIN' 'EEFF' 'DEADBEEF' 'Invalid' 'zlib'),
+        (New-TestFrame 'ClientToServer' 'EMPTY_BODY' '0102' '')
+    )
+    Append-TestBytes ($testUtf8.GetBytes(($textRecords -join "`n")+"`n"))
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 9 } 'Plaintext display boundary records were not consumed'
     $badLine='{BROKEN_JSON:'+ $chinese +'}'
     Append-TestBytes ($testUtf8.GetBytes($badLine+"`n"))
     Wait-Test { $state=Read-TestStatus; $state -and $state.Errors -eq 1 } 'Invalid complete JSON was not reported'
@@ -130,17 +150,24 @@ try{
     Assert-Test $testChild.HasExited 'Viewer exits after stop.request without a hanging process'
     Assert-Test ($testChild.ExitCode -eq 0) ('Viewer stop completes successfully; exit='+$testChild.ExitCode)
     $state=Read-TestStatus
-    Assert-Test ($state.State -eq 'Stopped' -and $state.Records -eq 3 -and $state.Errors -eq 1) 'Final status seals the session as Stopped with exact record/error totals'
+    Assert-Test ($state.State -eq 'Stopped' -and $state.Records -eq 9 -and $state.Errors -eq 1) 'Final status seals the session as Stopped with exact record/error totals'
     Assert-Test ($state.SourceOffset -eq ([IO.FileInfo]::new($testFrames)).Length) 'Stop drains every complete source record'
 
     $packets=[IO.File]::ReadAllText($testPackets,$testUtf8)
     $console=[IO.File]::ReadAllText($testStdout,$testUtf8)
     $viewer=[IO.File]::ReadAllText($testViewer,$testUtf8)
     Assert-Test ($packets.Contains('C->S') -and $packets.Contains('S->C') -and $console.Contains('C->S') -and $console.Contains('S->C')) 'Both directions appear in disk and console output'
-    Assert-Test ($packets.Contains(' raw: '+$longRaw) -and $packets.Contains(' plain: '+$longPlain)) 'Disk keeps full long RawHex and PlainBodyHex without truncation'
-    $rawDisplay=(' raw: '+$longRaw).Substring(0,1024)+' '+[char]0x2026
-    $plainDisplay=(' plain: '+$longPlain).Substring(0,1024)+' '+[char]0x2026
-    Assert-Test (!$console.Contains($longRaw) -and !$console.Contains($longPlain) -and $console.Contains($rawDisplay) -and $console.Contains($plainDisplay)) 'Console truncates each long hex line at exactly 1024 characters while retaining its prefix'
+    $spacedRaw=('A1 B2 '*699)+'A1 B2'
+    $spacedPlain=('C3 D4 '*649)+'C3 D4'
+    Assert-Test ($packets.Contains(' raw: '+$spacedRaw) -and $packets.Contains(' plain: '+$spacedPlain)) 'Disk keeps every raw/plain byte with readable byte spacing and no truncation'
+    $rawDisplay=(' raw: '+$spacedRaw).Substring(0,1024)+' '+[char]0x2026
+    $plainDisplay=(' plain: '+$spacedPlain).Substring(0,1024)+' '+[char]0x2026
+    Assert-Test (!$console.Contains($spacedRaw) -and !$console.Contains($spacedPlain) -and $console.Contains($rawDisplay) -and $console.Contains($plainDisplay)) 'Console truncates each long hex line at exactly 1024 characters while retaining its prefix'
+    Assert-Test ($packets.Contains('body=4B plain=OK codec=plaintext') -and $packets.Contains('body=32B plain=OK codec=zlib+AES-128-ECB')) 'Headers identify plaintext length and confirmed codec'
+    Assert-Test ($packets.Contains(' text: '+$scriptText) -and $console.Contains(' text: '+$scriptText)) 'Confirmed channel script has a UTF-8 text view at the 15-byte padding boundary'
+    Assert-Test (@([regex]::Matches($packets,'text-error: channel script')).Count -eq 2) 'Invalid UTF-8 and excessive padding do not produce a fabricated text view'
+    Assert-Test ($packets.Contains('body=-B plain=UNAVAILABLE') -and $packets.Contains('body=-B plain=DECODE_FAILED') -and !$packets.Contains(' plain: DE AD BE EF')) 'Unavailable and invalid records never claim an OK plaintext view'
+    Assert-Test ($packets.Contains('body=0B plain=OK codec=plaintext')) 'An empty decoded body remains valid plaintext'
     Assert-Test ($packets.Contains(' detail: '+$chinese) -and $console.Contains(' detail: '+$chinese) -and !$packets.Contains([string][char]0xFFFD)) 'Split Chinese UTF-8 survives intact in both outputs'
     Assert-Test ($packets.Contains('INVALID_JSON '+$badLine) -and $viewer.Contains('Invalid complete frame-log record')) 'Invalid complete JSON keeps its original text and writes viewer.log'
     Assert-Test (!$packets.Contains('PRE_SESSION_RECORD_MUST_BE_SKIPPED')) 'Earlier session data does not enter the packet log'

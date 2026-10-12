@@ -9,9 +9,19 @@
 | TOWN-38 | 38/0↔38/1、38/0↔38/2、移动与返回点恢复 | LocalTownRoutes/LocalEntry/Town测试 | 动态回环TCP、轴1..9、共享状态和事务 | 38/0→38/2已实测；本轮其他路线与恢复UI未复测 |
 | DUNGEON-GRAN-ENTRY | 格兰普通选图、入图和首房间加载 | LocalDungeon/LocalDungeonCatalog/LocalDungeonFlow | 独立字节、真实TCP、实际PVF、重复请求、旧owner、断线与正常重启 | 幽暗密林普通难度首房间ACCEPTED；其他副本UI未验收 |
 | EQUIPMENT-WEAPON-PROJECTION | 已保存普通武器的读取、外观与穿戴投影 | LocalEquippedWeapon/LocalEntry存储/LocalEntryPackets | 独立字节、升级/回滚/约束、城镇与副本TCP、替换owner和重启 | 生锈的武士刀、屠戮之刃的穿戴及物攻面板已观察；背包、在线穿脱及全部特殊效果未验收 |
+| ASSET-WEAPON-MOVE | 已保存普通武器包格9..64↔穿戴槽12，穿脱、交换与恢复 | LocalAssets/LocalAssetsPackets/LocalAssetsModule；[合同](Modules/Assets.md) | 独立请求/成功/拒绝字节、实例和opaque守恒、SQLite回滚、真实TCP、取消/未知COMMIT/发送失败和重启；实际执行见候选收据 | NOT_OBSERVED，原有武器显示观察不能代替在线穿脱验收 |
+| GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
+| SPECIAL-ASSETS | 时装、宠物和宠物装备的完整实例移动与投影 | LocalSpecialAssets；[合同](Modules/SpecialAssets.md) | 独立原生详情、事务序号、真实SQLite/TCP与重载 | NOT_OBSERVED |
+| COMMERCE | NPC购买、销售、普通分解、有限CERA商品和系统邮件 | LocalCommerce；[合同](Modules/Commerce.md) | 费用/材料/附件与奖励共同提交、资格拒绝及重放 | NOT_OBSERVED |
+| SKILLS-QUESTS | 普通SP技能、快捷栏、有限任务/成长及当前副本已完成战斗目标领取 | LocalSkills/LocalQuests；[技能](Modules/Skills.md)、[任务](Modules/Quests.md) | 实际资源、最终资格、材料与奖励事务、永久领取收据；副本领取核对当前实例事件并覆盖回滚、真实TCP和重连 | NOT_OBSERVED |
+| DUNGEON-REVIVAL | 疲劳、全普通房间数据、自身死亡、复活币和真实回城确认 | LocalDungeon/LocalRevival；[合同](Modules/Revival.md) | 共同扣费、独立字节、实际十秒时钟、真实TCP恢复 | NOT_OBSERVED |
+| DUNGEON-LOCAL-COMBAT | 本地委托怪物死亡、经验/任务共同提交、清房过门与Boss结算 | LocalDungeonCombat/LocalDungeonSettlement；[合同](Modules/Dungeon.md) | 独立字节、完整永久收据、隔离SQLite、合成真实TCP全流程；实际资源由Full另核 | NOT_OBSERVED；合成TCP不代表原生刷图UI通过 |
+| DUNGEON-ORDINARY-DROPS | 本服有限池普通装备/金币地面资格、完整43拾取、永久防重及实际资产入库 | LocalDungeonDrops/LocalDungeonDropCatalog；[规则与边界](Modules/Dungeon.md#普通装备与金币掉落) | 独立38/39/43向量、SQLite失败恢复和合成真实TCP；实际PVF由Full另核 | NOT_OBSERVED；落地显示、拾取反馈和重连背包由用户验收 |
+| STORAGE-MIGRATION | 模块结构版本、连续历史升级和统一武器资产 | SqliteSchemaMigrations；[存储](Modules/Storage.md) | 冻结历史DDL、整链事务、版本/结构拒绝、v4数据与兼容视图、失败重试 | NOT_APPLICABLE，内部结构升级没有独立UI |
+| PVF-CACHE | 有界文本/块缓存、并发加载与关闭等待 | PvfResourceProvider/ResourceReadCache；[资源](Modules/Resources.md) | 合成多块PVF的预算、同键共享/异键进度、源变化拒绝、故障重试及释放；实际资源由full单独核验 | NOT_APPLICABLE，读取机制没有独立UI |
 | FRAMEWORK-BOUNDARY | 队列、状态owner、取消、事务和日志 | GameSession/TcpServer/SqliteStateStore | 正常和故障边界、启停、端口与长路径 | 无客户端UI用例，NOT_APPLICABLE |
 
-原来源7f33f79对两个区域特定操作的客户端观察属于历史来源，不能套成当前候选的UI通过。其他城镇、碰撞、背包、技能、任务、服务端副本战斗/跨房间/结算、交易及多人仍未完成；任务31目前是有依据的拒绝边界，不是任务系统实现。
+原来源7f33f79对两个区域特定操作的客户端观察属于历史来源，不能套成当前候选的UI通过。新增玩法的精确支持范围见[迁移能力表](GameplayMigration.md)。本地委托战斗明确沿用客户端计算，服务端逐击裁决、特殊战利品、实物翻牌、攻坚、同账号伴随者、交易和多人仍有依赖缺口；代码接入及自动测试不能替代原生完整流程观察。
 
 客户端首房间普通攻击的实际公式、血量变化及伤害压缩已作局部核对，见[伤害诊断边界](Modules/Combat.md)。这是匹配客户端的运行观察，不能登记为服务端战斗模块完成。新建账号默认没有测试角色、55级存档或赠送武器。
 

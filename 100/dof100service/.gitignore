@@ -54,19 +54,19 @@ private-evidence/
 **/runtime/
 **/config/local.json
 **/Data/Pvf/
-Server/Next/Data/
+Server/Data/
 ClientTools/LocalTools/
 ClientTools/client-start/
 
 # The maintainer explicitly included these four matched runtime resources.
 # Keep every other Data input/output excluded.
-!Server/Next/Data/
-Server/Next/Data/*
-!Server/Next/Data/README.md
-!Server/Next/Data/resource-manifest.json
-!Server/Next/Data/channel_info.etc
-!Server/Next/Data/Pvf/
-Server/Next/Data/Pvf/*
-!Server/Next/Data/Pvf/Script.pvf
-!Server/Next/Data/Pvf/sk.dat
-!Server/Next/Data/Pvf/Client100Profile.json
+!Server/Data/
+Server/Data/*
+!Server/Data/README.md
+!Server/Data/resource-manifest.json
+!Server/Data/channel_info.etc
+!Server/Data/Pvf/
+Server/Data/Pvf/*
+!Server/Data/Pvf/Script.pvf
+!Server/Data/Pvf/sk.dat
+!Server/Data/Pvf/Client100Profile.json

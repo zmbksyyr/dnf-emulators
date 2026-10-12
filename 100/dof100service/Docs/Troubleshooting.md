@@ -3,7 +3,7 @@
 | 问题 | 核对方式 |
 | --- | --- |
 | 找不到dotnet / net10.0不支持 | SDK不是仅Runtime；检查global.json与dotnet --list-sdks |
-| 找不到Serve100.Host.dll或指定命令/文件 | 完整源码中的高级 Tool/Commands/START_SERVER会先编译；不要只复制一个BAT或从Server/Next直接运行未编译输出 |
+| 找不到Serve100.Host.dll或指定命令/文件 | 完整源码中的高级 Tool/Commands/START_SERVER会先编译；不要只复制一个BAT或从Server直接运行未编译输出 |
 | 源码ZIP首次启动 | 安装Git/.NET10 SDK、完整下载包含Data的仓库；高级 Tool/Commands/START_SERVER自动快照与编译，已有仓库不会自动提交 |
 | 提示本源码实例已运行 | 使用本目录STOP_SERVER正常停止；启动器不会覆盖在线DLL或结束其他实例 |
 | Git无提交 / 源码身份不一致 | ZIP源码先init/add/commit，改源码后重新BUILD；旧报告不代替新提交 |

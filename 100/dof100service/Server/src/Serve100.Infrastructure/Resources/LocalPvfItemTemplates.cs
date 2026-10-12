@@ -1,0 +1,77 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
+public sealed class LocalPvfItemTemplates : ILocalItemTemplates
+{
+    private readonly CommerceResourceTexts _resources;
+    private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    public LocalPvfItemTemplates(PvfResourceProvider resources)=>_resources=new(resources);
+    public int Prepare(IEnumerable<uint> ids)
+    {
+        var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
+        {
+            if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
+            try{next[id]=Parse(id,equipment,_resources.Text(path),_resources.Hash(path));}catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
+        }
+        _templates=next.ToImmutable();return _templates.Count;
+    }
+    public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
+    {
+        definition=definition.Replace("\r","");
+        foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
+            if(Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
+                throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
+        uint minimum=Integer(CommerceResourceTexts.Section(definition,"minimum level"),1,255,fallback:1);
+        ushort jobs=Jobs(CommerceResourceTexts.Section(definition,"usable job"));
+        ushort first,last,worn=ushort.MaxValue,durability=0;uint limit;LocalItemKind kind;
+        if(equipment)
+        {
+            string type=CommerceResourceTexts.Section(definition,"equipment type").Trim();
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`(?:\s+\d+)?$");if(!match.Success)throw new InvalidDataException("Equipment type grammar unsupported");
+            string label=match.Groups[1].Value.ToLowerInvariant();
+            // Pinned100 CharacterPackets.ActorSlot converts source internal slots into the native worn space.
+            worn=label switch {"weapon"=>12,"title name"=>13,"coat"=>14,"shoulder"=>15,"pants"=>16,"waist"=>18,"shoes"=>17,
+                "amulet"=>19,"wrist"=>20,"ring"=>21,"support"=>22,"magic stone"=>23,"earring"=>25,"flag"=>32,
+                _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
+            kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
+            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),1,ushort.MaxValue,fallback:45));
+        }
+        else
+        {
+            string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+0$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch
+            {"waste"=>(65,120),"material"=>(121,176),"material expert job"=>(233,288),"quest"=>(177,232),
+                _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
+            first=(ushort)start;last=(ushort)end;
+            kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);
+        }
+        var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash){WornSlotIsNative=equipment};
+        if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ordinary item template is invalid");return template;
+    }
+    private static uint Integer(string value,uint minimum,uint maximum,uint? fallback=null)
+    {
+        if(value.Trim().Length==0 && fallback is {} defaultValue)return defaultValue;
+        return uint.TryParse(value.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out uint result) && result>=minimum && result<=maximum
+            ?result:throw new InvalidDataException("Ordinary item integer is invalid");
+    }
+    private static ushort Jobs(string value)
+    {
+        string[] labels=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
+            "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
+        if(value.Trim().Length==0)throw new InvalidDataException("Item usable-job policy absent");
+        int consumed=0;ushort jobs=0;foreach(Match token in Regex.Matches(value,@"\G\s*`\[([^\]]+)\]`"))
+        {
+            string label=token.Groups[1].Value;if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
+            else {int index=Array.FindIndex(labels,x=>x.Equals(label,StringComparison.OrdinalIgnoreCase));if(index<0)throw new InvalidDataException("Item usable-job label unknown");jobs|=(ushort)(1<<index);}
+            consumed=token.Index+token.Length;
+        }
+        if(jobs==0 || !string.IsNullOrWhiteSpace(value[consumed..]))throw new InvalidDataException("Item usable-job grammar unsupported");return jobs;
+    }
+}

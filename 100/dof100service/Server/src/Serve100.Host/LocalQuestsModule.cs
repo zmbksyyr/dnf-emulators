@@ -1,0 +1,90 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
+    Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection)
+{
+    private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
+    public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
+    {
+        foreach(var route in entryRoutes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:31}
+                ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
+                ?new(route.Key,new Projection(this,route.Value)):route;
+        foreach(ushort opcode in new ushort[]{32,33,34})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
+    }
+    private sealed class Projection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await entry.HandleAsync(packet,context,token);
+            if(result.Outcome=="LocalEntryTownLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+                await module.ProjectAsync(context,packet.Sequence,character,assets,token);
+            return result;
+        }
+    }
+    private sealed class Handler(LocalQuestsModule module) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            SessionCommand command;
+            if(packet.Opcode==31)command=new LocalQuestAcceptCommand(LocalQuestsPackets.ReadId(packet.Body,31));
+            else if(packet.Opcode==32)command=new LocalQuestAbandonCommand(LocalQuestsPackets.ReadId(packet.Body,32));
+            else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment);}
+            else{var dto=LocalQuestsPackets.ReadComplete(packet.Body);command=new LocalQuestCompleteCommand(dto.Id,dto.Selection,dto.Multiplier,dto.Tail);}
+            var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Unexpected quest owner result");
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();
+            bool inDungeon=run is {Phase:LocalDungeonPhase.Ready}&&run.Current(outcome.Account);
+            var progress=outcome.Account.Selected?.Gameplay.Progression;
+            await context.RecordResultAsync("LocalQuests"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {outcome.QuestId,outcome.Reason,outcome.Error,outcome.Remaining,outcome.ExperienceAward,
+                Revision=outcome.Account.Selected?.Revision,Level=outcome.Account.Selected?.Level,
+                TotalExperience=progress?.Experience,Sp=progress?.Sp,Tp=progress?.Tp,
+                RunId=run?.RunId,DungeonPhase=run?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Quest account lease lost");
+            byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure?LocalQuestsPackets.Rejected(outcome.Error)
+                :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
+                    33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
+            if(outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
+            {
+                await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
+                if(outcome.Result==LocalGameplayStatus.Completed)
+                {
+                    if(inDungeon)
+                    {
+                        var character=outcome.Account.Selected!;var growth=character.Gameplay.Progression;
+                        // Native NOTI37 applies cumulative EXP, level and SP/TP
+                        // without rebuilding an actor or skill table in the room.
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,37,packet.Sequence,
+                            LocalDungeonPackets.Loaded(character.Level,growth.Experience,growth.Sp,growth.Tp)),token);
+                    }
+                    else
+                    {
+                        await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!))),token);
+                    }
+                    // The assets module owns complete bag/worn/wallet projections.
+                    await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
+                }
+            }
+            return new("LocalQuests"+outcome.Result,outcome.Reason);
+        }
+    }
+    public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        foreach(var packet in ProjectionPackets(character,assets,quests))
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
+    }
+    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests)
+    {
+        var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
+            quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests))).ToArray();
+        ushort[] available=quests.All.Where(q=>character.Gameplay.Quests.Active.ContainsKey(q.Id)||LocalQuestsRules.AcceptanceIssue(character,q,quests) is null).Select(q=>q.Id).ToArray();
+        return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
+            (356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
+    }
+}

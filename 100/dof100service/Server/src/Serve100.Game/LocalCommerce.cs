@@ -1,0 +1,115 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public interface ILocalItemTemplates { LocalItemTemplate? Get(uint template); }
+public sealed record LocalMailAttachment(long ClaimId,LocalItemAsset Asset,bool Claimed=false);
+public sealed record LocalMail(long MailId,string DeliveryKey,string Fingerprint,string Sender,string Title,string Body,uint Gold,uint Created,
+    ImmutableArray<LocalMailAttachment> Attachments,bool Read=false,bool Saved=false,bool Deleted=false,bool GoldClaimed=false)
+{
+    public bool FullyClaimed=>(Gold==0 || GoldClaimed) && Attachments.All(a=>a.Claimed);
+}
+public sealed record LocalMailDeliveryReceipt(string Fingerprint,long MailId);
+public sealed record LocalMailboxState(ImmutableArray<LocalMail> Mails,ImmutableDictionary<string,LocalMailDeliveryReceipt> DeliveryReceipts)
+{
+    public static LocalMailboxState Empty { get; }=new([],ImmutableDictionary<string,LocalMailDeliveryReceipt>.Empty);
+}
+public sealed partial record LocalGameplayProfile
+{
+    public LocalMailboxState Mailbox {get;init;}=LocalMailboxState.Empty;
+    partial void MaterializeReservedAssets(Func<Guid> allocate,ref LocalGameplayProfile next)
+    {
+        next=next with {Mailbox=Mailbox with {Mails=Mailbox.Mails.Select(m=>m with {Attachments=m.Attachments.Select(a=>a.Asset.InstanceId==Guid.Empty
+            ?a with {Asset=a.Asset with {InstanceId=allocate()}}:a).ToImmutableArray()}).ToImmutableArray()}};
+    }
+    partial void AppendReservedAssets(List<LocalItemAsset> assets)
+    {assets.AddRange(Mailbox.Mails.SelectMany(m=>m.Attachments.Where(a=>!a.Claimed).Select(a=>a.Asset)));}
+}
+public sealed record LocalSystemMailDraft(string Sender,string Title,string Body,uint Gold,ImmutableArray<LocalAssetGrant> Attachments);
+public sealed record LocalMailClaimPlan(LocalMailboxState Mailbox,ImmutableArray<LocalAssetGrant> Grants,long Gold,
+    ImmutableArray<(long Mail,long Claim)> Claims);
+public static class LocalMailboxRules
+{
+    public static long StableId(string key)=>(BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(key)))&long.MaxValue) is var id && id>0?id:1;
+    public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created)
+    {
+        if(string.IsNullOrWhiteSpace(key) || key.Length>200 || key!=key.Trim() || key.Any(char.IsControl)
+            || draft.Attachments.IsDefault || draft.Attachments.Length>100)throw new InvalidDataException("System mail identity or attachment capacity is invalid");
+        Text(draft.Sender,30);Text(draft.Title,512);Text(draft.Body,512);
+        var frozenDraft=draft with {Attachments=draft.Attachments.Select(g=>g with
+            {Raw119=g.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):g.Raw119,Detail=g.Detail.IsDefault?[]:g.Detail}).ToImmutableArray()};
+        string fingerprint=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(frozenDraft)));
+        long mailId=StableId($"mail:{recipient}:{key}");
+        if(before.DeliveryReceipts.TryGetValue(key,out var receipt))
+        {if(receipt.Fingerprint!=fingerprint || receipt.MailId!=mailId)throw new InvalidDataException("Delivery key already identifies a different payload");return(before,mailId,false);}
+        if(before.Mails.Any(m=>m.MailId==mailId || m.DeliveryKey==key) || before.DeliveryReceipts.Any(p=>p.Value.MailId==mailId))
+            throw new InvalidDataException("System mail identity collision");
+        if(before.Mails.Count(m=>!m.Deleted)>=100)throw new InvalidDataException("Visible mailbox is full");
+        var attachments=frozenDraft.Attachments.Select((grant,index)=>
+        {
+            if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0 || grant.Count>grant.Template.StackLimit
+                || grant.PreserveIdentity!=Guid.Empty || !grant.Detail.IsDefaultOrEmpty || grant.Attributes.Locked || grant.Attributes.ExpiresAt is not null
+                || grant.Attributes.Reinforcement!=0 || grant.Attributes.Forge!=0 || grant.Attributes.AmplificationType!=0
+                || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0 || grant.Attributes.Binding!=0)
+                throw new InvalidDataException("System mail supports complete ordinary equipment and bounded stacks only");
+            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,0,grant.Template.FirstBagSlot,grant.Attributes,
+                grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119,[]);
+            if(!LocalItemRules.OrdinaryNew(asset) || asset.Attributes.Durability>asset.Template.MaximumDurability
+                || asset.Template.Kind!=LocalItemKind.Stackable && (asset.Count!=1 || asset.Attributes.QualitySeed is 0 or >=999999999))
+                throw new InvalidDataException("System mail attachment core is invalid");
+            return new LocalMailAttachment(StableId($"mail:{recipient}:{key}:attachment:{index}"),asset);
+        }).ToImmutableArray();
+        var identities=before.Mails.SelectMany(m=>m.Attachments.Select(a=>a.ClaimId).Append(m.MailId)).Concat(attachments.Select(a=>a.ClaimId).Append(mailId)).ToArray();
+        if(identities.Distinct().Count()!=identities.Length)throw new InvalidDataException("Mail or claim identity collision");
+        var mail=new LocalMail(mailId,key,fingerprint,draft.Sender,draft.Title,draft.Body,draft.Gold,created,attachments);
+        var next=before with {Mails=before.Mails.Add(mail),DeliveryReceipts=before.DeliveryReceipts.Add(key,new(fingerprint,mailId))};Validate(next);return(next,mailId,true);
+    }
+    public static LocalMailClaimPlan Claim(LocalMailboxState before,ImmutableArray<long> ids)
+    {
+        Batch(ids);var mails=before.Mails.ToArray();var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var claims=ImmutableArray.CreateBuilder<(long,long)>();long gold=0;
+        foreach(long id in ids)
+        {
+            var candidates=mails.SelectMany((mail,position)=>mail.Deleted?[]:mail.Attachments.Any(a=>!a.Claimed)
+                ?mail.Attachments.Select((attachment,index)=>(mail,position,attachment:(LocalMailAttachment?)attachment,index)).Where(x=>!x.attachment!.Claimed && x.attachment.ClaimId==id)
+                :mail.MailId==id?[(mail,position,(LocalMailAttachment?)null,-1)]:[]).ToArray();
+            if(candidates.Length!=1)throw new InvalidDataException("Mail claim is absent, deleted or already claimed");
+            var (mail,position,attachment,index)=candidates[0];if(mail.FullyClaimed)throw new InvalidDataException("Mail assets are already claimed");
+            bool includesGold=index<0 || index==Enumerable.Range(0,mail.Attachments.Length).FirstOrDefault(n=>!mail.Attachments[n].Claimed,-1);
+            if(attachment is not null)
+            {
+                var asset=attachment.Asset;if(asset.InstanceId==Guid.Empty)throw new InvalidDataException("Mail attachment has no committed identity");
+                grants.Add(new(asset.Template,asset.Count,asset.Attributes,asset.Raw119,asset.Detail,asset.InstanceId));
+                mail=mail with {Attachments=mail.Attachments.SetItem(index,attachment with {Claimed=true})};
+            }
+            if(includesGold && !mail.GoldClaimed){gold=checked(gold+mail.Gold);mail=mail with {GoldClaimed=true};}
+            mails[position]=mail with {Read=true};claims.Add((mail.MailId,id));
+        }
+        return new(before with {Mails=mails.ToImmutableArray()},grants.ToImmutable(),gold,claims.ToImmutable());
+    }
+    public static LocalMailboxState Change(LocalMailboxState before,ImmutableArray<long> ids,ushort state)
+    {
+        Batch(ids);if(state is not (0 or 2 or 3))throw new InvalidDataException("Unsupported mail state");
+        var next=before.Mails.ToArray();foreach(long id in ids)
+        {
+            int index=Array.FindIndex(next,m=>m.MailId==id && !m.Deleted);if(index<0)throw new InvalidDataException("Mail state identity is absent");
+            var mail=next[index];if(state==0 && !mail.FullyClaimed)throw new InvalidDataException("Mail assets must be claimed before deletion");
+            next[index]=state switch {0=>mail with {Deleted=true},2=>mail with {Read=true},_=>mail with {Saved=true}};
+        }
+        return before with {Mails=next.ToImmutableArray()};
+    }
+    public static void Validate(LocalMailboxState mailbox)
+    {
+        if(mailbox.Mails.IsDefault || mailbox.Mails.Count(m=>!m.Deleted)>100 || mailbox.Mails.Sum(m=>!m.Deleted?Math.Max(1,m.Attachments.Count(a=>!a.Claimed)):0)>255)
+            throw new InvalidDataException("Mail visible/summary capacity exceeded");
+        var identities=new HashSet<long>();foreach(var mail in mailbox.Mails)
+        {if(mail.MailId<=0 || !identities.Add(mail.MailId) || mail.Attachments.IsDefault || mail.Deleted && !mail.FullyClaimed)throw new InvalidDataException("Mail identity/state invalid");
+            Text(mail.Sender,30);Text(mail.Title,512);Text(mail.Body,512);foreach(var a in mail.Attachments)if(a.ClaimId<=0 || !identities.Add(a.ClaimId))throw new InvalidDataException("Mail claim identity duplicated");}
+    }
+    private static void Batch(ImmutableArray<long> ids){if(ids.IsDefault || ids.Length is <1 or >100 || ids.Any(id=>id<=0) || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("Mail batch identity/count invalid");}
+    private static void Text(string text,int maximum)
+    {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);if(text is null || Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback).GetByteCount(text)>maximum)throw new InvalidDataException("Mail text exceeds native capacity");}
+}

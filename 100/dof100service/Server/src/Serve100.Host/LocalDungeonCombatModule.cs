@@ -1,0 +1,77 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>LocalRevivalModule wraps these routes in its shared projection gate.</summary>
+public static class LocalDungeonCombatModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog quests)
+    {
+        bool found=false;
+        foreach(var route in inner)
+        {
+            if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:39})
+            {found=true;yield return new(route.Key,new Handler(quests));}
+            else if(route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:37})
+                yield return new(route.Key,new LoadProjection(route.Value,quests));
+            else yield return route;
+        }
+        if(!found)yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,39),new Handler(quests));
+    }
+    private sealed class LoadProjection(IFrameHandler inner,ILocalQuestCatalog quests) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();var room=run?.Room??run?.Definition?.Start;
+            if(result.Outcome is "LocalDungeonLoaded" or "LocalDungeonLoadReplay"&&run?.Phase==LocalDungeonPhase.Ready
+                &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+                foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests))
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,
+                        projection.Body,compressed:projection.Opcode==356),token);
+            return result;
+        }
+    }
+    private sealed class Handler(ILocalQuestCatalog quests) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var report=LocalDungeonPackets.ReadDeathReport(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody),token);
+            var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
+            await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {Source=LocalDungeonCombatRules.Source,Version=LocalDungeonCombatRules.Version,outcome.Run.RunId,outcome.Actor,
+                    report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
+                    DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
+                    {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
+                    ProjectedDropCount=outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Length:0,
+                    Revision=outcome.Account.Selected?.Revision,UI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalDungeonCombatStatus.Rejected)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
+                    LocalDungeonPackets.DeathRejected(report.ActorKey)),token);
+            else
+            {
+                var bodies=new List<(ushort Opcode,byte[] Body)>{(38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
+                    outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
+                    outcome.Account.Selected!.Id))};
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted)
+                {
+                    var character=outcome.Account.Selected!;var progress=character.Gameplay.Progression;
+                    if(outcome.ExperienceAward>0||outcome.LeveledUp)
+                        bodies.Add((37,LocalDungeonPackets.Loaded(character.Level,progress.Experience,progress.Sp,progress.Tp)));
+                    // Native NOTI37 applies the new level, SP/TP and fixed-skill
+                    // refresh. Keep the matched in-room upgrade delta-only;
+                    // full actor/skill projection belongs to town/bootstrap.
+                    if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests));
+                }
+                // Build every body before writing; replay never recalculates EXP.
+                var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
+                foreach(var frame in frames)await context.SendAsync(frame,token);
+            }
+            return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
+        }
+    }
+}

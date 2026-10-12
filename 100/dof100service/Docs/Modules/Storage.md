@@ -1,15 +1,59 @@
 # 存储与事务
 
-入口：[SqliteStateStore](../../Server/Next/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs)、[LocalEntry部分](../../Server/Next/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)及Counter/Adjustment部分；业务接口在Game/Contracts、LocalEntry与示例模块中。
+入口：[SqliteStateStore](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs)、[LocalEntry部分](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)及Counter/Adjustment部分；业务接口在Game/Contracts、LocalEntry与示例模块中。
 
 角色表维护账号、职业、等级、资源hash、属性、位置、revision及返回点；账号owner/epoch约束写入。五个return字段要么全空，要么完整有效。账号接管时旧owner不能覆盖新会话数据。
 
-已保存普通武器使用local_equipped_weapons表，按character_id关联独立实例及资源校验事实，随角色在同一事务读取；详见[装备](Equipment.md)。没有在线资产编辑接口，位置保存不会覆盖装备。
+已保存普通武器使用local_weapon_assets统一表，按character_id关联独立实例、资源校验事实、位置和119字节记录；local_equipped_weapons兼容视图投影穿戴list3/slot12的九个原字段，随角色在同一事务读取。普通位置保存不会覆盖武器资产，玩法范围见[装备](Equipment.md)。
+
+## 提交与并发
 
 prepared write持有实际连接/事务，提供Proposed状态；GameSession在提交前核对有效性并构造发布状态，确定COMMIT后一次发布，再由Host发送。已提交而发送失败，重连读实际保存结果；未知COMMIT保留原异常、结束owner，不猜测结果后重放。
 
-当前LocalEntry初始化带已知返回字段的局部结构升级；尚无通用迁移登记表或备份CLI。新增真实schema变化时必须补兼容、升级失败回滚、数据保留和恢复验证，不能删库绕过。业务用例的共同不变量复用同一事务，不在成功回复后再补写资产。
+业务用例的共同不变量复用一个外层连接/事务，内层Infrastructure操作参与原事务，不另开写连接、不内部提交/回滚；Game不直接持SQLite对象。扣费、资产、进度及一次性资格属于同一业务时共同提交，不在成功回复后补写。只修改本业务字段，保留其他模块的持久化事实。
 
-正式库默认Server/Next/runtime/data/next-local.db；测试使用独立临时库。处理数据前正常停止本实例，确认进程结束后备份数据目录及必要SQLite侧文件；不把在线主库单文件复制视为完整备份。运行数据、备份和个人配置不提交。
+当前LocalEntry连接关闭连接池、开启外键，等待超时为2秒；这不是请求总延迟预算。读快照使用deferred事务，仍核对owner/epoch；`PrepareSaveAsync`会写账号行，当前没有全面的零变化免writer保证。新增纯读/零变化路径不得隐式建行、保存或申请无用writer，资格校验及模块回复保持有效。SQLite单writer、自锁、快照规划复验、发送隔离和测量要求见[并发、事务与响应延迟](../ConcurrencyAndLatency.md)。
 
-验证入口TEST.bat --suite basic，包含事务、旧owner、发送失败恢复和相关边界。实际资源与完整兼容使用full及显式原始证据，UI独立记录。
+## 当前结构与迁移边界
+
+四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
+
+LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
+
+v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归属，不修改角色revision；旧穿戴实例复制到location=3/slot=12。旧表没有119字节记录，迁移只把已有证据的slot、template、quality、durability写入相应位置，其余字节置零，不能称为恢复了历史未知字段。统一表保护实例唯一、角色位置唯一、有效包格9..64/穿戴格12、外键和BLOB类型/119字节长度。兼容视图的INSERT/UPDATE/DELETE触发器延续原九字段离线维护与测试；UPDATE保留119字节记录，独立列是已保存事实，协议输出覆写已证实字段。迁移精确验收视图与三个兼容触发器；旧武器表若挂有额外自定义索引或触发器，明确拒绝并回滚，因为表改为视图后无法原样保留它们。其他受保护表上的辅助对象不受此限制。
+
+建库、旧库登记、所选模块的连续DDL步骤、模块标记与最终结构验收在同一事务提交；失败或提交前取消整体回滚，原始错误保留，启动不宣告READY。检查使用已发布步骤重建的内存结构，包括列、键、外键及建表定义；接受空白、未引用关键字大小写和真实SQL注释差异，不声称支持任意等价重建。已登记Next库允许额外性能索引、辅助表/视图和故障注入触发器，但受保护表必须匹配登记版本，已知模块表不能缺少标记。仅实际LocalEntry初始化会在结构与外键验证后幂等补入缺失的空账号默认行；基础初始化不启用它，孤儿角色/武器明确拒绝。已有账号owner/epoch/cera/phase、角色资源事实、revision、位置及已保存武器不会被默认值覆盖。
+
+v4升级到v5保留全部武器UID/Raw119、租约、角色revision/等级/stats和返回点；新增gold/coin为0、个人仓库容量152、账号仓库容量0、账号资产revision0，旧Gameplay保持未初始化，不重算现有角色或补历史奖励。新通用资产表保存完整模板、数量、typed属性、Raw119及detail；账号仓库使用账号外键与空character_id归属，所有角色读取同一资产集合。角色钱包、Gameplay与永久业务receipt在角色aggregate保存，CERA及共享仓库变化通过账号AssetRevision共同CAS。prepared接口与保留UID的UPDATE/事务内位置暂存见[Assets](Assets.md)。升级保留武器表辅助索引、触发器和依赖视图原SQL；外部表若以外键引用武器资产，需要显式迁移该owner，v5拒绝并完整回滚，避免重建表破坏引用。兼容视图UPDATE同时更新已经保存的typed quality/durability，完整Raw119/detail仍保留。
+
+后续真实schema变化按已发布模块步骤追加连续版本，不重排或修改旧步骤；同步目标结构验收并补兼容、整链失败回滚、数据保留和恢复验证，不能删库绕过。旧程序没有版本检查，不能安全地直接回退运行升级后库；回退须使用匹配程序和升级前完整备份。目前没有备份CLI。业务用例的共同不变量复用同一事务，不在成功回复后再补写资产。
+
+后续结构扩展继续遵守以下合同，具体已实现版本与支持旧库以上述实现为准：
+
+- 分开维护最新完整新库结构、初始化入口及追加式有序升级。新库直接建立最新结构；已有库只执行pending步骤，不能重放开发过程中的中间结构。完整结构、必需表/列检查、实际存储模型与升级结果保持一致。
+- 只把明确的新建空库当作新库。已有库核对本项目稳定基线与支持版本；其他基线、版本过高或该版本必需表/列残缺明确拒绝，不覆盖原库、不自动降版本，也不把残缺库当作新库补齐。本项目已发布但未带通用标识的旧结构，须先定义可靠识别与接纳依据，验证代表数据后在同一升级事务登记基线；无法识别的无标识库拒绝，不能只因缺标识重建或丢弃现有存档。结构检查不代替读取资产时的合法性校验。
+- 新建结构、基线和版本同一事务提交；已有库的全部pending升级、数据转换与最终版本也在同一个事务提交，每条SQL复用该连接/事务。任一步失败回滚整链，不留下半份升级；只允许清理本次明确创建的失败新库，不删除原有库。
+- 迁移保留账号、角色ID、实例UID、完整资产属性、进度及已存在的审计/回执历史；重建表时保留适用的rowid、约束、索引和触发器，不重放业务副作用。不依据等级、条件值或缺省记录推断历史完成、资产来源或奖励资格，不补发奖励、重置账号或重算存档属性。
+- 已发布步骤与基线不可重排或改写，不能改版本号跳过升级。共享schema变更在合入前协调唯一顺序与依赖；并行分支不得占用同一升级编号或假定另一分支已合入。后合入者按最终顺序更新完整结构与自身新增步骤，并复验合并后的升级链；不改已发布步骤解决冲突。
+
+新增schema变更必须同时给出上述实现、旧数据转换依据及验证；不能删库绕过兼容，也不能以临时`ALTER TABLE`检查冒充完整迁移体系。
+
+## 备份与恢复
+
+正式库默认Server/runtime/data/next-local.db；测试使用独立临时库。升级或恢复前正常停止已核对身份的本实例，确认进程和写入工作结束，备份数据目录及存在的SQLite侧文件。若使用在线备份，必须由经过验证的SQLite Backup API或等价一致快照流程完成；当前没有通用备份CLI，不提供未经实现的命令。
+
+本地统一启动可选接收 `StoppedDataBackup`，用于已有停服备份的部署复验。安装阶段及实际启动阶段都在同一实例生命周期锁内检查完整数据文件集合、大小与SHA256；启动在配置/构建后、Host首次打开库前再次复验来源摘要、默认数据库目标及备份。变化、缺失、额外文件或独占读取冲突明确失败，须重新停服备份，不能以旧备份继续升级。此参数不创建备份、不修改业务数据，也不提供可绕开统一启动入口的通用维护锁。
+
+WAL模式下主库、`-wal`、`-shm`属于同一数据库；不能把在线主库单文件复制视为完整备份，也不能先后复制活动侧文件就声称获得一致快照。恢复前另存当前数据，核对备份完整性、程序/schema兼容及目标路径，在停止状态恢复并重开验证；旧程序不得强开较高版本库。运行库不能由多个实例共享写入，故障注入只用隔离测试库。运行数据、备份和个人配置不提交。
+
+离线数据准备、修正与恢复的排他锁生命周期、一致备份/integrity、写前 intent、单次业务事务、提交后实际回读/result 和未知提交审计以[离线维护合同](../OfflineMaintenance.md)为准。当前没有通用维护 CLI、共同维护锁或维护 receipt；缺少 result 不能证明未提交，恢复不得覆盖原审计或重复发放。
+
+后续权威副本事件按[副本事件合同](../DungeonEventRules.md)在同一事务保存稳定 event ID、完整载荷/来源、业务变化与 receipt，以当次 revision 做 CAS；内存去重不证明持久成功。当前已接入完整普通房间图、角色主动死亡/复活与返回屏障，但没有权威怪物 hit/death/drop/settlement 账本或相应通用恢复；客户端战斗报告不触发奖励，Counter 测试回执不代替正式业务实现。
+
+## 升级与恢复验证
+
+真实结构变化覆盖：新库完整结构、每个支持旧版本的代表数据与全部pending升级、重复启动/重开、错误基线/较高版本/残缺结构拒绝、中途失败整链回滚、版本与结构一致，以及备份恢复后原ID、UID、资产及历史保持。代表数据取本项目真实支持范围，不借测试假定尚未实现的玩法；不得使用玩家库或删库证明升级成功。
+
+验证入口TEST.bat --suite basic，包含[独立历史库与版本/回滚用例](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)、事务、旧owner、发送失败恢复和相关边界。测试仅使用自己创建的临时库；失败升级可保持原库并用正确步骤重试，不能从合成测试通过推断现有玩家库已经升级。实际资源与完整兼容使用full及显式原始证据，UI独立记录。
+
+按改动风险选择文件库竞争、外部writer及跨owner组合，见[并发规范](../ConcurrencyAndLatency.md#按风险验证与生命周期)。

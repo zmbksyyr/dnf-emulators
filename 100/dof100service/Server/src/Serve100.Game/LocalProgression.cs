@@ -1,0 +1,40 @@
+namespace Serve100.Game;
+
+public interface ILocalProgressionCatalog
+{
+    long ThresholdForNext(byte level);
+    ushort SkillPointsAtLevel(byte level);
+    LocalCharacterStats Growth(byte job,byte level,byte growType,LocalCharacterStats saved);
+}
+public sealed record LocalProgressionChange(byte Level,LocalCharacterStats Stats,LocalProgressionState Progression);
+public static class LocalProgressionRules
+{
+    public const byte MaximumLevel=90;
+    // Explicit inherited local policy, independently testable at the UTC+8 06:00 boundary.
+    public static long DayKey(DateTimeOffset now)=>long.Parse(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).ToString("yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture),System.Globalization.CultureInfo.InvariantCulture);
+    public static LocalProgressionState RefreshFatigue(LocalProgressionState before,DateTimeOffset now)
+    {
+        if(before.Fatigue>before.FatigueLimit || before.FatigueDay<0)throw new InvalidDataException("Invalid saved fatigue");
+        long day=DayKey(now);ushort value=before.FatigueDay!=0 && day>before.FatigueDay ? before.FatigueLimit : before.Fatigue;
+        return before with {FatigueDay=Math.Max(day,before.FatigueDay),Fatigue=value};
+    }
+    public static LocalProgressionState ChargeFatigue(LocalProgressionState before,DateTimeOffset now,bool entry,bool exempt=false)
+    {
+        if(exempt)return before;
+        var next=RefreshFatigue(before,now);
+        if(entry && next.Fatigue==0)throw new InvalidDataException("No fatigue available for a new dungeon");
+        return next with {Fatigue=checked((ushort)Math.Max(0,next.Fatigue-1))};
+    }
+    public static LocalProgressionChange AddExperience(byte job,byte level,LocalCharacterStats stats,
+        LocalProgressionState before,uint amount,ILocalProgressionCatalog catalog)
+    {
+        if(job>15 || level is 0 or >MaximumLevel || before.GrowType>0x3f || (before.GrowType&15)>5)
+            throw new InvalidDataException("Unsupported character progression inputs");
+        uint experience=(uint)Math.Min(uint.MaxValue,(ulong)before.Experience+amount);byte nextLevel=level;long sp=before.Sp;
+        while(nextLevel<MaximumLevel && experience>=catalog.ThresholdForNext(nextLevel))
+        {nextLevel++;sp=checked(sp+catalog.SkillPointsAtLevel(nextLevel));}
+        if(sp>ushort.MaxValue)throw new InvalidDataException("Level-up SP exceeds native U16");
+        var nextStats=nextLevel==level ? stats : catalog.Growth(job,nextLevel,before.GrowType,stats);
+        return new(nextLevel,nextStats,before with {Experience=experience,Sp=(ushort)sp});
+    }
+}

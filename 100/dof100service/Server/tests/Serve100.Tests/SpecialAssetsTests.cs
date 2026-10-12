@@ -1,0 +1,92 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class SpecialAssetsTests
+{
+    private static readonly string Hash=new('A',64);
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Special native avatar suffix creature serial and artifact vector",Packets);
+        yield return("Special full instance container swap wearer expiry lock and detail conservation",Moves);
+        yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
+        yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
+    }
+    internal static LocalSpecialTemplate Template(LocalSpecialItemKind kind,ushort slot=0,uint id=100)=>new(id,kind,kind==LocalSpecialItemKind.Pet?(ushort)26:kind==LocalSpecialItemKind.PetArtifact?(ushort)27:slot,
+        kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)45,1,ushort.MaxValue,Hash);
+    internal static LocalSpecialAsset Asset(LocalSpecialItemKind kind,ushort bagSlot=0,uint id=100)=>new(Guid.NewGuid(),Template(kind,id:id),kind==LocalSpecialItemKind.Avatar?(byte)1:(byte)7,
+        kind==LocalSpecialItemKind.Avatar?bagSlot:kind==LocalSpecialItemKind.Pet?(ushort)100:(ushort)140,new(kind==LocalSpecialItemKind.Pet?0u:1234567u,kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)37),new byte[153].ToImmutableArray(),
+        Avatar:kind==LocalSpecialItemKind.Avatar?new(Guid.NewGuid(),[1,2,3],[4,5],7):null,
+        Pet:kind==LocalSpecialItemKind.Pet?new(Guid.NewGuid(),123,"PET",5,90,80,1234,1,2,3,1):null,
+        Artifact:kind==LocalSpecialItemKind.PetArtifact?new(Guid.NewGuid(),27):null);
+    private static LocalAccountSnapshot Account(LocalGameplayProfile profile)
+    {
+        var character=new LocalCharacter(1,0,"TEST",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""){Gameplay=profile};
+        return new(LocalAccountSnapshot.LocalAccount,Guid.NewGuid(),1,LocalEntryPhase.TownReady,[character],character,0);
+    }
+    private static Task Packets()
+    {
+        var avatar=new LocalSpecialItemView(0,100,1234567,37,new byte[153],new([1,2,3],[4,5],7));
+        var bag=LocalSpecialAssetsPackets.AvatarBag([avatar]);Check.Equal(5+119+12+5,bag.Length);Check.Bytes([1,0,0,1,0],bag[..5]);
+        Check.Equal(3u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(124)));Check.Bytes([1,2,3],bag[128..131]);Check.Equal(2u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(131)));
+        Check.Bytes([4,5,7,0,0,0],bag[135..]);var worn=LocalSpecialAssetsPackets.AvatarWorn([avatar]);Check.Equal(3+12*119+17,worn.Length);
+        Check.Equal(uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(worn.AsSpan(3+119+17+2)));
+        var pet=new LocalCreatureView(200,0xF1234567,"PET",5,90,80,1,2,3,1);var creatures=LocalSpecialAssetsPackets.Creatures([pet]);
+        Check.Bytes(Convert.FromHexString("01674523F150015A0000000203050300000050455401"),creatures);
+        var pets=LocalSpecialAssetsPackets.PetBag([new(100,200,0,0,new byte[153],Pet:pet)]);Check.Equal(122,pets.Length);Check.Equal(0xF1234567u,BinaryPrimitives.ReadUInt32LittleEndian(pets.AsSpan(9)));
+        var artifacts=LocalSpecialAssetsPackets.ArtifactWorn([new(27,300,1234567,37,new byte[153])]);Check.Equal(360,artifacts.Length);Check.Equal((ushort)27,BinaryPrimitives.ReadUInt16LittleEndian(artifacts.AsSpan(3)));
+        Check.Equal(uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(artifacts.AsSpan(3+119+2)));return Task.CompletedTask;
+    }
+    private static Task Moves()
+    {
+        var a=Asset(LocalSpecialItemKind.Avatar);var b=Asset(LocalSpecialItemKind.Avatar,1,101);var profile=LocalGameplayProfile.Empty with {SpecialAssets=new([a,b])};var account=Account(profile);
+        LocalAssetMove Move(byte from,ushort slot,uint id,byte to,ushort dest,uint other=0,uint count=0)=>new(1,from,slot,id,count,to,dest,other,0,uint.MaxValue,0,0);
+        var swap=LocalSpecialMoveRules.Plan(account,profile,Move(1,0,100,1,1,101));Check.True(LocalSpecialAssetsRules.Same(a with {Slot=1},swap.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
+        var worn=LocalSpecialMoveRules.Plan(account,swap.Next,Move(1,1,100,3,0));Check.True(LocalSpecialAssetsRules.Same(a with {Location=3},worn.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
+        var back=LocalSpecialMoveRules.Plan(account,worn.Next,Move(1,2,0,3,0,100));Check.True(LocalSpecialAssetsRules.Same(a with {Slot=2},back.Next.SpecialAssets.Items.Single(r=>r.InstanceId==a.InstanceId)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile,Move(1,0,100,3,1)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with {SpecialAssets=new([a with {Attributes=a.Attributes with {Locked=true}}])},Move(1,0,100,3,0)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(account,profile with {SpecialAssets=new([a with {Attributes=a.Attributes with {ExpiresAt=1}}])},Move(1,0,100,3,0)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.ValidateSpecialTransition(profile,profile with {SpecialAssets=new([a,b with {Avatar=b.Avatar! with {Option=99}}])}));
+        var pet=Asset(LocalSpecialItemKind.Pet);var pets=profile with {SpecialAssets=new([pet])};var petWorn=LocalSpecialMoveRules.Plan(Account(pets),pets,Move(7,100,100,3,26));
+        Check.Equal(pet.Pet,petWorn.Next.SpecialAssets.Items.Single().Pet);Check.Equal(pet.InstanceId,petWorn.Next.SpecialAssets.Items.Single().InstanceId);
+        var petBack=LocalSpecialMoveRules.Plan(Account(petWorn.Next),petWorn.Next,Move(3,26,100,7,ushort.MaxValue));Check.Equal((ushort)100,petBack.Result.DestinationSlot);
+        Check.True(LocalSpecialAssetsRules.Same(pet,petBack.Next.SpecialAssets.Items.Single()));
+        var full=profile with {SpecialAssets=new(Enumerable.Range(0,210).Select(n=>Asset(LocalSpecialItemKind.Avatar,(ushort)n)).Append(a with {Location=3}).ToImmutableArray())};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(full),full,Move(3,0,100,1,ushort.MaxValue)));
+        byte[] invalidCore=a.Core153.ToArray();invalidCore[0x27]=3;
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.Validate(new([a with {Core153=invalidCore.ToImmutableArray()}])));
+        var artifact=Asset(LocalSpecialItemKind.PetArtifact);Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(profile with {SpecialAssets=new([artifact])}),profile with {SpecialAssets=new([artifact])},Move(7,140,100,3,28)));
+        return Task.CompletedTask;
+    }
+    private static Task Templates()
+    {
+        string Script(string type)=>"[equipment type]\n`["+type+"]`\n[usable job]\n`[all]`\n";
+        Check.Equal((ushort)11,LocalPvfSpecialTemplates.Parse(100,Script("aura skin avatar"),Hash).WornSlot);
+        Check.Equal((ushort)26,LocalPvfSpecialTemplates.Parse(100,Script("creature"),Hash).WornSlot);
+        Check.Equal((ushort)29,LocalPvfSpecialTemplates.Parse(100,Script("artifact green"),Hash).WornSlot);
+        Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("unknown detail"),Hash));
+        Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(100,Script("hat avatar")+"[usable period]\n10\n",Hash));
+        var grant=new LocalSpecialAssetGrant(Template(LocalSpecialItemKind.Avatar),new(1234567,45),new byte[153].ToImmutableArray(),new(Guid.Empty,[],[],0));
+        var plan=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant]);Check.Equal(Guid.Empty,plan.SpecialAssets.Items.Single().InstanceId);
+        var materialized=plan.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(plan,materialized));
+        Check.True(materialized.SpecialAssets.Items.Single().InstanceId!=materialized.SpecialAssets.Items.Single().Avatar!.DetailId);
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant with {Avatar=grant.Avatar! with {Sockets=[1]}}]));return Task.CompletedTask;
+    }
+    private static Task Actor()
+    {
+        var pet=new LocalCreatureView(200,0xF1234567,"PET",5,90,80,1,2,3,1,true);
+        var character=new LocalCharacterView(1,"TEST",0,1,0,0,new byte[92],true){Pet=pet,Skills=[new(3,7,2),new(0,5,1)]};
+        byte[] body=LocalEntryPackets.Mode1(character,true);var reader=new PacketReader(body);reader.Raw(21);Check.Equal((ushort)1,reader.U16());reader.U32();
+        Check.Equal(92u,reader.U32());reader.Raw(92);Check.Equal((byte)0,reader.U8());Check.Equal((byte)0,reader.U8());Check.Equal(0u,reader.U32());
+        Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());Check.Equal(200u,reader.U32());Check.Equal(0xF1234567u,reader.U32());Check.Equal((byte)255,reader.U8());
+        // Independent native vector sorted by skill id in each tree, not by the shortcut slot.
+        Check.Bytes(Convert.FromHexString("0205000107000202050001070002"),reader.Raw(14).ToArray());Check.Equal((byte)5,reader.U8());reader.Raw(19);reader.End();
+        var invalid=character with {Skills=[new(0,5,1),new(1,5,2)]};Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode1(invalid));
+        var mode0=LocalEntryPackets.Mode0(character);Check.True(mode0.AsSpan().IndexOf("PET"u8)>=0);return Task.CompletedTask;
+    }
+}

@@ -1,0 +1,225 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class DungeonDropResourceTests
+{
+    private const string Common="""
+        [gold drop ref table]
+        3 31 0 5 44 13 18 163 13
+        """;
+    // Synthetic profile deliberately makes every successful equipment trigger white.
+    private const string Ground="""
+        [item drop ref table]
+        3 2 3 5 3 3 18 7 3
+        [basis of rarity dicision]
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        """;
+    private const string Equipment="""
+        [grade]
+        5
+        [rarity]
+        0
+        [creation rate]
+        1
+        [minimum level]
+        1
+        [equipment type]
+        `[weapon]` 18
+        [attach type]
+        `[free]`
+        [usable job]
+        `[all]`
+        [durability]
+        45
+        """;
+    private const string DefinitionHash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    private static readonly Guid RunId=Guid.Parse("12345678-1234-5678-90ab-1234567890ab");
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
+        yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
+        yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
+        yield return ("Ground rule identity binds complete tables current candidate definitions and supported qualifications",Provenance);
+    }
+    // The Full resource case supplies its already open shared provider and item
+    // templates. This helper does not open another PVF or rescan the full index.
+    public static void ActualResources(PvfResourceProvider provider,LocalPvfItemTemplates items,LocalDungeonCatalog dungeons)
+    {
+        var definitions=dungeons.PreparedDefinitions();
+        var catalog=new LocalDungeonDropCatalog(provider,items);
+        int count=catalog.Prepare(definitions);
+        Check.True(count is >0 and <=850);Check.Equal(count,catalog.PoolCount);
+        Check.True(catalog.UnsupportedCount is >=0 && catalog.UnsupportedCount<=count);
+        Check.Equal(64,catalog.Hash.Length);
+        var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
+            .Select(monster=>monster.Level).Distinct().Order();
+        Check.True(catalog.PreparedLevels.SequenceEqual(levels));
+        string hash=catalog.Hash;Check.Equal(count,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
+        foreach(var definition in definitions)
+        {
+            var run=Run(definition,1);var room=definition.Start;
+            for(int index=0;index<room.Monsters.Length;index++)
+            {
+                ushort actor=checked((ushort)(LocalDungeonNavigation.ActorBase(run)+index));
+                var rewards=catalog.Roll(run,actor,room.Monsters[index]);
+                Check.True(rewards.SequenceEqual(catalog.Roll(run,actor,room.Monsters[index])));
+                foreach(var reward in rewards)
+                    Check.True(reward.Gold>0 && reward.Template is null || reward.Gold==0 && reward.Template is {} template
+                        && LocalItemRules.ValidTemplate(template) && template.Kind!=LocalItemKind.Stackable
+                        && reward.Durability==template.MaximumDurability);
+            }
+        }
+    }
+    private static LocalDungeonDefinition Definition(byte level=5,string hash=DefinitionHash)
+    {
+        var room=new LocalDungeonRoom(0,0,100,[new(1,level,0)]);
+        return new(3,1,0,0,0,room){Rooms=[room],ResourceHash=hash};
+    }
+    private static LocalDungeonState Run(LocalDungeonDefinition definition,uint seed=0)=>new(Guid.NewGuid(),1,1,
+        LocalDungeonPhase.Ready,2,[3],definition,seed){RunId=RunId,Room=definition.Start,ActorFirst=402};
+    private static LocalDungeonDropCandidate Candidate(uint id=10,string script=Equipment)
+        =>LocalDungeonDropCatalog.ParseEquipment(id,script,DefinitionHash);
+    private static Task InvalidSources()
+    {
+        var definition=Definition();var row=Candidate();
+        Check.True(row.Template is {Kind:LocalItemKind.Weapon});
+        Check.True(Candidate(script:Equipment+"\n[usable period]\n1").Template is null);
+        Check.True(Candidate(script:Equipment.Replace("`[weapon]` 18","`[avatar]`")).Template is null);
+        foreach(string extra in new[]{"[random option]\n1","[required ability]\n1","[account bound]\n1","[socket]\n1","[emancipate]\n1","[equipment duration]\n1"})
+        {
+            var unsupported=Candidate(11,Equipment+"\n"+extra);
+            Check.True(unsupported.Template is null);
+            Check.Equal(1U,unsupported.CreationWeight);
+        }
+        Check.True(Candidate(script:Equipment.Replace("`[free]`","`[sealing]`")).Template is null);
+        Check.True(Candidate(script:Equipment+"\n[attach type]\n`[free]`").Template is null);
+        Check.True(Candidate(script:Equipment+"\n[random option]\n0").Template is not null);
+        Check.True(Candidate(script:Equipment+"\n[skill apply condition]\n[lower bound level]\n1\n[upper bound level]\n15").Template is not null);
+        foreach(string extra in new[]{"[name] `[fixture]` [random option] 1","[name] `[fixture]` [required ability] 1",
+            "[ required ability ]\n1","[random option]\n0 [random option] 1","[name] `[fixture]` [attach type] `[free]`"})
+            Check.True(Candidate(script:Equipment+"\n"+extra).Template is null);
+        Check.True(Candidate(script:Equipment+"\n[basic explain]\n`[required ability] 1 [random option] 1`").Template is not null);
+        foreach(string common in new[]{"",Common+"\n[gold drop ref table]\n5 1 0",Common.Replace("5 44 13","5 44"),
+            Common.Replace("5 44 13","5 -1 13"),Common.Replace("5 44 13","5 44 100"),Common.Replace("5 44 13","3 44 13")})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(common,Ground,[row],[definition]));
+        foreach(string ground in new[]{"",Ground.Replace("5 3 3","5 3"),Ground.Replace("5 3 3","5 -1 3"),
+            Ground.Replace("1000000 1000000","1000000 1"),Ground.Replace("1000004","1000005")})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,ground,[row],[definition]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row,row],[definition]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[],[definition]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(19)]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(2)]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(hash:"")]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("[creation rate]\n1","[creation rate]\n-1"),DefinitionHash));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment+"\n[grade]\n5",DefinitionHash));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("[minimum level]\n1\n",""),DefinitionHash));
+        // Real ground tables include zero upper windows at levels outside this finite pool.
+        Check.True(LocalDungeonDropCatalog.Parse(Common,Ground.Replace("5 3 3","5 3 3 89 6 0"),[row],[definition]).PoolCount==1);
+        return Task.CompletedTask;
+    }
+    private static Task StableSamples()
+    {
+        var definition=Definition();var row=Candidate();var catalog=LocalDungeonDropCatalog.Parse(Common,Ground,[row],[definition]);
+        Check.Equal(1,catalog.PoolCount);Check.Equal(0,catalog.UnsupportedCount);Check.Equal((byte)5,catalog.PreparedLevels.Single());
+        int gold=0,equipment=0,empty=0;
+        for(uint seed=0;seed<128;seed++)
+        {
+            var run=Run(definition,seed);var monster=definition.Start.Monsters[0];
+            var rewards=catalog.Roll(run,402,monster);
+            Check.True(rewards.SequenceEqual(catalog.Roll(run,402,monster)),"Exact death identity must reproduce its frozen reward");
+            ulong trigger=ReferenceDraw(run,catalog.Hash,0,100);
+            if(trigger<35)
+            {
+                gold++;Check.Equal(1,rewards.Length);Check.True(rewards[0].Template is null);
+                uint amount=(uint)(44*(100+(long)ReferenceDraw(run,catalog.Hash,1,27)-13)/100);
+                Check.Equal(amount,rewards[0].Gold);Check.True(amount is >=38 and <=49);
+            }
+            else if(trigger<43)
+            {
+                equipment++;Check.Equal(1,rewards.Length);Check.Equal(row.Template,rewards[0].Template);
+                Check.Equal((uint)0,rewards[0].Gold);Check.Equal((ushort)45,rewards[0].Durability);
+                Check.Equal((uint)ReferenceDraw(run,catalog.Hash,3,999999998)+1,rewards[0].QualitySeed);
+            }
+            else {empty++;Check.True(rewards.IsEmpty);}
+        }
+        Check.True(gold>0 && equipment>0 && empty>0,"Fixture must exercise all inherited trigger boundaries");
+        var original=Run(definition);
+        Check.Throws<InvalidDataException>(()=>catalog.Roll(original,403,definition.Start.Monsters[0]));
+        Check.Throws<InvalidDataException>(()=>catalog.Roll(original,402,new(2,5,0)));
+        Check.Throws<InvalidDataException>(()=>catalog.Roll(original with {RunId=Guid.Empty},402,definition.Start.Monsters[0]));
+        return Task.CompletedTask;
+    }
+    private static Task NoReroll()
+    {
+        var definition=Definition();var known=Candidate();
+        var unknown=Candidate(11,Equipment.Replace("[creation rate]\n1","[creation rate]\n3")+"\n[usable period]\n1");
+        Check.True(unknown.Template is null);
+        var catalog=LocalDungeonDropCatalog.Parse(Common,Ground,[known,unknown],[definition]);
+        Check.Equal(2,catalog.PoolCount);Check.Equal(1,catalog.UnsupportedCount);
+        int supported=0,unsupported=0;
+        for(uint seed=0;seed<256;seed++)
+        {
+            var run=Run(definition,seed);ulong trigger=ReferenceDraw(run,catalog.Hash,0,100);
+            if(trigger is <35 or >=43)continue;
+            var result=catalog.Roll(run,402,definition.Start.Monsters[0]);
+            if(ReferenceDraw(run,catalog.Hash,2,4)==0)
+            {supported++;Check.Equal(10u,result.Single().Template!.TemplateId);}
+            else {unsupported++;Check.True(result.IsEmpty,"Unsupported selection retains its original weight and cannot be rerolled");}
+        }
+        Check.True(supported>0 && unsupported>0);
+        foreach(var excluded in new[]{known with {Grade=1},known with {Grade=8},known with {MinimumLevel=8,Template=known.Template! with {MinimumLevel=8}},
+            known with {Rarity=1},known with {CreationWeight=0}})
+        {
+            var empty=LocalDungeonDropCatalog.Parse(Common,Ground,[excluded],[definition]);
+            for(uint seed=0;seed<128;seed++)
+            {
+                var run=Run(definition,seed);if(ReferenceDraw(run,empty.Hash,0,100) is >=35 and <43)
+                    Check.True(empty.Roll(run,402,definition.Start.Monsters[0]).IsEmpty,"Empty rarity pool cannot fall back to another grade or rarity");
+            }
+        }
+        return Task.CompletedTask;
+    }
+    private static Task Provenance()
+    {
+        var definition=Definition();var known=Candidate();var other=Candidate(11);
+        var first=LocalDungeonDropCatalog.Parse(Common,Ground,[known,other],[definition]);
+        var reordered=LocalDungeonDropCatalog.Parse(Common,Ground,[other,known],[definition]);
+        Check.Equal(first.Hash,reordered.Hash);
+        foreach(var changed in new[]{
+            LocalDungeonDropCatalog.Parse(Common+"\n[unused future parameter]\n1",Ground,[known,other],[definition]),
+            LocalDungeonDropCatalog.Parse(Common,Ground+"\n[unused future parameter]\n1",[known,other],[definition]),
+            LocalDungeonDropCatalog.Parse(Common,Ground,[known with {Template=null},other],[definition]),
+            LocalDungeonDropCatalog.Parse(Common,Ground,[known with {DefinitionHash=new string('B',64),Template=known.Template! with {ResourceHash=new string('B',64)}},other],[definition]),
+            LocalDungeonDropCatalog.Parse(Common,Ground,[known,other],[Definition(hash:new string('B',64))])})
+            Check.True(first.Hash!=changed.Hash,"Complete source text and ordinary qualification are frozen rule identity");
+        var wrong=Definition(hash:new string('B',64));
+        Check.Throws<InvalidDataException>(()=>first.Roll(Run(wrong),402,wrong.Start.Monsters[0]));
+        return Task.CompletedTask;
+    }
+
+    // Independent BinaryWriter encoding of the documented 60-byte SHA input.
+    // This checks the stable algorithm and trigger boundaries, not a statistical
+    // guarantee from a small sample or a production-created expected reward.
+    private static ulong ReferenceDraw(LocalDungeonState run,string ruleHash,uint counter,ulong maximum)
+    {
+        using var stream=new MemoryStream();using(var writer=new BinaryWriter(stream,Encoding.UTF8,true))
+        {
+            writer.Write(run.Seed);writer.Write(run.RunId.ToByteArray());writer.Write((ushort)402);
+            var monster=run.Definition!.Start.Monsters[0];writer.Write(monster.Code);writer.Write(monster.Level);writer.Write(monster.Type);
+            writer.Write(Convert.FromHexString(ruleHash));
+        }
+        byte[] digest=SHA256.HashData(stream.ToArray());byte[] input=new byte[36];digest.CopyTo(input,0);
+        BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(32),counter);
+        byte[] output=SHA256.HashData(input);
+        ulong sample=BitConverter.ToUInt64(output,0);
+        // Every synthetic selected vector is outside the tiny rejection prefix.
+        Check.True(sample>=unchecked(0UL-maximum)%maximum);
+        return sample%maximum;
+    }
+}

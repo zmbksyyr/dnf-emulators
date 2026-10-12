@@ -1,0 +1,339 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Diagnostics;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+// Synthetic resources and native-shaped TCP reports; actual GameSession and SQLite
+// perform every death and pickup. These tests do not observe the game client's UI.
+internal static class DungeonDropIntegrationTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
+        yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
+    }
+    private static readonly string Hash=new('A',64);
+    private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
+    private static readonly LocalDungeonDropReward ItemReward=new(0,Equipment,345678901,45);
+    private static readonly LocalDungeonDropReward GoldReward=new(17);
+    // Independent constant C43 bodies: first drop of generated actors402/403.
+    private static readonly byte[] ItemPickup=Convert.FromHexString("0100920100000000000000000000000000000000");
+    private static readonly byte[] GoldPickup=Convert.FromHexString("0100930100000000000000000000000000000000");
+    private static byte[] Death(ushort actor,ushort owner)
+    {var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
+
+    private static async Task DeathAndPickup()
+    {
+        await using var f=await Fixture.Create();using var socket=await f.Open();
+        await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"DROPTCP",2);
+        await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        byte[] itemDeath=Death(402,id),goldDeath=Death(403,id);
+        var before=f.Account;long revision=f.Character.Revision;
+        Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
+        await LocalEntryTests.Send(socket,39,itemDeath,20);
+        Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);
+        Check.Equal(before,f.Account);Check.Equal(revision,f.Character.Revision);Check.Equal(0U,f.Character.Gameplay.Progression.Experience);
+        Check.True(f.Run.DeadActors.IsEmpty&&f.Run.GroundDrops.IsEmpty);Check.Equal(1,f.Run.NextGroundSlot);
+        Check.Equal(0,(await f.Store.ReadAssetsAsync(f.Account,f.Token)).Receipts.Count);
+        Check.True(!f.Sink.Traces.Any(t=>t.Outcome=="Sent"&&t.Class==0&&t.Opcode==38&&t.Payload?.Sequence==20));
+        Sql(f.Database,"DROP TRIGGER synthetic_drop_death_failure");
+
+        byte[] itemNotice=await Kill(socket,itemDeath,22,10);
+        AssertGroundNotice(itemNotice,402,id,0x01920001,1,ItemReward);
+        var itemDrop=f.Run.GroundDrops[0x01920001];Check.Equal((ushort)1,itemDrop.SceneSlot);Check.Equal(2,f.Run.NextGroundSlot);
+        Check.True(f.Assets.Items.IsEmpty&&f.Assets.Weapons.IsEmpty);Check.Equal(0L,f.Assets.Gold);
+        AssertFrozenDeath(f,402,itemDrop,itemDeath);int rolls=f.Drops.Calls;Check.Equal(2,rolls);
+        revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,39,itemDeath,24);
+        Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,24)).Body);await Barrier(socket,25);
+        Check.Equal(itemDrop,f.Run.GroundDrops[0x01920001]);Check.Equal(1,f.Run.GroundDrops.Count);Check.Equal(2,f.Run.NextGroundSlot);
+        Check.Equal(rolls,f.Drops.Calls);Check.Equal(revision,f.Character.Revision);
+
+        Check.Equal(20,ItemPickup.Length);var picked=await Pickup(socket,ItemPickup,26,id,false,0);
+        Check.Bytes(Core(9,120,345678901,45),picked.Update.AsSpan(3,119).ToArray());AssertBag(picked.Bag,0,true);
+        var item=f.Assets.Items.Single();Guid uid=item.InstanceId;Check.True(uid!=Guid.Empty);
+        Check.Equal((ushort)9,item.Slot);Check.Equal(345678901U,item.Attributes.QualitySeed);Check.Equal((ushort)45,item.Attributes.Durability);
+        Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(2,f.Run.NextGroundSlot);
+        AssertPickupReceipt(f,itemDrop,ItemPickup,uid);
+        revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,39,itemDeath,28);
+        Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,28)).Body);await Barrier(socket,29);
+        Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(rolls,f.Drops.Calls);Check.Equal(revision,f.Character.Revision);
+        var replay=await Pickup(socket,ItemPickup,30,id,false,0,replay:true);
+        Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);
+        Check.Equal(uid,f.Assets.Items.Single().InstanceId);Check.Equal(revision,f.Character.Revision);
+        byte[] altered=(byte[])ItemPickup.Clone();altered[^1]=1;
+        await LocalEntryTests.Send(socket,43,altered,32);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,32)).Body);await Barrier(socket,33);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+
+        byte[] goldNotice=await Kill(socket,goldDeath,34,20);
+        AssertGroundNotice(goldNotice,403,id,0x01930001,2,GoldReward);
+        var goldDrop=f.Run.GroundDrops[0x01930001];Check.Equal((ushort)2,goldDrop.SceneSlot);Check.Equal(3,f.Run.NextGroundSlot);
+        Check.Equal(0L,f.Assets.Gold);AssertFrozenDeath(f,403,goldDrop,goldDeath);Check.Equal(rolls+1,f.Drops.Calls);
+        await LocalEntryTests.Send(socket,39,goldDeath,36);
+        Check.Bytes(Convert.FromHexString("930100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,36)).Body);await Barrier(socket,37);
+        Check.Equal(goldDrop,f.Run.GroundDrops[0x01930001]);Check.Equal(1,f.Run.GroundDrops.Count);Check.Equal(3,f.Run.NextGroundSlot);
+        Check.Equal(rolls+1,f.Drops.Calls);
+        Check.Equal(20,GoldPickup.Length);var goldPicked=await Pickup(socket,GoldPickup,38,id,true,17);
+        Check.Bytes(Core(0,0,17,0),goldPicked.Update.AsSpan(3,119).ToArray());AssertBag(goldPicked.Bag,17,true);
+        Check.Equal(17L,f.Assets.Gold);Check.True(f.Run.GroundDrops.IsEmpty);AssertPickupReceipt(f,goldDrop,GoldPickup,null);
+        revision=f.Character.Revision;
+        var goldReplay=await Pickup(socket,GoldPickup,40,id,true,17,replay:true);
+        Check.Bytes(goldPicked.Update,goldReplay.Update);Check.Bytes(goldPicked.Bag,goldReplay.Bag);
+        Check.Equal(17L,f.Assets.Gold);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+        await LocalEntryTests.Send(socket,39,goldDeath,42);
+        Check.Bytes(Convert.FromHexString("930100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,42)).Body);await Barrier(socket,43);
+        Check.Equal(rolls+1,f.Drops.Calls);Check.Equal(4,f.Assets.Receipts.Count);Check.Equal(3,f.Run.NextGroundSlot);
+
+        var reopened=new SqliteStateStore(f.Database);await reopened.InitializeLocalEntryAsync(f.Token);
+        var durable=await reopened.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,f.Token);
+        var durableAssets=await reopened.ReadAssetsAsync(durable,f.Token);
+        Check.Equal(17L,durableAssets.Gold);Check.Equal(uid,durableAssets.Items.Single().InstanceId);
+        Check.Equal(4,durableAssets.Receipts.Count);Check.Equal(20U,durable.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(1L,Scalar(f.Database,"SELECT COUNT(*) FROM local_item_assets"));
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect,50);var initialized=await SelectTown(f,reconnect,id,51);
+        AssertBag(initialized.First(p=>p.Opcode==13&&p.Body[0]==0).Body,17,true);
+        Check.Equal(uid,f.Assets.Items.Single().InstanceId);Check.Equal(17L,f.Assets.Gold);Check.Equal(4,f.Assets.Receipts.Count);
+        await LocalEntryTests.Send(reconnect,43,ItemPickup,54);
+        Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,43,54)).Body);await Barrier(reconnect,55);
+        Check.Equal(17L,(await reopened.ReadAssetsAsync(f.Account,f.Token)).Gold);Check.Equal(1L,Scalar(f.Database,"SELECT COUNT(*) FROM local_item_assets"));
+        Check.True(f.Sink.Traces.Any(t=>t.Outcome=="LocalDungeonPickupReplay"&&t.Detail!.Contains("NOT_OBSERVED",StringComparison.Ordinal)));
+    }
+
+    private static async Task UnknownDeathCommit()
+    {
+        await using var f=await Fixture.Create();using var socket=await f.Open();
+        await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"DROPLOST",2);
+        await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        var owner=f.Owner;var before=owner.Snapshot;var run=f.Run;byte[] death=Death(402,id);
+        f.Faults.LoseNextCommit=true;await LocalEntryTests.Send(socket,39,death,20);
+        using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        {
+            // A notification would produce a byte and fail this assertion.
+            try{Check.Equal(0,await socket.ReceiveAsync(new byte[1],SocketFlags.None,timeout.Token));}
+            catch(SocketException){Check.True(true);}
+        }
+        await owner.Completion.WaitAsync(TimeSpan.FromSeconds(10));await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        Check.True(!owner.Snapshot.Active);Check.True(ReferenceEquals(f.Faults.Error,owner.UncertainCommit!.Cause));
+        Check.True(ReferenceEquals(before.Get<LocalAccountSnapshot>(),owner.Snapshot.Get<LocalAccountSnapshot>()));
+        Check.True(owner.Snapshot.Get<LocalDungeonState>()!.GroundDrops.IsEmpty);
+        Check.True(!f.Sink.Traces.Any(t=>t.Outcome=="Sent"&&t.Class==0&&t.Opcode==38&&t.Payload?.Sequence==20));
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect,30);await SelectTown(f,reconnect,id,31);
+        var reopened=new SqliteStateStore(f.Database);await reopened.InitializeLocalEntryAsync(f.Token);
+        var assets=await reopened.ReadAssetsAsync(f.Account,f.Token);
+        Check.True(assets.Items.IsEmpty&&assets.Weapons.IsEmpty);Check.Equal(0L,assets.Gold);Check.Equal(1,assets.Receipts.Count);
+        Check.Equal(10U,f.Character.Gameplay.Progression.Experience);Check.Equal(1,f.Drops.Calls);
+        var receipt=assets.Receipts[LocalDungeonCombatRules.DeathKey(run,run.Room!,402)];
+        var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
+        Check.Equal(f.Drops.Hash,frozen.DropRuleHash);var drop=frozen.Drops.Single();Check.Equal(ItemReward,drop.Reward);Check.Equal((ushort)1,drop.SceneSlot);
+        Check.Bytes(death,Convert.FromBase64String(JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!.Body));
+        Check.True(receipt.Grants.IsEmpty);Check.Equal(0L,Scalar(f.Database,"SELECT COUNT(*) FROM local_item_assets"));
+        await LocalEntryTests.Send(reconnect,43,ItemPickup,34);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,43,34)).Body);await Barrier(reconnect,35);
+    }
+
+    private static async Task<byte[]> Kill(Socket socket,byte[] body,ushort seq,uint experience)
+    {
+        await LocalEntryTests.Send(socket,39,body,seq);byte[] notice=(await LocalEntryTests.ReadExpected(socket,0,38,seq)).Body;
+        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(87,exp.Body.Length);
+        Check.Equal(experience,BinaryPrimitives.ReadUInt32LittleEndian(exp.Body.AsSpan(1)));return notice;
+    }
+    private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false)
+    {
+        await LocalEntryTests.Send(socket,43,body,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
+        if(!replay)
+        {
+            var notice=(await LocalEntryTests.ReadExpected(socket,0,39,seq)).Body;
+            var expected=new byte[gold?55:19];body.AsSpan(0,4).CopyTo(expected);
+            BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(4),id);
+            if(gold){expected[6]=1;BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(7),17);expected[11]=1;}
+            else {BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(14),id);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(16),9);}
+            Check.Bytes(expected,notice);
+        }
+        var update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
+        Check.Equal(122,update.Length);Check.Equal((byte)0,update[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(1)));
+        var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true);return(update,bag);
+    }
+    private static byte[] Core(ushort slot,uint template,uint quality,ushort durability)
+    {
+        var core=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(core,slot);BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),template);
+        BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(6),quality);BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(11),durability);return core;
+    }
+    private static void AssertGroundNotice(byte[] body,ushort actor,ushort owner,uint key,ushort slot,LocalDungeonDropReward reward)
+    {
+        var expected=new byte[135];BinaryPrimitives.WriteUInt16LittleEndian(expected,actor);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(2),1);
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);
+        Core(slot,reward.Template?.TemplateId??0,reward.Template is null?reward.Gold:reward.QualitySeed,reward.Durability).CopyTo(expected,8);
+        BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
+        Check.Bytes(expected,body);
+    }
+    private static void AssertBag(byte[] body,uint gold,bool item)
+    {
+        Check.Equal((byte)0,body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));
+        Check.Equal((ushort)(item?3:2),BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3)));Check.Equal(5+(item?3:2)*119,body.Length);
+        Check.Bytes(Core(0,0,gold,0),body.AsSpan(5,119).ToArray());Check.Bytes(Core(1,1,0,0),body.AsSpan(124,119).ToArray());
+        if(item)Check.Bytes(Core(9,120,345678901,45),body.AsSpan(243,119).ToArray());
+    }
+    private static void AssertFrozenDeath(Fixture f,ushort actor,LocalDungeonGroundDrop drop,byte[] body)
+    {
+        var receipt=f.Assets.Receipts[LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,actor)];
+        var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
+        Check.Equal(f.Drops.Hash,result.DropRuleHash);Check.Equal(drop,result.Drops.Single());Check.True(receipt.Grants.IsEmpty);
+        var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!;Check.Bytes(body,Convert.FromBase64String(input.Body));
+    }
+    private static void AssertPickupReceipt(Fixture f,LocalDungeonGroundDrop drop,byte[] body,Guid? uid)
+    {
+        var receipt=f.Assets.Receipts[LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey)];
+        var input=JsonSerializer.Deserialize<LocalDungeonPickupReceiptInput>(receipt.Input)!;
+        Check.Bytes(body,Convert.FromBase64String(input.Body));Check.Equal(drop,input.Drop);Check.Equal(f.Drops.Hash,input.DropRuleHash);
+        Check.Equal(f.Assets.Receipts[drop.DeathKey].Input,input.DeathInput);Check.Equal(f.Assets.Receipts[drop.DeathKey].Result,input.DeathResult);
+        Check.Equal(drop,JsonSerializer.Deserialize<LocalDungeonPickupReceiptResult>(receipt.Result)!.Drop);
+        if(uid is {} instance)Check.Equal(instance,receipt.Grants.Single().InstanceId);else Check.True(receipt.Grants.IsEmpty);
+    }
+    private static async Task Barrier(Socket socket,ushort seq)
+    {await LocalEntryTests.Send(socket,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);}
+    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq)
+    {
+        await LocalEntryTests.Send(socket,4,[0,0],seq);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian((await LocalEntryTests.ReadExpected(socket,1,4,seq)).Body.AsSpan(9)));
+        await LocalEntryTests.ReadExpected(socket,0,1378,seq);await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
+        var packets=new List<WirePacket>();for(int i=0;i<40;i++)
+        {
+            var p=await LocalEntryTests.Read(socket);Check.Equal((byte)0,p.Class);Check.Equal(p.Compressed?(ushort)0:seq,p.Sequence);packets.Add(p);
+            if(p.Opcode==19)break;if(i==39)throw new InvalidDataException("Town projection did not terminate");
+        }
+        await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);await LocalEntryTests.ReadExpected(socket,0,2,seq);
+        Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);return packets;
+    }
+    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq)
+    {
+        await LocalEntryTests.Send(socket,1418,[],seq);await LocalEntryTests.ReadExpected(socket,1,1418,seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);
+        Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
+        var gate=new PacketWriter(21).U32(38).U8(2).U16(1085).U16(249).U8(5).U32(38).U8(0).Raw(new byte[6]).Bytes();
+        await LocalEntryTests.Send(socket,36,gate,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        await LocalEntryTests.Send(socket,15,new byte[4],++seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
+        foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
+        var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[9]=255;enter[10]=255;
+        await LocalEntryTests.Send(socket,16,enter,++seq);
+        foreach(var (cls,op) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
+        {var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);}
+        await LocalEntryTests.Send(socket,37,new byte[8],++seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,37,seq)).Body);
+        foreach(ushort op in new ushort[]{37,30,120,36,3})await LocalEntryTests.ReadExpected(socket,0,op,seq);
+        Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
+    }
+    private static void Sql(string path,string text)
+    {using var db=Database(path);using var sql=db.CreateCommand();sql.CommandText=text;sql.ExecuteNonQuery();}
+    private static long Scalar(string path,string text)
+    {using var db=Database(path);using var sql=db.CreateCommand();sql.CommandText=text;return Convert.ToInt64(sql.ExecuteScalar());}
+    private static SqliteConnection Database(string path)
+    {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();return db;}
+    private sealed class FixedDrops : ILocalDungeonDropCatalog
+    {
+        public string Hash=>new('D',64);public int Calls {get;private set;}
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        {Calls++;return monster.Code==101?[ItemReward]:monster.Code==102?[GoldReward]:[];}
+    }
+    private sealed class Experience : ILocalDungeonExperienceCatalog
+    {public string Hash=>new('E',64);public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>10;}
+    private sealed class DungeonCatalog : ILocalDungeonCatalog
+    {
+        private static readonly LocalDungeonDefinition Definition=new(3,1,0,1,0,new(0,0,100,[new(101,5,0),new(102,5,0)]))
+            {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=DungeonDropIntegrationTests.Hash};
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[3U]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3&&Available(gate,level).Contains(id)?Definition:null;
+    }
+    private sealed class CommitFaultStore(SqliteStateStore actual) : ILocalAssetsStore
+    {
+        public bool LoseNextCommit {get;set;}
+        public IOException Error {get;}=new("Synthetic death COMMIT result lost after real SQLite commit");
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+            =>actual.PrepareAssetsAsync(expected,before,next,token);
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        {
+            var prepared=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);
+            if(!LoseNextCommit)return prepared;LoseNextCommit=false;return new CommitFaultWrite(prepared,Error);
+        }
+    }
+    private sealed class CommitFaultWrite(IPreparedLocalAssetsWrite actual,Exception error) : IPreparedLocalAssetsWrite
+    {
+        public LocalAccountSnapshot ProposedAccount=>actual.ProposedAccount;public LocalAssetsSnapshot ProposedAssets=>actual.ProposedAssets;
+        public void Commit(){actual.Commit();throw error;}public void Dispose()=>actual.Dispose();
+    }
+    private sealed class DiagnosticTap(string path) : IDiagnosticSink,IAsyncDisposable
+    {
+        private readonly JsonLinesDiagnosticSink _file=new(path);
+        private readonly MemorySink _memory=new();
+        public IEnumerable<FrameTrace> Traces=>_memory.Traces;
+        public async ValueTask RecordAsync(FrameTrace trace,CancellationToken token)
+        {await _memory.RecordAsync(trace,token);await _file.RecordAsync(trace,token);}
+        public ValueTask DisposeAsync()=>_file.DisposeAsync();
+    }
+    private sealed class Fixture : IAsyncDisposable
+    {
+        public required SqliteStateStore Store {get;init;}public required string Database {get;init;}
+        public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}
+        public required DiagnosticTap Sink {get;init;}public required FixedDrops Drops {get;init;}
+        public required CommitFaultStore Faults {get;init;}
+        private readonly CancellationTokenSource _deadline=new(TimeSpan.FromSeconds(70));
+        private readonly List<(Socket Socket,CancellationTokenRegistration Registration)> _sockets=[];
+        public List<GameSession> Sessions {get;}=[];public GameSession Owner=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null);
+        public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;public LocalCharacter Character=>Account.Selected!;
+        public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        public CancellationToken Token=>_deadline.Token;
+        public static async Task<Fixture> Create()
+        {
+            string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+            var sink=new DiagnosticTap(Path.Combine(folder,"frames.jsonl"));var drops=new FixedDrops();var faults=new CommitFaultStore(store);
+            var quests=new LocalGameplayRulesTests.QuestCatalog();var skills=new LocalGameplayRulesTests.SkillsCatalog();var progress=new LocalGameplayRulesTests.ProgressionCatalog();
+            var templates=new LocalGameplayCharacterTemplates(new LocalEntryTests.SyntheticTemplates(),skills,progress);
+            var towns=LocalTownRoutes.Parse("[area]\n0 `synthetic/outdoor.map`\n[need level]\n1\n`[normal]`\n[/area]\n[area]\n1 `synthetic/seria_room.map`\n[need level]\n1\n`[gate]` 450 234\n[/area]\n[area]\n2 `synthetic/entrance.map`\n[need level]\n1\n`[dungeon gate]` 2\n[/area]",
+                "[town movable area]\n10 196 90 142 38 2 622 196 0 0 38 1\n[/town movable area]",
+                "[town movable area]\n858 103 30 300 38 0 433 311 0 0 -1 -1\n[/town movable area]",
+                "[town movable area]\n1 193 80 160 -1 -1 1040 157 90 185 38 0\n[/town movable area]");
+            TcpServer? server=null;Fixture? fixture=null;
+            var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
+            var routes=LocalRevivalModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(
+                new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(LocalAssetsModule.Routes(entry.Routes()))),quests)),quests);
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
+                ()=>
+                {
+                    ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
+                    executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(),executor,store,quests,clientDelegatedCombat:true);
+                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,drops);
+                    executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
+                    executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);
+                    executor=new LocalRevivalExecutor(store,executor);
+                    var session=new GameSession(8,new ChannelEntryExecutor(executor));fixture!.Sessions.Add(session);return session;
+                },new LocalDeathLifecycle(entry));
+            fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink,Drops=drops,Faults=faults};
+            try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}
+        }
+        public async Task<Socket> Open()
+        {
+            var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            var registration=Token.Register(socket.Dispose);_sockets.Add((socket,registration));
+            await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort,Token);await LocalEntryTests.ReadLogin(socket,Server.GamePort);return socket;
+        }
+        public async ValueTask DisposeAsync()
+        {
+            int channel=Server.ChannelPort,game=Server.GamePort;_deadline.Cancel();foreach(var (socket,registration) in _sockets){socket.Dispose();registration.Dispose();}
+            try{await Server.DisposeAsync();}finally{Entry.Dispose();await Sink.DisposeAsync();_deadline.Dispose();}
+            Check.Equal(0,Server.ActiveConnections);Check.True(Sessions.All(s=>s.Completion.IsCompleted));
+            foreach(int port in new[]{channel,game}.Where(p=>p>0)){using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);socket.Bind(new IPEndPoint(IPAddress.Loopback,port));}
+            using var database=new FileStream(Database,FileMode.Open,FileAccess.Read,FileShare.None);Check.True(database.Length>0);
+        }
+    }
+}

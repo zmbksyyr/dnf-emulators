@@ -1,6 +1,6 @@
 # 本地账号与角色协议
 
-入口：Host/LocalEntryModule.cs、Protocol/LocalEntryPackets.cs、Protocol/ChannelProtection.cs（均在Server/Next/src对应项目）。语义见[Entry](../Modules/Entry.md)。下表为Game C2S class1的包体，帧头不计入长度；名称GB18030块使用U32字节长度前缀，按PacketReader.Block读取。
+入口：Host/LocalEntryModule.cs、Protocol/LocalEntryPackets.cs、Protocol/ChannelProtection.cs（均在Server/src对应项目）。语义见[Entry](../Modules/Entry.md)。下表为Game C2S class1的包体，帧头不计入长度；名称GB18030块使用U32字节长度前缀，按PacketReader.Block读取。
 
 | opcode | 包体与用途 | 边界 |
 | --- | --- | --- |

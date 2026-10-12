@@ -1,0 +1,69 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Prepared once with the shared provider. Missing levels never become
+/// fabricated EXP. Penalty/type rates are the explicitly inherited local100 policy.</summary>
+public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources) : ILocalDungeonExperienceCatalog
+{
+    private readonly object _gate=new();
+    private ImmutableDictionary<uint,uint>? _levels;
+    private string? _hash;
+    public string Hash {get{lock(_gate)return _hash??throw new InvalidOperationException("Monster experience must be prepared outside the owner");}}
+    public int Prepare()
+    {
+        lock(_gate)
+        {
+            if(_levels is not null)return _levels.Count;
+            string text=resources.ReadText("monster/monsterexp.tbl",1024*1024);
+            var levels=Parse(text);
+            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            _levels=levels;_hash=hash;return levels.Count;
+        }
+    }
+    public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)
+    {
+        lock(_gate)
+        {
+            if(_levels is null)throw new InvalidOperationException("Monster experience must be prepared outside the owner");
+            return Reward(_levels,monsterLevel,playerLevel,type,multiplier);
+        }
+    }
+    public static ImmutableDictionary<uint,uint> Parse(string text)
+    {
+        string body=Regex.Replace(text,@"(?m)^\s*#PVF_File\s*$","");
+        var tokens=Regex.Matches(body,@"\S+").Select(m=>m.Value).ToArray();
+        if(tokens.Length==0 || tokens.Length%2!=0)throw new InvalidDataException("Monster experience table requires complete level/amount pairs");
+        var levels=ImmutableDictionary.CreateBuilder<uint,uint>();
+        for(int i=0;i<tokens.Length;i+=2)
+        {
+            // The matching table includes levels1..300 although START_MAP's
+            // ordinary actor level is U8. Preserve all resource rows.
+            if(!uint.TryParse(tokens[i],NumberStyles.None,CultureInfo.InvariantCulture,out uint level) || level is 0 or >ushort.MaxValue
+                || !uint.TryParse(tokens[i+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint amount) || amount==0
+                || !levels.TryAdd(level,amount))throw new InvalidDataException("Invalid or repeated monster experience table row");
+        }
+        return levels.ToImmutable();
+    }
+    public static uint Reward(ImmutableDictionary<uint,uint> levels,uint monsterLevel,uint playerLevel,uint type,decimal multiplier)
+    {
+        if(monsterLevel is 0 or >255 || playerLevel is 0 or >255 || type>3 || multiplier<=0
+            || !levels.TryGetValue(monsterLevel,out uint basis))throw new InvalidDataException("Monster experience source or reward inputs are unsupported");
+        long difference=(long)monsterLevel-playerLevel;
+        decimal penalty=difference switch
+        {
+            <=-7=>0.05m,-6=>0.20m,-5=>0.50m,-4=>0.75m,
+            -3 or -2 or -1 or 0=>1m,1 or 2 or 3=>1.12m,4 or 5=>1m,
+            6=>0.75m,7=>0.70m,8=>0.60m,9=>0.50m,_=>0.05m
+        };
+        decimal raw;
+        try{raw=decimal.Truncate(basis*multiplier*penalty);}catch(OverflowException){throw new InvalidDataException("Monster experience multiplier exceeds supported decimal capacity");}
+        uint normal=(uint)Math.Clamp(raw,1m,uint.MaxValue);
+        return (uint)Math.Min(uint.MaxValue,(ulong)normal*(type+1));
+    }
+}

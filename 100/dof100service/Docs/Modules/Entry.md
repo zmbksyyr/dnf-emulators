@@ -1,6 +1,6 @@
 # 本地账号与角色合同
 
-入口：[LocalEntryModule](../../Server/Next/src/Serve100.Host/LocalEntryModule.cs) → [LocalEntryExecutor](../../Server/Next/src/Serve100.Game/LocalEntry.cs) → [SqliteStateStore.LocalEntry](../../Server/Next/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)。字节在[LocalEntryPackets](../../Server/Next/src/Serve100.Protocol/LocalEntryPackets.cs)。
+入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs) → [LocalEntryExecutor](../../Server/src/Serve100.Game/LocalEntry.cs) → [SqliteStateStore.LocalEntry](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)。字节在[LocalEntryPackets](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs)。
 
 ## 行为与owner
 

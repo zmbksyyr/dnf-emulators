@@ -13,7 +13,7 @@
 
 ## 已配齐的资源
 
-默认相对路径以源码Server/Next为根：
+默认相对路径以源码Server为根：
 
 ```text
 Data/
@@ -29,12 +29,13 @@ PVF与此次匹配客户端使用同一份原始文件，服务端只读其副�
 
 ## 配置与数据库
 
-公共默认配置为Server/Next/config/server.json，本机覆盖为config/local.json，优先级仍为server.json→local.json→SERVE100_NEXT_环境变量，双下划线表示层级。默认配置指向仓库已包含的Data文件，不填写客户端位置：
+公共默认配置为Server/config/server.json，本机覆盖为config/local.json，优先级仍为server.json→local.json→SERVE100_NEXT_环境变量，双下划线表示层级。默认配置指向仓库已包含的Data文件，不填写客户端位置：
 
 ```json
 {
   "Gameplay": {
     "LocalAccountEnabled": true,
+    "ClientDelegatedCombatEnabled": true,
     "ChannelScript": "Data/channel_info.etc"
   },
   "Resources": {
@@ -45,6 +46,8 @@ PVF与此次匹配客户端使用同一份原始文件，服务端只读其副�
 ```
 
 ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源位置才修改这三个字段；sk.dat放在PVF旁边。资源检查对自定义路径确认文件存在性，Host随后验证封装和必需业务资源。换资源后的实际兼容仍需重新验收。
+
+ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计算伤害与怪物HP，服务端校验当前生成对象并共同保存死亡、经验、任务和收据。此模式依赖LocalAccountEnabled和127.0.0.1入口，未开启时报告只作观察；它不提供逐击服务端伤害裁决。具体范围见[Combat](Modules/Combat.md)。
 
 默认数据库runtime/data/next-local.db在首次成功运行时自动创建，不要求复制玩家库。数据处理前正常停止自己的实例并备份runtime/data。个人local.json、数据库、日志和就绪文件不上传。
 

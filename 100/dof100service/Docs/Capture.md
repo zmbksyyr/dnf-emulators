@@ -1,24 +1,38 @@
 # 抓包与故障定位
 
-当前[JsonLinesDiagnosticSink](../Server/Next/src/Serve100.Infrastructure/Diagnostics/JsonLinesDiagnosticSink.cs)保存完整应用帧RawHex、线上包体BodyHex、可解码的明文包体PlainBodyHex，以及方向、class/opcode、sequence、连接、长度、Outcome、Detail和解码/解析错误。字段不截断；沿用既有协议、压缩和频道保护解码器，无法解码的记录保留原始帧并标记Unavailable或Invalid。
+当前[JsonLinesDiagnosticSink](../Server/src/Serve100.Infrastructure/Diagnostics/JsonLinesDiagnosticSink.cs)保存完整应用帧RawHex、线上包体BodyHex、可解码的明文包体PlainBodyHex，以及方向、class/opcode、sequence、连接、长度、Outcome、Detail和解码/解析错误。字段不截断；沿用既有协议、压缩和频道保护解码器，无法解码的记录保留原始帧并标记Unavailable或Invalid。
+
+## 写入、排空与故障
+
+帧记录使用单个文件句柄、8192字符写入缓冲和8192字节文件缓冲，默认队列容量64条，容量参数允许1至4096。队列满时等待或响应调用方取消，不丢弃记录；入队前复制Raw、Body和PlainBody，避免调用方后续修改字节。容量限制条数，实际保留内存仍取决于各条完整记录的大小。
+
+第一条未刷新的记录启动默认1秒刷新窗口；持续写入时也检查窗口，空闲且没有未刷新记录时不保留定时任务。大记录填满缓冲可能更早写出，实际可见时间还受序列化、调度和磁盘延迟影响。`RecordAsync`成功表示已入队，不表示已写入磁盘；正常关闭先停止连接生产记录，再完成队列、排空已接受记录并刷新尾部，等待写任务结束。
+
+打开、写入、刷新和关闭失败保留首次异常，并通过`Completion`、后续写入及`DisposeAsync`传播；失败会释放等待入队的调用，不把日志失败记作成功。本项目当前帧sink属于必须报告失败的诊断，未接入“磁盘错误后自动禁用抓包并继续游戏”的可选sink。实时窗口、网络抓包等可选观察工具的错误分别记入各自状态和错误输出，不能据窗口关闭推断服务端帧记录停写。以后接入可选记录器时，须明确禁用状态、一次错误报告及游戏继续策略，不能直接吞掉当前sink异常。
+
+普通Flush及正常关闭排空不等于断电持久性；强制终止可能损失队列、进程缓冲或系统缓存中的数据。角色资产的关键审计需和业务写入在同一SQL事务提交，按[资产约束](AssetRules.md)、[存储](Modules/Storage.md)及[离线维护](OfflineMaintenance.md)执行，不能用frames.jsonl或控制台成功行代替提交事实。Host保留JsonConsole并在每个RunId的独立目录保存结构化事件，帧、分派、入队和发送共享请求关联信息；日志writer失败会触发停服并保留原异常，清理时的二次异常另存。客户端退出监视及AI分析包见[诊断说明](Diagnostics.md)。
 
 ## 自动实时窗口与日志
 
 “一键启动.bat”和“编译并启动.bat”默认在服务端就绪后、客户端启动前打开实时抓包窗口。重复启动先关闭本项目旧窗口；“一键关闭.bat”等待最后日志写完并关闭窗口。`-NonInteractive`隐藏显示窗口，仍写日志；`-NoCapture`只禁用显示窗口，服务端完整帧记录继续。
 
-每次启动的收据`Server/Next/runtime/local-run.json`记录本次Capture.Id、窗口进程身份和日志路径：
+每次启动的收据`Server/runtime/local-run.json`记录本次Capture.Id、窗口进程身份和日志路径：
 
 ```text
-Server/Next/runtime/logs/frames.jsonl                     持续追加的完整结构化帧记录
-Server/Next/runtime/logs/captures/<id>/session.json        本次来源、服务端身份和开始偏移
-Server/Next/runtime/logs/captures/<id>/packets.log         窗口的完整可读文本，含原始包和明文
-Server/Next/runtime/logs/captures/<id>/viewer.log          窗口启动及读取/解析错误
-Server/Next/runtime/logs/captures/<id>/status.json         状态、记录数、错误数和读取偏移
-Server/Next/runtime/local-server.stdout.log               服务端标准输出
-Server/Next/runtime/local-server.stderr.log               服务端启动或运行错误
+Server/runtime/logs/frames.jsonl                     持续追加的完整结构化帧记录
+Server/runtime/logs/captures/<id>/session.json        本次来源、服务端身份和开始偏移
+Server/runtime/logs/captures/<id>/packets.log         窗口的完整可读文本，含原始包和明文
+Server/runtime/logs/captures/<id>/viewer.log          窗口启动及读取/解析错误
+Server/runtime/logs/captures/<id>/status.json         状态、记录数、错误数和读取偏移
+Server/runtime/local-server.stdout.log               服务端标准输出
+Server/runtime/local-server.stderr.log               服务端启动或运行错误
 ```
 
 窗口按P暂停/恢复显示、按Q关闭显示。暂停显示时`packets.log`仍持续写入；关闭窗口后`frames.jsonl`继续记录。窗口长行显示最多1024字符，磁盘中保留完整内容。新会话从启动前记录的日志偏移开始，既有日志不清空；服务端标准输出及错误日志也持续追加，每次启动写入时间分隔行。
+
+窗口和`packets.log`按字节空格显示十六进制：`plain:`是解码后的二进制包体，`raw:`是完整线上帧，`body:`在解码改变包体时显示线上包体。标题行显示明文长度、`plain=OK/UNAVAILABLE/DECODE_FAILED`与`codec=plaintext/zlib/zlib+AES-128-ECB`。未压缩游戏包的线上包体本身就是明文，因此`BodyHex`与`PlainBodyHex`相同是正常情况。无法解码时不把原始字节标作明文。
+
+已确认的频道S2C10脚本另有严格UTF-8的`text:`视图，只在该视图中消费最多15字节的AES零填充；完整`PlainBodyHex`保持原样。UTF-8或填充异常显示`text-error`，二进制明文和原始帧继续保留。其他二进制协议包不猜测字符编码或字段含义。
 
 AI分析优先读`frames.jsonl`和对应`session.json`，再结合`packets.log`、`viewer.log`及服务端错误日志。PlainBodyEncoding说明wire、zlib或channel-zlib-aes来源；DecodeStatus/DecodeError描述帧与解码结果，ParseError描述处理器字段解析失败。明文是二进制十六进制，不自动解释未知字段；频道解密结果保留原协议填充字节，日志不写解密密钥。
 
@@ -26,10 +40,10 @@ AI分析优先读`frames.jsonl`和对应`session.json`，再结合`packets.log`�
 
 1. 按[开始使用](../开始使用.md)运行“一键启动.bat”，实时抓包窗口就绪后启动客户端，服务端记录完整应用帧。
 2. 等FoundationReady后启动客户端，记录操作时间、技能/角色/目标数值等，重现成功或失败。
-3. 另开终端运行CAPTURE.bat选2，或CAPTURE.bat -Mode Snapshot。结果位于Server/Next/runtime/diagnostics/capture-时间-随机号。
+3. 另开终端运行CAPTURE.bat选2，或CAPTURE.bat -Mode Snapshot。结果位于Server/runtime/diagnostics/capture-时间-随机号。
 4. 根据manifest核对完整记录数与SHA；RawHex保持原字节，文本换行规范为LF。建议正常停服后保存快照，避免运行中未完整尾行。
 
-快照遇到损坏完整JSON明确失败；未完整尾行会在收据中登记舍弃。当前日志持续追加，没有自动轮换，长期运行需正常停服后自行归档；脚本不会删现有日志。
+快照遇到损坏完整JSON明确失败；未完整尾行会在收据中登记舍弃。运行中快照还可能不包含尚在队列或缓冲中的完整记录，收据只描述实际读到的文件。当前日志持续追加，没有自动轮换，长期运行需正常停服后自行归档；脚本不会删现有日志。
 
 记录数不等于唯一网络包数，同一个帧可能有收到、处理或发送诊断。Sent只表示本机Socket发送完成，不证明客户端界面更新。分析时沿[RepairGuide](RepairGuide.md)追消费者，区分线上帧、包体和启动器分发视图。
 

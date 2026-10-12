@@ -7,7 +7,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 8,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -17,7 +17,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 679,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -27,7 +27,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 692,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -37,7 +37,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 5,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -47,7 +47,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 4,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -57,7 +57,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 120,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -67,7 +67,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 143,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -77,7 +77,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 63,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -87,7 +87,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 1715,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -97,7 +97,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 35,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Town.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -107,7 +107,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 7,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -117,7 +117,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 3,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -127,17 +127,17 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 31,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
-      "Contract": "Docs/Protocols/Entry.md",
-      "Status": "REJECT_ONLY",
-      "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
     },
     {
       "Transport": "Game",
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 36,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Town.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -147,7 +147,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 1418,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Town.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -157,7 +157,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 623,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Town.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public synthetic tests; actual compatibility requires external inputs; UI separately observed"
@@ -167,7 +167,7 @@
       "Direction": "C2S",
       "Class": 0,
       "Opcode": 11,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public channel protection/TCP tests; evidence-only mode shares this key"
@@ -177,7 +177,7 @@
       "Direction": "C2S",
       "Class": 0,
       "Opcode": 9,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public channel protection/TCP tests; evidence-only mode shares this key"
@@ -187,7 +187,7 @@
       "Direction": "C2S",
       "Class": 0,
       "Opcode": 17,
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED",
       "Evidence": "Public channel protection/TCP tests; evidence-only mode shares this key"
@@ -197,17 +197,17 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 19,
-      "Implementation": "Server/Next/src/Serve100.Host/Routing.cs",
-      "Contract": "Docs/Protocols/Frames.md",
-      "Status": "PENDING",
-      "Evidence": "Parse/observation only; no gameplay reply"
+      "Implementation": "Server/src/Serve100.Host/LocalAssetsModule.cs",
+      "Contract": "Docs/Modules/Assets.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
     },
     {
       "Transport": "Game",
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 16,
-      "Implementation": "Server/Next/src/Serve100.Host/Routing.cs",
+      "Implementation": "Server/src/Serve100.Host/Routing.cs",
       "Contract": "Docs/Protocols/Frames.md",
       "Status": "PENDING",
       "Evidence": "Parse/observation only; no gameplay reply"
@@ -217,7 +217,7 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 37,
-      "Implementation": "Server/Next/src/Serve100.Host/Routing.cs",
+      "Implementation": "Server/src/Serve100.Host/Routing.cs",
       "Contract": "Docs/Protocols/Frames.md",
       "Status": "PENDING",
       "Evidence": "Parse/observation only; no gameplay reply"
@@ -227,7 +227,7 @@
       "Direction": "C2S",
       "Class": 254,
       "Opcode": 65281,
-      "Implementation": "Server/Next/src/Serve100.Host/CounterModule.cs",
+      "Implementation": "Server/src/Serve100.Host/CounterModule.cs",
       "Contract": "Docs/Modules/Framework.md",
       "Status": "TEST_ONLY",
       "Evidence": "Independent database and loopback test mode only"
@@ -237,7 +237,7 @@
       "Direction": "S2C",
       "Class": 254,
       "Opcode": 65282,
-      "Implementation": "Server/Next/src/Serve100.Host/CounterModule.cs",
+      "Implementation": "Server/src/Serve100.Host/CounterModule.cs",
       "Contract": "Docs/Modules/Framework.md",
       "Status": "TEST_ONLY",
       "Evidence": "Independent database and loopback test mode only"
@@ -247,7 +247,7 @@
       "Direction": "C2S",
       "Class": 254,
       "Opcode": 65283,
-      "Implementation": "Server/Next/src/Serve100.Host/AdjustmentModule.cs",
+      "Implementation": "Server/src/Serve100.Host/AdjustmentModule.cs",
       "Contract": "Docs/Modules/Framework.md",
       "Status": "TEST_ONLY",
       "Evidence": "Independent database and loopback test mode only"
@@ -257,7 +257,7 @@
       "Direction": "S2C",
       "Class": 254,
       "Opcode": 65284,
-      "Implementation": "Server/Next/src/Serve100.Host/AdjustmentModule.cs",
+      "Implementation": "Server/src/Serve100.Host/AdjustmentModule.cs",
       "Contract": "Docs/Modules/Framework.md",
       "Status": "TEST_ONLY",
       "Evidence": "Independent database and loopback test mode only"
@@ -265,7 +265,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -275,7 +275,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -285,7 +285,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -295,7 +295,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -305,7 +305,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -315,7 +315,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -325,7 +325,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -335,7 +335,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -345,7 +345,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -355,7 +355,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -365,7 +365,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -375,7 +375,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -385,7 +385,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -395,7 +395,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -405,7 +405,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -415,7 +415,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -425,7 +425,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -435,7 +435,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -445,7 +445,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -455,7 +455,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -465,7 +465,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -475,7 +475,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -485,7 +485,7 @@
     {
       "Transport": "Game",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -495,7 +495,7 @@
     {
       "Transport": "Channel",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -505,7 +505,7 @@
     {
       "Transport": "Channel",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
@@ -515,12 +515,312 @@
     {
       "Transport": "Channel",
       "Direction": "S2C",
-      "Implementation": "Server/Next/src/Serve100.Host/LocalEntryModule.cs",
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
       "Contract": "Docs/Protocols/Entry.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Module send paths and consumer tests; UI separately observed",
       "Class": 124,
       "Opcode": 18
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 21,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 22,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 26,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 64,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 95,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 96,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 134,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 28,
+      "Implementation": "Server/src/Serve100.Host/LocalSkillsModule.cs",
+      "Contract": "Docs/Modules/Skills.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 29,
+      "Implementation": "Server/src/Serve100.Host/LocalSkillsModule.cs",
+      "Contract": "Docs/Modules/Skills.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 32,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 33,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 34,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 40,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/Modules/Revival.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 41,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/Modules/Revival.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 42,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/Modules/Revival.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 45,
+      "Implementation": "Server/src/Serve100.Host/LocalEntryModule.cs",
+      "Contract": "Docs/Modules/Dungeon.md",
+      "Status": "IMPLEMENTED_WITH_COMBAT_DEPENDENCY",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 38,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 39,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 43,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 46,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 47,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 117,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/GameplayMigration.md",
+      "Status": "OBSERVED_UNVERIFIED_NO_REWARD",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 19,
+      "Implementation": "Server/src/Serve100.Host/LocalSkillsModule.cs",
+      "Contract": "Docs/Modules/Skills.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 21,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 356,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 561,
+      "Implementation": "Server/src/Serve100.Host/LocalQuestsModule.cs",
+      "Contract": "Docs/Modules/Quests.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 32,
+      "Implementation": "Server/src/Serve100.Host/LocalRevivalModule.cs",
+      "Contract": "Docs/Modules/Revival.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 97,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 99,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Commerce.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 105,
+      "Implementation": "Server/src/Serve100.Host/LocalSpecialAssetsModule.cs",
+      "Contract": "Docs/Modules/SpecialAssets.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
     }
   ]
 }

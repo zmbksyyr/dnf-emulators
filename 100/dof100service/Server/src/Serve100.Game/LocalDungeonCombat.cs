@@ -1,0 +1,202 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public interface ILocalDungeonExperienceCatalog
+{
+    uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier);
+    string Hash { get; }
+}
+public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,
+    ushort Character,Guid RunId,uint Dungeon,byte MazeIndex,byte RoomX,byte RoomY,uint MapId,ImmutableArray<uint> Maps,
+    ushort Actor,uint Code,byte Level,byte Type,bool BlocksRoom,string ResourceHash,decimal ExperienceMultiplier,
+    byte RewardLevel,string ExperienceHash,uint ExperienceAward,byte Class,ushort Opcode,string Body);
+public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint ExperienceAward,bool RoomCleared,bool DungeonCleared,
+    ImmutableArray<uint> Maps,uint ClearElapsedMilliseconds,ImmutableArray<uint> Totals)
+{
+    public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
+    public string DropRuleHash { get; init; }="";
+}
+public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected }
+public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,LocalAccountSnapshot Account,
+    LocalAssetsSnapshot? Assets,LocalDungeonState Run,ushort Actor=0,uint ExperienceAward=0,
+    bool QuestChanged=false,bool LeveledUp=false,bool Apply=false,string? Reason=null) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
+    public string DropRuleHash { get; init; }="";
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
+}
+public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
+{
+    public CommandEffect Success { get; }=success;
+    public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return rolledBack;}}
+    public void Dispose()=>write.Dispose();
+}
+public static class LocalDungeonCombatRules
+{
+    public const string Source="ClientDelegated",Version="TrustedLocalClientCombat/v1";
+    public static bool RoomCleared(LocalDungeonState run,LocalDungeonRoom room)
+    {
+        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        return room.Monsters.Select((m,i)=>(m,i)).All(row=>!row.m.BlocksRoom||run.DeadActors.Contains(checked((ushort)(first+row.i))));
+    }
+    public static ImmutableArray<uint> RoomMaps(LocalDungeonRoom room)=>room.MapAliases.Prepend(room.MapId).Distinct().Order().ToImmutableArray();
+    public static string DeathKey(LocalDungeonState run,LocalDungeonRoom room,ushort actor)=>$"dungeon-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{actor}";
+    public static string RoomKey(LocalDungeonState run,LocalDungeonRoom room)=>$"dungeon-room-clear:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}";
+    public static LocalCharacter AdvanceRoom(LocalCharacter character,LocalAssetsSnapshot assets,LocalDungeonState run,
+        LocalDungeonRoom room,ILocalQuestCatalog quests)
+    {
+        foreach(uint map in RoomMaps(room))character=LocalQuestsRules.AdvanceDungeon(character,assets,
+            new(RoomKey(run,room)+":"+map,checked((int)run.Definition!.Id),LocalQuestDungeonEventKind.RoomCleared,MapId:map),quests);
+        return character;
+    }
+    public static bool BodyMatches(LocalDungeonDeathCommand command)
+    {
+        var body=command.CompleteBody;
+        return !body.IsDefault&&body.Length>=74&&body.Length==74+14*body[30]
+            &&BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan())==command.ActorKey
+            &&BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..])==command.ReportedOwnerKey;
+    }
+    public static string Input(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
+        ushort actor,LocalDungeonMonster monster,LocalDungeonDeathCommand report,string experienceHash,uint award)=>JsonSerializer.Serialize(
+            new LocalDungeonDeathReceiptInput(Source,Version,account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
+                run.RunId,run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,RoomMaps(room),actor,
+                monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
+                run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,1,39,
+                Convert.ToBase64String(report.CompleteBody.AsSpan())));
+    public static LocalDungeonDeathReceiptResult ReadCommittedDeath(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalDungeonRoom room,ushort actor)
+    {
+        ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});int index=actor-first;
+        string key=DeathKey(run,room,actor);
+        if(index<0||index>=room.Monsters.Length||!run.DeadActors.Contains(actor)||!assets.Receipts.TryGetValue(key,out var receipt)
+            ||receipt.Revision<=0)throw new InvalidDataException("A committed spawn death receipt is missing");
+        try
+        {
+            var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)??throw new InvalidDataException("Death input is absent");
+            var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)??throw new InvalidDataException("Death result is absent");
+            var report=new LocalDungeonDeathCommand(actor,account.Selected!.Id,Convert.FromBase64String(input.Body).ToImmutableArray());
+            if(!BodyMatches(report)||Input(account,run,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward)!=receipt.Input
+                ||result.Actor!=actor||result.ExperienceAward>input.ExperienceAward||result.Totals.IsDefault||result.Totals.Length!=4
+                ||result.Maps.IsDefault||!result.Maps.SequenceEqual(RoomMaps(room))||result.DungeonCleared&&!result.RoomCleared)
+                throw new InvalidDataException("Committed death input/result differs from the frozen spawn qualification");
+            // Older no-drop receipts remain valid. A drop-bearing receipt must
+            // prove all generated identities and preserve its original rule hash.
+            if(result.Drops.IsDefault || result.DropRuleHash.Length!=0 &&
+                (result.DropRuleHash.Length!=64 || !result.DropRuleHash.All(Uri.IsHexDigit))
+                || !result.Drops.IsEmpty && result.DropRuleHash.Length!=64)
+                throw new InvalidDataException("Committed ground rewards lack complete rule provenance");
+            LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected.Id,result.Drops);
+            return result;
+        }
+        catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
+        {throw new InvalidDataException("Committed death receipt is malformed",error);}
+    }
+}
+
+/// <summary>The explicitly delegated local combat policy. The client computes
+/// HP and reports death; this owner validates generated identities and commits
+/// permanent full-input receipts, progression and clear facts together.</summary>
+public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,
+    ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
+    bool enabled=false,ILocalDungeonDropCatalog? drops=null) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalDungeonDeathCommand report)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
+            new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
+        if(!enabled)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
+        if(context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
+            return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
+        if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
+            ||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
+        if(!LocalDungeonCombatRules.BodyMatches(report)||report.ReportedOwnerKey!=character.Id
+            ||report.ReportedOwnerKey is 0 or ushort.MaxValue||report.ActorKey is <402 or >=ushort.MaxValue)
+            return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
+        var room=run.Room??run.Definition!.Start;
+        if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
+        ushort actor=checked((ushort)report.ActorKey),first=LocalDungeonNavigation.ActorBase(run);
+        int index=actor-first;
+        if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
+        var monster=room.Monsters[index];
+        if(run.Definition!.ResourceHash.Length!=64||experience.Hash.Length!=64||run.MonsterExperienceTotals.Length!=4)
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Frozen resource provenance is unavailable");
+        // Reading also rechecks the durable owner/epoch/revision, including retries.
+        assets=await store.ReadAssetsAsync(account,token);
+        uint award=experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
+        string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award);
+        if(assets.Receipts.TryGetValue(key,out var prior))
+        {
+            if(prior.Input!=input||!run.DeadActors.Contains(actor))
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification conflicts with its permanent receipt");
+            var committed=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
+            // Replay exposes only objects still on this room's ground, never
+            // recreates an already consumed object or re-runs random selection.
+            var remaining=committed.Drops.Where(d=>run.GroundDrops.ContainsKey(d.ObjectKey)).ToImmutableArray();
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Replay,
+                account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash});
+        }
+        if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
+        if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
+        string dropHash=drops?.Hash??"";
+        if(drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
+        var rewards=drops?.Roll(run,actor,monster)??[];
+        if(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue)
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"The run has exhausted its ground scene slots");
+        var ground=LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
+        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),
+            GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
+            NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
+        bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y));
+        if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
+        bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
+            &&room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&nextRun.DeadActors.Contains(checked((ushort)(first+row.i))));
+        if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
+        var change=LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
+        uint actual=change.Progression.Experience-character.Gameplay.Progression.Experience;
+        var totals=nextRun.MonsterExperienceTotals.ToArray();
+        int kind=Math.Min(monster.Type,(byte)3);totals[kind]=(uint)Math.Min(uint.MaxValue,(ulong)totals[kind]+actual);
+        nextRun=nextRun with {MonsterExperienceTotals=totals.ToImmutableArray()};
+        var nextCharacter=character with {Level=change.Level,Stats=change.Stats,Gameplay=character.Gameplay with {Progression=change.Progression}};
+        nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+            new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MapId:room.MapId),quests);
+        if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
+        if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+            new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId),quests);
+        string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
+            LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
+            {Drops=ground,DropRuleHash=dropHash});
+        var nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(key,input,result));
+        IPreparedLocalAssetsWrite write;
+        try{write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}
+        catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
+        try
+        {
+            LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
+            bool questChanged=!LocalItemRules.SameProfile(character.Gameplay with {Progression=nextCharacter.Gameplay.Progression},nextCharacter.Gameplay);
+            var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
+                write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
+                {Drops=ground,DropRuleHash=dropHash});
+            return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
+                Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
+        }
+        catch{write.Dispose();throw;}
+    }
+    private static uint Elapsed(long started)
+    {
+        long now=Stopwatch.GetTimestamp();
+        return started<=0||now<started?0:(uint)Math.Min(uint.MaxValue,(now-started)*1000d/Stopwatch.Frequency);
+    }
+}

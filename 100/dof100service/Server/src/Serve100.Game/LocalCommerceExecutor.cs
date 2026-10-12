@@ -1,0 +1,179 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
+public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
+public sealed record LocalCashBuyCommand(ushort Seq,uint Commodity) : LocalCommerceCommand(Seq);
+public sealed record LocalSaleInput(byte List,ushort Slot,uint Count);
+public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArray<LocalSaleInput> Rows) : LocalCommerceCommand(Seq);
+public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalCommerceCommand(Seq);
+public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
+public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
+public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
+public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
+public enum LocalCommerceStatus { Bought,CashBought,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure }
+public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState;
+public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    ImmutableArray<LocalAssetGrantResult> Grants=default,ImmutableArray<(long Mail,long Claim)> Claims=default,long MailId=0,
+    bool Apply=false,string? Reason=null,ushort Error=4,LocalCommerceReplay? Replay=null) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+}
+
+/// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
+public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalCommerceCommand commerce)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var published=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
+        if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town owner");
+        try
+        {
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
+            if(commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
+                || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
+                || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
+                || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault)
+                throw new InvalidDataException("Commerce batch is unavailable");
+            string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
+            if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
+                && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
+                return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
+            var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
+            LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;
+            LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
+            LocalAssetGrant Grant(uint id,uint count)
+            {
+                var t=Template(id);uint quality=t.Kind==LocalItemKind.Stackable?0u:(uint)RandomNumberGenerator.GetInt32(1,999999999);
+                return new(t,count,new(quality,t.MaximumDurability));
+            }
+            switch(commerce)
+            {
+                case LocalMailReadCommand:
+                    LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
+                case LocalNpcBuyCommand buy:
+                    var offer=catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template);uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
+                    if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
+                    long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
+                    next=LocalAssetMutations.PlanChange(account,before,[],[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
+                case LocalCashBuyCommand cash:
+                    var cashOffer=catalog.ResolveCash(character,cash.Commodity);var cashTemplate=Template(cashOffer.TemplateId);
+                    if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
+                        throw new InvalidDataException("Cash recovery product does not permit selected character");
+                    if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
+                    next=LocalAssetMutations.PlanChange(account,before,[],[Grant(cashOffer.TemplateId,cashOffer.Count)],new(Cera:-cashOffer.Cera));status=LocalCommerceStatus.CashBought;break;
+                case LocalSellCommand sale:
+                    catalog.RequireNpc(character,sale.Npc);
+                    if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
+                    var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
+                    foreach(var line in sale.Rows)
+                    {
+                        if(line.List!=0 || line.Count==0)throw new InvalidDataException("Sale requires ordinary inventory");
+                        var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==line.Slot)??throw new InvalidDataException("Sale source is absent");
+                        if(line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1)throw new InvalidDataException("Sale amount exceeds source quantity");
+                        credit=checked(credit+(long)catalog.SalePrice(row.Template.TemplateId)*line.Count);debits.Add(new(row.InstanceId,line.Count,row));
+                    }
+                    next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
+                case LocalDisassembleCommand dis:
+                    catalog.RequireNpc(character,dis.Npc);
+                    if(dis.List!=0 || dis.Tool!=ushort.MaxValue || dis.Slots.IsDefault || dis.Slots.Length is <1 or >56 || dis.Slots.Distinct().Count()!=dis.Slots.Length)
+                        throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
+                    var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new Dictionary<uint,uint>();
+                    foreach(ushort slot in dis.Slots)
+                    {
+                        var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
+                        if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement!=0 || row.Attributes.Forge!=0
+                            || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=0 || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
+                            throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");
+                        consumes.Add(new(row.InstanceId,1,row));foreach(var reward in catalog.DisassemblyRewards(row.Template.TemplateId))rewards[reward.Key]=checked(rewards.GetValueOrDefault(reward.Key)+reward.Value);
+                    }
+                    if(rewards.Count==0 || rewards.Keys.Any(id=>Template(id).Kind!=LocalItemKind.Stackable))throw new InvalidDataException("Disassembly reward pool is invalid");
+                    next=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),rewards.Select(r=>Grant(r.Key,r.Value)).ToImmutableArray(),new());status=LocalCommerceStatus.Disassembled;break;
+                case LocalMailClaimCommand claim:
+                    var claimPlan=LocalMailboxRules.Claim(character.Gameplay.Mailbox,claim.Ids);
+                    next=LocalAssetMutations.PlanChange(account,before,[],claimPlan.Grants,new(Gold:claimPlan.Gold));
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=claimPlan.Mailbox}};claims=claimPlan.Claims;status=LocalCommerceStatus.MailClaimed;break;
+                case LocalMailChangeCommand change:
+                    var mailbox=LocalMailboxRules.Change(character.Gameplay.Mailbox,change.Ids,change.State);
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=mailbox}};status=LocalCommerceStatus.MailChanged;break;
+                case LocalSystemMailCommand delivery:
+                    var delivered=LocalMailboxRules.Deliver(character.Id,character.Gameplay.Mailbox,delivery.DeliveryKey,delivery.Draft,delivery.Created);mailId=delivered.MailId;
+                    if(!delivered.Created)return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailDelivered,account,before,MailId:mailId));
+                    nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=delivered.Next}};status=LocalCommerceStatus.MailDelivered;break;
+                default:throw new InvalidDataException("Commerce operation is unsupported");
+            }
+            if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
+                return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
+            var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
+            try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
+                commerce is LocalSystemMailCommand?null:request));}catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
+        catch(InvalidDataException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,commerce is LocalCashBuyCommand && ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase)?(ushort)4:(ushort)(commerce is LocalCashBuyCommand?20:4));}
+        catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}
+    }
+    private sealed class Prepared : IPreparedCommandEffect
+    {
+        private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
+        public CommandEffect Success {get;}
+        public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
+            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request)
+        {
+            _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
+            ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
+            var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
+            var grants=LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Count>prior.GetValueOrDefault(r.InstanceId))
+                .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
+            var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true);
+            var replay=request is null?null:new LocalCommerceReplay(request,assets.Revision,assets.AccountRevision,result);
+            Success=new("LocalCommerce",result with {Replay=replay});_failure=new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,beforeAccount,before,Reason:"Commit"));
+        }
+        public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+        public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+    }
+    public static void ValidatePrepared(LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
+        LocalAssetsSnapshot planned,LocalAccountSnapshot actualAccount,LocalAssetsSnapshot actual)
+    {
+        if(!LocalAssetsRules.MatchesMaterialization(before,planned,actual))
+            throw new InvalidDataException("Prepared commerce wallets, capacity, receipts or revision differ from plan");
+        var actualRows=LocalItemRules.All(actual);var plannedRows=LocalItemRules.All(planned);var priorIds=LocalItemRules.All(before).Concat(beforeAccount.Selected!.Gameplay.ReservedAssets()).Select(r=>r.InstanceId).ToHashSet();
+        if(actualRows.Length!=plannedRows.Length || actualRows.Any(r=>r.InstanceId==Guid.Empty) || actualRows.Select(r=>r.InstanceId).Distinct().Count()!=actualRows.Length)
+            throw new InvalidDataException("Prepared commerce identities differ from complete plan");
+        foreach(var row in plannedRows)
+        {
+            var match=actualRows.SingleOrDefault(r=>r.Location==row.Location && r.Slot==row.Slot);
+            if(match is null || row.InstanceId==Guid.Empty && priorIds.Contains(match.InstanceId) || !LocalItemRules.Same(row with {InstanceId=match.InstanceId},match)
+                || row.InstanceId!=Guid.Empty && row.InstanceId!=match.InstanceId)throw new InvalidDataException("Prepared commerce asset core/detail differs from plan");
+        }
+        var normalized=actualAccount.Selected!.Gameplay with {Mailbox=actualAccount.Selected.Gameplay.Mailbox with {Mails=actualAccount.Selected.Gameplay.Mailbox.Mails.Select(mail=>
+        {
+            var plan=plannedCharacter.Gameplay.Mailbox.Mails.SingleOrDefault(m=>m.MailId==mail.MailId);if(plan is null)return mail;
+            return mail with {Attachments=mail.Attachments.Select(a=>plan.Attachments.SingleOrDefault(p=>p.ClaimId==a.ClaimId) is {Asset.InstanceId:var id} && id==Guid.Empty
+                ?a with {Asset=a.Asset with {InstanceId=Guid.Empty}}:a).ToImmutableArray()};
+        }).ToImmutableArray()}};
+        if(!LocalItemRules.SameProfile(normalized,plannedCharacter.Gameplay))throw new InvalidDataException("Prepared commerce profile differs from plan");
+        var reserved=actualAccount.Selected.Gameplay.ReservedAssets();
+        if(reserved.Any(r=>r.InstanceId==Guid.Empty) || reserved.Select(r=>r.InstanceId).Concat(actualRows.Select(r=>r.InstanceId)).Distinct().Count()!=reserved.Length+actualRows.Length)
+            throw new InvalidDataException("Prepared mailbox attachment identity is empty or has another owner");
+        foreach(var mail in plannedCharacter.Gameplay.Mailbox.Mails)
+            foreach(var attachment in mail.Attachments.Where(a=>a.Asset.InstanceId==Guid.Empty))
+            {
+                var committed=actualAccount.Selected.Gameplay.Mailbox.Mails.Single(m=>m.MailId==mail.MailId).Attachments.Single(a=>a.ClaimId==attachment.ClaimId).Asset;
+                if(committed.InstanceId==Guid.Empty || priorIds.Contains(committed.InstanceId))throw new InvalidDataException("New mail attachment reused an existing asset identity");
+            }
+        var expected=LocalAssetsRules.ProposedGameplayAccount(beforeAccount,before,plannedCharacter,actual);
+        var normalizedActual=actualAccount with {Selected=actualAccount.Selected with {Gameplay=plannedCharacter.Gameplay},Characters=actualAccount.Characters.Select(c=>c.Id==plannedCharacter.Id?c with {Gameplay=plannedCharacter.Gameplay}:c).ToImmutableArray()};
+        if(!LocalAssetsRules.SameAccountFacts(expected,normalizedActual))throw new InvalidDataException("Prepared commerce changed unrelated account or character facts");
+        LocalAssetsRules.Validate(actual,actualAccount);LocalMailboxRules.Validate(actualAccount.Selected.Gameplay.Mailbox);
+    }
+}

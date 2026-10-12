@@ -34,7 +34,7 @@ function Get-StartupClientConfig{
         [switch]$ServerOnly,
         [switch]$NonInteractive
     )
-    $framework=Join-Path $Root 'Server/Next'
+    $framework=Join-Path $Root 'Server'
     $localFile=Join-Path $framework 'config/local.json'
     if([IO.File]::Exists($localFile)){$config=[IO.File]::ReadAllText($localFile)|ConvertFrom-Json}
     else{$config=[IO.File]::ReadAllText((Join-Path $framework 'config/local.example.json'))|ConvertFrom-Json}

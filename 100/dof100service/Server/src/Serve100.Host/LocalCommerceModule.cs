@@ -1,0 +1,89 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalCommerceModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    {
+        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134})
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
+    }
+    private sealed class Handler(ushort opcode) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            LocalCommerceCommand command;
+            try{command=Parse(packet);}catch(ProtocolException ex)
+            {
+                await context.RecordResultAsync("LocalCommerceRejected",System.Text.Json.JsonSerializer.Serialize(new{Opcode=opcode,Reason=ex.Message,ClientUI="NOT_OBSERVED"}));
+                await Ack(opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected());
+                return new("LocalCommerceRejected",ex.Message);
+            }
+            var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
+            await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
+            if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
+            {await Ack(opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(outcome.Error));return new("LocalCommerce"+outcome.Result,outcome.Reason);}
+            var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
+            switch(command)
+            {
+                case LocalNpcBuyCommand:
+                    if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
+                    var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
+                    uint medal=checked((uint)LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Slot==2 && r.Template.TemplateId==2).Sum(r=>(long)r.Count));
+                    await Ack(LocalCommercePackets.Bought(checked((uint)assets.Gold),medal,checked((uint)assets.Cera),
+                        new(first.Slot,first.TemplateId,row.Template.Kind==LocalItemKind.Stackable?first.Granted:row.Attributes.QualitySeed,row.Attributes.Durability,LocalAssetsPackets.ItemRow(View(row)))));
+                    foreach(var extra in outcome.Grants.Skip(1))
+                    {
+                        var added=LocalItemRules.All(assets).Single(r=>r.InstanceId==extra.InstanceId);
+                        await Notice(14,new PacketWriter().U8(0).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
+                    }
+                    await Bag();break;
+                case LocalCashBuyCommand cash:
+                    await Ack(LocalCommercePackets.CashBought(cash.Commodity));await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();break;
+                case LocalSellCommand sale:
+                    await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
+                case LocalDisassembleCommand dis:
+                    await Ack(LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray()));await Bag();break;
+                case LocalMailReadCommand:
+                    await Ack(LocalMailPackets.Open(Mails(outcome.Account)));await Mail();break;
+                case LocalMailClaimCommand:
+                    await Ack(LocalCommercePackets.Claimed(outcome.Claims));await Bag();await Mail();break;
+                case LocalMailChangeCommand change:
+                    await Ack(LocalCommercePackets.MailChanged(change.Ids,change.State));await Mail();break;
+                default:throw new ProtocolException("Commerce wire command unsupported");
+            }
+            return new("LocalCommerce"+outcome.Result);
+            ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+            ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
+            ValueTask Bag()=>Notice(13,LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),LocalItemRules.All(assets).Where(r=>r.Location==0).Select(View).ToArray()));
+            async ValueTask Mail(){var views=Mails(outcome.Account);await Notice(97,LocalMailPackets.Mailbox(views));await Notice(99,LocalMailPackets.Alarm(views));}
+        }
+        private LocalCommerceCommand Parse(WirePacket packet)
+        {
+            switch(opcode)
+            {
+                case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);
+                case 22:var sale=LocalCommercePackets.ReadSale(packet.Body);return new LocalSellCommand(packet.Sequence,sale.Npc,sale.Shop,sale.Rows.Select(r=>new LocalSaleInput(r.List,r.Slot,r.Count)).ToImmutableArray());
+                case 26:var dis=LocalCommercePackets.ReadDisassembly(packet.Body);return new LocalDisassembleCommand(packet.Sequence,dis.List,dis.ToolSlot,dis.Npc,dis.Slots.ToImmutableArray());
+                case 64:return new LocalCashBuyCommand(packet.Sequence,LocalCommercePackets.ReadCash(packet.Body));
+                case 95:var claim=LocalCommercePackets.ReadMail(packet.Body,false);return new LocalMailClaimCommand(packet.Sequence,claim.Ids.ToImmutableArray());
+                case 96:LocalEntryPackets.ReadEmptyRequest(packet.Body);return new LocalMailReadCommand();
+                case 134:var change=LocalCommercePackets.ReadMail(packet.Body,true);return new LocalMailChangeCommand(packet.Sequence,change.Ids.ToImmutableArray(),change.State);
+                default:throw new ProtocolException("Commerce opcode unsupported");
+            }
+        }
+    }
+    private static LocalBagItemView View(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,
+        row.Attributes.Durability,row.Raw119.ToArray(),row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
+    public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account)
+    {var mails=Mails(account);return [(97,LocalMailPackets.Mailbox(mails)),(99,LocalMailPackets.Alarm(mails))];}
+    private static LocalMailView[] Mails(LocalAccountSnapshot account)=>account.Selected!.Gameplay.Mailbox.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
+        m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,
+            a.Asset.Attributes.Durability,LocalAssetsPackets.ItemRow(View(a.Asset))),a.Claimed)).ToArray(),m.Read,m.Saved,m.Deleted,m.GoldClaimed)).ToArray();
+}

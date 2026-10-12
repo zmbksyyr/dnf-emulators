@@ -8,7 +8,7 @@
 
 默认创建新的dist/win-x64-时间目录，已有目录不覆盖。整个目录复制，不能只拿EXE；config/local.json和runtime不会从源码运行目录复制。本次清单列出的四个运行资源会先核对，再随Data目录复制到发布输出；按输出README使用start-server.bat、stop-server.bat、capture-start.bat。
 
-源码与程序目录的相对路径根不同：源码以Server/Next，程序包以发布目录。发布配置使用服务端自己的Data/channel_info.etc与Data/Pvf目录。生成的init-config.bat创建本机配置，其他资源位置再修改。程序机器不要求游戏客户端或启动器；不要把个人local.json、玩家数据或清单以外的资源混入输出。
+源码与程序目录的相对路径根不同：源码以Server，程序包以发布目录。发布配置使用服务端自己的Data/channel_info.etc与Data/Pvf目录。生成的init-config.bat创建本机配置，其他资源位置再修改。程序机器不要求游戏客户端或启动器；不要把个人local.json、玩家数据或清单以外的资源混入输出。
 
 发布后先在独立目录验证实际启动、停止、数据库和端口，再配置匹配客户端验UI。当前程序没有--help/--version快捷运行入口；运行方法由README说明，使用已有--root/--request-stop等参数。其他平台未做本轮运行验收。
 

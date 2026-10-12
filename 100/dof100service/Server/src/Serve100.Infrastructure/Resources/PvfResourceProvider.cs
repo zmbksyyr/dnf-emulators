@@ -1,0 +1,256 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources.NativePvf100;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed record ResourceIndex(string SourcePath, IReadOnlyDictionary<long,string> Entries);
+
+/// <summary>Read-only adapter with a fixed archive identity and bounded shared resource loads.</summary>
+public sealed class PvfResourceProvider : IResourceProvider
+{
+    private readonly object _gate = new();
+    private readonly string _path;
+    private readonly string? _clientProfilePath;
+    private readonly ResourceCacheSettings _settings;
+    private readonly ResourceLoadObserver? _observer;
+    private readonly ResourceReadCache<int, string> _texts;
+    private readonly ResourceReadCache<int,string> _commerceTexts=new(2*1024*1024,1,1,static text=>text.Length,2*1024*1024);
+    internal ResourceReadCacheInfo CommerceTextCacheInfo=>_commerceTexts.Info;
+    private PvfArchive? _archive;
+    private Lazy<PvfArchive>? _opening;
+    private int _readers;
+    private bool _closing;
+    private bool _disposed;
+
+    public PvfResourceProvider(string path, string? clientProfilePath = null)
+        : this(path, clientProfilePath, ResourceCacheSettings.Default) { }
+
+    internal PvfResourceProvider(string path, string? clientProfilePath, ResourceCacheSettings settings,
+        ResourceLoadObserver? observer = null)
+    {
+        _path = path;
+        _clientProfilePath = clientProfilePath;
+        _settings = settings;
+        _observer = observer;
+        _texts = new(settings.TextCharacters, settings.TextEntries, settings.TextLoads,
+            static text => text.Length, settings.MaximumTextCharacters);
+    }
+
+    internal ResourceProviderCacheInfo CacheInfo
+    {
+        get
+        {
+            PvfArchive? archive;
+            int readers;
+            bool closing, closed;
+            lock (_gate) { archive = _archive; readers = _readers; closing = _closing; closed = _disposed; }
+            return new(_texts.Info, archive?.ChunkCacheInfo ?? default, readers, closing, closed);
+        }
+    }
+
+    private PvfArchive OpenArchive()
+    {
+        _observer?.Opening?.Invoke();
+        var archive = new PvfArchive(_settings, _observer?.Chunk);
+        try
+        {
+            archive.Load(_path, _clientProfilePath);
+            lock (_gate) _archive = archive;
+            return archive;
+        }
+        catch { archive.Dispose(); throw; }
+    }
+
+    // A lease covers metadata lookup, raw copying, decoding and a cached hit alike.
+    // Dispose first closes admission, then waits for leases before releasing the handle.
+    private ReadLease Acquire()
+    {
+        Lazy<PvfArchive> opening;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_closing, this);
+            _readers++;
+            opening = _opening ??= new(OpenArchive, LazyThreadSafetyMode.ExecutionAndPublication);
+        }
+        try { return new(this, opening.Value); }
+        catch
+        {
+            lock (_gate) { if (ReferenceEquals(_opening, opening)) _opening = null; }
+            Release();
+            throw;
+        }
+    }
+
+    private void Release()
+    {
+        lock (_gate) { _readers--; Monitor.PulseAll(_gate); }
+    }
+
+    private sealed class ReadLease(PvfResourceProvider owner, PvfArchive archive) : IDisposable
+    {
+        public PvfArchive Archive { get; } = archive;
+        public void Dispose() => owner.Release();
+    }
+
+    private static void Budget(int maximumBytes)
+    {
+        if (maximumBytes is < 0 or > 1024 * 1024) throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+    }
+
+    private static void SourceCurrent(PvfArchive archive)
+    {
+        if (!archive.IsSourceCurrent()) throw new IOException("PVF changed while open; restart the resource provider");
+    }
+
+    private static int Entry(PvfArchive archive, string resourcePath, int maximumBytes)
+    {
+        SourceCurrent(archive);
+        int index = archive.Find(resourcePath.Replace('\\', '/'));
+        if (index < 0) throw new FileNotFoundException("PVF resource not found", resourcePath);
+        var entry = archive.Items[index];
+        if (entry.DataSize < 0 || entry.DataSize > maximumBytes) throw new InvalidDataException("PVF file exceeds read budget");
+        return index;
+    }
+
+    private static byte[] Raw(PvfArchive archive, int index)
+    {
+        byte[] bytes = archive.ReadRaw(index);
+        if (bytes.Length != archive.Items[index].DataSize) throw new InvalidDataException("PVF entry boundaries invalid");
+        SourceCurrent(archive);
+        return bytes;
+    }
+
+    private string Text(PvfArchive archive, int index)
+    {
+        string result = _texts.Get(index, () =>
+        {
+            _observer?.Text?.Invoke(index);
+            string text = archive.DecodeText(Raw(archive, index), archive.Items[index].DataType);
+            SourceCurrent(archive);
+            return text;
+        });
+        SourceCurrent(archive);
+        return result;
+    }
+
+    public ResourceProbe Probe(string resourcePath)
+    {
+        using var read = Acquire();
+        var archive = read.Archive;
+        byte[] bytes = Raw(archive, Entry(archive, resourcePath, 1024 * 1024));
+        return new(archive.Format, archive.FileCount, resourcePath, bytes.Length, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+    public byte[] Read(string resourcePath, int maximumBytes)
+    {
+        Budget(maximumBytes);
+        using var read = Acquire();
+        return Raw(read.Archive, Entry(read.Archive, resourcePath, maximumBytes));
+    }
+    public string ReadText(string resourcePath,int maximumBytes)
+    {
+        Budget(maximumBytes);
+        using var read = Acquire();
+        return Text(read.Archive, Entry(read.Archive, resourcePath, maximumBytes));
+    }
+    // The matching100 commerce directory and equipment index exceed the ordinary
+    // caller budget. Only startup catalog owners use these exact, bounded paths.
+    // Public Read/ReadText/ReadIndex retain their1MiB admission contract.
+    internal string ReadCommerceText(string resourcePath)
+    {
+        string path=resourcePath.Replace('\\','/');
+        if(!path.Equals("etc/(r)cerashop.etc",StringComparison.OrdinalIgnoreCase))return ReadText(path,1024*1024);
+        using var read=Acquire();var archive=read.Archive;
+        int index=Entry(archive,path,2*1024*1024);
+        string text=_commerceTexts.Get(index,()=>
+        {
+            _observer?.Text?.Invoke(index);
+            string result=archive.DecodeTextBounded(Raw(archive,index),archive.Items[index].DataType,2*1024*1024);
+            SourceCurrent(archive);return result;
+        });
+        SourceCurrent(archive);
+        return text;
+    }
+    internal ResourceIndex ReadCommerceIndex(string category)
+        =>ReadIndexCore(category,category.Equals("equipment",StringComparison.OrdinalIgnoreCase)?4*1024*1024:1024*1024);
+    public ResourceIndex ReadIndex(string category,int maximumBytes)
+    {
+        Budget(maximumBytes);
+        return ReadIndexCore(category,maximumBytes);
+    }
+    private ResourceIndex ReadIndexCore(string category,int maximumBytes)
+    {
+        if(string.IsNullOrEmpty(category) || category.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')))
+            throw new ArgumentException("PVF index category must be a single resource name",nameof(category));
+        using var read = Acquire();
+        var archive = read.Archive;
+        {
+            bool fullPaths=archive.Find($"list/{category}.lst")>=0;
+            string sourcePath=fullPaths?$"list/{category}.lst":$"{category}/{category}.lst";
+            int index = Entry(archive, sourcePath, maximumBytes);
+            int dataType=archive.Items[index].DataType;
+            var entries=ImmutableDictionary.CreateBuilder<long,string>();
+            if(dataType==1)
+            {
+                byte[] raw = Raw(archive, index);
+                // fae508c ResourceCatalog.ParseNativeList: these are raw path
+                // references, never localized strings produced by DecodeText.
+                if(raw.Length%5!=0)throw new InvalidDataException("Truncated native PVF list token");
+                for(int at=0;at+10<=raw.Length;at+=5)
+                {
+                    if(raw[at]!=0 || raw[at+5] is not (6 or 8))continue;
+                    long id=BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+1));
+                    if(id<0 && category.Equals("monster",StringComparison.OrdinalIgnoreCase))id=unchecked((uint)id);
+                    string entry=archive.ResolveString(BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+6)));
+                    if(entry.Length==0)throw new InvalidDataException("Native PVF list contains an empty path");
+                    entries.TryAdd(id,IndexPath(category,fullPaths,entry));
+                    at+=5;
+                }
+            }
+            else
+            {
+                foreach(Match row in Regex.Matches(Text(archive,index),"(-?\\d+)\\s+`([^`]+)`"))
+                {
+                    long id=long.Parse(row.Groups[1].Value,CultureInfo.InvariantCulture);
+                    if(id<0 && category.Equals("monster",StringComparison.OrdinalIgnoreCase))id=unchecked((uint)id);
+                    entries.TryAdd(id,IndexPath(category,fullPaths,row.Groups[2].Value));
+                }
+            }
+            if(entries.Count==0)throw new InvalidDataException("PVF list has no index entries: "+sourcePath);
+            SourceCurrent(archive);
+            return new(sourcePath,entries.ToImmutable());
+        }
+    }
+    private static string IndexPath(string category,bool fullPaths,string path)
+    {
+        string entry=path.Replace('\\','/');
+        return fullPaths || entry.StartsWith(category+"/",StringComparison.OrdinalIgnoreCase)?entry:category+"/"+entry;
+    }
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_closing)
+            {
+                while (!_disposed) Monitor.Wait(_gate);
+                return;
+            }
+            _closing = true;
+        }
+        try
+        {
+            _texts.Dispose();
+            _commerceTexts.Dispose();
+            PvfArchive? archive;
+            lock (_gate) archive = _archive;
+            archive?.DrainChunkReads();
+            lock (_gate) { while (_readers != 0) Monitor.Wait(_gate); archive = _archive; }
+            archive?.Dispose();
+        }
+        finally { lock (_gate) { _disposed = true; Monitor.PulseAll(_gate); } }
+    }
+}

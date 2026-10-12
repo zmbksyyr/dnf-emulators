@@ -6,7 +6,7 @@ if errorlevel 1 exit /b 1
 if exist "%entry_root%Tool\Start-Source.ps1" (
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%entry_root%Tool\Start-Source.ps1" %*
 ) else (
-    call "%entry_root%Server\Next\START_SERVER.bat" %*
+    call "%entry_root%Server\START_SERVER.bat" %*
 )
 set "entry_result=%errorlevel%"
 if not "%entry_result%"=="0" (

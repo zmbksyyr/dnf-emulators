@@ -1,0 +1,101 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>Extends existing entry routes; lifecycle and the account owner remain LocalEntryModule's.</summary>
+public static class LocalAssetsModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
+    {
+        foreach(var route in entryRoutes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
+                ? new(route.Key,new ProjectionHandler(route.Value)) : route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
+    }
+    private sealed class ProjectionHandler(IFrameHandler entry) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var result=await entry.HandleAsync(packet,context,token);
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            // Complete bag replacement belongs to this selection's first town
+            // projection, whether the client begins with120 or143. Sync retries
+            // keep the existing ACK/confirmation contract and never reset a bag.
+            if(result.Outcome!="LocalEntryTownLoading" || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
+                || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} selected}
+                || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=selected.Id)return result;
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();
+            // Current() also requires TownReady; here the proven transition is
+            // TownLoading, so compare the run's owner identity explicitly.
+            if(run is not null && run.Owner==account.OwnerGuid && run.Epoch==account.Epoch && run.CharacterId==selected.Id
+                && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)return result;
+            var projection=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
+            if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets})
+                throw new ProtocolException("Asset projection could not prove the current character lease");
+            await ProjectGameplayAsync(context,packet.Sequence,account,assets,token);
+            return result;
+        }
+    }
+    private sealed class MoveHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalAssetsPackets.ReadMove(packet.Body);
+            var command=new LocalAssetMove(packet.Sequence,dto.SourceList,dto.SourceSlot,dto.SourceInstance,dto.Count,
+                dto.DestinationList,dto.DestinationSlot,dto.DestinationInstance,dto.DestinationStack,dto.ActorIndex,dto.State0,dto.State1);
+            var result=await context.Session.SubmitAsync(new LocalAssetsMoveCommand(command),token);
+            var outcome=result.Outcome as LocalAssetsOutcome ?? throw new ProtocolException("Asset owner returned an unexpected result");
+            await context.RecordResultAsync("LocalAssets"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,
+                command.SourceList,command.SourceSlot,command.SourceTemplate,command.DestinationList,command.DestinationSlot,
+                command.DestinationTemplate,command.ActorIndex,command.State0,command.State1,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Asset account owner is retired");
+            if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
+            {
+                await Reply(LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList));
+                return new("LocalAssets"+outcome.Result,outcome.Reason);
+            }
+            if(outcome.Result is not (LocalAssetsStatus.Moved or LocalAssetsStatus.Replayed) || outcome.Assets is not {} assets || outcome.Move is not {} move)
+                throw new ProtocolException("Asset result omitted its committed projection");
+            await Reply(LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot));
+            await Notice(context,packet.Sequence,13,BagPacket(assets),token);
+            foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
+                await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
+            await Notice(context,packet.Sequence,14,WornPacket(assets),token);
+            await Notice(context,packet.Sequence,2,LocalEntryPackets.Mode1(LocalEntryModule.View(outcome.Account.Selected!),true),token);
+            return new("LocalAssets"+outcome.Result);
+            ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,body),token);
+        }
+    }
+    public static LocalBagItemView ItemView(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,
+        row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,row.Raw119.ToArray(),
+        row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,
+        row.Attributes.AmplificationValue,row.Attributes.Binding);
+    public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
+        LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray());
+    public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
+        list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray());
+    public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
+    public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
+        row.Attributes.QualitySeed,row.Attributes.Durability,row.Raw119.ToArray())
+    {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
+        AmplificationValue=row.Attributes.AmplificationValue};
+    // Construct every body before the first send; recovery callers may encode these into one prepared batch.
+    public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets)
+    {
+        var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
+        if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
+        if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));return packets.ToArray();
+    }
+    public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,
+        LocalAssetsSnapshot assets,CancellationToken token)
+    {
+        LocalAssetsRules.Validate(assets,account);
+        var packets=GameplayPackets(assets);
+        foreach(var packet in packets)await Notice(context,sequence,packet.Opcode,packet.Body,token);
+    }
+    private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+}

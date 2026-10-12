@@ -1,0 +1,236 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class LocalGameplayRulesTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
+        yield return("Gameplay independent skill and quest native wire boundaries and clearflag compression",Wire);
+        yield return("Gameplay typed PVF synthetic skill quest EXP and explicit unsupported resource shapes",Resources);
+        yield return("Gameplay old-character initialize once SQLite reconnect retains level stats and exact SP",Initialization);
+        yield return("Gameplay quest material reward EXP share SQLite commit receipt and bounded awakening rule",QuestTransaction);
+        yield return("Gameplay authoritative quest evidence deduplicates and client increments never create kills",QuestEvidence);
+    }
+    internal sealed class SkillsCatalog : ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==0&&id is 10 or 11 or 12
+            ?new(id,true,1,0,[5],[],[],[],[],[10,20],id==11?[new(10,1)]:[],id==12?(byte)1:(byte)0,"HASH",id!=12):null;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[new(12,1,0)];
+    }
+    internal sealed class ProgressionCatalog : ILocalProgressionCatalog
+    {
+        public long ThresholdForNext(byte level)=>level*100;
+        public ushort SkillPointsAtLevel(byte level)=>(ushort)(level==1?13:level*2);
+        public LocalCharacterStats Growth(byte job,byte level,byte grow,LocalCharacterStats saved)=>saved with {Values=saved.Values.SetItem("hp_max",1000+level)};
+    }
+    private static LocalGameplayProfile Profile(ushort sp=100)=>new([new(12,1,0)],new(0,sp,0,0,156,156,0,100,100),LocalQuestState.Empty,true);
+    private static Task Skills()
+    {
+        var catalog=new SkillsCatalog();var profile=Profile();
+        var plan=LocalSkillsRules.Train(0,10,profile,new(0,0,[new(11,1,false),new(10,1,false)]),catalog);
+        Check.Equal((ushort)80,plan.Sp);Check.Equal((ushort)100,profile.Progression.Sp);Check.Equal(3,plan.Skills.Length);
+        var learned=profile with {Skills=plan.Skills,Progression=profile.Progression with {Sp=plan.Sp}};
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,learned,new(0,0,[new(10,1,true)]),catalog));
+        var refund=LocalSkillsRules.Train(0,10,learned,new(255,0,[new(10,1,true),new(11,1,true)]),catalog);Check.Equal((ushort)100,refund.Sp);Check.Equal(1,refund.Skills.Length);
+        foreach(var request in new[]{new LocalSkillTrainingRequest(1,0,[new(10,1,false)]),new(0,1,[new(10,1,false)]),new(0,0,[new(12,1,true)]),new(0,0,[new(10,6,false)]),new(0,0,[new(10,1,false),new(10,1,false)])})
+            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,profile,request,catalog));
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,Profile(0),new(0,0,[new(10,1,false)]),catalog));
+        var swapped=LocalSkillsRules.SwapSlots(0,learned,0,0,5,catalog);Check.Equal((ushort)5,swapped.Single(s=>s.Id==12).Slot);
+        return Task.CompletedTask;
+    }
+    private static Task Progression()
+    {
+        var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",1000));
+        var change=LocalProgressionRules.AddExperience(0,1,stats,Profile().Progression,250,new ProgressionCatalog());
+        Check.Equal((byte)3,change.Level);Check.Equal((ushort)110,change.Progression.Sp);Check.Equal(250U,change.Progression.Experience);Check.Equal(1003L,change.Stats.Get("hp_max"));
+        var before=new DateTimeOffset(2026,10,10,21,59,59,TimeSpan.Zero);var after=before.AddSeconds(1);
+        Check.Equal(20261010L,LocalProgressionRules.DayKey(before));Check.Equal(20261011L,LocalProgressionRules.DayKey(after));
+        var exhausted=Profile().Progression with {Fatigue=0,FatigueDay=20261010};
+        Check.Throws<InvalidDataException>(()=>LocalProgressionRules.ChargeFatigue(exhausted,before,true));
+        Check.Equal((ushort)155,LocalProgressionRules.ChargeFatigue(exhausted,after,true).Fatigue);
+        Check.Equal((ushort)0,LocalProgressionRules.ChargeFatigue(exhausted,before,false).Fatigue);
+        Check.True(ReferenceEquals(exhausted,LocalProgressionRules.ChargeFatigue(exhausted,after,true,true)));
+        return Task.CompletedTask;
+    }
+    private static Task Wire()
+    {
+        var parsed=LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A00000100AABBCCDD"));Check.Equal((ushort)10,parsed.Entries.Single().Id);Check.Equal(4,parsed.Suffix.Length);
+        Check.Bytes(Convert.FromHexString("01006400000001000A00010000"),LocalSkillsPackets.TrainingAccepted(0,100,0,[new(0,10,1)]));
+        Check.Bytes(Convert.FromHexString("1E0000000813120C086410001A060800100A1801120C086410001A060800100A1801"),LocalSkillsPackets.Skills(100,0,[new(0,10,1)]));
+        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A0000010000")));
+        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadSlot(new byte[11]));
+        Check.Equal((ushort)3145,LocalQuestsPackets.ReadId(Convert.FromHexString("1F00490C"),31));
+        Check.Bytes(Convert.FromHexString("01490C0000000000"),LocalQuestsPackets.Accepted(3145,0));
+        Check.Bytes(Convert.FromHexString("01490C002A000000000000"),LocalQuestsPackets.Completed(3145,42));
+        Check.Throws<ProtocolException>(()=>LocalQuestsPackets.ReadComplete(new byte[9]));
+        byte[] clear=Compression.Expand(LocalQuestsPackets.Cleared(ImmutableDictionary<ushort,byte>.Empty.Add(3145,1)));
+        Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(clear));Check.Equal((byte)1,clear[3145+4]);Check.Equal(30004,clear.Length);
+        return Task.CompletedTask;
+    }
+    private static string OrdinarySkill=>"[type]\n`[active]`\n[required level]\n1\n[maximum level]\n5\n[purchase cost]\n10 20\n[pre required skill]\n10 1\n";
+    internal static string MeetNpc=>"[grade]\n`[normal]`\n[type]\n`[meet npc]`\n[sub type]\n-1\n[int data]\n100\n[/int data]\n[level]\n1 90\n[difficulty]\n`10`\n";
+    private static Task Resources()
+    {
+        var skill=LocalSkillCatalog.Parse(11,OrdinarySkill);Check.Equal(10,skill.Cost(1));Check.Equal(20,skill.Cost(3));Check.Equal((ushort)10,skill.Prerequisites.Single().Id);
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(11,OrdinarySkill.Replace("10 1","10 1 2")));
+        const string initialPassive="[type]\n`[passive]`\n[maximum level]\n1\n[growtype maximum level]\n1 1 0 0 0 1\n[skill fitness growtype]\n0 1\n[purchase cost]\n0\n";
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive));
+        var granted=LocalSkillCatalog.Parse(33,initialPassive,1);Check.Equal(1,granted.RequiredLevel);Check.Equal(1,granted.Cap(1,0));Check.Equal(0,granted.Cost(1));Check.Equal((byte)1,granted.FreeLevel);Check.True(!granted.Active);
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive+"[required level]\n",1));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive+"[required level]\n0\n",1));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive+"[required level]\n1 2\n",1));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[maximum level]\n1\n",""),1));
+        Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[purchase cost]\n0\n",""),1));
+        Check.Equal(13,LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n2 4\n[/sp table]")[1]);
+        Check.Throws<InvalidDataException>(()=>LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n1 4\n[/sp table]"));
+        Check.Equal(LocalQuestKind.MeetNpc,LocalQuestCatalog.Parse(100,MeetNpc).Kind);
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[reward selection int data]\n10 1\n[/reward selection int data]\n"));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc.Replace("meet npc","pvp quest")));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[account quest]\n"));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[event]\n1\n"));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(100,MeetNpc+"[expertjob level]\n1 2\n"));
+        Check.True(LocalQuestCatalog.ExperiencePolicy(MeetNpc+"[attribute]\n`[not give exp quest]`\n").NoExperience);
+        var q=LocalQuestCatalog.Parse(100,MeetNpc+"[pre required quest]\n1 2\n[/pre required quest]\n[pre required quest]\n3\n[/pre required quest]\n");Check.Equal(2,q.Required.Length);
+        const string rewardRows="123 `[job]` 0 0 1 321 `[job]` 1 -1 2 456 3 789 `[job]` 0 1 4 0 0";
+        string Reward(string rows)=>MeetNpc+"[reward type]\n`[item]`\n[reward int data]\n"+rows+"\n[/reward int data]\n";
+        var jobRewards=LocalQuestCatalog.Parse(101,Reward(rewardRows));
+        var character=new LocalCharacter(1,0,"REWARDS",0,1,1,0,new(ImmutableDictionary<string,long>.Empty),38,1,450,234,5,3,"HASH"){Gameplay=Profile()};
+        Check.True(LocalQuestsRules.Rewards(character,jobRewards).SequenceEqual(new LocalQuestItemRequirement[]{new(123,1),new(456,3)}));
+        var advanced=character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with {GrowType=0x21}}};
+        Check.True(LocalQuestsRules.Rewards(advanced,jobRewards).SequenceEqual(new LocalQuestItemRequirement[]{new(456,3),new(789,4)}));
+        Check.True(LocalQuestsRules.Rewards(advanced with {Job=1},jobRewards).SequenceEqual(new LocalQuestItemRequirement[]{new(321,2),new(456,3)}));
+        // A bad unselected row cannot disappear through job filtering.
+        foreach(string invalid in new[]{"321 `[job]` 16 -1 1","321 `[job]` 1 6 1","321 `[job]` 1 -1","321 `[unknown]` 1 -1 1","321 1 9","321 0","0 1","0 `[job]` 1 -1 0"})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(101,Reward(invalid)));
+        string table="[difficulty]\n`10` 100\n[/difficulty]\n[exp reward table]\n100 -1\n200 -1\n[/exp reward table]\n";
+        foreach(string name in new[]{"green","grey","epic green","epic grey"})table+="["+name+" level penalty]\n10 20 50\n";
+        Check.Equal(110U,LocalQuestExperienceTable.Parse(table).Calculate(new(1,"10",false,false,false),1));
+        return Task.CompletedTask;
+    }
+    private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized)
+    {
+        string file=Path.Combine(Program.Work,name+"-"+Guid.NewGuid().ToString("N")+".db");var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);
+        LocalAccountSnapshot account;
+        using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
+        var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
+        if(initialized)template=template with {Gameplay=Profile()};
+        using(var write=await store.PrepareCreateAsync(account,name,template,1,default)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
+        return(store,account,file);
+    }
+    private static CommandContext Context(LocalAccountSnapshot account,LocalAssetsSnapshot? assets=null)=>new(account.OwnerGuid,new(true,0,null,
+        ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account).SetItem(typeof(LocalAssetsSnapshot),assets??new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[]))));
+    private static LocalGameplayOutcome Commit(CommandEffect effect)
+    {
+        using var prepared=effect.Prepared;var publication=prepared?.Success??effect;Check.True(prepared?.Commit() is null);return (LocalGameplayOutcome)publication.Outcome!;
+    }
+    private static async Task Initialization()
+    {
+        var seeded=await Seed("INIT",false);var account=seeded.Account;
+        var highLevel=account.Selected! with {Level=80};
+        using(var write=await seeded.Store.PrepareSaveAsync(account,account with {Selected=highLevel,Characters=[highLevel]},false,default)){write.Commit();account=write.Proposed;}
+        var oldStats=account.Selected!.Stats;var assets=await seeded.Store.ReadAssetsAsync(account,default);
+        var executor=new LocalSkillsExecutor(seeded.Store,new SkillsCatalog(),new ProgressionCatalog(),new FoundationExecutor(),()=>new DateTimeOffset(2026,10,11,0,0,0,TimeSpan.Zero));
+        var outcome=Commit(await executor.ExecuteAsync(new LocalGameplayInitializeCommand(),Context(account,assets),default));
+        Check.Equal(LocalGameplayStatus.Initialized,outcome.Result);Check.Equal((ushort)13,outcome.Account.Selected!.Gameplay.Progression.Sp);Check.Equal(account.Selected.Level,outcome.Account.Selected.Level);
+        Check.True(oldStats.Values.All(p=>outcome.Account.Selected.Stats.Values[p.Key]==p.Value));Check.Equal(0U,outcome.Account.Selected.Gameplay.Progression.Experience);
+        long revision=outcome.Account.Selected.Revision;
+        var again=await executor.ExecuteAsync(new LocalGameplayInitializeCommand(),Context(outcome.Account,outcome.Assets),default);Check.True(again.Prepared is null);Check.Equal(LocalGameplayStatus.Unchanged,((LocalGameplayOutcome)again.Outcome!).Result);
+        await seeded.Store.ReleaseOwnerAsync(account.OwnerGuid,default);LocalAccountSnapshot reconnect;
+        using(var write=await seeded.Store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();reconnect=write.Proposed;}
+        Check.True(reconnect.Characters.Single().Gameplay.Initialized);Check.Equal((ushort)13,reconnect.Characters.Single().Gameplay.Progression.Sp);Check.Equal(revision,reconnect.Characters.Single().Revision);
+    }
+    internal sealed class QuestCatalog(params LocalQuestDefinition[] definitions) : ILocalQuestCatalog
+    {
+        public LocalQuestDefinition? Get(ushort id)=>definitions.SingleOrDefault(q=>q.Id==id);
+        public ImmutableArray<LocalQuestDefinition> All=>definitions.ToImmutableArray();
+        public uint ExperienceReward(LocalQuestDefinition quest,byte level)=>250;
+    }
+    private static async Task QuestTransaction()
+    {
+        var seeded=await Seed("QUEST",true);var store=seeded.Store;var account=seeded.Account;
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
+        var item=new LocalItemTemplate(123,LocalItemKind.Stackable,65,150,ushort.MaxValue,999,0,1,ushort.MaxValue,new string('A',64));
+        var q=LocalQuestCatalog.Parse(100,MeetNpc.Replace("meet npc","seeking").Replace("100\n[/int data]","123 2\n[/int data]")+"[reward type]\n`[item]`\n[reward int data]\n123 `[job]` 0 0 1 321 `[job]` 1 -1 2\n[/reward int data]\n");
+        var catalog=new QuestCatalog(q);var assets=await store.ReadAssetsAsync(account,default);
+        var grant=LocalAssetsRules.PlanChange(account,assets,[],[new(item,2,new(0,0))],new());
+        using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,grant,default)){write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
+        Guid original=assets.Items.Single().InstanceId;
+        var executor=new LocalQuestsExecutor(store,catalog,new ProgressionCatalog(),id=>id==123?item:null,new FoundationExecutor());
+        var accepted=Commit(await executor.ExecuteAsync(new LocalQuestAcceptCommand(100),Context(account,assets),default));account=accepted.Account;assets=accepted.Assets!;
+        var effect=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);Check.True(effect.Prepared is not null);
+        using(effect.Prepared!){var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal((byte)3,preview.Account.Selected!.Level);}
+        var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
+        using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
+        {
+            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
+        }
+        var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
+        var afterFailure=await store.ReadAssetsAsync(account,default);Check.Equal(assets.Revision,afterFailure.Revision);Check.Equal(2U,afterFailure.Items.Single().Count);Check.Equal(0,afterFailure.Receipts.Count);
+        var savedAfterFailure=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.Equal((byte)1,savedAfterFailure.Selected!.Level);Check.True(savedAfterFailure.Selected.Gameplay.Quests.Active.ContainsKey(100));
+        using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString())){db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER synthetic_quest_failure";sql.ExecuteNonQuery();}
+        var complete=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default));Check.Equal(LocalGameplayStatus.Completed,complete.Result);
+        Check.Equal((byte)3,complete.Account.Selected!.Level);Check.Equal((ushort)110,complete.Account.Selected.Gameplay.Progression.Sp);Check.Equal((byte)1,complete.Account.Selected.Gameplay.Quests.Cleared[100]);
+        Check.Equal(1U,complete.Assets!.Items.Single().Count);Check.True(complete.Assets.Items.Single().InstanceId!=Guid.Empty);Check.True(complete.Assets.Items.Single().InstanceId!=original);
+        Check.Equal(complete.Account.Selected.Revision,complete.Assets.Receipts["quest:100"].Revision);Check.Equal(1,complete.Assets.Receipts["quest:100"].Grants.Length);
+        var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(complete.Account,complete.Assets),default);Check.True(replay.Prepared is null);Check.Equal(250U,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);
+        var bad=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100,0),Context(complete.Account,complete.Assets),default);Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)bad.Outcome!).Result);
+        string awakening=MeetNpc.Replace("normal","epic").Replace("meet npc","clear map")+"[job]\n`[swordman]`\n[grow type]\n1\n[grow number]\n0\n[job change quest]\n2\n[reward type]\n`[awakening type]`\n[reward int data]\n1\n[/reward int data]\n";
+        var award=LocalQuestCatalog.Parse(101,awakening);var character=complete.Account.Selected with {Gameplay=complete.Account.Selected.Gameplay with {Progression=complete.Account.Selected.Gameplay.Progression with {GrowType=1}}};
+        Check.Equal((byte)17,LocalQuestsRules.MarkCompleted(character,award).Gameplay.Progression.GrowType);
+    }
+    private static Task QuestEvidence()
+    {
+        string text=MeetNpc.Replace("meet npc","hunt monster").Replace("100\n[/int data]","200 -1 300 2\n[/int data]");var q=LocalQuestCatalog.Parse(100,text);var catalog=new QuestCatalog(q);
+        var c=new LocalCharacter(1,0,"RULE",0,1,1,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"HASH"){Gameplay=Profile()};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);c=LocalQuestsRules.Accept(c,assets,q,catalog);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(c,assets,q,0,1,catalog));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(c,assets,q,0,0,catalog));
+        var one=LocalQuestsRules.AdvanceDungeon(c,assets,new("run:room:actor1",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.Equal(1U,LocalQuestsRules.Remaining(one,assets,q,catalog));
+        var replay=LocalQuestsRules.AdvanceDungeon(one,assets,new("run:room:actor1",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.True(ReferenceEquals(one,replay));
+        var complete=LocalQuestsRules.AdvanceDungeon(one,assets,new("run:room:actor2",200,LocalQuestDungeonEventKind.MonsterKilled,300),catalog);Check.Equal(0U,LocalQuestsRules.Remaining(complete,assets,q,catalog));
+        var map=LocalQuestCatalog.Parse(101,MeetNpc.Replace("meet npc","clear map").Replace("100\n[/int data]","76126\n[/int data]")+"[dungeon info]\n3 7\n[/dungeon info]\n");var mapCatalog=new QuestCatalog(map);
+        Check.Equal(3,map.DestinationDungeons.Single());
+        var pending=LocalQuestsRules.Accept(c with {Gameplay=Profile()},assets,map,mapCatalog);
+        foreach(var wrong in new[]{new LocalQuestDungeonEvent("wrong:dungeon",76126,LocalQuestDungeonEventKind.DungeonCleared),new("wrong:map",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76127),new("wrong:destination",7,LocalQuestDungeonEventKind.RoomCleared,MapId:76126)})
+            Check.True(ReferenceEquals(pending,LocalQuestsRules.AdvanceDungeon(pending,assets,wrong,mapCatalog)));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.Trigger(pending,assets,map,0,0,mapCatalog));
+        var cleared=LocalQuestsRules.AdvanceDungeon(pending,assets,new("room:76126",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76126),mapCatalog);
+        Check.Equal(0U,LocalQuestsRules.Remaining(cleared,assets,map,mapCatalog));
+        Check.True(ReferenceEquals(cleared,LocalQuestsRules.AdvanceDungeon(cleared,assets,new("room:76126",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76126),mapCatalog)));
+        return Task.CompletedTask;
+    }
+    internal static LocalQuestCatalog ActualStarterQuests(PvfResourceProvider resources,LocalCharacterTemplate template)
+    {
+        var catalog=new LocalQuestCatalog(resources);Check.Equal(2,catalog.Prepare([3145,4873]));
+        var start=catalog.Get(3145)!;var successor=catalog.Get(4873)!;
+        Check.True(start.UnsupportedReason is null,start.UnsupportedReason??"");Check.Equal(LocalQuestKind.ClearMap,start.Kind);
+        Check.Equal(76126,start.Data.Single());Check.True(start.Required.IsEmpty);Check.Equal((byte)1,start.MinimumLevel);
+        Check.Equal(3,start.DestinationDungeons.Single());
+        Check.True(start.RewardRows.Any(r=>r.Job==15&&r.Grow==4));Check.True(catalog.RewardTemplateIds.Contains(401040095));
+        var character=new LocalCharacter(1,0,"STARTER",0,1,1,0,template.Stats,38,1,450,234,5,3,template.SourceHash){Gameplay=Profile()};
+        Check.True(LocalQuestsRules.AcceptanceIssue(character,start,catalog) is null);
+        Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(character,successor,catalog));
+        Check.True(LocalQuestsRules.Rewards(character,start).SequenceEqual(new LocalQuestItemRequirement[]{new(10165055,1)}));
+        var items=new LocalPvfItemTemplates(resources);items.Prepare(LocalQuestsRules.Rewards(character,start).Select(r=>r.Template));
+        Check.True(items.Get(10165055) is not null,"Actual starter quest bracelet template must be supported");
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);var accepted=LocalQuestsRules.Accept(character,assets,start,catalog);
+        Check.Equal(1U,LocalQuestsRules.Remaining(accepted,assets,start,catalog));Check.True(accepted.Gameplay.Quests.Cleared.IsEmpty);
+        // Synthetic rule evidence only: production must obtain its own room-clear fact.
+        var progressed=LocalQuestsRules.AdvanceDungeon(accepted,assets,new("synthetic:actual-starter-map",3,LocalQuestDungeonEventKind.RoomCleared,MapId:76126),catalog);
+        Check.Equal(0U,LocalQuestsRules.Remaining(progressed,assets,start,catalog));
+        Check.Equal("Quest prerequisite is not cleared",LocalQuestsRules.AcceptanceIssue(progressed,successor,catalog));
+        Check.True(LocalQuestsRules.AcceptanceIssue(LocalQuestsRules.MarkCompleted(progressed,start),successor,catalog) is null);
+        return catalog;
+    }
+}
