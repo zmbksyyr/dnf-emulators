@@ -10,12 +10,12 @@ static void put32(uint8_t *p,uint32_t n){for(size_t i=0;i<4;i++)p[i]=(uint8_t)(n
 int main(void){
     /* Native town axes have independent signed velocities, and direction 4
      * and stop-state 16 already return zero before the hook. */
-    CHECK(qt_town_speed(223,1,1,1)==2230);
-    CHECK(qt_town_speed(-223,1,1,1)==-2230);
-    CHECK(qt_town_speed(149,1,1,1)==1490);
-    CHECK(qt_town_speed(-149,1,1,1)==-1490);
-    CHECK(qt_town_speed(186,1,1,1)==1860);
-    CHECK(qt_town_speed(-122,1,1,1)==-1220);
+    CHECK(qt_town_speed(223,1,1,1)==1115);
+    CHECK(qt_town_speed(-223,1,1,1)==-1115);
+    CHECK(qt_town_speed(149,1,1,1)==745);
+    CHECK(qt_town_speed(-149,1,1,1)==-745);
+    CHECK(qt_town_speed(186,1,1,1)==930);
+    CHECK(qt_town_speed(-122,1,1,1)==-610);
     CHECK(qt_town_speed(0,1,1,1)==0);
     CHECK(qt_town_speed(-223,0,1,1)==-223);
     CHECK(qt_town_speed(223,1,3,1)==223);
@@ -23,21 +23,23 @@ int main(void){
     CHECK(qt_town_speed(223,1,1,0)==223);
     CHECK(qt_town_speed(INT32_MAX,1,1,1)==INT32_MAX);
     CHECK(qt_town_speed(INT32_MIN,1,1,1)==INT32_MIN);
-    CHECK(qt_town_speed(214748364,1,1,1)==2147483640);
-    CHECK(qt_town_speed(214748365,1,1,1)==INT32_MAX);
-    CHECK(qt_town_speed(-214748364,1,1,1)==-2147483640);
-    CHECK(qt_town_speed(-214748365,1,1,1)==INT32_MIN);
+    CHECK(qt_town_speed(429496729,1,1,1)==2147483645);
+    CHECK(qt_town_speed(429496730,1,1,1)==INT32_MAX);
+    CHECK(qt_town_speed(-429496729,1,1,1)==-2147483645);
+    CHECK(qt_town_speed(-429496730,1,1,1)==INT32_MIN);
     CHECK(qt_town_owner(0x1000,0x1000,0x2000,0x2000));
     CHECK(!qt_town_owner(0,0,0x2000,0x2000));
     CHECK(!qt_town_owner(0x1000,0,0x2000,0x2000));
     CHECK(!qt_town_owner(0x1000,0x3000,0x2000,0x2000));
     CHECK(!qt_town_owner(0x1000,0x1000,0x2008,0x2000));
     /* Independent signed axes over scene/ownership/on-off combinations. */
-    const int32_t native_axes[]={-289,-242,-193,-158,0,158,193,242,289};
+    const struct {int32_t original,scaled;} native_axes[]={
+        {-289,-1445},{-242,-1210},{-193,-965},{-158,-790},{0,0},
+        {158,790},{193,965},{242,1210},{289,1445}};
     for(unsigned i=0;i<sizeof(native_axes)/sizeof(native_axes[0]);i++)
         for(int scene=0;scene<=4;scene++)for(int own=0;own<=1;own++)for(int enabled=0;enabled<=1;enabled++){
-            int32_t expected=native_axes[i]*(scene==1 && own && enabled?10:1);
-            CHECK(qt_town_speed(native_axes[i],enabled,scene,own)==expected);
+            int32_t expected=scene==1 && own && enabled?native_axes[i].scaled:native_axes[i].original;
+            CHECK(qt_town_speed(native_axes[i].original,enabled,scene,own)==expected);
         }
     /* Independently observed native vtables: ordinary root 7ffaf48,
      * ordinary override 8398570, proxy root 7f78f20. No slot22b8 input. */
@@ -108,11 +110,16 @@ int main(void){
     for(unsigned i=0;i<100000;i++)pending=qt_pending_hotkeys(pending,QT_HOTKEY_MASK|0x80);
     CHECK(!pending && !qt_apply_hotkeys(&pending_state,0x80));
     CHECK(pending_state.kill_enabled && pending_state.speed_enabled);
-    CHECK(qt_speed(175,1,1,1)==1750);CHECK(qt_speed(175,1,3,1)==525);
+    CHECK(qt_speed(175,1,1,1)==875);CHECK(qt_speed(175,1,3,1)==525);
     CHECK(qt_speed(175,1,2,1)==175 && qt_speed(175,0,3,1)==175);
     CHECK(qt_speed(175,1,3,0)==175);CHECK(qt_speed(INT32_MAX,1,1,1)==INT32_MAX);
     CHECK(qt_speed(0,1,1,1)==0 && qt_speed(-1,1,1,1)==-1);
-    CHECK(qt_speed(175,1,1,1)==1750);CHECK(qt_speed(175,1,3,1)==525);CHECK(qt_speed(175,0,1,1)==175);
+    CHECK(qt_speed(429496729,1,1,1)==2147483645);CHECK(qt_speed(429496730,1,1,1)==INT32_MAX);
+    CHECK(qt_speed(715827882,1,3,1)==2147483646);CHECK(qt_speed(715827883,1,3,1)==INT32_MAX);
+    for(int scene=0;scene<=4;scene++)for(int own=0;own<=1;own++)for(int enabled=0;enabled<=1;enabled++){
+        int32_t expected=own && enabled?(scene==1?875:scene==3?525:175):175;
+        CHECK(qt_speed(175,enabled,scene,own)==expected);
+    }
     /* Literal two-row independent START_MAP fixture, not a production builder. */
     uint8_t frame[81]={0};frame[1]=29;put32(frame+3,sizeof(frame));uint8_t *b=frame+16;
     b[0]=2;b[1]=1;b[7]=2;b[9]=1;b[13]=1;put32(b+3,12345);put32(b+14,76121);b[18]=2;
@@ -188,7 +195,7 @@ int main(void){
         CHECK(qt_event_pop(&events,&event) && event.length==16 && qt_u16(event.bytes+1)==clear_ops[i] && qt_u32(event.bytes+3)==16);
     }
     puts("PASS bounded room events: FIFO/metadata, deferred ACK37, town ordering, full/wrapped queue, strict rejection and maximum room");
-    puts("PASS QuickTest default/off, hotkey edge, scene/ownership speed, saturation, strict rooms, ready and stale-room isolation");
+    puts("PASS QuickTest default/off, hotkey edge, town x5/dungeon x3, signed/zero/diagonal axes, scene/ownership speed, saturation, strict rooms, ready and stale-room isolation");
     puts("PASS bounded pending hotkeys: scene-only application, independent targets, double/triple taps, long bursts and unrelated-bit rejection");
     printf("Assertions %u\n",assertions);return 0;
 }

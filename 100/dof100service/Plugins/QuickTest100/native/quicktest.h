@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <limits.h>
+#include "motion-speed.h"
 enum { QT_MAX_ACTORS=255, QT_EVENT_BYTES=16+23+21*255, QT_EVENT_CAPACITY=16 };
 typedef struct {
     uint32_t epoch,thread; size_t length; uint8_t bytes[QT_EVENT_BYTES];
@@ -105,7 +106,7 @@ static inline int qt_event_pop(QuickTestEvents *queue,QuickTestEvent *event){
 static inline int qt_can_kill(const QuickTestState *s,int scene){return s->kill_enabled && s->ready && s->map && scene==3;}
 static inline int32_t qt_speed(int32_t original,int enabled,int scene,int own_parameter){
     if(!enabled || !own_parameter || original<=0)return original;
-    int multiplier=scene==1?10:scene==3?3:1;
+    int multiplier=qt_scene_speed_multiplier(scene);
     return original>INT32_MAX/multiplier?INT32_MAX:original*multiplier;
 }
 #endif

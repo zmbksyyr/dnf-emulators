@@ -359,13 +359,14 @@ static void process_hotkeys(uint32_t mode){
     }
     if(changed&QT_HOTKEY_SPEED){
         InterlockedExchange(&g_speed,g_state.speed_enabled);
-        log_line(g_state.speed_enabled?"[移速] 开启：城镇移速 ×10，副本移速 ×3":"[移速] 关闭：恢复原始移速");
+        if(g_state.speed_enabled)log_line("[移速] 开启：城镇移速 ×%d，副本移速 ×%d",QT_TOWN_SPEED_MULTIPLIER,QT_DUNGEON_SPEED_MULTIPLIER);
+        else log_line("[移速] 关闭：恢复原始移速");
         InterlockedExchange(&g_speed_log,1);
         InterlockedExchange(&g_speed_refresh,1);
         g_last_scene=-1;
     }
     if(g_state.speed_enabled && (int)mode!=g_last_scene){
-        log_line("[移速] 当前场景：%s，移速倍率 ×%d",mode==1?"城镇":mode==3?"副本":"其他",mode==1?10:mode==3?3:1);
+        log_line("[移速] 当前场景：%s，移速倍率 ×%d",mode==1?"城镇":mode==3?"副本":"其他",qt_scene_speed_multiplier((int)mode));
         g_last_scene=(int)mode;
         InterlockedExchange(&g_speed_log,1);
         InterlockedExchange(&g_speed_refresh,1);

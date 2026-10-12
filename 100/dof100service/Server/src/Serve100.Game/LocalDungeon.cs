@@ -192,8 +192,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
                     .Where(id=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0
                         &&quests.Get(id)?.DestinationDungeons.Contains(checked((int)enter.Dungeon))==true).Order().ToImmutableArray();
-                if(hint!=0&&(hint>ushort.MaxValue||!eligible.Contains((ushort)hint)))
-                    return Result(LocalDungeonStatus.Rejected,run,reason:"The quest hint is not an accepted active quest in this dungeon");
+                if(hint>ushort.MaxValue)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The quest hint exceeds the supported quest identity range");
+                // The native ordinary-entry writer infers this preference from
+                // its local quest objects, which may include an unaccepted or
+                // stale task. Only server-qualified tasks may select a maze;
+                // an unrelated preference must not block ordinary entry.
+                if(hint!=0&&!eligible.Contains((ushort)hint))hint=0;
                 LocalDungeonDefinition? definition;
                 try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}

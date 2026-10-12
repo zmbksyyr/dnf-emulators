@@ -45,6 +45,8 @@ internal static class GranForestTests
         yield return("Gran native dungeon fields independently consume entry info map actors and display",WireFields);
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);
         yield return("Gran real TCP target confirmation preserves the open selector before settings and entry",SelectorContinuation);
+        yield return("Gran real TCP independent native C16 quest hint enters ordinary maze after rejected entry and durable town motion",OrdinaryQuestHintLoop);
+        yield return("Gran real SQLite quest hints preserve eligible preference and cannot grant unqualified maze branches",QuestHintQualification);
         yield return("Gran replacement owner cannot inherit an earlier selector or dungeon run",Replacement);
         yield return("Gran loaded run disconnect and normal server restart recover the entrance without inherited permission",Reconnect);
         yield return("Gran cached-room wire restores the scene without recreating actors and reserves native sentinel keys",CachedRoomWire);
@@ -306,6 +308,129 @@ internal static class GranForestTests
         await LocalEntryTests.Send(socket,37,new byte[8],25);await Until(socket,0,3);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
     }
+    private static async Task OrdinaryQuestHintLoop()
+    {
+        // Independent C16 field vector: ordinary dungeon3, quest preference3146.
+        // This basic fixture uses synthetic resources, not an original capture replay.
+        byte[] body=Convert.FromHexString("030000000000000000FFFF00000000004A0C000000");
+        Check.Equal(21,body.Length);Check.Equal(3146U,RequestParser.Enter(body).QuestHint);
+        Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(body)));
+        var catalog=new QuestHintCatalog();var quests=HintQuests();
+        await using var f=await Fixture.Create(catalog:catalog,templates:new InitializedTemplates(),assetsFactory:s=>s,quests:quests);
+        using var socket=await f.Open();await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"GRANHINT",2);
+        await Ready(socket,3);await EntranceReady(socket,id);await Selector(socket,20);
+        var before=f.Account;Check.True(before.Selected!.Gameplay.Quests.Active.IsEmpty);
+        byte[] wrongDungeon=body.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(wrongDungeon,99);
+        byte[] wrongOptions=body.ToArray();wrongOptions[4]=1;
+        foreach(var input in new[]{(wrongDungeon,(ushort)21),(wrongOptions,(ushort)22)})
+        {
+            await LocalEntryTests.Send(socket,16,input.Item1,input.Item2);
+            Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,input.Item2)).Body);
+            Check.Equal(LocalDungeonPhase.Selecting,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.Equal(before,f.Account);Check.Equal(0,catalog.Selections.Count);
+        }
+        // C120 is an ordered barrier for C35, which has no success ACK.
+        await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(1100,260),23);
+        await LocalEntryTests.Send(socket,120,[],24);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,24)).Body);
+        var moved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        Check.Equal((ushort)1100,moved.Selected!.X);Check.Equal((ushort)260,moved.Selected.Y);
+        Check.Equal(before.Selected.Revision+1,moved.Selected.Revision);
+        Check.Equal(before.Selected.Gameplay.Progression.Fatigue,moved.Selected.Gameplay.Progression.Fatigue);
+        await Selector(socket,25);await LocalEntryTests.Send(socket,16,body,26);await EntryReplies(socket,26,id);
+        var selected=catalog.Selections.Single();Check.Equal(0U,selected.Hint);Check.True(selected.Eligible.IsEmpty);
+        var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;
+        Check.Equal((byte)0,run.Definition!.MazeIndex);Check.True(run.Definition.QuestConnections.IsEmpty);
+        Check.True(f.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.True(f.Account.Selected.Gameplay.Quests.Cleared.IsEmpty);
+        var durable=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        Check.Equal(moved.Selected.Revision+1,durable.Selected!.Revision);
+        Check.Equal((ushort)155,durable.Selected.Gameplay.Progression.Fatigue);
+        Check.Equal((ushort)1100,durable.Selected.X);Check.Equal((ushort)260,durable.Selected.Y);
+        Check.True(durable.Selected.Gameplay.Quests.Active.IsEmpty);Check.True(durable.Selected.Gameplay.Quests.Cleared.IsEmpty);
+        await LocalEntryTests.Send(socket,37,new byte[8],27);await Until(socket,0,3);
+        Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+    }
+    private static LocalGameplayRulesTests.QuestCatalog HintQuests()
+    {
+        string text=LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal)
+            .Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n3 7\n[/dungeon info]\n";
+        // Synthetic tasks100/101 test preference order, without attributing a
+        // maze connection to the unrelated native quest3146.
+        return new(LocalQuestCatalog.Parse(100,text),LocalQuestCatalog.Parse(101,text),
+            LocalQuestCatalog.Parse(4000,text.Replace("3 7","99 7",StringComparison.Ordinal)));
+    }
+    private static async Task QuestHintQualification()
+    {
+        string file=Path.Combine(Program.Work,"gran-hint-"+Guid.NewGuid().ToString("N")+".db");
+        var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
+        using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default))
+        {write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareCreateAsync(account,"HINTQUAL",new InitializedTemplates().Get(0)!,1,default))
+        {write.Commit();account=write.Proposed;}
+        var character=account.Characters.Single() with {Town=38,Area=2,X=1085,Y=249};
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=character,Characters=[character]},false,default))
+        {write.Commit();account=write.Proposed;}
+        var assets=await store.ReadAssetsAsync(account,default);var quests=HintQuests();var catalog=new QuestHintCatalog();
+        var executor=new LocalDungeonExecutor(store,Routes(),catalog,new FoundationExecutor(),store,quests);var run=LocalDungeonState.Empty;
+        var selector=(LocalDungeonOutcome)(await executor.ExecuteAsync(new LocalDungeonSelectCommand(0),Context(),default)).Outcome!;
+        Check.Equal(LocalDungeonStatus.SelectorOpened,selector.Result);run=selector.Run;
+        // Independent domain inputs cover both absent sentinels and the native U16 range boundary.
+        foreach(uint hint in new[]{0U,uint.MaxValue,3146U,65535U})
+            await Enter(hint,LocalDungeonStatus.EntryStarted,0,58548,0,[]);
+        await Enter(65536,LocalDungeonStatus.Rejected,0,0,null,[]);
+        var first=LocalQuestsRules.Accept(account.Selected!,assets,quests.Get(100)!,quests);
+        var both=LocalQuestsRules.Accept(first,assets,quests.Get(101)!,quests);await SaveQuests(both.Gameplay.Quests);
+        await Enter(101,LocalDungeonStatus.EntryStarted,2,76122,101,[100,101]);
+        await Enter(100,LocalDungeonStatus.EntryStarted,1,76121,100,[100,101]);
+        await Enter(3146,LocalDungeonStatus.EntryStarted,1,76121,0,[100,101]);
+        await SaveQuests(LocalQuestsRules.MarkCompleted(both,quests.Get(101)!).Gameplay.Quests);
+        await Enter(101,LocalDungeonStatus.EntryStarted,1,76121,0,[100]);
+        var other=LocalQuestsRules.Accept(account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=LocalQuestState.Empty}},
+            assets,quests.Get(4000)!,quests);await SaveQuests(other.Gameplay.Quests);
+        await Enter(4000,LocalDungeonStatus.EntryStarted,0,58548,0,[]);
+        // An unqualified catalog branch must still be rejected after the hint is discarded.
+        catalog.ForcedDefinition=catalog.SecondBranch;
+        await Enter(3146,LocalDungeonStatus.Rejected,0,0,0,[]);
+        catalog.ForcedDefinition=catalog.Ordinary with {Id=99};
+        await Enter(3146,LocalDungeonStatus.Rejected,0,0,0,[]);
+        catalog.ForcedDefinition=null;catalog.RejectSelection=true;
+        await Enter(3146,LocalDungeonStatus.Rejected,0,0,0,[]);
+
+        CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,
+            ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account)
+                .Add(typeof(LocalAssetsSnapshot),assets).Add(typeof(LocalDungeonState),run)));
+        async Task SaveQuests(LocalQuestState state)
+        {
+            var next=account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=state}};
+            using var write=await store.PrepareGameplayChangeAsync(account,assets,next,assets,default);write.Commit();
+            account=write.ProposedAccount;assets=write.ProposedAssets;
+        }
+        async Task Enter(uint hint,LocalDungeonStatus expected,byte maze,uint map,uint? passedHint,ImmutableArray<ushort> eligible)
+        {
+            var before=account;var beforeAssets=assets;int calls=catalog.Selections.Count;
+            var effect=await executor.ExecuteAsync(new LocalDungeonEnterCommand(3,true,hint),Context(),default);
+            using var prepared=effect.Prepared;var publication=prepared?.Success??effect;
+            Check.True(prepared?.Commit() is null);var outcome=(LocalDungeonOutcome)publication.Outcome!;
+            Check.Equal(expected,outcome.Result);
+            if(passedHint is {} value)
+            {Check.Equal(calls+1,catalog.Selections.Count);Check.Equal(value,catalog.Selections[^1].Hint);Check.True(eligible.SequenceEqual(catalog.Selections[^1].Eligible));}
+            else Check.Equal(calls,catalog.Selections.Count);
+            if(expected==LocalDungeonStatus.EntryStarted)
+            {
+                Check.True(prepared is not null);Check.Equal(maze,outcome.Run.Definition!.MazeIndex);Check.Equal(map,outcome.Run.Definition.Start.MapId);
+                account=outcome.Account;assets=outcome.Assets!;Check.Equal(before.Selected!.Revision+1,account.Selected!.Revision);
+            }
+            else
+            {Check.True(prepared is null);Check.True(!outcome.Apply);Check.Equal(run,outcome.Run);Check.Equal(before,outcome.Account);Check.Equal(beforeAssets,assets);}
+            var durable=await new SqliteStateStore(file).ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
+            var durableAssets=await new SqliteStateStore(file).ReadAssetsAsync(durable,default);
+            Check.Equal(account.Selected!.Revision,durable.Selected!.Revision);
+            Check.Equal(account.Selected.Gameplay.Progression.Fatigue,durable.Selected.Gameplay.Progression.Fatigue);
+            Check.True(before.Selected!.Gameplay.Quests.Active.Keys.Order().SequenceEqual(durable.Selected.Gameplay.Quests.Active.Keys.Order()));
+            Check.True(before.Selected.Gameplay.Quests.Cleared.OrderBy(row=>row.Key).SequenceEqual(durable.Selected.Gameplay.Quests.Cleared.OrderBy(row=>row.Key)));
+            Check.Equal(assets.Revision,durableAssets.Revision);Check.Equal(beforeAssets.Receipts.Count,durableAssets.Receipts.Count);
+        }
+    }
     private static async Task Replacement()
     {
         await using var f=await Fixture.Create();using var old=await f.Open();
@@ -449,6 +574,27 @@ internal static class GranForestTests
         public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[definition.Id]:[];
         public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>Available(gate,level).Contains(id)?definition:null;
     }
+    private sealed class QuestHintCatalog : ILocalDungeonCatalog
+    {
+        public List<(uint Hint,ImmutableArray<ushort> Eligible)> Selections {get;}=[];
+        public LocalDungeonDefinition Ordinary {get;}=new(3,1,0,3,0,new(0,1,58548,[new(1,5,0),new(2,5,3)]));
+        public LocalDungeonDefinition FirstBranch {get;}=new(3,1,1,0,1,new(0,1,76121,[])){QuestConnections=[100]};
+        public LocalDungeonDefinition SecondBranch {get;}=new(3,1,2,0,1,new(0,1,76122,[])){QuestConnections=[101]};
+        public LocalDungeonDefinition? ForcedDefinition {get;set;}
+        public bool RejectSelection {get;set;}
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[3U]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>Available(gate,level).Contains(id)?Ordinary:null;
+        public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
+        {
+            Selections.Add((questHint,eligibleQuests));
+            if(RejectSelection)throw new InvalidDataException("Synthetic catalog refuses this maze");
+            if(ForcedDefinition is not null)return ForcedDefinition;
+            if(Get(gate,id,character.Level) is null)return null;
+            if(questHint==101&&eligibleQuests.Contains(101))return SecondBranch;
+            if(eligibleQuests.Contains(100))return FirstBranch;
+            return eligibleQuests.Contains(101)?SecondBranch:Ordinary;
+        }
+    }
     internal sealed class Fixture : IAsyncDisposable
     {
         public required SqliteStateStore Store {get;init;}
@@ -459,7 +605,8 @@ internal static class GranForestTests
         public GameSession Owner=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null);
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public static async Task<Fixture> Create(ILocalTownRoutes? routes=null,ILocalDungeonCatalog? catalog=null,
-            ILocalCharacterTemplates? templates=null,string? folder=null,Func<SqliteStateStore,ILocalAssetsStore>? assetsFactory=null)
+            ILocalCharacterTemplates? templates=null,string? folder=null,Func<SqliteStateStore,ILocalAssetsStore>? assetsFactory=null,
+            ILocalQuestCatalog? quests=null)
         {
             folder??=Path.Combine(Program.Work,"gran-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             var store=new SqliteStateStore(Path.Combine(folder,"gran.db"));await store.InitializeLocalEntryAsync(default);
@@ -469,7 +616,7 @@ internal static class GranForestTests
             var module=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(module.Routes(),false),sink,NullLogger.Instance,
                 ()=>{var session=new GameSession(8,new ChannelEntryExecutor(new LocalDungeonExecutor(store,routes,catalog,
-                    new LocalEntryExecutor(store,templates,routes),assetsFactory?.Invoke(store))));fixture!.Sessions.Add(session);return session;},module);
+                    new LocalEntryExecutor(store,templates,routes),assetsFactory?.Invoke(store),quests)));fixture!.Sessions.Add(session);return session;},module);
             fixture=new(){Store=store,Server=server,Module=module,Sink=sink};await server.StartAsync();return fixture;
         }
         public async Task<Socket> Open()
