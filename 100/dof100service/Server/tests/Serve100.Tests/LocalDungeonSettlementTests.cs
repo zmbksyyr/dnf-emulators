@@ -26,6 +26,7 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
+        yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",RetryTcp);
         yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);
         yield return("Dungeon free gold frozen receipt gates SQL rollback overflow retired owner and unknown COMMIT preserve entitlement",FreeGoldFailures);
         yield return("Dungeon free gold weights only player deaths including zero EXP and excludes boss cleanup",FreeGoldWeight);
@@ -373,16 +374,125 @@ internal static class LocalDungeonSettlementTests
         CombatRejected(await Combat(unknown,Death(405,ushort.MaxValue)),"Committed cleanup cannot restore an inactive run");
     }
     private sealed record SyntheticBootstrapCommand : SessionCommand;
+    private sealed record SyntheticRetryBootstrapCommand : SessionCommand;
     private sealed record SyntheticBootstrapOutcome(Fixture Fixture) : IModuleOutcome
     {public string Status=>"SyntheticOnly";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets,Fixture.Run];}
+    private sealed record SyntheticRetryBootstrapOutcome(Fixture Fixture) : IModuleOutcome
+    {
+        public string Status=>"SyntheticOnly";
+        public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets,Fixture.Run,Fixture.Settlement!,
+            new LocalDungeonActorSpace(Fixture.Account.OwnerGuid,404)];
+    }
     private sealed class SyntheticBootstrapExecutor : ICommandExecutor
     {
         public Fixture Fixture=null!;
         public ICommandExecutor Inner=null!;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
-            =>command is SyntheticBootstrapCommand
-                ?ValueTask.FromResult(new CommandEffect("SyntheticBossCleanupBootstrap",new SyntheticBootstrapOutcome(Fixture)))
-                :Inner.ExecuteAsync(command,context,token);
+            =>command switch
+            {
+                SyntheticBootstrapCommand=>ValueTask.FromResult(new CommandEffect("SyntheticBossCleanupBootstrap",new SyntheticBootstrapOutcome(Fixture))),
+                SyntheticRetryBootstrapCommand=>ValueTask.FromResult(new CommandEffect("SyntheticRetryBootstrap",new SyntheticRetryBootstrapOutcome(Fixture))),
+                _=>Inner.ExecuteAsync(command,context,token)
+            };
+    }
+    private static async Task RetryTcp()
+    {
+        // The settled run and consumed402/403 actor range are synthetic setup.
+        // Retry, its replay and new selection/entry/load use real TCP routes and SQLite.
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();
+        await using var owner=new GameSession(8,bootstrap);
+        var f=await Seed("retry-tcp",owner:owner.Id,token:deadline.Token);
+        var current=f.Account.Selected!;
+        current=current with {Gameplay=current.Gameplay with {Progression=current.Gameplay.Progression with
+            {FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)}}};
+        using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Selected=current,Characters=[current]},false,deadline.Token))
+        {write.Commit();f.Account=write.Proposed;f.Assets=await f.Store.ReadAssetsAsync(f.Account,deadline.Token);}
+        await Kill(f,402);await Kill(f,403);await Execute(f,Boss());await Execute(f,Play());
+        var completed=f.Run;var before=f.Account.Selected!;var beforeAssets=f.Assets;
+        TcpServer? server=null;
+        using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(entry.Routes()));
+        server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,()=>owner);
+        bootstrap.Fixture=f;
+        bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
+            new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(completed.Definition!),
+                new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),f.Store)));
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var registration=deadline.Token.Register(client.Dispose);
+        try
+        {
+            await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            await owner.SubmitAsync(new SyntheticRetryBootstrapCommand(),deadline.Token);
+            await Retry(1);
+            var returned=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            Check.Equal(before.Revision+1,returned.Selected!.Revision);
+            Check.Equal(before.Gameplay.Progression.Fatigue,returned.Selected.Gameplay.Progression.Fatigue);
+            Check.Equal(before.Gameplay.Progression.Experience,returned.Selected.Gameplay.Progression.Experience);
+            Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(returned)!=true);
+            Check.Equal((byte?)0,owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption);
+            Check.Equal(404,owner.Snapshot.Get<LocalDungeonActorSpace>()!.NextActor);
+            // A duplicate must still project teardown but cannot issue a second write.
+            Sql(f.Path,"CREATE TRIGGER tcp_retry_duplicate_must_not_save BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'retry duplicate must be read-only'); END");
+            await Retry(2);Check.Equal(returned,owner.Snapshot.Get<LocalAccountSnapshot>()!);
+            Sql(f.Path,"DROP TRIGGER tcp_retry_duplicate_must_not_save");
+            await LocalEntryTests.Send(client,15,[3,0,0,0],3);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,15,3)).Body);
+            foreach(ushort opcode in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(client,0,opcode,3);
+            // No town35 is required: the native retry names the completed dungeon.
+            byte[] body=[3,0,0,0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0,0,0];
+            await LocalEntryTests.Send(client,16,body,4);
+            foreach(var (cls,opcode) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
+            {
+                var packet=await LocalEntryTests.ReadExpected(client,cls,opcode,4);
+                if(cls==1)Check.Bytes([1,3,(byte)before.Id,(byte)(before.Id>>8)],packet.Body);
+                if(opcode==29)
+                {
+                    Check.Equal((byte)2,packet.Body[18]);
+                    Check.Equal((ushort)404,BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(25)));
+                    Check.Equal((ushort)405,BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(46)));
+                }
+            }
+            var fresh=owner.Snapshot.Get<LocalDungeonState>()!;var entered=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            Check.True(completed.RunId!=fresh.RunId);Check.Equal(LocalDungeonPhase.Loading,fresh.Phase);
+            Check.Equal(3U,fresh.Definition!.Id);Check.Equal((ushort)404,fresh.ActorFirst);
+            Check.Equal(406,owner.Snapshot.Get<LocalDungeonActorSpace>()!.NextActor);
+            Check.Equal((ushort)(before.Gameplay.Progression.Fatigue-1),entered.Selected!.Gameplay.Progression.Fatigue);
+            Check.Equal(LocalDungeonSettlementState.Empty,owner.Snapshot.Get<LocalDungeonSettlementState>()!);
+            await LocalEntryTests.Send(client,16,body,5);
+            await LocalEntryTests.ReadExpected(client,1,16,5);Check.Equal(entered,owner.Snapshot.Get<LocalAccountSnapshot>()!);
+            await LocalEntryTests.Send(client,37,new byte[8],6);
+            foreach(var (cls,opcode) in new (byte,ushort)[]{(1,37),(0,37),(0,30),(0,120),(0,36),(0,3)})
+                await LocalEntryTests.ReadExpected(client,cls,opcode,6);
+            Check.Equal(LocalDungeonPhase.Ready,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+            Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
+            var durable=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
+            var assets=await f.Store.ReadAssetsAsync(durable,deadline.Token);
+            Check.Equal(returned.Selected.Revision+1,durable.Selected!.Revision);
+            Check.Equal(entered.Selected.Gameplay.Progression.Fatigue,durable.Selected.Gameplay.Progression.Fatigue);
+            Check.Equal(beforeAssets.Gold,assets.Gold);Check.Equal(beforeAssets.Coin,assets.Coin);Check.Equal(beforeAssets.Cera,assets.Cera);
+            Check.Equal(JsonSerializer.Serialize(beforeAssets.Receipts),JsonSerializer.Serialize(assets.Receipts));
+        }
+        finally
+        {
+            int channel=server.ChannelPort,game=server.GamePort;client.Dispose();await server.DisposeAsync();await owner.DisposeAsync();
+            Check.Equal(0,server.ActiveConnections);Check.True(owner.Completion.IsCompleted);
+            foreach(int port in new[]{channel,game}.Where(port=>port>0))
+            {using var released=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);released.Bind(new IPEndPoint(IPAddress.Loopback,port));}
+            using var file=new FileStream(f.Path,FileMode.Open,FileAccess.Read,FileShare.None);Check.True(file.Length>0);
+        }
+        async Task Retry(ushort sequence)
+        {
+            await LocalEntryTests.Send(client,72,[1,0,1],sequence);
+            Check.Bytes(Convert.FromHexString("0C009C00000000000000"),(await LocalEntryTests.ReadExpected(client,0,36,sequence)).Body);
+            Check.Bytes([1,1,0],(await LocalEntryTests.ReadExpected(client,1,72,sequence)).Body);
+            var area=(await LocalEntryTests.ReadExpected(client,0,23,sequence)).Body;
+            Check.Equal(13,area.Length);Check.Equal(before.Id,BinaryPrimitives.ReadUInt16LittleEndian(area));
+            Check.Equal((uint)before.Town,BinaryPrimitives.ReadUInt32LittleEndian(area.AsSpan(2)));Check.Equal((byte)before.Area,area[6]);
+            var town=Convert.FromHexString("260101000000C201EA000500");BinaryPrimitives.WriteUInt16LittleEndian(town.AsSpan(4),before.Id);
+            Check.Bytes(town,(await LocalEntryTests.ReadExpected(client,0,24,sequence)).Body);
+        }
     }
     private static async Task BossCleanupTcp()
     {

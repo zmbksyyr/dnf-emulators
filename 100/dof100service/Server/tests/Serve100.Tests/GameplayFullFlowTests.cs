@@ -312,10 +312,10 @@ internal static class GameplayFullFlowTests
         Guid completedRun=f.Run.RunId;
         await LocalEntryTests.Send(socket,72,[1,0],19);await LocalEntryTests.ReadExpected(socket,0,36,19);
         Check.Bytes([1,1,0],(await LocalEntryTests.ReadExpected(socket,1,72,19)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,23,19);await LocalEntryTests.ReadExpected(socket,0,24,19);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.Equal((byte)0,f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption);
         Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
-        // The actual retry consumer sends15/16 directly. ReadExpected also proves
-        // that the option did not queue23/24 ahead of the real selector reply.
+        // After native teardown, retry sends real15/16 without a town35 barrier.
         await Enter(f,socket,id,20,selector:3);
         Check.True(f.Run.RunId!=completedRun);Check.Equal(3U,f.Run.Definition!.Id);
         Check.Equal(LocalDungeonSettlementState.Empty,f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!);

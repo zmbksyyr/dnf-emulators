@@ -73,7 +73,12 @@ public static class LocalDungeonSettlementModule
                         var option=((LocalDungeonSettlementExitCommand)command).Option;
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
-                        if(option is 2 or 3)
+                        // Retry also needs native scene teardown. ACK72 only
+                        // commits the window choice; NOTI23/24 wakes the scene
+                        // consumer that sends the following real C15/C16.
+                        // Its recovery barrier remains cleared by Game so that
+                        // this branch does not wait for a town-position C35.
+                        if(option is 0 or 2 or 3)
                             await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token);
                         break;
                 }
