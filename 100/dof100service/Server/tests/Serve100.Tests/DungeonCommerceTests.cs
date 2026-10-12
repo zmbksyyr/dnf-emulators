@@ -301,7 +301,11 @@ internal static class DungeonCommerceTests
         Check.Equal(receipts,JsonSerializer.Serialize(f.Assets.Receipts.OrderBy(p=>p.Key)));Check.True(ReferenceEquals(run,f.Run));
         Check.True(ReferenceEquals(settlement,f.Settlement));Check.True(ReferenceEquals(space,f.Modules[typeof(LocalDungeonActorSpace)]));
         Check.True(f.Settlement.Current(f.Account,f.Run));
+        Check.Equal("Scroll",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonCardScrollCommand(),f.Context(),default)).Outcome!.Status);
+        Check.Equal("Layout",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonCardLayoutCommand(),f.Context(),default)).Outcome!.Status);
         Check.Equal("FreeCard",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonFreeCardCommand(0,false,[0,0]),f.Context(),default)).Outcome!.Status);
+        // Native action1 confirms option2 (return to town); action2 would only
+        // preview the exit choice and cannot release the active dungeon.
         Check.Equal("Exited",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonSettlementExitCommand(1,2,[1,2]),f.Context(),default)).Outcome!.Status);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.Equal(510L,f.Assets.Gold);
         Check.True(f.Modules.GetValueOrDefault(typeof(LocalTownRecovery)) is LocalTownRecovery recovery && recovery.Current(f.Account));
