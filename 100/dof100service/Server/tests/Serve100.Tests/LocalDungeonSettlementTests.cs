@@ -1,9 +1,13 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -18,6 +22,9 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
         yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
+        yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
+        yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
+        yield return("Dungeon boss cleanup real TCP death upgrade no extra EXP and native117/46 live connection",BossCleanupTcp);
         yield return("Dungeon settlement72 shares prepared town return rollback duplicate35 barrier and stale-run refusal",Exit);
     }
     private static Task Wire()
@@ -80,6 +87,7 @@ internal static class LocalDungeonSettlementTests
         public required LocalAccountSnapshot Account;
         public required LocalAssetsSnapshot Assets;
         public required LocalDungeonState Run;
+        public ILocalQuestCatalog Quests=new LocalGameplayRulesTests.QuestCatalog();
         public LocalDungeonSettlementState? Settlement;
         public LocalTownRecovery? Recovery;
         public CommandContext Context=>new(Account.OwnerGuid,new(true,0,null,
@@ -95,28 +103,39 @@ internal static class LocalDungeonSettlementTests
             return actual;
         }
     }
-    private static async Task<Fixture> Seed(string name)
+    private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,uint initialExperience=0,
+        ILocalQuestCatalog? quests=null,Guid? owner=null,CancellationToken token=default)
     {
         string path=System.IO.Path.Combine(Program.Work,"settlement-"+name+"-"+Guid.NewGuid().ToString("N")+".sqlite");
-        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
-        using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
-        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(token);LocalAccountSnapshot account;
+        using(var write=await store.PrepareLoginAsync(owner??Guid.NewGuid(),token)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,token)){write.Commit();account=write.Proposed;}
+        quests??=new LocalGameplayRulesTests.QuestCatalog();
         var template=new CommerceIntegrationTests.Characters().Get(0)! with {Gameplay=LocalGameplayProfile.Empty with
-            {Initialized=true,Progression=new(0,7,3,0,144,156,20261011,100,80)}};
-        using(var write=await store.PrepareCreateAsync(account,"结算夹具",template,1,default)){write.Commit();account=write.Proposed;}
-        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){write.Commit();account=write.Proposed;}
-        var room=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3)]);
+            {Initialized=true,Progression=new(initialExperience,7,3,0,144,156,20261011,100,80),
+                Quests=LocalQuestState.Empty with {Active=quests.All.ToImmutableDictionary(q=>q.Id,
+                    q=>new LocalActiveQuest(q.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        using(var write=await store.PrepareCreateAsync(account,"结算夹具",template,1,token)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,token)){write.Commit();account=write.Proposed;}
+        room??=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3)]);
         var definition=new LocalDungeonDefinition(3,1,0,0,0,room){ResourceHash=new('A',64),ExperienceMultiplier=1};
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[3],definition,123)
             {RunId=Guid.NewGuid(),Room=room,RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Visited=ImmutableHashSet.Create(((byte)0,(byte)0)),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
-        return new(){Path=path,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default),Run=run};
+        return new(){Path=path,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,token),Run=run,Quests=quests};
     }
+    private static LocalDungeonDeathCommand Death(uint actor,ushort owner,byte opaque=0,byte rows=0)
+    {
+        var body=new byte[74+14*rows];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=rows;body[^1]=opaque;
+        return new(actor,owner,body.ToImmutableArray());
+    }
+    private static ValueTask<CommandEffect> Combat(Fixture f,LocalDungeonDeathCommand command,bool enabled=true,ILocalDungeonDropCatalog? drops=null)
+        =>new LocalDungeonCombatExecutor(f.Store,f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
+            new FoundationExecutor(),enabled,drops).ExecuteAsync(command,f.Context,default);
     private static async Task Kill(Fixture f,ushort actor)
     {
-        var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);
-        var command=new LocalDungeonDeathCommand(actor,f.Account.Selected.Id,body.ToImmutableArray());
-        var executor=new LocalDungeonCombatExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),enabled:true);
-        var effect=await executor.ExecuteAsync(command,f.Context,default);Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Expected combat preparation");f.Apply(effect);
+        var effect=await Combat(f,Death(actor,f.Account.Selected!.Id));
+        Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Expected combat preparation");f.Apply(effect);
     }
     private static LocalDungeonBossConfirmationCommand Boss(byte opaque=0)
     {var body=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),403);body[38]=opaque;return new(403,body.ToImmutableArray());}
@@ -160,6 +179,257 @@ internal static class LocalDungeonSettlementTests
         f.Run=original with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty};Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
         f.Run=original with {RunId=Guid.NewGuid()};Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
         f.Run=original with {MonsterExperienceTotals=[0,0,0,80]};Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
+    }
+    private static LocalDungeonRoom CleanupRoom()=>new(0,0,901,[new(11,1,0),new(12,1,3),new(13,1,0),new(14,1,0)]);
+    private static ILocalQuestCatalog CleanupQuests()
+    {
+        string text=LocalGameplayRulesTests.MeetNpc;
+        return new LocalGameplayRulesTests.QuestCatalog(
+            LocalQuestCatalog.Parse(100,text.Replace("meet npc","hunt monster",StringComparison.Ordinal).Replace("100\n[/int data]","3 -1 11 1\n[/int data]",StringComparison.Ordinal)),
+            LocalQuestCatalog.Parse(101,text.Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","901\n[/int data]",StringComparison.Ordinal)),
+            LocalQuestCatalog.Parse(102,text.Replace("meet npc","condition under clear",StringComparison.Ordinal).Replace("[sub type]\n-1","[sub type]\n6",StringComparison.Ordinal)
+                .Replace("100\n[/int data]","3 -1\n[/int data]",StringComparison.Ordinal)));
+    }
+    private sealed class NoCleanupDrops : ILocalDungeonDropCatalog
+    {
+        public string Hash=>new('D',64);
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+            =>throw new InvalidDataException("Unowned boss cleanup must not roll any ground reward");
+    }
+    private static async Task Cleanup(Fixture f,ushort actor)
+    {
+        var effect=await Combat(f,Death(actor,ushort.MaxValue),drops:new NoCleanupDrops());
+        Check.True(effect.Prepared is not null,((LocalDungeonCombatOutcome?)effect.Outcome)?.Reason??"Expected cleanup preparation");
+        var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);Check.Equal(0U,outcome.ExperienceAward);
+        Check.True(outcome.Drops.IsEmpty);Check.True(!outcome.LeveledUp);
+    }
+    private static void CombatRejected(CommandEffect effect,string boundary)
+    {
+        using var prepared=effect.Prepared;Check.True(prepared is null,boundary+" unexpectedly prepared a write");
+        var outcome=(LocalDungeonCombatOutcome)effect.Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Rejected,outcome.Result);Check.True(outcome.StateChanges.IsEmpty);
+    }
+    private static void SaveReceipts(Fixture f,ImmutableDictionary<string,LocalRewardReceipt> receipts)
+    {
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString());db.Open();
+        using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=$id";
+        command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.Parameters.AddWithValue("$id",f.Account.Selected!.Id);
+        Check.Equal(1,command.ExecuteNonQuery());
+    }
+    private static async Task BossCleanup()
+    {
+        var f=await Seed("boss-cleanup",CleanupRoom(),20,CleanupQuests());await Kill(f,403);
+        var character=f.Account.Selected!;long bossRevision=character.Revision;
+        Check.Equal(100U,character.Gameplay.Progression.Experience);Check.Equal((byte)2,character.Level);
+        Check.Equal((ushort)11,character.Gameplay.Progression.Sp);
+        var bossReceipt=f.Assets.Receipts[LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,403)];
+        using(var input=JsonDocument.Parse(bossReceipt.Input))
+        {Check.Equal("TrustedLocalClientCombat/v1",input.RootElement.GetProperty("Version").GetString()!);Check.True(!input.RootElement.TryGetProperty("CleanupBossActor",out _));}
+        await Cleanup(f,402);await Cleanup(f,404);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Play())).Result);
+        Check.True(!f.Run.DungeonCleared);Check.True(!f.Run.ClearedRooms.Contains(((byte)0,(byte)0)));
+        Check.True(!f.Run.DeadActors.Contains(405));Check.Equal(1U,f.Account.Selected!.Gameplay.Quests.Active[101].Remaining.Single());
+        await Cleanup(f,405);Check.True(f.Run.DungeonCleared);Check.Equal(4,f.Run.DeadActors.Count);
+        Check.Equal(bossRevision+3,f.Account.Selected!.Revision);
+        Check.Equal(character.Gameplay.Progression,f.Account.Selected.Gameplay.Progression);Check.Equal(character.Stats,f.Account.Selected.Stats);
+        Check.Equal(1U,f.Account.Selected.Gameplay.Quests.Active[100].Remaining.Single());
+        Check.True(f.Account.Selected.Gameplay.Quests.Active[100].Receipts.IsEmpty);
+        Check.Equal(0U,f.Account.Selected.Gameplay.Quests.Active[101].Remaining.Single());
+        Check.Equal(0U,f.Account.Selected.Gameplay.Quests.Active[102].Remaining.Single());
+        Check.True(f.Run.MonsterExperienceTotals.SequenceEqual(new uint[]{0,0,0,80}));
+        Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(1,f.Run.NextGroundSlot);Check.Equal(0L,f.Assets.Gold);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
+        foreach(ushort actor in new ushort[]{402,404,405})
+        {
+            var receipt=f.Assets.Receipts[LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,actor)];
+            using var input=JsonDocument.Parse(receipt.Input);
+            Check.Equal("TrustedLocalClientBossCleanup/v1",input.RootElement.GetProperty("Version").GetString()!);
+            Check.Equal((ushort)403,input.RootElement.GetProperty("CleanupBossActor").GetUInt16());
+            Check.Bytes(Death(actor,ushort.MaxValue).CompleteBody.ToArray(),Convert.FromBase64String(input.RootElement.GetProperty("Body").GetString()!));
+            var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
+            Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);Check.True(receipt.Grants.IsEmpty);
+        }
+        long clearRevision=f.Account.Selected.Revision;var cleared=f.Run;
+        var replay=await Combat(f,Death(405,ushort.MaxValue));Check.True(replay.Prepared is null);
+        var replayOutcome=(LocalDungeonCombatOutcome)f.Apply(replay).Outcome!;Check.Equal(LocalDungeonCombatStatus.Replay,replayOutcome.Result);
+        Check.Equal(clearRevision,f.Account.Selected.Revision);Check.True(ReferenceEquals(cleared,f.Run));
+        CombatRejected(await Combat(f,Death(405,ushort.MaxValue,1)),"Changed complete cleanup tail");
+        // A new repository reads actual committed facts. The live run is retained
+        // only to verify settlement proof; reconnect itself does not restore it.
+        var cold=new SqliteStateStore(f.Path);f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        f.Assets=await cold.ReadAssetsAsync(f.Account,default);Check.Equal(4,f.Assets.Receipts.Count);
+        var all=f.Assets.Receipts;string finalKey=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,405);
+        SaveReceipts(f,all.Remove(finalKey));Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
+        Check.Equal(clearRevision,f.Account.Selected!.Revision);Check.True(f.Settlement is null);
+        SaveReceipts(f,all);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
+        long settledRevision=f.Account.Selected.Revision;
+        f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);f.Assets=await cold.ReadAssetsAsync(f.Account,default);
+        Check.Equal(6,f.Assets.Receipts.Count);Check.Equal(100U,f.Account.Selected!.Gameplay.Progression.Experience);
+        var settled=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result)!;
+        Check.True(settled.MonsterExperienceTotals.SequenceEqual(new uint[]{0,0,0,80}));Check.Equal(0U,settled.ClearExperienceAward);
+        Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Boss())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);Check.Equal(settledRevision,f.Account.Selected.Revision);
+        await cold.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
+        using(var login=await cold.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}
+        Check.Equal(100U,f.Account.Characters.Single().Gameplay.Progression.Experience);f.Run=LocalDungeonState.Empty;
+        Check.Equal(LocalDungeonSettlementStatus.LeaseLost,(await Execute(f,Boss())).Result);
+    }
+    private static async Task BossCleanupFailures()
+    {
+        var f=await Seed("boss-cleanup-fail",CleanupRoom(),quests:CleanupQuests());var original=f.Run;
+        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Boss has not died");
+        f.Run=original with {DeadActors=ImmutableHashSet.Create((ushort)403)};
+        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Memory boss marker without a permanent receipt");f.Run=original;
+        await Kill(f,403);var run=f.Run;var account=f.Account;var selected=account.Selected!;long revision=selected.Revision;
+        var dead=selected with {Gameplay=selected.Gameplay with {Progression=selected.Gameplay.Progression with {Hp=0}}};
+        foreach(var boundary in new (string Name,LocalDungeonState Run,LocalAccountSnapshot Account,LocalDungeonDeathCommand Report,bool Enabled)[]{
+            ("Delegation disabled",run,account,Death(402,ushort.MaxValue),false),
+            ("Ordinary room",run with {Definition=run.Definition! with {BossX=1}},account,Death(402,ushort.MaxValue),true),
+            ("Loading",run with {Phase=LocalDungeonPhase.Loading},account,Death(402,ushort.MaxValue),true),
+            ("Unloaded",run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},account,Death(402,ushort.MaxValue),true),
+            ("Dead player",run,account with {Selected=dead,Characters=[dead]},Death(402,ushort.MaxValue),true),
+            ("Wrong owner run",run with {Owner=Guid.NewGuid()},account,Death(402,ushort.MaxValue),true),
+            ("Old epoch",run with {Epoch=run.Epoch+1},account,Death(402,ushort.MaxValue),true),
+            ("Wrong run",run with {RunId=Guid.NewGuid()},account,Death(402,ushort.MaxValue),true),
+            ("Unknown actor",run,account,Death(999,ushort.MaxValue),true),
+            ("Wrong owner",run,account,Death(402,checked((ushort)(selected.Id+1))),true),
+            ("Absent owner zero",run,account,Death(402,0),true),
+            ("Unowned rows",run,account,Death(402,ushort.MaxValue,rows:1),true),
+            ("Unowned boss",run,account,Death(403,ushort.MaxValue),true)})
+        {
+            f.Run=boundary.Run;f.Account=boundary.Account;
+            CombatRejected(await Combat(f,boundary.Report,boundary.Enabled),boundary.Name);
+            Check.Equal(revision,f.Account.Selected!.Revision);
+        }
+        f.Run=run;f.Account=account;string bossKey=LocalDungeonCombatRules.DeathKey(run,run.Room!,403);var receipts=f.Assets.Receipts;
+        SaveReceipts(f,receipts.Remove(bossKey));CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Missing durable boss receipt");
+        var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipts[bossKey].Input)!;
+        SaveReceipts(f,receipts.SetItem(bossKey,receipts[bossKey] with {Input=JsonSerializer.Serialize(input with {Version="SyntheticForgedBoss"})}));
+        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Forged durable boss source");SaveReceipts(f,receipts);
+        await Cleanup(f,402);await Cleanup(f,404);var before=f.Run;var beforeCharacter=f.Account.Selected!;
+        Sql(f.Path,"CREATE TRIGGER boss_cleanup_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientBossCleanup/v1%' BEGIN SELECT RAISE(ABORT,'synthetic cleanup rollback'); END");
+        CombatRejected(await Combat(f,Death(405,ushort.MaxValue)),"Actual SQL clear rollback");
+        Check.True(ReferenceEquals(before,f.Run));Check.True(!f.Run.DeadActors.Contains(405));Check.True(!f.Run.DungeonCleared);
+        var cold=new SqliteStateStore(f.Path);var saved=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        var assets=await cold.ReadAssetsAsync(saved,default);Check.Equal(beforeCharacter.Revision,saved.Selected!.Revision);
+        Check.True(LocalItemRules.SameProfile(beforeCharacter.Gameplay,saved.Selected.Gameplay));Check.Equal(3,assets.Receipts.Count);
+        Check.True(!assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,405)));
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
+        Sql(f.Path,"DROP TRIGGER boss_cleanup_fail");await Cleanup(f,405);
+        // Settlement validates the final cleanup and its boss dependency from
+        // the database even when the owner's in-memory clear flag is already set.
+        receipts=f.Assets.Receipts;SaveReceipts(f,receipts.Remove(bossKey));
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);Check.True(f.Settlement is null);
+        SaveReceipts(f,receipts);Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);
+        var multiple=await Seed("boss-cleanup-multiple",CleanupRoom() with
+            {Monsters=[new(11,1,0),new(12,1,3),new(13,1,0),new(14,1,3)]});
+        await Kill(multiple,403);
+        CombatRejected(await Combat(multiple,Death(402,ushort.MaxValue)),"Another generated boss is still alive");
+        await Kill(multiple,405);multiple.Run=multiple.Run with {NextGroundSlot=ushort.MaxValue+1};
+        await Cleanup(multiple,402);await Cleanup(multiple,404);Check.True(multiple.Run.DungeonCleared);
+        Check.Equal(ushort.MaxValue+1,multiple.Run.NextGroundSlot);Check.True(multiple.Run.GroundDrops.IsEmpty);
+        var unknown=await Seed("boss-cleanup-unknown",CleanupRoom());await Kill(unknown,403);
+        await Cleanup(unknown,402);await Cleanup(unknown,404);var uninstalled=unknown.Run;
+        var cause=new IOException("Synthetic cleanup post-COMMIT result lost");
+        var executor=new LocalDungeonCombatExecutor(new UnknownStore(unknown.Store,cause),unknown.Quests,
+            new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),true);
+        var pending=await executor.ExecuteAsync(Death(405,ushort.MaxValue),unknown.Context,default);Check.True(pending.Prepared is not null);
+        using(var prepared=pending.Prepared!)
+        {try{prepared.Commit();throw new InvalidDataException("Unknown cleanup COMMIT was swallowed");}catch(IOException actual){Check.True(ReferenceEquals(cause,actual));}}
+        Check.True(ReferenceEquals(uninstalled,unknown.Run));Check.True(!unknown.Run.DungeonCleared);
+        cold=new SqliteStateStore(unknown.Path);saved=await cold.ReadLocalEntryAsync(unknown.Account.OwnerGuid,unknown.Account.Epoch,default);
+        assets=await cold.ReadAssetsAsync(saved,default);Check.Equal(unknown.Account.Selected!.Revision+1,saved.Selected!.Revision);
+        Check.Equal(80U,saved.Selected.Gameplay.Progression.Experience);Check.Equal(4,assets.Receipts.Count);
+        Check.True(JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(assets.Receipts[LocalDungeonCombatRules.DeathKey(unknown.Run,unknown.Run.Room!,405)].Result)!.DungeonCleared);
+        unknown.Account=saved;unknown.Assets=assets;unknown.Run=LocalDungeonState.Empty;
+        CombatRejected(await Combat(unknown,Death(405,ushort.MaxValue)),"Committed cleanup cannot restore an inactive run");
+    }
+    private sealed record SyntheticBootstrapCommand : SessionCommand;
+    private sealed record SyntheticBootstrapOutcome(Fixture Fixture) : IModuleOutcome
+    {public string Status=>"SyntheticOnly";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets,Fixture.Run];}
+    private sealed class SyntheticBootstrapExecutor : ICommandExecutor
+    {
+        public Fixture Fixture=null!;
+        public ICommandExecutor Inner=null!;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is SyntheticBootstrapCommand
+                ?ValueTask.FromResult(new CommandEffect("SyntheticBossCleanupBootstrap",new SyntheticBootstrapOutcome(Fixture)))
+                :Inner.ExecuteAsync(command,context,token);
+    }
+    private static async Task BossCleanupTcp()
+    {
+        // Only the loaded-room setup is synthetic. C39/C117/C46 use the real
+        // Host routes, owner queue and SQLite writes over a dynamic loopback port.
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();
+        var ready=new TaskCompletionSource<GameSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quests=new LocalGameplayRulesTests.QuestCatalog();
+        var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes([],quests)),quests);
+        var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
+            ()=>{var session=new GameSession(8,bootstrap);Check.True(ready.TrySetResult(session));return session;});
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var registration=deadline.Token.Register(client.Dispose);
+        Fixture? f=null;GameSession? owner=null;
+        try
+        {
+            await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            owner=await ready.Task.WaitAsync(deadline.Token);
+            f=await Seed("boss-cleanup-tcp",CleanupRoom(),20,owner:owner.Id,token:deadline.Token);
+            bootstrap.Fixture=f;
+            bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,
+                new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),true));
+            await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);
+            await LocalEntryTests.Send(client,39,Death(403,f.Account.Selected!.Id).CompleteBody.ToArray(),1);
+            Check.Bytes([147,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,1)).Body);
+            var expectedExperience=new byte[87];expectedExperience[0]=2;
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedExperience.AsSpan(1),100);
+            foreach(int offset in new[]{9,11})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),11);
+            foreach(int offset in new[]{13,15})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),3);
+            Check.Bytes(expectedExperience,(await LocalEntryTests.ReadExpected(client,0,37,1)).Body);
+            ushort sequence=2;
+            foreach(ushort actor in new ushort[]{402,404,405})
+            {
+                await LocalEntryTests.Send(client,39,Death(actor,ushort.MaxValue).CompleteBody.ToArray(),sequence);
+                Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);
+                sequence++;
+            }
+            // The next expected reply is a positive barrier after every cleanup;
+            // any extra NOTI37 would break this sequence without a quiet timeout.
+            await LocalEntryTests.Send(client,117,Boss().CompleteBody.ToArray(),sequence);
+            Check.Bytes([1,1,147,1],(await LocalEntryTests.ReadExpected(client,0,115,sequence)).Body);
+            Check.Bytes([0],(await LocalEntryTests.ReadExpected(client,0,31,sequence)).Body);sequence++;
+            await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),sequence);
+            var expectedResult=new byte[16];expectedResult[6]=23;expectedResult[7]=1;expectedResult[8]=1;
+            uint elapsed=owner.Snapshot.Get<LocalDungeonState>()!.ClearElapsedMilliseconds;
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedResult.AsSpan(1),elapsed);
+            BinaryPrimitives.WriteUInt16LittleEndian(expectedResult.AsSpan(9),f.Account.Selected!.Id);
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedResult.AsSpan(11),elapsed);
+            Check.Bytes(expectedResult,(await LocalEntryTests.ReadExpected(client,0,34,sequence)).Body);
+            Check.Bytes(expectedExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);
+            var expectedReward=new byte[261];expectedReward[4]=1;expectedReward[139]=1;expectedReward[195]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(151),80);
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(197),80);
+            Check.Bytes(expectedReward,(await LocalEntryTests.ReadExpected(client,0,35,sequence)).Body);
+            await LocalEntryTests.ReadExpected(client,0,36,sequence);sequence++;
+            await LocalEntryTests.Send(client,69,[],sequence);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,69,sequence)).Body);
+            Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
+            var cold=new SqliteStateStore(f.Path);var durable=await cold.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
+            var assets=await cold.ReadAssetsAsync(durable,deadline.Token);
+            Check.Equal(100U,durable.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,durable.Selected.Level);
+            Check.Equal(6,assets.Receipts.Count);Check.Equal(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision,durable.Selected.Revision);
+        }
+        finally
+        {
+            int channel=server.ChannelPort,game=server.GamePort;client.Dispose();await server.DisposeAsync();
+            Check.Equal(0,server.ActiveConnections);if(owner is not null)Check.True(owner.Completion.IsCompleted);
+            foreach(int port in new[]{channel,game}.Where(port=>port>0))
+            {using var released=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);released.Bind(new IPEndPoint(IPAddress.Loopback,port));}
+            if(f is not null){using var file=new FileStream(f.Path,FileMode.Open,FileAccess.Read,FileShare.None);Check.True(file.Length>0);}
+        }
     }
     private static void Sql(string path,string sql)
     {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();}
