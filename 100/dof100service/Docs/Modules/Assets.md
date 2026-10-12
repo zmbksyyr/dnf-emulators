@@ -41,7 +41,7 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 ## 请求与投影
 
-请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照。count0整实例交换；堆叠count>0支持部分移动、拆分和容量内合并。目标FFFF自动选择当前容器首个空格。移动须TownReady，当前副本Loading/Ready拒绝。原有空包格→非空穿戴格的卸下方向保持对称交换行为。
+请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady，当前副本Loading/Ready拒绝。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。
 
 成功ACK19为11字节：`01 / sourceList U8 / sourceSlot U16 / count U32 / destinationList U8 / destinationSlot U16`。失败为9字节：`00 / error U16(4) / sourceList U8 / destinationList U8 / opaque U32(0)`。源Serve100 handler的早期4字节失败体未复制。
 
@@ -55,6 +55,8 @@ Cargo13使用来源已证实的list2 `U16(8)/count U16/rows/U8(0)`，list12 `U16
 
 ## 验证边界
 
-[AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP护甲穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
+[AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP普通装备穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
+
+count1反向卸下覆盖全部普通槽、纯武器及混合背包的完整UID/typed属性/Raw119/detail保持，空来源数量、陈旧模板、未知位段、锁/过期、错误类别与非穿戴目标仍拒绝。独立SQLite夹具覆盖零变化prepare、放弃prepare、实际SQL失败回滚及新owner重读；真实TCP使用独立28B空包格→戒指21请求，核对11B ACK、9B拒绝、完整bag/wear/actor包序、立即重放与重新选角。请求诊断同时保留count、destinationStack和城镇/副本phase，区分字段拒绝与场景屏障。
 
 以上只使用合成数据和隔离数据库。自动测试、真实资源/full回放和原生客户端UI分开记录；新增穿戴、堆叠、仓库、wallet及typed特殊字段效果的客户端UI均NOT_OBSERVED。装备战斗加成汇总、打造、交易/拍卖/公会与多人团本不能作为本资产层的已迁移能力交付。

@@ -119,44 +119,9 @@ public static partial class LocalAssetsRules
             && LocalItemRules.SameProfile(left.Gameplay,right.Gameplay) && left.Worn.Length==right.Worn.Length
             && left.Worn.All(row=>right.Worn.Any(other=>LocalItemRules.Same(row,other)));
     }
-    private static bool ValidPosition(byte list,ushort slot)=>list==0 && slot is >=FirstBagSlot and <=LastBagSlot
-        || list==3 && slot==WeaponSlot;
     public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) Plan(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAssetMove move)
-    {
-        if(!before.Items.IsEmpty || move.SourceList is 2 or 12 || move.DestinationList is 2 or 12 || move.Count!=1)
-            return PlanContainerMove(account,before,move);
-        Validate(before,account);
-        if(move.Count!=1 || move.DestinationStack!=0 || move.ActorIndex!=uint.MaxValue || move.State0!=0 || move.State1!=0
-            || !ValidPosition(move.SourceList,move.SourceSlot)
-            || !(ValidPosition(move.DestinationList,move.DestinationSlot) || move.DestinationList==0 && move.DestinationSlot==ushort.MaxValue)
-            || move.SourceList==move.DestinationList && move.SourceSlot==move.DestinationSlot)
-            throw new InvalidDataException("Unsupported ordinary weapon move fields");
-        ushort destination=move.DestinationSlot;
-        if(destination==ushort.MaxValue)
-        {
-            if(move.SourceList!=3 || move.DestinationTemplate!=0)throw new InvalidDataException("Automatic bag selection requires a worn weapon and empty target");
-            int free=Enumerable.Range(FirstBagSlot,LastBagSlot-FirstBagSlot+1)
-                .FirstOrDefault(slot=>before.Weapons.All(w=>w.Location!=0 || w.Slot!=slot),-1);
-            if(free<0)throw new InvalidDataException("Equipment bag is full");
-            destination=checked((ushort)free);
-        }
-        var source=before.Weapons.SingleOrDefault(w=>w.Location==move.SourceList && w.Slot==move.SourceSlot);
-        var target=before.Weapons.SingleOrDefault(w=>w.Location==move.DestinationList && w.Slot==destination);
-        // Wire instance fields identify templates, not our durable Guid identities.
-        // The empty-main -> occupied-worn native orientation is a valid unequip.
-        if((source?.Weapon.TemplateId ?? 0)!=move.SourceTemplate
-            || (target?.Weapon.TemplateId ?? 0)!=move.DestinationTemplate || source is null && target is null)
-            throw new InvalidDataException("Weapon move no longer matches the current slots");
-        if(move.DestinationList==3 && source is not null && !source.Weapon.IsValidFor(account.Selected!.Job,account.Selected!.Level)
-            || move.SourceList==3 && target is not null && !target.Weapon.IsValidFor(account.Selected!.Job,account.Selected!.Level))
-            throw new InvalidDataException("Weapon is not eligible for the selected character");
-        var rows=before.Weapons.Select(row=>row==source ? row with {Location=move.DestinationList,Slot=destination}
-            : row==target ? row with {Location=move.SourceList,Slot=move.SourceSlot} : row).ToImmutableArray();
-        long revision=checked(before.Revision+1);
-        var result=new LocalAssetMoveResult(move.SourceList,move.SourceSlot,1,move.DestinationList,destination);
-        return (before with {Revision=revision,Weapons=rows,LastMove=new(move,result,revision)},result);
-    }
+        =>PlanContainerMove(account,before,move);
 }
 
 /// <summary>Assets use the existing session queue and account lease. No independent owner or writer.</summary>

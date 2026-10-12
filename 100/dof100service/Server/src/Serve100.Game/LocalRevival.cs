@@ -8,6 +8,7 @@ public sealed record LocalPlayerDeath(ushort X,ushort Y,ushort RelatedActor,long
 public sealed record LocalPlayerDeathCommand(ushort X,ushort Y,ushort RelatedActor) : SessionCommand;
 public sealed record LocalCoinRevivalCommand(ushort Target) : SessionCommand;
 public sealed record LocalDungeonReturnCommand(bool Expired=false) : SessionCommand;
+public sealed record LocalDungeonSelectionReturnCommand : SessionCommand;
 public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionCommand;
 public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,Guid RunId) : IModuleState
 {
@@ -26,8 +27,17 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
     LocalAssetsSnapshot? Assets,LocalDungeonState Run,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public LocalTownRecovery? Recovery { get; init; }
+    public bool CancelledSelector { get; init; }
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null ? Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery] : [];
+    public ImmutableArray<IModuleState> StateChanges
+    {
+        get
+        {
+            if(!Apply || Assets is null)return [];
+            ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
+            return CancelledSelector?changes.Add(LocalDungeonSettlementState.Empty):changes;
+        }
+    }
 }
 public static class LocalRevivalRules
 {
@@ -58,19 +68,42 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             LocalAssetsRules.Validate(durableAssets,current);
             return new("LocalTownRecovery",new LocalTownRecoveryOutcome(current,durableAssets,true));
         }
-        if(command is not (LocalPlayerDeathCommand or LocalCoinRevivalCommand or LocalDungeonReturnCommand or LocalDeathExpiryCommand))
+        if(command is not (LocalPlayerDeathCommand or LocalCoinRevivalCommand or LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand or LocalDeathExpiryCommand))
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalRevivalStatus status,string? reason=null)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
-        if(command is LocalDungeonReturnCommand && LocalEntryRules.Owns(account,context.SessionId)
+        if(command is (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand) && LocalEntryRules.Owns(account,context.SessionId)
             && run.Phase==LocalDungeonPhase.Idle && context.Snapshot.Get<LocalTownRecovery>() is {} pendingReturn && pendingReturn.Current(account))
         {
             // Native timeout and the server clock can request the same return.
             // Recheck the durable lease and replay only teardown while awaiting C35.
             assets=await store.ReadAssetsAsync(account,token);
             return Result(LocalRevivalStatus.Returned,"Already awaiting native town confirmation");
+        }
+        if(command is LocalDungeonSelectionReturnCommand)
+        {
+            // C132 cancels the native selector before entry. It has no run,
+            // settlement or fatigue charge and must not apply the loaded-run
+            // return's HP/MP recovery policy.
+            if(!LocalEntryRules.Owns(account,context.SessionId) || !run.Current(account)
+                || run.Phase!=LocalDungeonPhase.Selecting || run.Definition is not null || run.RunId!=Guid.Empty)
+                return Result(LocalRevivalStatus.Rejected,"No current dungeon selector to cancel");
+            assets=await store.ReadAssetsAsync(account,token);
+            var selected=account.Selected!;
+            var next=selected with {State=0};
+            var cancelled=await store.PrepareGameplayChangeAsync(account,assets,next,assets,token);
+            // A selector has no run identity. This token identifies only its
+            // pending native scene teardown and cannot qualify dungeon events.
+            var recovery=new LocalTownRecovery(account.OwnerGuid,account.Epoch,selected.Id,Guid.NewGuid());
+            try
+            {
+                LocalPreparedGameplayProof.Validate(cancelled,account,assets,next,assets);
+                return new("LocalRevival",Prepared:new Prepared(cancelled,LocalDungeonState.Empty,LocalRevivalStatus.Returned,
+                    recovery,account,assets,run,true));
+            }
+            catch{cancelled.Dispose();throw;}
         }
         if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
@@ -113,9 +146,10 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}
     }
     private sealed class Prepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalRevivalStatus status,LocalTownRecovery? recovery,
-        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun) : IPreparedCommandEffect
+        LocalAccountSnapshot before,LocalAssetsSnapshot assets,LocalDungeonState oldRun,bool cancelledSelector=false) : IPreparedCommandEffect
     {
-        public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true){Recovery=recovery});
+        public CommandEffect Success { get; }=new("LocalRevival",new LocalRevivalOutcome(status,write.ProposedAccount,write.ProposedAssets,run,true)
+            {Recovery=recovery,CancelledSelector=cancelledSelector});
         public CommandEffect? Commit(){try{write.Commit();return null;}catch(LocalEntryPersistenceException){write.Dispose();return new("LocalRevival",
             new LocalRevivalOutcome(LocalRevivalStatus.Rejected,before,assets,oldRun,Reason:"Commit rolled back"));}}
         public void Dispose()=>write.Dispose();

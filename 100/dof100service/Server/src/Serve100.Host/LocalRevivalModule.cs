@@ -13,7 +13,7 @@ public static class LocalRevivalModule
         var registered=new HashSet<RouteKey>();
         foreach(var route in inner)yield return route.Key.Transport==TransportKind.Game
             ?Register(route.Key,new SerializedHandler(route.Key.Opcode==35?new RecoveryHandler(route.Value,quests):route.Value)):Register(route.Key,route.Value);
-        foreach(ushort opcode in new ushort[]{40,41,42})
+        foreach(ushort opcode in new ushort[]{40,41,42,132})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
             if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler()));
@@ -64,7 +64,11 @@ public static class LocalRevivalModule
             SessionCommand command;
             if(packet.Opcode==40){var dto=LocalRevivalPackets.ReadDeath(packet.Body);command=new LocalPlayerDeathCommand(dto.X,dto.Y,dto.Related);}
             else if(packet.Opcode==41)command=new LocalCoinRevivalCommand(LocalRevivalPackets.ReadRevive(packet.Body));
-            else {LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalDungeonReturnCommand();}
+            else
+            {
+                LocalEntryPackets.ReadEmptyRequest(packet.Body);
+                command=packet.Opcode==132?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand();
+            }
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalRevivalOutcome??throw new ProtocolException("Revival owner returned an unexpected result");
             await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token);

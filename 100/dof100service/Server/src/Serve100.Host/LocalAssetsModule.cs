@@ -49,8 +49,9 @@ public static class LocalAssetsModule
             var outcome=result.Outcome as LocalAssetsOutcome ?? throw new ProtocolException("Asset owner returned an unexpected result");
             await context.RecordResultAsync("LocalAssets"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,
-                command.SourceList,command.SourceSlot,command.SourceTemplate,command.DestinationList,command.DestinationSlot,
-                command.DestinationTemplate,command.ActorIndex,command.State0,command.State1,ClientUI="NOT_OBSERVED"}));
+                command.SourceList,command.SourceSlot,command.SourceTemplate,command.Count,command.DestinationList,command.DestinationSlot,
+                command.DestinationTemplate,command.DestinationStack,command.ActorIndex,command.State0,command.State1,
+                EntryPhase=outcome.Account.Phase.ToString(),DungeonPhase=context.Session.Snapshot.Get<LocalDungeonState>()?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Asset account owner is retired");
             if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
             {

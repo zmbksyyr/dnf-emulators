@@ -76,6 +76,15 @@ public static partial class LocalAssetsRules
             if(source is not null)rows[rows.IndexOf(source)]=source with {Location=request.DestinationList,Slot=destination};
             if(target is not null)rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
         }
+        else if(source is null && target is not null && request.SourceList==0 && request.DestinationList==3
+            && count==1 && LocalItemRules.WearSlot(target))
+        {
+            // Native ordinary unequip puts the empty bag slot first and the worn
+            // instance second, with count1. It is a whole-instance exchange,
+            // not a request to debit a nonexistent source stack.
+            Position(target,request.SourceList,request.SourceSlot);
+            rows[rows.IndexOf(target)]=target with {Location=request.SourceList,Slot=request.SourceSlot};
+        }
         else
         {
             if(source is null || count>source.Count)throw new InvalidDataException("Move quantity exceeds its current source");

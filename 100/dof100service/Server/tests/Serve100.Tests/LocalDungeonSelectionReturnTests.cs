@@ -1,0 +1,232 @@
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Diagnostics;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class LocalDungeonSelectionReturnTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Dungeon selector C132 cancellation preserves complete saved facts and uses the existing recovery barrier",Storage);
+        yield return("Dungeon selector return SQL rollback and replacement lease never publish a cancelled selector",RollbackAndLease);
+        yield return("Dungeon selector real TCP C132 teardown repeat and C35 restore complete assets skills and quests",Tcp);
+    }
+    private static readonly LocalQuestDefinition Quest=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc);
+    private static readonly ILocalQuestCatalog Quests=new LocalGameplayRulesTests.QuestCatalog(Quest);
+    private sealed class Towns : ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>false;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>town==38 && area is 0 or 2 && x<1000 && y<1000;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>from.Town==38 && from.Area==0 && to.Town==38 && to.Area==2;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+        public int? DungeonGate(ushort town,ushort area)=>town==38 && area==2?2:null;
+    }
+    private sealed class Dungeons : ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==2?[3U]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==2 && id==3?new(3,1,0,0,0,new(0,0,100,[])):null;
+    }
+    private sealed record Seed : SessionCommand;
+    private sealed record FixtureState(byte State,LocalTownPoint? ReturnPoint=null) : SessionCommand;
+    private sealed class Executor(SqliteStateStore store) : ICommandExecutor
+    {
+        private readonly ICommandExecutor _inner=new LocalRevivalExecutor(store,
+            new LocalDungeonExecutor(store,new Towns(),new Dungeons(),
+                new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates(),new Towns()))));
+        public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        {
+            if(command is FixtureState state)
+            {
+                var before=context.Snapshot.Get<LocalAccountSnapshot>()!;
+                var selected=before.Selected! with {State=state.State,Revision=checked(before.Selected!.Revision+1),
+                    RoomReturnPoint=state.ReturnPoint??before.Selected.RoomReturnPoint};
+                var next=before with {Selected=selected,Characters=before.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                return new("Fixture",Prepared:new EntryWrite(await store.PrepareSaveAsync(before,next,false,token)));
+            }
+            if(command is not Seed)return await _inner.ExecuteAsync(command,context,token);
+            var account=context.Snapshot.Get<LocalAccountSnapshot>()!;
+            var assets=await store.ReadAssetsAsync(account,token);
+            var profile=new LocalGameplayProfile([new(1,1,0)],new(13,7,2,0,91,156,20261012,37,23),
+                new(LocalQuestState.Empty.Active.Add(100,new(Quest.Hash,[1],ImmutableHashSet<string>.Empty)),
+                    LocalQuestState.Empty.Cleared.Add(101,1)),true);
+            var selectedCharacter=account.Selected! with {Gameplay=profile};
+            var template=new LocalItemTemplate(100,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new('A',64)){WornSlotIsNative=true};
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],[new(template,1,new(1234567,45))],new(Gold:321,Coin:7),new("fixture:earned","opaque-input","opaque-result"));
+            return new("Fixture",Prepared:new SeedWrite(await store.PrepareGameplayChangeAsync(account,assets,selectedCharacter,planned,token),context.SessionId));
+        }
+    }
+    private sealed class EntryWrite(IPreparedLocalEntryWrite write) : IPreparedCommandEffect
+    {
+        public CommandEffect Success=>new("Fixture",new LocalEntryOutcome(LocalEntryStatus.PositionSaved,write.Proposed,true));
+        public CommandEffect? Commit(){write.Commit();return null;}
+        public void Dispose()=>write.Dispose();
+    }
+    private sealed class SeedWrite(IPreparedLocalAssetsWrite write,Guid owner) : IPreparedCommandEffect
+    {
+        public CommandEffect Success=>new("Fixture",new SeedOutcome(write.ProposedAccount,write.ProposedAssets,new(owner,950)));
+        public CommandEffect? Commit(){write.Commit();return null;}
+        public void Dispose()=>write.Dispose();
+    }
+    private sealed record SeedOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,LocalDungeonActorSpace Space) : IModuleOutcome
+    {
+        public string Status=>"Fixture";
+        public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,Space,LocalDungeonState.Empty,
+            new LocalDungeonSettlementState(Account.OwnerGuid,Account.Epoch,Account.Selected!.Id,Guid.NewGuid(),402,true)
+                {ExitOption=2,ExitDungeon=3,ExitGate=2,ExitBody="old-confirmation"}];
+    }
+    private static async Task Initialize(GameSession session)
+    {
+        foreach(SessionCommand command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"选图回城"),
+            new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),
+            new LocalTownChangeCommand(38,2,84,249,5,38,0),new FixtureState(0,new(38,0,699,284,5)),new Seed()})await session.SubmitAsync(command);
+    }
+    private static async Task Storage()
+    {
+        string path=Path.Combine(Program.Work,"selector-preserve-"+Guid.NewGuid().ToString("N")+".sqlite");
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        await using var session=new GameSession(8,new Executor(store));await Initialize(session);
+        Sql(path,"UPDATE local_weapon_assets SET raw119=CAST(substr(raw119,1,117)||X'A57E' AS BLOB),detail=X'019AF7' WHERE template_id=100;");
+        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
+        await session.SubmitAsync(new LocalDungeonSelectCommand(0));
+        var account=session.Snapshot.Get<LocalAccountSnapshot>()!;var selector=session.Snapshot.Get<LocalDungeonState>()!;
+        var assets=await store.ReadAssetsAsync(account,default);var executor=new LocalRevivalExecutor(store,new FoundationExecutor());
+        CommandContext Context(LocalDungeonState run,LocalAccountSnapshot? owner=null)=>new(session.Id,new(true,0,null,
+            ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),owner??account)
+                .Add(typeof(LocalDungeonState),run).Add(typeof(LocalAssetsSnapshot),assets)));
+        foreach(var denied in new[]{selector with {Phase=LocalDungeonPhase.Idle},selector with {Phase=LocalDungeonPhase.Loading},
+            selector with {Phase=LocalDungeonPhase.Ready},selector with {Owner=Guid.NewGuid()},selector with {Epoch=account.Epoch+1},
+            selector with {CharacterId=checked((ushort)(account.Selected!.Id+1))},selector with {RunId=Guid.NewGuid()},
+            selector with {Definition=new Dungeons().Get(2,3,1)}})
+        {
+            var result=await executor.ExecuteAsync(new LocalDungeonSelectionReturnCommand(),Context(denied),default);
+            Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)result.Outcome!).Result);Check.True(result.Prepared is null);
+        }
+        Check.Equal(LocalRevivalStatus.Rejected,((LocalRevivalOutcome)(await executor.ExecuteAsync(new LocalDungeonReturnCommand(),Context(selector),default)).Outcome!).Result);
+        string before=Facts(path);var space=session.Snapshot.Get<LocalDungeonActorSpace>()!;
+        // Even a trigger rejecting every character write cannot block a pure selector cancellation.
+        Sql(path,"CREATE TRIGGER fixture_no_write BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'unexpected selector write'); END;");
+        var returned=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
+        Check.True(returned.CancelledSelector && returned.Recovery!.Current(returned.Account));
+        Check.Equal(LocalDungeonPhase.Idle,session.Snapshot.Get<LocalDungeonState>()!.Phase);
+        Check.Equal(space,session.Snapshot.Get<LocalDungeonActorSpace>()!);
+        Check.Equal(LocalDungeonSettlementState.Empty,session.Snapshot.Get<LocalDungeonSettlementState>()!);
+        Check.Equal(before,Facts(path));
+        Check.Equal((byte)0x7E,returned.Assets!.Weapons.Single().Raw119[118]);Check.Bytes([1,0x9A,0xF7],returned.Assets.Weapons.Single().Detail.ToArray());
+        Check.Equal(37U,returned.Account.Selected!.Gameplay.Progression.Hp);Check.Equal(23U,returned.Account.Selected.Gameplay.Progression.Mp);
+        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
+        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonEnterCommand(3,true,0))).Status);
+        var replay=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
+        Check.Equal(LocalRevivalStatus.Returned,replay.Result);Check.True(replay.StateChanges.IsEmpty);Check.Equal(before,Facts(path));
+        Check.Equal("Restored",(await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Status);
+        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
+        Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
+        Check.Equal(before,Facts(path));
+    }
+    private static async Task RollbackAndLease()
+    {
+        string path=Path.Combine(Program.Work,"selector-rollback-"+Guid.NewGuid().ToString("N")+".sqlite");
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        await using var session=new GameSession(8,new Executor(store));await Initialize(session);
+        await session.SubmitAsync(new FixtureState(3));await session.SubmitAsync(new LocalDungeonSelectCommand(0));
+        string before=Facts(path);var selector=session.Snapshot.Get<LocalDungeonState>()!;
+        Sql(path,"CREATE TRIGGER fixture_cancel_failure BEFORE UPDATE OF state ON local_entry_characters WHEN NEW.state=0 BEGIN SELECT RAISE(ABORT,'selector rollback'); END;");
+        await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>await session.SubmitAsync(new LocalDungeonSelectionReturnCommand()));
+        Check.Equal(before,Facts(path));Check.Equal(selector,session.Snapshot.Get<LocalDungeonState>()!);
+        Check.True(session.Snapshot.Get<LocalTownRecovery>()?.Current(session.Snapshot.Get<LocalAccountSnapshot>()!)!=true);
+        Sql(path,"DROP TRIGGER fixture_cancel_failure;");
+        var returned=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
+        Check.Equal((byte)0,returned.Account.Selected!.State);Check.Equal(37U,returned.Account.Selected.Gameplay.Progression.Hp);
+        Check.Equal(7L,returned.Assets!.Coin);Check.Equal(321L,returned.Assets.Gold);Check.True(returned.Recovery!.Current(returned.Account));
+        var stale=returned.Account;using(var replacement=await store.PrepareLoginAsync(Guid.NewGuid(),default))replacement.Commit();
+        await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>await session.SubmitAsync(new LocalDungeonSelectionReturnCommand()));
+        Check.Equal(stale,session.Snapshot.Get<LocalAccountSnapshot>()!);
+        await store.ReleaseOwnerAsync(stale.OwnerGuid,default);
+    }
+    private sealed class Lifecycle(SqliteStateStore store) : IConnectionLifecycle
+    {
+        public async ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
+        {if(transport==TransportKind.Game)await Initialize(context.Session);}
+        public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
+        {if(transport==TransportKind.Game)await store.ReleaseOwnerAsync(session.Id,default);}
+    }
+    private static async Task Tcp()
+    {
+        string folder=Path.Combine(Program.Work,"selector-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        await using var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));
+        using var entry=new LocalEntryModule(store,[1],()=>0);GameSession? owner=null;
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(
+            LocalRevivalModule.Routes(LocalAssetsModule.Routes(entry.Routes()),Quests),false),sink,NullLogger.Instance,
+            ()=>owner=new GameSession(8,new Executor(store)),new Lifecycle(store));
+        await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
+        await OpenSelector(50);var session=owner??throw new InvalidOperationException("TCP owner was not created");
+        Check.Equal(LocalDungeonPhase.Selecting,session.Snapshot.Get<LocalDungeonState>()!.Phase);
+        string before=Facts(path);
+        await LocalEntryTests.Send(socket,132,[],51);
+        // Independent synthetic vectors: no C132 ACK, then the existing native 23/24 teardown.
+        byte[] area=Convert.FromHexString("010026000000025400F9000500"),town=Convert.FromHexString("2602010001005400F9000500");
+        Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,51)).Body);
+        Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,51)).Body);Check.Equal(before,Facts(path));
+        await LocalEntryTests.Send(socket,132,[],52);
+        Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,52)).Body);
+        Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,52)).Body);Check.Equal(before,Facts(path));
+        await LocalEntryTests.Send(socket,15,new byte[4],53);
+        Check.Bytes([0,4],(await LocalEntryTests.ReadExpected(socket,1,15,53)).Body);
+        await LocalEntryTests.Send(socket,16,Convert.FromHexString("030000000000000000FFFF00000000000000000000"),54);
+        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,54)).Body);Check.Equal(before,Facts(path));
+        await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),55);
+        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,99,19,561,21})
+        {
+            var packet=await LocalEntryTests.ReadExpected(socket,0,op,55);
+            if(op==19)Check.True(packet.Body.Length>0);
+            if(op==561)Check.Bytes([1,0,0,0,100,0,1,0,0,0],packet.Body);
+        }
+        var cleared=await LocalEntryTests.ReadExpected(socket,0,356,0);Check.True(cleared.Compressed);
+        await LocalEntryTests.ReadExpected(socket,0,120,55);
+        Check.True(!session.Snapshot.Get<LocalTownRecovery>()!.Current(session.Snapshot.Get<LocalAccountSnapshot>()!));
+        Check.Equal(37U,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Hp);
+        await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),56);
+        await OpenSelector(57); // ACK15 is a processed-request barrier for the repeated position.
+        string afterPosition=Facts(path);
+        await LocalEntryTests.Send(socket,132,[0],58);
+        using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3)))
+        {
+            byte[] byteBuffer=new byte[1];Check.Equal(0,await socket.ReceiveAsync(byteBuffer,SocketFlags.None,deadline.Token));
+        }
+        Check.Equal(afterPosition,CharacterFacts(path));
+        async Task OpenSelector(ushort sequence)
+        {
+            await LocalEntryTests.Send(socket,15,new byte[4],sequence);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,sequence)).Body);
+            foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,sequence);
+        }
+    }
+    private static void Sql(string path,string text)
+    {
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();
+        using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();
+    }
+    private static string Facts(string path)=>CharacterFacts(path);
+    private static string CharacterFacts(string path)
+    {
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
+        var rows=new List<string>();
+        foreach(string table in new[]{"local_entry_characters","local_weapon_assets","local_item_assets"})
+        {
+            using var command=db.CreateCommand();command.CommandText=$"SELECT * FROM {table} ORDER BY 1";
+            using var reader=command.ExecuteReader();
+            while(reader.Read())rows.Add(table+":"+string.Join("|",Enumerable.Range(0,reader.FieldCount).Select(i=>reader.GetValue(i) is byte[] bytes?Convert.ToHexString(bytes):reader.GetValue(i).ToString())));
+        }
+        return string.Join("\n",rows);
+    }
+}
