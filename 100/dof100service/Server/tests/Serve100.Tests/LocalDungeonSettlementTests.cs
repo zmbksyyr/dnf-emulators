@@ -403,11 +403,20 @@ internal static class LocalDungeonSettlementTests
         var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();
         await using var owner=new GameSession(8,bootstrap);
         var f=await Seed("retry-tcp",owner:owner.Id,token:deadline.Token);
+        long fatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow);
         var current=f.Account.Selected!;
         current=current with {Gameplay=current.Gameplay with {Progression=current.Gameplay.Progression with
-            {FatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow)}}};
-        using(var write=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Selected=current,Characters=[current]},false,deadline.Token))
-        {write.Commit();f.Account=write.Proposed;f.Assets=await f.Store.ReadAssetsAsync(f.Account,deadline.Token);}
+            {FatigueDay=fatigueDay}}};
+        // Town-position saves retain the durable gameplay profile. Set this
+        // fixture's day through the shared gameplay write and verify it cold.
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,current,f.Assets,deadline.Token))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var fixtureStore=new SqliteStateStore(f.Path);
+        var fixtureAccount=await fixtureStore.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
+        Check.Equal(fatigueDay,fixtureAccount.Selected!.Gameplay.Progression.FatigueDay);
+        Check.Equal((ushort)144,fixtureAccount.Selected.Gameplay.Progression.Fatigue);
+        Check.Equal(f.Account.Selected!.Revision,fixtureAccount.Selected.Revision);
+        f.Account=fixtureAccount;f.Assets=await fixtureStore.ReadAssetsAsync(f.Account,deadline.Token);
         await Kill(f,402);await Kill(f,403);await Execute(f,Boss());await Execute(f,Play());
         var completed=f.Run;var before=f.Account.Selected!;var beforeAssets=f.Assets;
         TcpServer? server=null;
