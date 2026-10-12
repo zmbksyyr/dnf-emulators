@@ -29,12 +29,19 @@ internal static class DungeonCommerceTests
         // Full owns this already opened provider; commerce does not load a
         // second archive or start any game session for resource verification.
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
-        var dungeon=dungeons.Get(2,6,255)??throw new InvalidDataException("Actual dungeon6 definition is absent");
+        var dungeon=dungeons.PreparedDefinitions().Single(d=>d.Id==6 && d.QuestConnections.Contains(3147));
+        Check.Equal((byte)1,dungeon.MazeIndex);
         var room=LocalDungeonNavigation.OrderedRooms(dungeon).Single(r=>r.MapId==76146);
         Check.True(room.NpcTemplates.Contains(1000U),"Actual map76146 must declare Delilah NPC1000");
         var character=new LocalCharacter(1,0,"资源核对",0,15,1,1,new(ImmutableDictionary<string,long>.Empty),38,2,80,211,0,0,dungeon.ResourceHash);
         catalog.RequireDungeonShop(character,dungeon,room,1000,1000);
         Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,dungeon,room,1000,1001));
+        var ordinary=dungeons.Get(2,6,255)??throw new InvalidDataException("Actual ordinary dungeon6 definition is absent");
+        Check.Equal((byte)0,ordinary.MazeIndex);Check.True(ordinary.QuestConnections.IsEmpty);
+        var ordinaryBoss=LocalDungeonNavigation.OrderedRooms(ordinary).Single(r=>r.MapId==58568);
+        Check.True(ordinaryBoss.NpcTemplates.Contains(1000U),"Actual ordinary boss map58568 must declare Delilah NPC1000");
+        catalog.RequireDungeonShop(character,ordinary,ordinaryBoss,1000,1000);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,ordinary,ordinaryBoss,1000,1001));
         var offer=catalog.ResolveDungeonNpc(character,dungeon,room,1000,1000,2600655);
         Check.Equal(2600655U,offer.TemplateId);Check.Equal(0U,offer.UnitPrice);Check.True(!offer.Equipment);
         Check.True(offer.Materials.SequenceEqual(new[]{new LocalNpcMaterialCost(3037,20)}));
