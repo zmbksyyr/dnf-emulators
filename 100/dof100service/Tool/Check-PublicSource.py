@@ -17,15 +17,26 @@ paths = sorted(set(result.stdout.decode("utf-8").strip("\0").split("\0")))
 findings = []
 approved_resources = {
     "Server/Data/channel_info.etc",
-    "Server/Data/Pvf/Script.pvf",
     "Server/Data/Pvf/sk.dat",
     "Server/Data/Pvf/Client100Profile.json",
 }
+external_resources = {"Server/Data/Pvf/Script.pvf"}
 manifest = json.loads((root / "Server/Data/resource-manifest.json").read_text(encoding="utf-8"))
 resource_rows = {"Server/Data/" + row["Path"]: row for row in manifest["Files"]}
-if manifest.get("Schema") != 1 or len(manifest["Files"]) != 4 or set(resource_rows) != approved_resources:
+if (manifest.get("Schema") != 1
+        or manifest.get("Distribution") != "SourceRepositoryWithExternalPvf"
+        or len(manifest["Files"]) != 4
+        or set(resource_rows) != approved_resources | external_resources
+        or any(row.get("IncludedInGit") is not (relative in approved_resources)
+               for relative, row in resource_rows.items())
+        or any(type(row.get("Bytes")) is not int or row["Bytes"] <= 0
+               or not isinstance(row.get("SHA256"), str)
+               or re.fullmatch(r"[A-Fa-f0-9]{64}", row["SHA256"]) is None
+               for row in resource_rows.values())):
     raise SystemExit("Invalid resource distribution manifest")
 for relative, row in resource_rows.items():
+    if relative in external_resources:
+        continue  # Runtime integrity is checked locally; PVF is never a public input.
     path = root / relative
     if relative not in paths or not path.is_file():
         findings.append({"Path": relative, "Rule": "Required bundled resource missing or not included by Git"})
@@ -40,12 +51,15 @@ blocked_names = {"Client100Profile.json", "local.json", "PRIVATE_HANDOFF.md"}
 for relative in paths:
     if not relative:
         continue
+    if relative in external_resources:
+        findings.append({"Path": relative, "Rule": "External PVF must not be included by Git"})
+        continue
     path = root / relative
     if not path.is_file():
         findings.append({"Path": relative, "Rule": "Tracked file is missing"})
         continue
     if relative in approved_resources:
-        continue  # Only the maintainer-designated four files; never print profile contents.
+        continue  # Only the maintainer-designated three files; never print profile contents.
     if relative.startswith("Server/Data/") and relative not in {
         "Server/Data/README.md", "Server/Data/resource-manifest.json"
     }:

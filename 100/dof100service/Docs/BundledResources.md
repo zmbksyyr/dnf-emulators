@@ -1,19 +1,21 @@
-# 配套资源与下载完整性
+# 配套资源与本地PVF校验
 
-本次维护者明确要求将服务端必需资源与源码一起交付。完整Repository包括Server/Data/channel_info.etc，以及Data/Pvf下的Script.pvf、sk.dat、Client100Profile.json。普通启动不再要求取得旧服务器目录、脱壳研究材料或原始抓包。
+当前Git仓库提供三个精确配套资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Script.pvf` 不随Git提供，但仍是服务端运行必需的本地只读输入。全新检出或Git源码ZIP需要用户自行提供匹配的原始PVF，放到 `Server/Data/Pvf/Script.pvf`；本仓库不提供PVF下载链接。普通启动不需要旧服务器目录、脱壳研究材料或原始抓包。
 
-Script.pvf直接复制自本次匹配客户端，未解密重打包或改写；其SHA256为C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348，大小300635816字节。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，四者均保留原始字节。
+匹配的Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348，大小300635816字节。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，四个运行输入仍要求登记的原始字节。
 
-精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失或损坏时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
+精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)，其中 `IncludedInGit` 区分Git交付资源与本地PVF；四项均保留大小与SHA256运行校验。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失或损坏时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
 
 默认配置相对Server解析，服务端不读取本机DNF.exe。local.json和环境变量仍可指定其他只读资源路径；检查工具对自定义路径检查文件存在性，最终封装解析和业务资源验证由Host执行。替换资源不代表已经完成相应客户端的兼容/UI验收。
 
 ## 仓库与交付范围
 
-将交付包Repository目录内的全部文件导入仓库，包含.gitignore及Server/Data。四个资源已作精确忽略规则例外，普通git add .会包含它们，不需要git add -f。没有使用Git LFS或外部下载链接，ZIP与普通Git检出得到相同资源字节。仓库因此增加约300 MB数据；原包 Checks 和 file-manifest.json 属于历史交付材料，不参与运行，不能代替 Repository/Data。
+保留 `.gitignore` 和 `Server/Data` 的三个精确资源例外。`Script.pvf` 由Git忽略，普通 `git add .` 不应加入PVF，禁止使用 `git add -f` 或修改忽略规则重新跟踪它；该边界不扩展到其他资源。Git检出与 `git archive` 源码ZIP均不包含PVF，运行前按上面的路径自行补齐。
 
-客户端EXE/DLL、启动器二进制、NPK、玩家数据、原始抓包、dump及个人配置没有进入这个包。使用配套客户端是独立事项；只启动服务端无需安装客户端。
+此前含四个资源的Repository交接包属于历史交付范围，本次Git范围调整不表示历史包已被更改。原包 Checks、file-manifest.json 和 SourceOrigin 的历史文件摘要不参与运行，不能当作当前Git文件清单。当前本地[程序发布工具](Distribution.md)仍会校验并复制四个运行输入到程序包，前提是本地已提供匹配PVF；这种本地程序包与Git源码分发的资源集合不同。
+
+客户端EXE/DLL、启动器二进制、NPK、玩家数据、原始抓包、dump及个人配置不随Git交付。使用配套客户端是独立事项；只启动服务端无需安装客户端。
 
 ## 来源与许可记录
 
-此资源交付范围根据维护者本次明确要求整理。资源的权利和授权范围不由服务端代码的许可证推导，也不由打包行为改变；此候选没有附加或声称第三方游戏资源的新许可证。顶层源码许可仍为PENDING，见[LICENSE_STATUS](../LICENSE_STATUS.md)。保留[第三方来源通知](../THIRD_PARTY_NOTICES.md)，发布时由维护者落实源码与资源各自的授权范围。
+当前Git资源范围根据维护者要求排除Script.pvf，其余三个精确资源例外保留。资源的权利和授权范围不由服务端代码的许可证推导，也不由打包行为改变；此候选没有附加或声称第三方游戏资源的新许可证。顶层源码许可仍为PENDING，见[LICENSE_STATUS](../LICENSE_STATUS.md)。保留[第三方来源通知](../THIRD_PARTY_NOTICES.md)。

@@ -1,17 +1,18 @@
 # 服务端构建、配置与运行
 
-完整仓库自带服务端需要的频道脚本、PVF、sk.dat和解码配置。服务端可以在没有DNF.exe或游戏启动器的机器上独立运行；客户端启动另见[ClientStartup](ClientStartup.md)。
+Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提供Script.pvf。运行前需要自行提供匹配的原始PVF作为本地只读输入；补齐后服务端可以在没有DNF.exe或游戏启动器的机器上独立运行。客户端启动另见[ClientStartup](ClientStartup.md)。
 
-## 下载后直接启动
+## 首次准备与启动
 
 1. 安装Git与.NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。
-2. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
-3. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留。
-4. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
+2. 自行提供匹配的原始Script.pvf，放到 `Server/Data/Pvf/Script.pvf`，从仓库根运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认大小与SHA256。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
+3. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
+4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF由Git忽略，不纳入源码快照。
+5. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
 
 不附.NET运行时或编译输出，源码首次使用仍必须编译，BAT替使用者完成这个步骤。已有Git但无提交时需要开发者先提交；源码ZIP不要嵌在其他Git仓库内。自身实例仍运行时拒绝覆盖在线DLL。启动失败的交互窗口等待回车，自动化调用返回非零退出码。
 
-## 已配齐的资源
+## 运行资源布局
 
 默认相对路径以源码Server为根：
 
@@ -25,11 +26,11 @@ Data/
     Client100Profile.json
 ```
 
-PVF与此次匹配客户端使用同一份原始文件，服务端只读其副本。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查文件大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。匹配PVF为300635816字节，SHA256为 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查四个输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
-公共默认配置为Server/config/server.json，本机覆盖为config/local.json，优先级仍为server.json→local.json→SERVE100_NEXT_环境变量，双下划线表示层级。默认配置指向仓库已包含的Data文件，不填写客户端位置：
+公共默认配置为Server/config/server.json，本机覆盖为config/local.json，优先级仍为server.json→local.json→SERVE100_NEXT_环境变量，双下划线表示层级。默认配置指向上述Data布局，要求本地已补齐PVF，不填写客户端位置：
 
 ```json
 {

@@ -18,7 +18,7 @@ NPC 购买证明当前 town38 已支持区域的 NPC 放置、NPC 的 item-shop 
 
 ## 启动资源预算验证
 
-固定随库Script.pvf为300635816字节，SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348`。其中`etc/(r)cerashop.etc`原生1327125字节、解码1094923字符，原始SHA256 `501BB35EFBEA35629BE9D36BA1D96F291E8180F65BD8754C7A62CA7EE7EF5C74`；`list/equipment.lst`原生2124850字节、原始SHA256 `2FABE43CCE9DB87902C877F1502051D6B5178847E25033BC64F6A3D6BF723BA6`。商城表限定2MiB/2Mi字符、装备索引限定4MiB的内部启动入口和缓存上限见[Resources](Resources.md)，公共读取仍限定1MiB。预算、损坏与读取失败不会被商品不支持的业务拒绝捕获。
+本地匹配Script.pvf为300635816字节，SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348`；Git不提供该文件，按[Setup](../Setup.md)自行补齐并校验。其中`etc/(r)cerashop.etc`原生1327125字节、解码1094923字符，原始SHA256 `501BB35EFBEA35629BE9D36BA1D96F291E8180F65BD8754C7A62CA7EE7EF5C74`；`list/equipment.lst`原生2124850字节、原始SHA256 `2FABE43CCE9DB87902C877F1502051D6B5178847E25033BC64F6A3D6BF723BA6`。商城表限定2MiB/2Mi字符、装备索引限定4MiB的内部启动入口和缓存上限见[Resources](Resources.md)，公共读取仍限定1MiB。预算、损坏与读取失败不会被商品不支持的业务拒绝捕获。
 
 在独立Work目录导出根2b4ede6并替换本次资源适配后，Release冷预热实际通过：16职业、3区域、7普通副本、3647技能定义、2905任务描述中999符合已实现规则、119奖励模板、3126商店/商城报价、458普通模板、保存武器27712及源SelfTests证实的7种特殊模板。17条recovery记录位于同一解码行，14条普通商品进入目录、3条特殊flag商品拒绝；第二条100036的数量200实际可查询。最末测量17827ms，仅为一次冷启动探针，不代表通用性能结论。大商城缓存实际1条/1094923字符，加载1次、命中1次；探针不读取玩家数据库、不启动监听。
 

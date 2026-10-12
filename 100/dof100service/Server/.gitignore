@@ -10,5 +10,4 @@ config/local.json
 *.dmp
 .vs/
 
-# Matched PVF explicitly included in the resource-inclusive repository.
-!Data/Pvf/Script.pvf
+# Matched PVF is a required local input; never include it in Git.

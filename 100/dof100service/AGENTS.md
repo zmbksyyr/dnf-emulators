@@ -50,7 +50,7 @@ S9A1 是当前主仓库，服务端源码直接位于 Server，测试插件源�
 
 客户端已有功能可根据发送/读取代码、实际帧和PVF补齐；没有旧实现不等于不能开发。新设计明确写规则及配套客户端入口，不伪装成已证实原生行为。未知字段保留并登记，不发通用成功包、伪造样本身份或跳过失败检查制造通过。
 
-资源只读，不默认重算现有存档属性。维护者已明确将[配套资源清单](Server/Data/resource-manifest.json)中的四个文件纳入本仓库交付；该例外只覆盖精确路径及已登记字节。保留[资源来源说明](Docs/BundledResources.md)，不得扩展到其他客户端、密钥、玩家库、原始抓包、dump或本机配置。不要输出解码配置内容。资源有意更换时更新清单、依据和实际兼容验证。抓包步骤见[Capture](Docs/Capture.md)。
+资源只读，不默认重算现有存档属性。[配套资源清单](Server/Data/resource-manifest.json)仍登记四个运行输入；Git交付例外仅覆盖 `IncludedInGit=true` 的三个精确路径及已登记字节：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat`、`Server/Data/Pvf/Client100Profile.json`。`Script.pvf` 是运行必需的本地只读输入，默认放在 `Server/Data/Pvf/Script.pvf`，保留本地文件及清单中的大小/SHA256校验，但禁止通过 `git add` 或 `git add -f` 重新纳入Git。全新检出由用户自行提供匹配PVF；不编造下载链接。保留[资源来源说明](Docs/BundledResources.md)，不得扩展到其他客户端、密钥、玩家库、原始抓包、dump或本机配置。不要输出解码配置内容。资源有意更换时更新清单、依据和实际兼容验证。抓包步骤见[Capture](Docs/Capture.md)。
 
 ## 客户端逆向工具与证据
 

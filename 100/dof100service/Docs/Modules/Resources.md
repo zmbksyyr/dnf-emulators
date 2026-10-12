@@ -2,7 +2,7 @@
 
 入口：[PvfResourceProvider](../../Server/src/Serve100.Infrastructure/Resources/PvfResourceProvider.cs)、[LocalCharacterTemplates](../../Server/src/Serve100.Infrastructure/Resources/LocalCharacterTemplates.cs)、[LocalTownRoutes](../../Server/src/Serve100.Infrastructure/Resources/LocalTownRoutes.cs)及[LocalDungeonCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.cs)，底层NativePvf100保留原许可/来源。
 
-Resources.Pvf/ClientProfile从配置的只读路径加载；本次默认Data文件已随仓库配齐，见[配套资源](../BundledResources.md)。需要对应封装时显式提供profile，没有内嵌替代密钥。模板生成角色初始属性并记录资源hash；存档属性不会因换PVF默认重算。城镇资源查询当前只支持已实现区域对，不因为存在其他区域文件就允许任意进入。
+Resources.Pvf/ClientProfile从配置的只读路径加载；Git提供三个配套资源，运行前需自行提供匹配PVF，默认放在 `Server/Data/Pvf/Script.pvf`，见[配套资源](../BundledResources.md)。需要对应封装时显式提供profile，没有内嵌替代密钥。模板生成角色初始属性并记录资源hash；存档属性不会因换PVF默认重算。城镇资源查询当前只支持已实现区域对，不因为存在其他区域文件就允许任意进入。
 
 ## 原始归档、类型化目录与所有权
 
@@ -20,7 +20,7 @@ Host 显式装配同一 `PvfResourceProvider`，provider 持有并释放自己�
 
 当前目录首次解析后复用，不提供在线热更新；底层读取发现已打开源发生变化会拒绝并要求重建 provider。资源替换按正常停服、更换、重新校验及重启处理，不能将新原始归档与旧类型化定义混用。内容缺失、格式无效或容量超限明确区分；取消/失效后不发布迟到的定义或业务结果。
 
-本仓库继续交付以下四个精确路径与登记字节：`Server/Data/channel_info.etc`、`Server/Data/Pvf/Script.pvf`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。保留[resource-manifest.json](../../Server/Data/resource-manifest.json)的文件大小与 SHA256 清单及[CHECK_RESOURCES.bat](../../Tool/Commands/CHECK_RESOURCES.bat)完整性校验，包含整份 Script.pvf 的 SHA256。清单证明配套输入的字节身份，格式/字段与玩法合法性仍由解析和业务规则验证；资源有意更换时同步清单、来源与实际兼容验收。精确交付例外不扩展到其他客户端、密钥、玩家库、抓包或本机配置，不输出解码配置内容。
+Git继续交付三个精确路径与登记字节：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Server/Data/Pvf/Script.pvf` 保留为本地只读输入，Git忽略且禁止重新跟踪；全新检出由用户自行补齐匹配原始文件。保留[resource-manifest.json](../../Server/Data/resource-manifest.json)的四项文件大小、SHA256及 `IncludedInGit` 标记，以及[CHECK_RESOURCES.bat](../../Tool/Commands/CHECK_RESOURCES.bat)完整性校验，包含整份本地Script.pvf的SHA256。清单证明配套输入的字节身份，格式/字段与玩法合法性仍由解析和业务规则验证；资源有意更换时同步清单、来源与实际兼容验收。精确Git交付例外不扩展到其他客户端、密钥、玩家库、抓包或本机配置，不输出解码配置内容。
 
 ## 当前缓存与目录预热
 

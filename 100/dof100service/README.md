@@ -8,6 +8,8 @@
 
 需要 Windows x64、Git、.NET 10 SDK、Windows PowerShell 5.1，以及匹配的客户端和启动器。首次编译需要访问 NuGet。
 
+Git 仓库不提供 `Script.pvf`。首次运行前自行提供匹配的原始文件，放到 `Server/Data/Pvf/Script.pvf`，再按[Setup](Docs/Setup.md)校验；服务端将其作为本地只读输入。
+
 | 入口 | 用途 |
 | --- | --- |
 | [一键启动.bat](一键启动.bat) | 关闭旧会话，按需编译，启动服务端、实时抓包和客户端 |
@@ -63,7 +65,7 @@ pwsh -NoProfile -File .\Plugins\QuickTest100\BUILD.ps1 -Compiler "<zig.exe 路�
 | 路径 | 内容 |
 | --- | --- |
 | `Server/src`、`Server/tests` | 服务端五项目源码与测试 |
-| `Server/Data` | 频道脚本、PVF、sk.dat、资源解码配置及校验清单 |
+| `Server/Data` | 频道脚本、sk.dat、资源解码配置及校验清单；PVF由用户在本地补齐 |
 | `Plugins/QuickTest100` | 客户端测试插件源码 |
 | `ClientTools` | 客户端启动与插件加载脚本 |
 | `Tool` | 编译、启停、抓包和仓库检查工具 |
@@ -73,8 +75,8 @@ pwsh -NoProfile -File .\Plugins\QuickTest100\BUILD.ps1 -Compiler "<zig.exe 路�
 
 ## 仓库范围
 
-主分支为 `main`，远程地址为 [codeberg.org/hongye/Server100](https://codeberg.org/hongye/Server100)。服务端与测试插件位于同一仓库，服务端直接放在 `Server` 下。
+主分支为 `main`，远程地址为 [codeberg.org/hongye/S9A1](https://codeberg.org/hongye/S9A1)。服务端与测试插件位于同一仓库，服务端直接放在 `Server` 下。
 
-仓库包含源码、文档、配置示例和[资源清单](Server/Data/resource-manifest.json)指定的四个运行资源。客户端、启动器二进制、编译输出、玩家数据库、本机配置和原始抓包不提交。后续上传步骤见[RepositoryUpload](Docs/RepositoryUpload.md)。
+仓库包含源码、文档、配置示例，以及[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：频道脚本、sk.dat和资源解码配置。`Script.pvf` 保留在本地并由Git忽略，禁止重新加入跟踪；清单仍校验其大小与SHA256。客户端、启动器二进制、编译输出、玩家数据库、本机配置和原始抓包不提交。后续上传步骤见[RepositoryUpload](Docs/RepositoryUpload.md)。
 
 非官方研究项目，顶层许可证待定。保留[资源来源](Docs/BundledResources.md)、[许可状态](LICENSE_STATUS.md)和[第三方通知](THIRD_PARTY_NOTICES.md)。

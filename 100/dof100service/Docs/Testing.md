@@ -17,7 +17,7 @@ python .\Tool\Check-PublicSource.py --root .
 python .\Tool\Check-Templates.py --root .
 ```
 
-basic本身不依赖真实客户端/PVF/profile/原始抓包；本次完整仓库已包含普通启动资源，basic仍不读取它们。basic使用独立合成协议向量、合成资源、动态回环TCP和临时SQLite。构建要求0warning/0error；合成结果不证明真实客户端UI。
+basic本身不依赖真实客户端/PVF/profile/原始抓包，也不要求自行提供PVF。Git提供三个配套资源，但basic不读取它们；普通启动及full测试所需PVF按[Setup](Setup.md)在本地补齐。basic使用独立合成协议向量、合成资源、动态回环TCP和临时SQLite。构建要求0warning/0error；合成结果不证明真实客户端UI。
 
 任务修改前保存Check源码基线，并记录已有失败与实际输入；完成后复用原基线：
 
@@ -44,7 +44,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Server\Tool\Check-Portable
 
 ## 外部兼容
 
-普通启动资源已按[Setup](Setup.md)随仓库配齐；研究专项所需额外输入按Setup准备。原始证据以冻结33文件manifest验证，不随源码发布，也不回退合成样本。
+普通启动及full测试前按[Setup](Setup.md)自行提供匹配的 `Server/Data/Pvf/Script.pvf`，并与Git提供的三个资源一起校验大小和SHA256；PVF保持本地只读，不加入Git。研究专项所需额外输入按Setup准备。原始证据以冻结33文件manifest验证，不随源码发布，也不回退合成样本。
 
 ```powershell
 .\Tool\Commands\PRECHECK_INPUTS.bat --evidence-root '<实际原始证据目录>'

@@ -25,7 +25,7 @@
 
 兼容启动器日志在client-start/runtime/logs/client-launcher-latest.log；资源修复日志为同目录的texture-path-latest.log，成功分别记录NPK_ABSOLUTE_PATH_READY和MUSIC_ABSOLUTE_PATH_READY，写明PID和资源根目录；最终RESOURCE_STARTUP_READY要求两项均完成。一键启动的日志位于Server/runtime/client-launch/runtime/logs。包装脚本的连接或权限错误见终端及client-start/runtime/logs/start-client.log。直接双击失败时保留窗口；在终端带参数运行时返回非零退出码。
 
-服务端仓库已包含此次匹配客户端PVF的原样副本，两边仍应保持版本匹配；此工具没有两端整份PVF的联网哈希校验。客户端文件、LocalTools二进制、client-launch.local.json和client-start输出不提交公开仓库。
+服务端Git仓库不提供PVF，运行前按[Setup](../Docs/Setup.md)自行提供匹配的原始Script.pvf作为本地只读输入并校验，两边仍应保持版本匹配；此工具没有两端整份PVF的联网哈希校验。本地PVF、客户端文件、LocalTools二进制、client-launch.local.json和client-start输出不提交公开仓库。
 
 ## 本地秒杀与移速测试插件
 

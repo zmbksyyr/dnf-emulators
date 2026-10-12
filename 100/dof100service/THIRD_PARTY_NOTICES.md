@@ -16,6 +16,6 @@ PVF缓存与加载协调参考Serve100提交fd59e68的Server/Serve100/GameWorld/
 
 二进制发布保留.NET运行时通知与各NuGet依赖metadata；SQLitePCLRaw包的Apache许可文本见[Apache-2.0](Licenses/Apache-2.0.txt)。此依赖许可不覆盖本仓库顶层。
 
-## 本次配套运行资源
+## 配套运行资源
 
-按维护者明确要求交付Server/Data/resource-manifest.json列出的频道脚本、Script.pvf、sk.dat和资源解码配置。PVF及sk.dat原样取自此次匹配客户端；另两项取自已验证可运行的服务端配套资料。保留其现有来源，不将它们署名为整理者原创，也不声称子目录源码许可覆盖这些资源。精确来源与范围见[BundledResources](Docs/BundledResources.md)。本次未推送、部署或代维护者作出第三方资源授权判断。
+当前Git仅交付Server/Data/resource-manifest.json中IncludedInGit=true的频道脚本、sk.dat和资源解码配置；Script.pvf排除于Git，保留为用户自行提供的本地只读输入，大小与SHA256仍受清单校验。PVF及sk.dat原样取自匹配客户端；另两项取自已验证可运行的服务端配套资料。此前含四资源的交接包属于历史范围，当前本地程序发布工具仍可校验并携带四个输入，本次Git调整未更改历史包。保留其现有来源，不将它们署名为整理者原创，也不声称子目录源码许可覆盖这些资源。精确来源与范围见[BundledResources](Docs/BundledResources.md)。

@@ -58,7 +58,8 @@ Server/Data/
 ClientTools/LocalTools/
 ClientTools/client-start/
 
-# The maintainer explicitly included these four matched runtime resources.
+# The maintainer included these three matched runtime resources.
+# Script.pvf is a required local input and must remain untracked.
 # Keep every other Data input/output excluded.
 !Server/Data/
 Server/Data/*
@@ -67,6 +68,5 @@ Server/Data/*
 !Server/Data/channel_info.etc
 !Server/Data/Pvf/
 Server/Data/Pvf/*
-!Server/Data/Pvf/Script.pvf
 !Server/Data/Pvf/sk.dat
 !Server/Data/Pvf/Client100Profile.json

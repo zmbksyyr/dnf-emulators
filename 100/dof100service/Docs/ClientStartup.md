@@ -20,7 +20,7 @@ config/
   local.json
 ```
 
-服务端Script.pvf、配套sk.dat、资源解码profile及频道脚本已随本次仓库提供；PVF与此次匹配客户端原始文件相同。Resources:ClientProfile是历史字段名，表示PVF封装解码配置，不表示服务器需要客户端程序。具体文件见[配套资源](BundledResources.md)。
+Git提供配套sk.dat、资源解码profile及频道脚本，不提供Script.pvf。源码运行前自行提供匹配客户端的原始PVF到 `Server/Data/Pvf/Script.pvf` 并校验，服务端只读本地副本且不将其加入Git。本地PUBLISH程序包仍可包含已校验的四个运行输入。Resources:ClientProfile是历史字段名，表示PVF封装解码配置，不表示服务器需要客户端程序。具体文件见[配套资源](BundledResources.md)。
 
 按[Setup](Setup.md)生成配置并放入服务端资源，运行START_SERVER.bat。看见ResourceReady与FoundationReady后，服务监听本机7001/10019，独立等待客户端连接。没有客户端连接时服务也可以保持运行。
 

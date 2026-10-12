@@ -4,7 +4,7 @@
 
 ## 第一次开始开发
 
-确认当前分支和已有修改，按README准备Git/.NET10 SDK，执行BUILD.bat和TEST.bat --suite basic。基础检查不要求PVF；实际运行使用仓库已配齐的只读Data资源；额外客户端或原始证据按Setup另行配置。打开Server/Serve100.Next.slnx可以编辑五项目。
+确认当前分支和已有修改，按README准备Git/.NET10 SDK，执行BUILD.bat和TEST.bat --suite basic。基础检查不要求PVF；实际运行或full测试前按Setup自行提供匹配PVF，放到 `Server/Data/Pvf/Script.pvf` 并校验。其余三个配套资源随Git提供，所有运行资源保持只读；额外客户端或原始证据按Setup另行配置。打开Server/Serve100.Next.slnx可以编辑五项目。
 
 首次追请求可看城镇移动：LocalEntryPackets读取35/623字段 → LocalEntryModule适配命令 → LocalEntryExecutor/LocalTownRoutes验证 → SqliteStateStore.LocalEntry保存 → GameSession发布结果。35/623当前没有通用成功回复，不能为了显示成功自行加ACK；具体边界见[Town](Docs/Modules/Town.md)。
 
@@ -42,4 +42,4 @@ Issue/PR的正文以Docs/Templates为来源，平台副本通过[模板工具](T
 
 正式文档按[唯一归属](Docs/README.md#文档归属与修改规则)维护当前事实，不逐轮追加测试计数、日志路径、现场进程身份或开发记忆。需要复核的最终行为归入所属模块，不让本地笔记成为阅读前提。
 
-交接使用[Handoff](Docs/Templates/Handoff.md)，给出分支/提交、已完成、未完成、运行命令和外部输入要求。本次配套资源交付范围以[资源清单](Server/Data/resource-manifest.json)为准，Issue/PR不另外附其他profile、原始抓包、玩家库或客户端；保留第三方来源和署名，当前顶层许可见[LICENSE_STATUS](LICENSE_STATUS.md)。
+交接使用[Handoff](Docs/Templates/Handoff.md)，给出分支/提交、已完成、未完成、运行命令和外部输入要求。Git资源交付范围以[资源清单](Server/Data/resource-manifest.json)的 `IncludedInGit` 标记为准；本地 `Script.pvf` 保留但不提交，禁止用 `git add -f` 绕过忽略规则。Issue/PR不另附PVF、其他profile、原始抓包、玩家库或客户端；保留第三方来源和署名，当前顶层许可见[LICENSE_STATUS](LICENSE_STATUS.md)。
