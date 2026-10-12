@@ -367,13 +367,17 @@ internal static class GranForestTests
         {write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareCreateAsync(account,"HINTQUAL",new InitializedTemplates().Get(0)!,1,default))
         {write.Commit();account=write.Proposed;}
-        var character=account.Characters.Single() with {Town=38,Area=2,X=1085,Y=249};
-        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=character,Characters=[character]},false,default))
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {write.Commit();account=write.Proposed;}
+        var character=account.Selected! with {Town=38,Area=2,X=1085,Y=249,Revision=checked(account.Selected!.Revision+1)};
+        using(var write=await store.PrepareSaveAsync(account,account with {Selected=character,Characters=[character]},false,default))
+        {write.Commit();account=write.Proposed;}
+        Check.Equal(LocalEntryPhase.TownReady,account.Phase);Check.Equal((ushort)38,account.Selected!.Town);
+        Check.Equal((ushort)2,account.Selected.Area);
         var assets=await store.ReadAssetsAsync(account,default);var quests=HintQuests();var catalog=new QuestHintCatalog();
         var executor=new LocalDungeonExecutor(store,Routes(),catalog,new FoundationExecutor(),store,quests);var run=LocalDungeonState.Empty;
         var selector=(LocalDungeonOutcome)(await executor.ExecuteAsync(new LocalDungeonSelectCommand(0),Context(),default)).Outcome!;
-        Check.Equal(LocalDungeonStatus.SelectorOpened,selector.Result);run=selector.Run;
+        Check.True(selector.Result==LocalDungeonStatus.SelectorOpened,$"Expected SelectorOpened, got {selector.Result}: {selector.Reason}");run=selector.Run;
         // Independent domain inputs cover both absent sentinels and the native U16 range boundary.
         foreach(uint hint in new[]{0U,uint.MaxValue,3146U,65535U})
             await Enter(hint,LocalDungeonStatus.EntryStarted,0,58548,0,[]);
