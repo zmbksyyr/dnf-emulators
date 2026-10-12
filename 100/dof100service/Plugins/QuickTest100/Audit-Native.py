@@ -12,6 +12,8 @@ with path.open('rb') as f:
 assert digest=='af04467894364a0224c6cb9adc4c1a89663e6dcc9191c813a067b46a6cb4507e'
 source=(Path(__file__).parent/'native'/'quicktest100.c').read_text(encoding='utf-8')
 audio_header=(Path(__file__).parent/'native'/'audio-trace.h').read_text(encoding='utf-8')
+motion_header=(Path(__file__).parent/'native'/'motion-speed.h').read_text(encoding='utf-8')
+town_multiplier=int(re.search(r'QT_TOWN_SPEED_MULTIPLIER=(\d+)',motion_header)[1])
 with path.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as data:
     pe=struct.unpack_from('<I',data,0x3c)[0]
     assert data[pe:pe+4]==b'PE\0\0'
@@ -149,7 +151,7 @@ with path.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as da
         'AxisEntries':['0x3c2e050','0x3c2e600'],'AxisABI':'int32_t(void *actor)',
         'RefreshEntry':'0x3c0b8c0','RefreshABI':'void(void *actor)',
         'RawPath':'56af810 float+1 -> town+dd4 -> signed axis getters -> physics slot20',
-        'Multiplier':10,'Preserves':'signed direction, zero, diagonal constants and original stop logic',
+        'Multiplier':town_multiplier,'Preserves':'signed direction, zero, diagonal constants and original stop logic',
         'CallEdgesVerified':len(town_calls),'GameMovement':'USER_ACCEPTANCE_PENDING'}
     # The sample hook replaces only the six-byte virtual GetDeviceState call.
     # Preserve the native device/buffer/length register setup and dispatch ABI:
@@ -182,17 +184,58 @@ with path.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as da
         'ActorOwnerField':'actor/controller+0x138','MapField':'controller+0x1968','XYFields':['wrapper+0x138','wrapper+0x13c'],
         'OwnerVector':['group+0x10','group+0x18'],'GroupLimit':2048,'ActorFamily':0x211,
         'LateInstallWithoutCapturedACK':'wait for the next normal room event','ModeAloneAuthorizesLoad':False}
-    slots={0x80:0x3bd5a90,0x8c8:0x3c7df40,0xa18:0x3ce3fb0,0xa20:0x3c762c0,0xf8:0x3d5bd40}
+    # Independent native consumers pin team semantics and source/target ABI;
+    # this does not infer hostility from object family or a template/NPC ID.
+    assert read(0x3de6370,7)==bytes.fromhex('8B81F80C0000C3')
+    assert read(0x2724665,9)==bytes.fromhex('FF90C00800008945BB')
+    assert read(0x2724a61,7)==bytes.fromhex('488B3590279607')
+    assert 0x2724a68+struct.unpack('<i',read(0x2724a64,4))[0]==0xa0871f8
+    assert struct.unpack('<Q',read(0xa0871f8,8))[0]==base+0x78412ac
+    assert read(0x78412ac,5)==b'team\0'
+    assert read(0x2724a83,6)==bytes.fromhex('8B55BB488B0F')
+    call(0x2724a89,0xe8470)
+    call(0x282d709,0x2a8f530)
+    assert read(0x282d711,13)==bytes.fromhex('488BD7488BC841FF90F0080000')
+    assert read(0x282d71e,2)==bytes.fromhex('84C0')
+    # Native predicate's [100,200) category and its final signed team compare.
+    assert read(0x3de7ab7,12)==bytes.fromhex('498D429C4883F863770EB201')
+    assert read(0x3de7c53,31)==bytes.fromhex('488B06488BCEFF90C0080000498B17498BCF8BD8FF92C00800003BC30F95C0')
+    guard_header=(Path(__file__).parent/'native'/'enemy-target.h').read_text(encoding='utf-8')
+    assert 'player_team!=0' in guard_header and 'actor_team<100 || actor_team>=200' in guard_header
+    assert 'hostile==1?QT_TARGET_HOSTILE' in guard_header
+    assert guard_header.index('if(target!=QT_TARGET_HOSTILE)')<guard_header.index('return effect(context);')
+    effect=source[source.index('static int apply_native_kill('):source.index('static int kill_actor(')]
+    kill=source[source.index('static int kill_actor('):source.index('static void process_hotkeys(')]
+    probe=source[source.index('static int probe_native_target('):source.index('static int apply_native_kill(')]
+    bootstrap=source[source.index('static __declspec(noinline) int read_bootstrap_room('):source.index('static void bootstrap_room(')]
+    assert source.count('apply_native_kill')==2
+    assert 'qt_guarded_kill(&target,probe_native_target,apply_native_kill)' in kill
+    for mutation in ['FN(void (*)(void *,void *),0x3f04a70)(controller,canonical)', 'VFN(HpSetter,actor,0xa18)(actor,0,canonical,1)']:
+        assert mutation in effect and source.count(mutation)==1 and mutation not in kill and mutation not in probe
+    for obj in ['canonical','actor']:
+        for slot,target in [('8c0','3de6370'),('8f0','3de7a20')]:
+            assert f'vslot(target->{obj},0x{slot},0x{target})' in probe
+    assert 'qt_target_relation(' in probe
+    assert 'target->canonical,0x8f0)(target->canonical,target->actor)' in source
+    assert bootstrap.index('probe_native_target(&target)!=QT_TARGET_HOSTILE')<bootstrap.index('snapshot->keys[snapshot->count++]')
+    enemy_target={'TeamGetter':{'Slot':'0x8c0','RVA':'0x3de6370','ABI':'int32_t(actor)','Field':'actor+0xcf8'},
+        'Relation':{'Slot':'0x8f0','RVA':'0x3de7a20','ABI':'uint8_t(source player, target actor)','RequiredReturn':1},
+        'LocalTeam':0,'EnemyTeamRange':[100,200],'UpperExclusive':True,
+        'Evidence':['native Lua debug team consumer 0x27244b0','native predicate caller 0x282d717','native relation category 0x3de7ab7'],
+        'Protection':'same-side, special friendly, neutral, unsupported getters/teams and rejected native relations have no plugin attribution/HP writes',
+        'Paths':['normal room live guard','late bootstrap filter and live guard'],
+        'TemplateBlacklist':False,'GameUI':'NOT_OBSERVED'}
+    slots={0x80:0x3bd5a90,0x8c0:0x3de6370,0x8c8:0x3c7df40,0x8f0:0x3de7a20,0xa18:0x3ce3fb0,0xa20:0x3c762c0,0xf8:0x3d5bd40}
     for table in [0x7f78f20,0x7fe0820,0x77bd078]:
         for slot,target in slots.items():assert struct.unpack('<Q',read(table+slot,8))[0]==base+target
         assert struct.unpack('<Q',read(table+0xf0,8))[0]==base+0x3bd2d80
-    player={hex(slot):hex(struct.unpack('<Q',read(0x838f190+slot,8))[0]-base) for slot in [0x4e8,0x780,0xf88,0x16b8]}
-    assert player=={'0x4e8':'0x3c7c1d0','0x780':'0x3d5bb40','0xf88':'0x3d4b200','0x16b8':'0x3cb7200'}
+    player={hex(slot):hex(struct.unpack('<Q',read(0x838f190+slot,8))[0]-base) for slot in [0x4e8,0x780,0x8c0,0x8f0,0xf88,0x16b8]}
+    assert player=={'0x4e8':'0x3c7c1d0','0x780':'0x3d5bb40','0x8c0':'0x3de6370','0x8f0':'0x3de7a20','0xf88':'0x3d4b200','0x16b8':'0x3cb7200'}
     rdata_start=0x7155000
     rdata=read(rdata_start,0x2f30000)
     u32=lambda r:struct.unpack('<I',read(r,4))[0]
     u64=lambda r:struct.unpack('<Q',read(r,8))[0]
-    short_slots={0x80:0x3bd5a90,0x4e8:0x3c7c1d0,0x780:0x3e31cb0,0xf0:0x3bd2d80,0xf8:0x3bd40d0,0x8c8:0x3c7df40,0xa20:0x3c762c0}
+    short_slots={0x80:0x3bd5a90,0x4e8:0x3c7c1d0,0x780:0x3e31cb0,0xf0:0x3bd2d80,0xf8:0x3bd40d0,0x8c0:0x3de6370,0x8c8:0x3c7df40,0x8f0:0x3de7a20,0xa20:0x3c762c0}
     ordinary_tables={}
     for target,expected_count in [(0x3e4d750,249),(0x4725820,173)]:
         tables=[]; pos=-1; needle=struct.pack('<Q',base+target)
@@ -217,6 +260,6 @@ with path.open('rb') as f, mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) as da
         ordinary_tables[hex(target)]=[hex(t) for t in tables]
     wrapper=read(0x472594b,5)
     assert wrapper[0]==0xe9 and 0x4725950+struct.unpack_from('<i',wrapper,1)[0]==0x3e4d750
-report={'ImageSHA256':digest,'ProfileSignatures':signatures,'NativeCallsVerified':3,'KeyboardSampleHook':keyboard_sample,'RoomBootstrap':room_bootstrap,'ChatOutput':chat_output,'TownMotion':town_motion,'AudioTrace':audio_trace,'TrampolinesWholeNonRelativeInstructions':True,'ProxyTablesVerified':3,'OrdinaryMonsterTablesVerified':422,'OrdinaryTables':ordinary_tables,'PlayerTable':player,'NativeUI':'NOT_OBSERVED','RunningMemory':'NOT_OBSERVED','Scope':'Readonly AF static research image; runtime loader additionally pins C1 executable and DLL verifies signatures before installing'}
+report={'ImageSHA256':digest,'ProfileSignatures':signatures,'NativeCallsVerified':3,'KeyboardSampleHook':keyboard_sample,'RoomBootstrap':room_bootstrap,'EnemyTarget':enemy_target,'ChatOutput':chat_output,'TownMotion':town_motion,'AudioTrace':audio_trace,'TrampolinesWholeNonRelativeInstructions':True,'ProxyTablesVerified':3,'OrdinaryMonsterTablesVerified':422,'OrdinaryTables':ordinary_tables,'PlayerTable':player,'NativeUI':'NOT_OBSERVED','RunningMemory':'NOT_OBSERVED','Scope':'Readonly AF static research image; runtime loader additionally pins C1 executable and DLL verifies signatures before installing'}
 Path(a.out).write_text(json.dumps(report,indent=2),encoding='utf-8')
-print(json.dumps({'StaticAudit':'PASS','Signatures':len(signatures),'CallTargets':3,'ChatOutput':'PASS','ChatCallEdges':len(chat_calls),'TownMotion':'PASS','TownCallEdges':len(town_calls),'KeyboardSampleHook':'PASS','AudioTrace':'PASS','OrdinaryMonsterTables':422,'ProxyTables':3,'NativeUI':'NOT_OBSERVED'}))
+print(json.dumps({'StaticAudit':'PASS','Signatures':len(signatures),'CallTargets':3,'EnemyTarget':'PASS','ChatOutput':'PASS','ChatCallEdges':len(chat_calls),'TownMotion':'PASS','TownCallEdges':len(town_calls),'KeyboardSampleHook':'PASS','AudioTrace':'PASS','OrdinaryMonsterTables':422,'ProxyTables':3,'NativeUI':'NOT_OBSERVED'}))

@@ -94,6 +94,7 @@ try {
     $dll = Join-Path $runDir 'DNF100QuickTest.dll'
     Run-Checked 'native-build' $Compiler (@('build-lib','-dynamic') + $cc + @('native/quicktest100.c',('-femit-bin='+$dll),'-luser32'))
     Run-Checked 'logic-build' $Compiler (@('build-exe') + $cc + @('native/quicktest-tests.c',('-femit-bin='+(Join-Path $runDir 'quicktest-tests.exe'))))
+    Run-Checked 'enemy-target-build' $Compiler (@('build-exe') + $cc + @('native/enemy-target-tests.c',('-femit-bin='+(Join-Path $runDir 'enemy-target-tests.exe'))))
     Run-Checked 'input-filter-build' $Compiler (@('build-exe') + $cc + @('native/input-filter-tests.c',('-femit-bin='+(Join-Path $runDir 'input-filter-tests.exe'))))
     Run-Checked 'room-bootstrap-build' $Compiler (@('build-exe') + $cc + @('native/room-bootstrap-tests.c',('-femit-bin='+(Join-Path $runDir 'room-bootstrap-tests.exe'))))
     Run-Checked 'ui-log-build' $Compiler (@('build-exe') + $cc + @('native/ui-log-tests.c',('-femit-bin='+(Join-Path $runDir 'ui-log-tests.exe'))))
@@ -101,6 +102,7 @@ try {
     Run-Checked 'audio-trace-build' $Compiler (@('build-exe') + $cc + @('native/audio-trace-tests.c',('-femit-bin='+(Join-Path $runDir 'audio-trace-tests.exe'))))
     Run-Checked 'install-build' $Compiler (@('build-exe') + $cc + @('native/install-tests.c',('-femit-bin='+(Join-Path $runDir 'install-tests.exe'))))
     Run-Checked 'logic-tests' (Join-Path $runDir 'quicktest-tests.exe') @()
+    Run-Checked 'enemy-target-tests' (Join-Path $runDir 'enemy-target-tests.exe') @()
     Run-Checked 'input-filter-tests' (Join-Path $runDir 'input-filter-tests.exe') @()
     Run-Checked 'room-bootstrap-tests' (Join-Path $runDir 'room-bootstrap-tests.exe') @()
     Run-Checked 'ui-log-tests' (Join-Path $runDir 'ui-log-tests.exe') @()

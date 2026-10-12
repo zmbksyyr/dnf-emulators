@@ -6,6 +6,7 @@
 #include <stdarg.h>
 #include "quicktest.h"
 #include "actor-profile.h"
+#include "enemy-target.h"
 #include "input-filter.h"
 #include "room-bootstrap.h"
 #include "ui-log-bridge.h"
@@ -76,6 +77,7 @@ static void log_line(const char *format,...){
      * User-facing state, scene, room summaries and failures enter the UI. */
     if(strncmp(format,"[窗口加载]",strlen("[窗口加载]")) &&
        strncmp(format,"[秒杀] 跳过未支持的对象",strlen("[秒杀] 跳过未支持的对象")) &&
+       strncmp(format,"[秒杀] 保留对象",strlen("[秒杀] 保留对象")) &&
        strncmp(format,"[秒杀] 对象校验失败",strlen("[秒杀] 对象校验失败")) &&
        strncmp(format,"[移速] 已刷新原生运动",strlen("[移速] 已刷新原生运动")) &&
        strncmp(format,"[移速] 原生读取已放大",strlen("[移速] 原生读取已放大")))
@@ -138,6 +140,8 @@ static const Signature signatures[]={
     ,{0x3c0b8c0,"48895C24084889742410574883EC20488BF1E87927020048"}
     ,{0x3c2c0f0,"483B0DD17B8B060F848304350033C0C3"}
     ,{0x3e7fb30,"488B41084885C07504488D4118C3"}
+    ,{0x3de6370,"8B81F80C0000C3"}
+    ,{0x3de7a20,"48895C240848896C241848897424205741544155415641574883EC50488BF24C8BF9"}
 };
 /* UI incompatibility disables this optional sink, retaining playtest features
  * and the file log. These signatures are independently checked on the AF image. */
@@ -303,6 +307,47 @@ static int local_parameter(void *parameter){
     if(!player || !vslot(player,0xf88,0x3d4b200))return 0;
     return parameter==VFN(void *(*)(void *,int),player,0xf88)(player,3);
 }
+typedef struct {
+    uint16_t key;
+    int profile,getters_valid;
+    void *actor,*canonical,*owner;
+    int32_t player_team,actor_team;
+} QuickTestNativeKill;
+static uint8_t native_enemy_relation(void *context){
+    QuickTestNativeKill *target=context;
+    /* Verified Win64 ABI: RCX=source player, RDX=target, AL=hostility.
+     * Keep native relationship overrides and immunity decisions. */
+    return VFN(uint8_t (*)(void *,void *),target->canonical,0x8f0)(target->canonical,target->actor);
+}
+static int probe_native_target(void *context){
+    QuickTestNativeKill *target=context;
+    if(target->actor==target->canonical)return QT_TARGET_PROTECTED;
+    target->getters_valid=vslot(target->canonical,0x8c0,0x3de6370) &&
+        vslot(target->canonical,0x8f0,0x3de7a20) &&
+        vslot(target->actor,0x8c0,0x3de6370) && vslot(target->actor,0x8f0,0x3de7a20);
+    if(!target->getters_valid)return QT_TARGET_UNKNOWN;
+    target->player_team=VFN(int32_t (*)(void *),target->canonical,0x8c0)(target->canonical);
+    target->actor_team=VFN(int32_t (*)(void *),target->actor,0x8c0)(target->actor);
+    return qt_target_relation(target->getters_valid,target->player_team,target->actor_team,native_enemy_relation,target);
+}
+static int apply_native_kill(void *context){
+    QuickTestNativeKill *target=context;
+    void *actor=target->actor,*canonical=target->canonical,*owner=target->owner;
+    uint16_t key=target->key;
+    if(target->profile==QT_ACTOR_PROXY){
+        void *controller=READ(void *,(uint8_t *)actor+0xbf50);
+        if(!controller || READ(void *,(uint8_t *)controller+0x68)!=actor)return kill_failure(key,"代理怪物控制器");
+        /* Run attribution only after the live hostile-target guard. */
+        FN(void (*)(void *,void *),0x3f04a70)(controller,canonical);
+        void *associated=FN(ObjectGetter,0x3ef9de0)(controller);
+        if(associated!=canonical || !vslot(associated,0x780,0x3d5bb40) ||
+           VFN(ObjectGetter,associated,0x780)(associated)!=owner)return kill_failure(key,"代理怪物击杀归属");
+    }
+    /* Ordinary monsters set ownership themselves. Never read player-only
+     * BF50/0x22b8 on their shorter objects/vtables. */
+    VFN(HpSetter,actor,0xa18)(actor,0,canonical,1);
+    return VFN(HpGetter,actor,0xa20)(actor)==0?1:kill_failure(key,"原生生命值更新");
+}
 static int kill_actor(uint16_t key){
     void *player=local_player();
     if(!player)return 0;
@@ -326,20 +371,16 @@ static int kill_actor(uint16_t key){
     if(FN(void *(*)(void *),0x31e01c0)(actor)!=actor)return kill_failure(key,"怪物原生类型");
     if(VFN(KeyGetter,actor,0xf8)(actor)!=key)return kill_failure(key,"怪物网络标识");
     if(VFN(DeathGetter,actor,0x8c8)(actor) || VFN(HpGetter,actor,0xa20)(actor)<=0)return 2;
-    if(profile==QT_ACTOR_PROXY){
-    void *controller=READ(void *,(uint8_t *)actor+0xbf50);
-    if(!controller || READ(void *,(uint8_t *)controller+0x68)!=actor)return kill_failure(key,"代理怪物控制器");
-    /* Native attribution setter must run while still alive. A zero-HP call
-     * without this step can produce an ownerFFFF death that the server rejects. */
-    FN(void (*)(void *,void *),0x3f04a70)(controller,canonical);
-    void *associated=FN(ObjectGetter,0x3ef9de0)(controller);
-    if(associated!=canonical || !vslot(associated,0x780,0x3d5bb40) ||
-       VFN(ObjectGetter,associated,0x780)(associated)!=owner)return kill_failure(key,"代理怪物击杀归属");
-    }
-    /* Ordinary monsters set native ownership before HP themselves. Their
-     * shorter vtables and objects have no player-only 0x22b8/BF50 contract. */
-    VFN(HpSetter,actor,0xa18)(actor,0,canonical,1);
-    return VFN(HpGetter,actor,0xa20)(actor)==0?1:kill_failure(key,"原生生命值更新");
+    QuickTestNativeKill target={.key=key,.profile=profile,.actor=actor,.canonical=canonical,.owner=owner,
+        .player_team=INT32_MIN,.actor_team=INT32_MIN};
+    /* A network room row or bootstrap snapshot is never permission to kill.
+     * Resolve and probe the live actor before BOTH attribution and HP writes. */
+    int result=qt_guarded_kill(&target,probe_native_target,apply_native_kill);
+    if(result==QT_KILL_PROTECTED || result==QT_KILL_UNCLASSIFIED)
+        log_line("[秒杀] 保留对象：actor=%u，profile=%d，player_team=%ld，actor_team=%ld，getters=%d，reason=%s",
+            key,profile,(long)target.player_team,(long)target.actor_team,target.getters_valid,
+            result==QT_KILL_PROTECTED?"非敌对":"阵营或原生关系未确认");
+    return result;
 }
 static void process_hotkeys(uint32_t mode){
     /* Only the verified scene-update consumer owns feature state. The input
@@ -355,7 +396,7 @@ static void process_hotkeys(uint32_t mode){
     unsigned changed=qt_apply_hotkeys(&g_state,pending);
     if(changed&QT_HOTKEY_KILL){
         InterlockedExchange(&g_kill,g_state.kill_enabled);
-        log_line(g_state.kill_enabled?"[秒杀] 开启：自动秒杀当前及后续房间怪物（加载完成后生效）":"[秒杀] 关闭：停止自动秒杀");
+        log_line(g_state.kill_enabled?"[秒杀] 开启：仅秒杀已确认敌对的怪物，保留友方与未确认对象（加载完成后生效）":"[秒杀] 关闭：停止自动秒杀");
     }
     if(changed&QT_HOTKEY_SPEED){
         InterlockedExchange(&g_speed,g_state.speed_enabled);
@@ -377,17 +418,18 @@ static void process_room(uint32_t mode){
     if(g_room_thread!=GetCurrentThreadId()){
         if(!g_room_logged){log_line("[秒杀] 当前房间未处理：网络房间事件与场景更新线程不一致");g_room_logged=1;}return;
     }
-    LONG epoch=g_epoch;uint64_t started=GetTickCount64();unsigned triggered=0,skipped=0;
+    LONG epoch=g_epoch;uint64_t started=GetTickCount64();unsigned triggered=0,skipped=0,protected=0;
     for(size_t i=0;i<g_state.count;i++){
         if(g_input_failed || epoch!=g_epoch || g_lost || !g_kill)break;
         if(g_state.handled[i])continue;
         int result=kill_actor(g_state.keys[i]);
         if(result<0){g_state.kill_enabled=0;InterlockedExchange(&g_kill,0);log_line("[秒杀] 自动关闭：怪物或玩家原生对象校验失败，actor=%u",g_state.keys[i]);break;}
-        if(result){g_state.handled[i]=1;if(result==1)triggered++;if(result==3)skipped++;}
+        if(result){g_state.handled[i]=1;if(result==1)triggered++;if(result==3 || result==QT_KILL_UNCLASSIFIED)skipped++;if(result==QT_KILL_PROTECTED)protected++;}
         if(GetTickCount64()-started>=8)break;
     }
     if(triggered)log_line("[秒杀] 房间 map=%u：已触发 %u 只怪物秒杀，死亡上报由原生流程完成",g_state.map,triggered);
-    if(skipped)log_line("[秒杀] 本房跳过 %u 个未支持对象，详情见文件日志。",skipped);
+    if(protected)log_line("[秒杀] 本房保留 %u 个非敌对对象，不修改生命值与击杀归属。",protected);
+    if(skipped)log_line("[秒杀] 本房跳过 %u 个类型或敌我关系未确认对象，详情见文件日志。",skipped);
 }
 static __declspec(noinline) int read_bootstrap_identity(QuickTestRoomIdentity *identity){
     void *scene=READ(void *,g_base+0xa236bf0);
@@ -408,6 +450,8 @@ static __declspec(noinline) int read_bootstrap_room(QuickTestRoomSnapshot *snaps
     if(!read_bootstrap_identity(&snapshot->identity))return 0;
     const QuickTestRoomIdentity *identity=&snapshot->identity;
     size_t count=(identity->end-identity->begin)/sizeof(void *);snapshot->count=0;
+    void *player=local_player();
+    if(!player || !vslot(player,0x4e8,0x3c7c1d0) || VFN(ObjectGetter,player,0x4e8)(player)!=player)return 0;
     /* Enumerate only this room's native owner vector. Other world groups and
      * actors that have not reached this group are outside the bootstrap. */
     for(size_t i=0;i<count;i++){
@@ -416,6 +460,8 @@ static __declspec(noinline) int read_bootstrap_room(QuickTestRoomSnapshot *snaps
         uint32_t family=READ(uint32_t,(uint8_t *)actor+0x110);if(family!=0x211)continue;
         int profile=qt_actor_profile(slot_rva(actor,0x80),slot_rva(actor,0xf8),slot_rva(actor,0x8c8),slot_rva(actor,0xa20),slot_rva(actor,0xa18));
         if(!qt_bootstrap_monster(family,READ(uintptr_t,(uint8_t *)actor+0x138)==identity->group,profile))continue;
+        QuickTestNativeKill target={.profile=profile,.actor=actor,.canonical=player};
+        if(probe_native_target(&target)!=QT_TARGET_HOSTILE)continue;
         if(snapshot->count==QT_MAX_ACTORS)return 0;
         uint32_t key=VFN(KeyGetter,actor,0xf8)(actor);
         if(key<402 || key>=UINT16_MAX)return 0;
