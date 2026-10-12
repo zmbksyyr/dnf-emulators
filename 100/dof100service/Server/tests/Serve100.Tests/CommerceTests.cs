@@ -82,5 +82,11 @@ internal static partial class CommerceTests
         Check.Equal(2u,FixtureCatalog(equipment:true).DisassemblyRewards(20,new Random(1))[10]);
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:"[impossible contents]\n`disjoint`\n[/impossible contents]\n").DisassemblyRewards(20));
         Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,disassemblySuffix:"[event result]\n20 10 100\n[/event result]\n").DisassemblyRewards(20));
+        const string cube="[stackable type]\n`[material]` 2\n[attach type]\n`[free]`\n[item group name]\n`cube stuff`\n[minimum level]\n1\n[usable job]\n`[all]`\n";
+        var cubeTemplate=LocalPvfItemTemplates.Parse(3037,false,cube,new string('A',64));
+        Check.Equal(LocalItemKind.Stackable,cubeTemplate.Kind);Check.Equal((ushort)121,cubeTemplate.FirstBagSlot);Check.Equal((ushort)176,cubeTemplate.LastBagSlot);
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3038,false,cube,new string('A',64)));
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("cube stuff","special"),new string('A',64)));
+        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3037,false,cube.Replace("[free]","[account]"),new string('A',64)));
     }
 }

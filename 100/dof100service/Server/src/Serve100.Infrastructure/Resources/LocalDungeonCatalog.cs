@@ -120,7 +120,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
-                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText)});
+                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText),NpcTemplates=UnconditionalNpcs(mapText)});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
@@ -164,6 +164,17 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
             codes.Add(code);
         }
         return codes.MoveToImmutable();
+    }
+    private static ImmutableHashSet<uint> UnconditionalNpcs(string map)
+    {
+        var blocks=Regex.Matches(map,@"^\[NPC\]\s*(.*?)^\[/NPC\]",RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        if(blocks.Count!=1)return ImmutableHashSet<uint>.Empty;
+        string block=blocks[0].Groups[1].Value;
+        var rows=Regex.Matches(block,@"\G\s*(\d+)\s+`\[(?:left|right)\]`\s+-?\d+\s+-?\d+\s+-?\d+",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        int consumed=rows.Count==0?0:rows[^1].Index+rows[^1].Length;
+        // A conditional/unknown placement is not permission to interact with a shop.
+        if(!string.IsNullOrWhiteSpace(block[consumed..]))return ImmutableHashSet<uint>.Empty;
+        return rows.Cast<Match>().Select(row=>uint.Parse(row.Groups[1].Value,CultureInfo.InvariantCulture)).ToImmutableHashSet();
     }
     private static string Section(string text,string tag,bool optional=false)
     {var m=Match(text,@"^\["+Regex.Escape(tag)+@"\]\s*(.*?)(?=^\[|\z)");return m.Success?m.Groups[1].Value:optional?"":throw new InvalidDataException("Maze section missing: "+tag);}

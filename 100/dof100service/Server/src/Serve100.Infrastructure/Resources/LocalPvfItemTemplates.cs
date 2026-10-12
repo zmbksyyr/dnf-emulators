@@ -45,7 +45,11 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         else
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|4)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|2|4)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            if(match.Groups[2].Value=="2" && (id!=3037 || !match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
+                || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`"
+                || CommerceResourceTexts.Section(definition,"item group name").Trim()!="`cube stuff`"))
+                throw new InvalidDataException("Stackable subtype requires an unsupported material/detail owner");
             if(match.Groups[2].Value=="4" &&
                 (!match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase) || !BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires an unsupported use/detail owner");

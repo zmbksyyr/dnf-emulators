@@ -10,11 +10,13 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly CommerceResourceTexts _resources;
     private readonly Dictionary<(ushort Town,ushort Area,uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
     private readonly Dictionary<(ushort Town,ushort Area,uint Npc),byte> _placements=[];
+    private readonly HashSet<(uint Npc,uint Shop)> _dungeonShops=[];
+    private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _dungeonNpc=[];
     private readonly Dictionary<uint,LocalCashOffer> _cash=[];
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Select(o=>o.TemplateId).Concat(_cash.Values.Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Select(o=>o.TemplateId))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
     public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
@@ -22,7 +24,7 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
     private LocalCommerceCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public int Prepare()
     {
-        if(_prepared)return _npc.Count+_cash.Count;
+        if(_prepared)return _npc.Count+_dungeonNpc.Count+_cash.Count;
         string town=_resources.Text(_resources.Resolve("town",38));var npcCatalog=new LocalPvfNpcShopCatalog(_resources);
         var supported=new HashSet<uint>();
         foreach(Match block in Regex.Matches(town,@"(?ims)^\[area\]\s*(.*?)^\[/area\]"))
@@ -55,6 +57,40 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
                 }
             }
         }
+        // Only the matched native clear-visible Delilah role is admitted.
+        // Placement remains a fact of the current parsed dungeon room.
+        if(_resources.TryResolve("npc",1000) is {} delilahPath)
+        {
+            string npcScript=_resources.Text(delilahPath);
+            var roles=Regex.Matches(CommerceResourceTexts.Block(npcScript,"role"),@"`\[simple shop\]`\s+(\d+)",RegexOptions.IgnoreCase);
+            if(CommerceResourceTexts.Section(npcScript,"visible on dungeon clear").Trim()=="1")
+                foreach(Match role in roles)
+                {
+                    uint shop=uint.Parse(role.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);
+                    if(shop!=1000)continue;
+                    string script=_resources.Text(_resources.Resolve("itemshop",shop));
+                    if(CommerceResourceTexts.Section(script,"NPC").Trim()!="1000")continue;
+                    // Validate the closed shop grammar even when no product is supported.
+                    try{LocalPvfNpcShopCatalog.ParseProducts(script,0);}catch(InvalidDataException){continue;}
+                    _dungeonShops.Add((1000,shop));
+                    for(byte job=0;job<16;job++)
+                        foreach(long id in LocalPvfNpcShopCatalog.ParseProducts(script,job))
+                        {
+                            try
+                            {
+                                bool equipment=_resources.TryResolve("equipment",id) is {};
+                                string definition=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
+                                var offer=LocalPvfNpcShopCatalog.DungeonOffer((uint)id,definition,equipment);
+                                foreach(var material in offer.Materials)
+                                    if(_resources.TryResolve("equipment",material.TemplateId) is not null || _resources.TryResolve("stackable",material.TemplateId) is null)
+                                        throw new InvalidDataException("Dungeon shop purchase material is not stackable");
+                                _dungeonNpc[(1000,shop,job,(uint)id)]=offer;supported.Add((uint)id);
+                                foreach(var material in offer.Materials)supported.Add(material.TemplateId);
+                            }
+                            catch(InvalidDataException){/* Unsupported products remain unavailable without relaxing merchant placement. */}
+                        }
+                }
+        }
         var cashCatalog=new LocalPvfCashShopCatalog(_resources);
         foreach(uint commodity in cashCatalog.Commodities)
         {
@@ -64,7 +100,7 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
         }
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
-        _prepared=true;return _npc.Count+_cash.Count;
+        _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;
     }
     // Explicit startup preload also covers already saved ordinary instances and reward inputs.
     public void PreheatItem(uint id)
@@ -84,6 +120,18 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
     {Ready();if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");}
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
     {RequireNpc(character,npc);return _npc.GetValueOrDefault((character.Town,character.Area,npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
+    public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
+    {
+        Ready();
+        if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
+            || !room.NpcTemplates.Contains(npc) || !_dungeonShops.Contains((npc,shop)))
+            throw new InvalidDataException("NPC/shop is absent from the cleared dungeon room");
+    }
+    public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
+    {
+        RequireDungeonShop(character,dungeon,room,npc,shop);
+        return _dungeonNpc.GetValueOrDefault((npc,shop,character.Job,template))??throw new InvalidDataException("Dungeon NPC product is unavailable or has unsupported pricing rules");
+    }
     public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
     {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}
     public uint SalePrice(uint template)

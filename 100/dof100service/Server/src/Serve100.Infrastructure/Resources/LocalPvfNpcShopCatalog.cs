@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using Serve100.Game;
 
@@ -35,16 +36,43 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
     internal static long GoldPrice(string definition)
     {
         // A positive price alone must not bypass an exchange/limited-item rule.
-        foreach (Match tag in Tags(definition))
-        {
-            string key = tag.Groups[1].Value.ToLowerInvariant();
-            if (Regex.IsMatch(key, @"purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date"))
-                throw new InvalidDataException("Special-currency or limited item purchase is not supported");
-        }
+        ValidatePurchaseRules(definition,false);
         long price = OneInteger(CommerceResourceTexts.Section(definition, "price"));
         if (price is <= 0 or > uint.MaxValue)
             throw new InvalidDataException("Item has no supported positive ordinary gold price");
         return price;
+    }
+
+    internal static LocalNpcOffer DungeonOffer(uint item,string definition,bool equipment)
+    {
+        ValidatePurchaseRules(definition,true);
+        string costs=CommerceResourceTexts.Section(definition,"need material").Trim();
+        if(costs.Length==0)return new(item,checked((uint)GoldPrice(definition)),equipment);
+        if(equipment)throw new InvalidDataException("Dungeon material equipment purchase is unsupported");
+        string[] tokens=costs.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length is not (2 or 4) || tokens.Any(t=>!uint.TryParse(t,NumberStyles.None,CultureInfo.InvariantCulture,out uint value) || value==0))
+            throw new InvalidDataException("Dungeon shop material cost must contain one or two positive template/count pairs");
+        var materials=tokens.Chunk(2).Select(pair=>new LocalNpcMaterialCost(uint.Parse(pair[0],CultureInfo.InvariantCulture),uint.Parse(pair[1],CultureInfo.InvariantCulture))).ToImmutableArray();
+        if(materials.Select(m=>m.TemplateId).Distinct().Count()!=materials.Length || materials.Any(m=>m.TemplateId==item))
+            throw new InvalidDataException("Dungeon shop material cost identities are unsupported");
+        // This is the matched Delilah product, outside the native event-cost
+        // modifier list. Other material products need their own price evidence.
+        if(item!=2600655 || materials.Length!=1 || materials[0]!=new LocalNpcMaterialCost(3037,20))
+            throw new InvalidDataException("Dungeon material product has no matched native cost evidence");
+        string priceText=CommerceResourceTexts.Section(definition,"price").Trim();
+        long price=priceText.Length==0?0:OneInteger(priceText);
+        if(price>uint.MaxValue)throw new InvalidDataException("Dungeon shop gold price is outside native range");
+        return new(item,(uint)price,false){Materials=materials};
+    }
+    private static void ValidatePurchaseRules(string definition,bool materials)
+    {
+        foreach (Match tag in Tags(definition))
+        {
+            string key = tag.Groups[1].Value.ToLowerInvariant();
+            if(materials && key=="need material")continue;
+            if (Regex.IsMatch(key, @"purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date"))
+                throw new InvalidDataException("Special-currency or limited item purchase is not supported");
+        }
     }
 
     private void RequireNpcInCurrentArea(LocalCharacter c, uint npc)

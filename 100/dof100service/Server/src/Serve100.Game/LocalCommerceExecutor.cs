@@ -15,7 +15,10 @@ public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) 
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
 public enum LocalCommerceStatus { Bought,CashBought,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure }
-public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState;
+public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
+{
+    public string Scene { get; init; }="";
+}
 public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     ImmutableArray<LocalAssetGrantResult> Grants=default,ImmutableArray<(long Mail,long Claim)> Claims=default,long MailId=0,
     bool Apply=false,string? Reason=null,ushort Error=4,LocalCommerceReplay? Replay=null) : IModuleOutcome
@@ -34,9 +37,23 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var published=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
-        if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town owner");
+        var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
+        bool town=LocalAssetsRules.CanMove(account,run,recovery);
         try
         {
+            var dungeonRoom=town?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && (dungeonRoom is null || commerce is not (LocalNpcBuyCommand or LocalSellCommand)))
+                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or cleared dungeon shop");
+            // Validate the current merchant before replay too: a cached transaction
+            // cannot authorize another room, run or NPC with the same frame sequence.
+            if(dungeonRoom is not null)
+            {
+                var (npc,shop)=commerce switch
+                {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
+                catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
+            }
+            string scene=dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
+                :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
             if(commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
@@ -46,7 +63,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 throw new InvalidDataException("Commerce batch is unavailable");
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
-                && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
+                && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;
@@ -61,10 +78,15 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
                 case LocalNpcBuyCommand buy:
-                    var offer=catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template);uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
+                    var offer=dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
+                        :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
+                    uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
                     if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
                     long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
-                    next=LocalAssetMutations.PlanChange(account,before,[],[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
+                    if(dungeonRoom is not null && (character.Level<Template(offer.TemplateId).MinimumLevel
+                        || (Template(offer.TemplateId).UsableJobs&(1<<character.Job))==0))
+                        throw new InvalidDataException("Dungeon product does not permit selected character");
+                    next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
                     var cashOffer=catalog.ResolveCash(character,cash.Commodity);var cashTemplate=Template(cashOffer.TemplateId);
                     if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
@@ -72,7 +94,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
                     next=LocalAssetMutations.PlanChange(account,before,[],[Grant(cashOffer.TemplateId,cashOffer.Count)],new(Cera:-cashOffer.Cera));status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
-                    catalog.RequireNpc(character,sale.Npc);
+                    if(dungeonRoom is null)catalog.RequireNpc(character,sale.Npc);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     foreach(var line in sale.Rows)
@@ -115,19 +137,38 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
             var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request));}catch{write.Dispose();throw;}
+                commerce is LocalSystemMailCommand?null:request,scene));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
         catch(InvalidDataException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,commerce is LocalCashBuyCommand && ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase)?(ushort)4:(ushort)(commerce is LocalCashBuyCommand?20:4));}
         catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}
     }
+    private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count)
+    {
+        if(offer.Materials.IsDefault || offer.Materials.Length>2 || offer.Materials.Any(m=>m.TemplateId==0 || m.Count==0)
+            || offer.Materials.Select(m=>m.TemplateId).Distinct().Count()!=offer.Materials.Length)
+            throw new InvalidDataException("NPC material purchase cost is invalid");
+        var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();
+        foreach(var material in offer.Materials)
+        {
+            ulong left=checked((ulong)material.Count*count);
+            foreach(var row in LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Template.Kind==LocalItemKind.Stackable
+                && r.Template.TemplateId==material.TemplateId && !r.Attributes.Locked
+                && (r.Attributes.ExpiresAt is null || r.Attributes.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds())).OrderBy(r=>r.Slot))
+            {
+                uint take=(uint)Math.Min(left,row.Count);if(take>0)debits.Add(new(row.InstanceId,take,row));left-=take;if(left==0)break;
+            }
+            if(left!=0)throw new InvalidDataException("Insufficient NPC purchase materials");
+        }
+        return debits.ToImmutable();
+    }
     private sealed class Prepared : IPreparedCommandEffect
     {
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
-            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request)
+            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene)
         {
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
@@ -135,7 +176,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             var grants=LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true);
-            var replay=request is null?null:new LocalCommerceReplay(request,assets.Revision,assets.AccountRevision,result);
+            var replay=request is null?null:new LocalCommerceReplay(request,assets.Revision,assets.AccountRevision,result){Scene=scene};
             Success=new("LocalCommerce",result with {Replay=replay});_failure=new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,beforeAccount,before,Reason:"Commit"));
         }
         public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}

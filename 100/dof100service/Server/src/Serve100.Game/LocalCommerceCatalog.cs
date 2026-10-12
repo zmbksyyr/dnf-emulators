@@ -1,6 +1,10 @@
 namespace Serve100.Game;
 
-public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment);
+public sealed record LocalNpcMaterialCost(uint TemplateId,uint Count);
+public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment)
+{
+    public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
+}
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera);
 public interface ILocalCommerceCatalog
 {
@@ -9,4 +13,8 @@ public interface ILocalCommerceCatalog
     uint SalePrice(uint template);
     IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null);
     void RequireNpc(LocalCharacter character,uint npc);
+    void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
+        =>throw new InvalidDataException("Dungeon NPC shop is not supported");
+    LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
+        =>throw new InvalidDataException("Dungeon NPC product is not supported");
 }
