@@ -36,8 +36,9 @@ public static class LocalDungeonSettlementPackets
     }
     public static LocalDungeonSettlementExit ReadExit(ReadOnlySpan<byte> body)
     {
-        if(body.Length is not (2 or 3) || body[0]!=1 || body[1]>3)
-            throw new ProtocolException("Settlement exit requires action1 and native option0..3");
+        if(body.Length is not (2 or 3) || body[1]>3
+            || !(body[0]==1 || body[0]==2 && body.Length==3 && body[2]==1))
+            throw new ProtocolException("Settlement exit requires action1 or the three-byte action2 option confirmation with trailer1");
         return new(body[0],body[1],body.ToArray().ToImmutableArray());
     }
     public static byte[] BossConfirmed(ushort actor)=>new PacketWriter(4).U8(1).U8(1).U16(actor).Bytes();

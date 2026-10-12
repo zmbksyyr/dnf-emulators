@@ -55,6 +55,9 @@ public static class LocalDungeonSettlementModule
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
                     case LocalDungeonSettlementStatus.EmptyCard:await Reply(71,LocalDungeonSettlementPackets.EmptyFreeCard());break;
+                    case LocalDungeonSettlementStatus.ExitOptionConfirmed:
+                        var confirmation=(LocalDungeonSettlementExitCommand)command;
+                        await Reply(72,LocalDungeonSettlementPackets.Exit(confirmation.Action,confirmation.Option));break;
                     case LocalDungeonSettlementStatus.Exited:
                     case LocalDungeonSettlementStatus.ExitReplay:
                         var option=((LocalDungeonSettlementExitCommand)command).Option;

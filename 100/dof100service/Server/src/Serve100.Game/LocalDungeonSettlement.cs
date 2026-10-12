@@ -22,7 +22,7 @@ public sealed record LocalDungeonCardScrollCommand : SessionCommand;
 public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonEmptyFreeCardCommand : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,EmptyCard,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,EmptyCard,ExitOptionConfirmed,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body);
@@ -202,10 +202,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     {
         CommandEffect Reject(string reason)=>new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Rejected,account,run,old,Reason:reason));
         if(!LocalEntryRules.Owns(account,context.SessionId) || account.Selected is null)throw new LocalEntryLeaseException();
-        if(command.Action!=1 || command.Option>3 || command.CompleteBody.IsDefaultOrEmpty)
+        var bytes=command.CompleteBody;
+        if(bytes.IsDefaultOrEmpty || bytes.Length is not (2 or 3) || command.Option>3
+            || bytes[0]!=command.Action || bytes[1]!=command.Option
+            || !(command.Action==1 || command.Action==2 && bytes.Length==3 && bytes[2]==1))
             return Reject("Unsupported native settlement exit");
         string body=Convert.ToBase64String(command.CompleteBody.AsSpan());
-        if(old?.Exited(account,run)==true)
+        if(command.Action==1 && old?.Exited(account,run)==true)
         {
             // Native outer option3 can confirm an already accepted exit. It must
             // leave town in place and cannot re-enter or override a new active run.
@@ -216,14 +219,19 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         }
         if(old?.Current(account,run)!=true || !old.ResultSent || old.ExitOption is not null)
             return Reject("No current committed settlement result to exit");
-        if(command.Option==1 && !old.LayoutSent)return Reject("Select-other exit before native card layout");
-        if(command.Option==0 && account.Selected.Gameplay.Progression.Fatigue==0)return Reject("No fatigue available for a retry");
+        if(command.Action==1 && command.Option==1 && !old.LayoutSent)return Reject("Select-other exit before native card layout");
+        if(command.Action==1 && command.Option==0 && account.Selected.Gameplay.Progression.Fatigue==0)return Reject("No fatigue available for a retry");
         var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         if(durable.Selected?.Id!=account.Selected.Id || durable.Selected.Revision!=account.Selected.Revision)throw new LocalEntryLeaseException();
         var before=await assetsStore.ReadAssetsAsync(account,token);
         LocalDungeonSettlementRules.ReadEntry(account,before,run);
         if(!before.Receipts.TryGetValue(LocalDungeonSettlementRules.ResultKey(run),out var result) || result.Revision<=0)
             return Reject("Settlement result lacks a permanent receipt");
+        // Native action2 synchronizes the selected window option. Only action1
+        // performs the exit; this read-only acknowledgement cannot publish a
+        // return, consume fatigue or prevent a later selection/actual exit.
+        if(command.Action==2)
+            return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitOptionConfirmed,account,run,old,before));
         var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         // Reuse the actual return transaction and town recovery barrier. No
         // reward or second transaction is introduced by the option handshake.
