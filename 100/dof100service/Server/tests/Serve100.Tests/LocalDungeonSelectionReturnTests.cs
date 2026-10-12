@@ -24,10 +24,10 @@ internal static class LocalDungeonSelectionReturnTests
     private static readonly ILocalQuestCatalog Quests=new LocalGameplayRulesTests.QuestCatalog(Quest);
     private sealed class Towns : ILocalTownRoutes
     {
-        public bool IsRoom(ushort town,ushort area)=>false;
-        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>town==38 && area is 0 or 2 && x<1000 && y<1000;
+        public bool IsRoom(ushort town,ushort area)=>town==38 && area==1;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>town==38 && area is 0 or 1 or 2 && x<1000 && y<1000;
         public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>from.Town==38 && from.Area==0 && to.Town==38 && to.Area==2;
-        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>IsRoom(town,area)?new(38,0,699,284,5):null;
         public int? DungeonGate(ushort town,ushort area)=>town==38 && area==2?2:null;
     }
     private sealed class Dungeons : ILocalDungeonCatalog
@@ -85,9 +85,24 @@ internal static class LocalDungeonSelectionReturnTests
     }
     private static async Task Initialize(GameSession session)
     {
-        foreach(SessionCommand command in new SessionCommand[]{new LocalLoginCommand(),new LocalListCommand(),new LocalCreateCommand(0,"选图回城"),
-            new LocalSelectCommand(0),new LocalTownSyncCommand(),new LocalTownSyncCommand(),
-            new LocalTownChangeCommand(38,2,84,249,5,38,0),new FixtureState(0,new(38,0,699,284,5)),new Seed()})await session.SubmitAsync(command);
+        foreach(var (command,status) in new (SessionCommand,string)[]{(new LocalLoginCommand(),"LoggedIn"),(new LocalListCommand(),"List"),
+            (new LocalCreateCommand(0,"选图回城"),"Created"),(new LocalSelectCommand(0),"Selected"),
+            (new LocalTownSyncCommand(),"TownLoading"),(new LocalTownSyncCommand(),"TownReady"),
+            // New characters start in the home room (Area1); qualify the outdoor
+            // origin through the real room-return command before changing gate.
+            (new LocalRoomReturnCommand(),"RoomReturned"),(new LocalTownChangeCommand(38,2,84,249,5,38,0),"TownAreaChanged"),
+            (new FixtureState(0,new(38,0,699,284,5)),"Fixture"),(new Seed(),"Fixture")})
+        {
+            var result=await session.SubmitAsync(command);
+            Check.True(result.Status==status,$"Selector fixture {command.GetType().Name}: expected {status}, received {result.Status}");
+        }
+        var account=session.Snapshot.Get<LocalAccountSnapshot>()!;
+        Check.Equal(LocalEntryPhase.TownReady,account.Phase);Check.Equal(session.Id,account.OwnerGuid);
+        Check.Equal(new LocalTownPoint(38,2,84,249,5),LocalTownRules.Point(account.Selected!));
+        Check.Equal(new LocalTownPoint(38,0,699,284,5),account.Selected!.RoomReturnPoint!);
+        Check.Equal((byte)0,account.Selected.State);Check.Equal(37U,account.Selected.Gameplay.Progression.Hp);
+        Check.Equal(23U,account.Selected.Gameplay.Progression.Mp);
+        Check.True(session.Snapshot.Get<LocalAssetsSnapshot>()!.Current(account));
     }
     private static async Task Storage()
     {
@@ -96,8 +111,9 @@ internal static class LocalDungeonSelectionReturnTests
         await using var session=new GameSession(8,new Executor(store));await Initialize(session);
         Sql(path,"UPDATE local_weapon_assets SET raw119=CAST(substr(raw119,1,117)||X'A57E' AS BLOB),detail=X'019AF7' WHERE template_id=100;");
         Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
-        await session.SubmitAsync(new LocalDungeonSelectCommand(0));
+        Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
         var account=session.Snapshot.Get<LocalAccountSnapshot>()!;var selector=session.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(selector.Current(account));Check.Equal(LocalDungeonPhase.Selecting,selector.Phase);Check.Equal(2,selector.Gate);
         var assets=await store.ReadAssetsAsync(account,default);var executor=new LocalRevivalExecutor(store,new FoundationExecutor());
         CommandContext Context(LocalDungeonState run,LocalAccountSnapshot? owner=null)=>new(session.Id,new(true,0,null,
             ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),owner??account)
@@ -136,8 +152,12 @@ internal static class LocalDungeonSelectionReturnTests
         string path=Path.Combine(Program.Work,"selector-rollback-"+Guid.NewGuid().ToString("N")+".sqlite");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         await using var session=new GameSession(8,new Executor(store));await Initialize(session);
-        await session.SubmitAsync(new FixtureState(3));await session.SubmitAsync(new LocalDungeonSelectCommand(0));
+        Check.Equal("Fixture",(await session.SubmitAsync(new FixtureState(3))).Status);
+        Check.Equal((byte)3,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.State);
+        Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
         string before=Facts(path);var selector=session.Snapshot.Get<LocalDungeonState>()!;
+        Check.True(selector.Current(session.Snapshot.Get<LocalAccountSnapshot>()!));
+        Check.Equal(LocalDungeonPhase.Selecting,selector.Phase);Check.Equal(2,selector.Gate);
         Sql(path,"CREATE TRIGGER fixture_cancel_failure BEFORE UPDATE OF state ON local_entry_characters WHEN NEW.state=0 BEGIN SELECT RAISE(ABORT,'selector rollback'); END;");
         await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>await session.SubmitAsync(new LocalDungeonSelectionReturnCommand()));
         Check.Equal(before,Facts(path));Check.Equal(selector,session.Snapshot.Get<LocalDungeonState>()!);
