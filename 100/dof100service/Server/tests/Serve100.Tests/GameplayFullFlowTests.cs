@@ -166,7 +166,7 @@ internal static class GameplayFullFlowTests
         await LocalEntryTests.Send(socket,33,Convert.FromHexString("2100490C0001"),21);
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,33,21)).Body);await Barrier(socket,22);
         Check.Equal(progressed,CharacterFacts(f.Database));
-        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),LocalDungeonNavigation.ActorBase(f.Run));
+        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult,id);BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),LocalDungeonNavigation.ActorBase(f.Run));
         await LocalEntryTests.Send(socket,117,entryResult,23);
         Check.Bytes([1,1,(byte)LocalDungeonNavigation.ActorBase(f.Run),(byte)(LocalDungeonNavigation.ActorBase(f.Run)>>8)],
             (await LocalEntryTests.ReadExpected(socket,0,115,23)).Body);
@@ -288,7 +288,7 @@ internal static class GameplayFullFlowTests
         await Kill(f,socket,Death(boss,id),32,30,true);
         Check.True(f.Run.DungeonCleared);Check.Equal(0U,f.Character.Gameplay.Quests.Active[FirstQuest].Remaining.Single());
         Check.Equal(30U,f.Character.Gameplay.Progression.Experience);
-        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),boss);
+        byte[] entryResult=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(entryResult,id);BinaryPrimitives.WriteUInt16LittleEndian(entryResult.AsSpan(2),boss);
         await LocalEntryTests.Send(socket,117,entryResult,33);
         Check.Bytes([1,1,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(socket,0,115,33)).Body);
         Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,33)).Body);
@@ -400,7 +400,7 @@ internal static class GameplayFullFlowTests
         await QuestProjection(socket,seq,0,0,false);
         await Move(f,socket,2,1,++seq,true,bossMap,1);await Loaded(socket,++seq);
         ushort boss=LocalDungeonNavigation.ActorBase(f.Run);await Kill(f,socket,Death(boss,id),++seq,priorExperience+30,false);
-        Check.True(f.Run.DungeonCleared);var result=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(2),boss);
+        Check.True(f.Run.DungeonCleared);var result=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(result,id);BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(2),boss);
         await LocalEntryTests.Send(socket,117,result,++seq);
         Check.Bytes([1,1,(byte)boss,(byte)(boss>>8)],(await LocalEntryTests.ReadExpected(socket,0,115,seq)).Body);
         Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,31,seq)).Body);await Settlement(socket,Result(),++seq,priorExperience+30);

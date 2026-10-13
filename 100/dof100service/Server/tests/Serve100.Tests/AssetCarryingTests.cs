@@ -140,8 +140,8 @@ internal static class AssetCarryingTests
             Check.True(f.Run.GroundDrops.ContainsKey(drop.ObjectKey));
         }
         var settlement=new LocalDungeonSettlementExecutor(f.Store,f.Store,new FoundationExecutor(),new Cards());
-        byte[] bossBody=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(bossBody.AsSpan(2),403);byte[] playBody=new byte[53];playBody[10]=23;
-        foreach(var command in new SessionCommand[]{new LocalDungeonBossConfirmationCommand(403,bossBody.ToImmutableArray()),new LocalDungeonPlayResultCommand(23,playBody.ToImmutableArray()),new LocalDungeonCardLayoutCommand()})
+        byte[] bossBody=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(bossBody,f.Account.Selected!.Id);BinaryPrimitives.WriteUInt16LittleEndian(bossBody.AsSpan(2),403);byte[] playBody=new byte[53];playBody[10]=23;
+        foreach(var command in new SessionCommand[]{new LocalDungeonBossConfirmationCommand(403,f.Account.Selected.Id,bossBody.ToImmutableArray()),new LocalDungeonPlayResultCommand(23,playBody.ToImmutableArray()),new LocalDungeonCardLayoutCommand()})
         {var outcome=(LocalDungeonSettlementOutcome)f.Apply(await settlement.ExecuteAsync(command,f.Context,default)).Outcome!;Check.True(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.Completed or LocalDungeonSettlementStatus.Layout,outcome.Reason??"Settlement qualification rejected");}
         before=f.Assets;var card=await settlement.ExecuteAsync(new LocalDungeonFreeCardCommand(0,false,[0,0]),f.Context,default);
         Check.True(card.Prepared is null);var rejected=(LocalDungeonSettlementOutcome)card.Outcome!;Check.Equal(LocalDungeonSettlementStatus.Rejected,rejected.Result);Check.True(rejected.Reason!.Contains("gold",StringComparison.OrdinalIgnoreCase));await f.Unchanged(before);

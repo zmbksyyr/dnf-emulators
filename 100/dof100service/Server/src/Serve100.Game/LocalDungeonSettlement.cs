@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -18,14 +19,28 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && ExitOption is not null && run.Phase==LocalDungeonPhase.Idle;
 }
-public sealed record LocalDungeonBossConfirmationCommand(ushort Actor,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonBossConfirmationCommand(ushort Actor,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalDungeonTryConfirmPendingCommand : SessionCommand;
+public sealed record LocalDungeonPendingConfirmation(ushort Actor,ImmutableArray<byte> CompleteBody);
+public sealed record LocalDungeonPendingConfirmationState(Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
+    byte RoomX,byte RoomY,uint MapId,string ResourceHash,uint DeathCycle,ImmutableArray<LocalDungeonPendingConfirmation> Confirmations) : IModuleState
+{
+    public static LocalDungeonPendingConfirmationState Empty { get; }=new(Guid.Empty,0,0,Guid.Empty,0,0,0,"",0,[]);
+    public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>!Confirmations.IsDefaultOrEmpty
+        && Confirmations.Length<=byte.MaxValue && Owner==account.OwnerGuid && Epoch==account.Epoch
+        && CharacterId==account.Selected?.Id && RunId==run.RunId && RunId!=Guid.Empty && run.Current(account)
+        && run.Phase==LocalDungeonPhase.Ready && run.Death is null && DeathCycle==run.DeathCycle
+        && account.Selected is {Gameplay.Initialized:true} selected && selected.Gameplay.Progression.Hp>0
+        && run.Definition?.ResourceHash==ResourceHash && (run.Room??run.Definition?.Start) is {} room
+        && room.X==RoomX && room.Y==RoomY && room.MapId==MapId;
+}
 public sealed record LocalDungeonPlayResultCommand(byte RankPoint,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonCardScrollCommand : SessionCommand;
 public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body);
@@ -42,10 +57,20 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
     LocalDungeonSettlementReceiptResult? Receipt=null,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public LocalRevivalOutcome? Return { get; init; }
+    public ushort ConfirmationActor { get; init; }
+    public LocalDungeonPendingConfirmationState? PendingConfirmation { get; init; }
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>!Apply || Settlement is null ? [] : Return is {} returned
-        ? (Settlement.ExitOption is 0 or 1 ? returned.StateChanges.Add(LocalTownRecovery.Empty) : returned.StateChanges).Add(Settlement)
-        : Assets is null ? [Settlement] : [Account,Assets,Settlement];
+    public ImmutableArray<IModuleState> StateChanges
+    {
+        get
+        {
+            if(!Apply)return [];
+            ImmutableArray<IModuleState> changes=Settlement is null?[]:Return is {} returned
+                ? (Settlement.ExitOption is 0 or 1 ? returned.StateChanges.Add(LocalTownRecovery.Empty) : returned.StateChanges).Add(Settlement)
+                : Assets is null?[Settlement]:[Account,Assets,Settlement];
+            return PendingConfirmation is {} pending?changes.Add(pending):changes;
+        }
+    }
 }
 
 public static class LocalDungeonSettlementRules
@@ -55,6 +80,46 @@ public static class LocalDungeonSettlementRules
     public static string ResultKey(LocalDungeonState run)=>$"dungeon-settlement:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}:result";
     public static string FreeCardKey(LocalDungeonState run)=>$"dungeon-free-card:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}";
     public static string PaidCardKey(LocalDungeonState run)=>$"dungeon-empty-paid-card:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}";
+    public static LocalDungeonMonster ConfirmationTarget(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalDungeonBossConfirmationCommand command)
+    {
+        var body=command.CompleteBody;
+        if(body.IsDefault || body.Length!=39 || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan())!=command.ReportedOwnerKey
+            || BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[2..])!=command.Actor
+            || BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan()[4..])!=0 || body[12]!=0)
+            throw new InvalidDataException("Object confirmation differs from its complete native input");
+        if(!run.Current(account) || run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || run.Death is not null
+            || account.Selected is not {Gameplay.Initialized:true} selected || selected.Gameplay.Progression.Hp==0
+            || !assets.Current(account) || run.Definition is not {} definition
+            || definition.ResourceHash is not {Length:64} || !definition.ResourceHash.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Object confirmation requires a living player in a current loaded run");
+        if((run.Room??definition.Start) is not {} room || room.Monsters.IsDefault
+            || !run.InitializedRooms.Contains((room.X,room.Y)) || command.ReportedOwnerKey is 0 or ushort.MaxValue
+            || command.ReportedOwnerKey!=selected.Id)
+            throw new InvalidDataException("Object confirmation attribution or loaded room is invalid");
+        int index=command.Actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
+        if(command.Actor is 0 or ushort.MaxValue || index<0 || index>=room.Monsters.Length || room.Monsters[index].Type>3)
+            throw new InvalidDataException("Object confirmation is outside this room's generated spawn");
+        if(run.DeadActors.Contains(command.Actor))LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,command.Actor);
+        return room.Monsters[index];
+    }
+    public static void ValidateConfirmationDeaths(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
+    {
+        var known=new HashSet<ushort>();int offset=run.ActorFirst;
+        foreach(var room in LocalDungeonNavigation.OrderedRooms(run.Definition!))
+        {
+            for(int i=0;i<room.Monsters.Length;i++)
+            {
+                ushort actor=checked((ushort)(offset+i));known.Add(actor);
+                if(!run.DeadActors.Contains(actor))continue;
+                if(room.Monsters[i].Type>3)throw new InvalidDataException("Unknown category in the committed spawn");
+                LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
+            }
+            offset=checked(offset+room.Monsters.Length);
+        }
+        if(run.DeadActors.Any(actor=>!known.Contains(actor)))
+            throw new InvalidDataException("Committed deaths contain an unknown generated actor");
+    }
     public static uint RewardWeight(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         uint weight=0;int offset=run.ActorFirst;
@@ -196,7 +261,8 @@ public static class LocalDungeonSettlementRules
     }
 }
 
-/// <summary>Native117/46 confirm committed local combat receipts. No kill, EXP
+/// <summary>Native117 confirms generated objects; only a completed boss enters
+/// settlement. Native46 confirms committed combat receipts. No kill, EXP
 /// recalculation or force-clear runs during this handshake. Free gold is frozen
 /// in the result receipt and claimed in its own shared asset transaction.</summary>
 public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,ILocalAssetsStore assetsStore,ICommandExecutor next,
@@ -207,7 +273,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var old=context.Snapshot.Get<LocalDungeonSettlementState>();
-        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
+        var pending=context.Snapshot.Get<LocalDungeonPendingConfirmationState>();
+        bool tryPending=command is LocalDungeonTryConfirmPendingCommand;
+        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
         {
             // The native retry path sends a real15 then16 for the old dungeon.
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
@@ -223,16 +291,67 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         {
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
-            if(!LocalEntryRules.Owns(account,context.SessionId) || !run.Current(account))throw new LocalEntryLeaseException();
+            if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+            if(tryPending && (pending is null || pending.Confirmations.IsDefaultOrEmpty))
+                return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"NoPending");
+            if(!tryPending && !run.Current(account))throw new LocalEntryLeaseException();
             var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
             if(durable.Selected?.Id!=account.Selected?.Id || durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
             // Read only, including duplicates. The receipt is a database fact rather than an in-memory phase flag.
             var assets=await assetsStore.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
+            LocalDungeonBossConfirmationCommand? confirmation=command as LocalDungeonBossConfirmationCommand;
+            if(tryPending)
+            {
+                if(!pending!.Current(account,run))
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ConfirmationSkipped,
+                        account,run,null,assets,Apply:true,Reason:"Pending confirmation identity expired")
+                        {PendingConfirmation=LocalDungeonPendingConfirmationState.Empty});
+                var pendingRoom=run.Room??run.Definition!.Start;
+                if(pending.Confirmations.Length>pendingRoom.Monsters.Count(m=>m.Type==3)
+                    || pending.Confirmations.Any(r=>r is null)
+                    || pending.Confirmations.Select(r=>r.Actor).Distinct().Count()!=pending.Confirmations.Length)
+                    throw new InvalidDataException("Pending confirmations exceed the current generated bosses");
+                foreach(var candidate in pending.Confirmations)
+                    if(LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,new(candidate.Actor,pending.CharacterId,candidate.CompleteBody)).Type!=3)
+                        throw new InvalidDataException("Pending confirmation no longer names a generated boss");
+                LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
+                if(!run.DungeonCleared)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Awaiting committed boss-room completion");
+                var first=pending.Confirmations[0];
+                confirmation=new(first.Actor,pending.CharacterId,first.CompleteBody);
+            }
             LocalDungeonSettlementReceiptInput input;LocalDungeonSettlementReceiptResult result;string key;bool replay;
             LocalDungeonSettlementState state;
             LocalDungeonSettlementStatus status;
-            if(command is LocalDungeonBossConfirmationCommand boss)
+            if(confirmation is {} boss)
             {
+                var target=LocalDungeonSettlementRules.ConfirmationTarget(account,assets,run,boss);
+                if(target.Type!=3)
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
+                        account,run,old,assets,Apply:false,Reason:"Ordinary generated object confirmation; no death or clear decision")
+                        {ConfirmationActor=boss.Actor});
+                var room=run.Room??run.Definition!.Start;
+                if(room.X!=run.Definition!.BossX || room.Y!=run.Definition.BossY)
+                    throw new InvalidDataException("Boss confirmation is outside the current boss room");
+                LocalDungeonSettlementRules.ValidateConfirmationDeaths(account,assets,run);
+                bool currentPending=pending?.Current(account,run)==true;
+                var same=currentPending?pending!.Confirmations.SingleOrDefault(r=>r.Actor==boss.Actor):null;
+                if(same is not null && !same.CompleteBody.AsSpan().SequenceEqual(boss.CompleteBody.AsSpan()))
+                    throw new InvalidDataException("Pending boss confirmation conflicts with its original complete input");
+                if(!run.DungeonCleared)
+                {
+                    if(same is not null)
+                        return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.PendingConfirmation,
+                            account,run,null,assets,Reason:"Exact pending boss confirmation; no clear decision")
+                            {ConfirmationActor=boss.Actor,PendingConfirmation=pending});
+                    var saved=currentPending?pending!:new LocalDungeonPendingConfirmationState(run.Owner,run.Epoch,run.CharacterId,
+                        run.RunId,room.X,room.Y,room.MapId,run.Definition.ResourceHash,run.DeathCycle,[]);
+                    if(saved.Confirmations.Length>=room.Monsters.Count(m=>m.Type==3))
+                        throw new InvalidDataException("Pending confirmations exceed the current generated bosses");
+                    saved=saved with {Confirmations=saved.Confirmations.Add(new(boss.Actor,boss.CompleteBody))};
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.PendingConfirmation,
+                        account,run,null,assets,Apply:true,Reason:"Pending boss confirmation; no death or clear decision")
+                        {ConfirmationActor=boss.Actor,PendingConfirmation=saved});
+                }
                 input=LocalDungeonSettlementRules.Proof(account,assets,run,boss.Actor,boss.CompleteBody);
                 key=LocalDungeonSettlementRules.EntryKey(run);
                 result=new(input.ElapsedMilliseconds,0,input.MonsterExperienceTotals);
@@ -285,14 +404,18 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 var prior=assets.Receipts[key];
                 if(prior.Revision<=0 || prior.Input!=receipt.Input || prior.Result!=receipt.Result || !prior.Grants.IsEmpty)
                     throw new InvalidDataException("Settlement duplicate conflicts with the original complete input or result");
-                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,account,run,state,assets,result,true));
+                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,account,run,state,assets,result,true)
+                    {ConfirmationActor=confirmation?.Actor??0,
+                        PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
             }
             var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt);
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
-                var success=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,write.ProposedAccount,run,state,write.ProposedAssets,result,true));
+                var success=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,write.ProposedAccount,run,state,write.ProposedAssets,result,true)
+                    {ConfirmationActor=confirmation?.Actor??0,
+                        PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
                 return new("LocalDungeonSettlement",Prepared:new LocalDungeonPreparedEffect(write,success,Fail(LocalDungeonSettlementStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

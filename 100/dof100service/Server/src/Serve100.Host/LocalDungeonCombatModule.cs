@@ -70,6 +70,36 @@ public static class LocalDungeonCombatModule
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                // Native117 can arrive before39. Re-enter the same serial owner
+                // after the death COMMIT; never wait inside117 for a future kill.
+                // The settlement executor consumes only a current bounded pending
+                // confirmation and revalidates permanent clear/death receipts.
+                var committed=context.Session.Snapshot;
+                if(outcome.Run.DungeonCleared && committed.Get<LocalAccountSnapshot>() is {} committedAccount
+                    && committed.Get<LocalDungeonState>() is {} committedRun
+                    && committed.Get<LocalDungeonPendingConfirmationState>()?.Current(committedAccount,committedRun)==true)
+                {
+                    var confirmation=await context.Session.SubmitAsync(new LocalDungeonTryConfirmPendingCommand(),token);
+                    var settlement=confirmation.Outcome as LocalDungeonSettlementOutcome
+                        ??throw new ProtocolException("Unexpected pending confirmation owner result");
+                    await context.RecordResultAsync("LocalDungeonPendingConfirmation"+settlement.Result,
+                        $"run={settlement.Run.RunId}; victim={settlement.ConfirmationActor}; reason={settlement.Reason}; UI=NOT_OBSERVED");
+                    var current=context.Session.Snapshot;
+                    if(settlement.Result==LocalDungeonSettlementStatus.PersistenceFailure && current.Active
+                        && current.Get<LocalAccountSnapshot>() is {} account
+                        && current.Get<LocalDungeonState>() is {} run
+                        && current.Get<LocalDungeonPendingConfirmationState>()?.Current(account,run)==true)
+                        // Only a known failed entry write can reach this result.
+                        // Keep the already committed death and pending input so
+                        // an exact39 replay can retry the entry. Unknown COMMIT
+                        // faults SubmitAsync and retires the owner before here.
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,115,packet.Sequence,
+                            LocalDungeonSettlementPackets.ConfirmationRejected()),token);
+                    else if(settlement.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay
+                        or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure
+                        or LocalDungeonSettlementStatus.Rejected)
+                        await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,packet.Sequence,token);
+                }
             }
             return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
         }

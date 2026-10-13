@@ -234,8 +234,8 @@ internal static class DungeonCommerceTests
         Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,402).DungeonCleared);
         if(settle)
         {
-            byte[] boss=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(boss.AsSpan(2),402);
-            Check.Equal("Entered",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonBossConfirmationCommand(402,boss.ToImmutableArray()),f.Context(),default)).Outcome!.Status);
+            byte[] boss=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(boss,f.Account.Selected!.Id);BinaryPrimitives.WriteUInt16LittleEndian(boss.AsSpan(2),402);
+            Check.Equal("Entered",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonBossConfirmationCommand(402,f.Account.Selected.Id,boss.ToImmutableArray()),f.Context(),default)).Outcome!.Status);
             byte[] result=new byte[42];result[10]=23;
             Check.Equal("Completed",f.Apply(await f.SettlementExecutor.ExecuteAsync(new LocalDungeonPlayResultCommand(23,result.ToImmutableArray()),f.Context(),default)).Outcome!.Status);
         }

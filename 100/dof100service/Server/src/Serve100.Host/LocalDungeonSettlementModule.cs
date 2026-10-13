@@ -15,6 +15,26 @@ public static class LocalDungeonSettlementModule
         foreach(ushort opcode in new ushort[]{117,46,69,70,71,72})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
     }
+    public static async ValueTask ProjectConfirmationAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
+        ushort sequence,CancellationToken token)
+    {
+        switch(outcome.Result)
+        {
+            case LocalDungeonSettlementStatus.ObjectConfirmed:
+            case LocalDungeonSettlementStatus.PendingConfirmation:
+                await Notice(115,LocalDungeonSettlementPackets.ObjectConfirmed(outcome.ConfirmationActor));break;
+            case LocalDungeonSettlementStatus.Entered:
+                await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
+                await Notice(31,LocalDungeonSettlementPackets.Entry());break;
+            case LocalDungeonSettlementStatus.EntryReplay:
+                await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
+            case LocalDungeonSettlementStatus.Rejected:
+                await Notice(115,LocalDungeonSettlementPackets.ConfirmationRejected());break;
+            case LocalDungeonSettlementStatus.ConfirmationSkipped:break;
+            default:throw new ProtocolException(outcome.Reason??"Object confirmation owner failed");
+        }
+        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
     private sealed class Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -22,7 +42,7 @@ public static class LocalDungeonSettlementModule
                 SessionCommand command;
                 switch(packet.Opcode)
                 {
-                    case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.CompleteBody);break;
+                    case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);break;
                     case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
@@ -34,18 +54,20 @@ public static class LocalDungeonSettlementModule
                 }
                 var response=await context.Session.SubmitAsync(command,token);
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
-                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}; UI=NOT_OBSERVED");
+                string confirmation=command is LocalDungeonBossConfirmationCommand report
+                    ?$"; victim={report.Actor}; reportedOwner={report.ReportedOwnerKey}; clearDecision={(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay?"Committed":outcome.Result==LocalDungeonSettlementStatus.PendingConfirmation?"Pending":outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed?"None":"Rejected")}" : "";
+                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}{confirmation}; UI=NOT_OBSERVED");
+                if(packet.Opcode==117)
+                {
+                    await ProjectConfirmationAsync(outcome,context,packet.Sequence,token);
+                    return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
+                }
                 if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
                     throw new ProtocolException(outcome.Reason??"Settlement rejected without a confirmed failure packet");
                 var character=outcome.Account.Selected??throw new ProtocolException("Settlement has no selected character");
                 var profile=character.Gameplay.Progression;
                 switch(outcome.Result)
                 {
-                    case LocalDungeonSettlementStatus.Entered:
-                        await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
-                        await Notice(31,LocalDungeonSettlementPackets.Entry());break;
-                    case LocalDungeonSettlementStatus.EntryReplay:
-                        await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
                         // A late replay must not reset an already revealed card window.

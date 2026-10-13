@@ -3,7 +3,8 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol;
 
-public sealed record LocalDungeonBossConfirmation(ushort Actor,ImmutableArray<byte> CompleteBody);
+// The legacy type name covers native117 object reports, not just bosses.
+public sealed record LocalDungeonBossConfirmation(ushort Actor,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonPlayResult(byte RankPoint,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonSettlementExit(byte Action,byte Option,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonCardSelection(byte Member,bool Automatic,ImmutableArray<byte> CompleteBody)
@@ -16,8 +17,8 @@ public static class LocalDungeonSettlementPackets
     public static LocalDungeonBossConfirmation ReadBossConfirmation(ReadOnlySpan<byte> body)
     {
         if(body.Length!=39 || BinaryPrimitives.ReadUInt32LittleEndian(body[4..])!=0 || body[12]!=0)
-            throw new ProtocolException("Boss confirmation requires39 bytes and the confirmed zero fields");
-        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body.ToArray().ToImmutableArray());
+            throw new ProtocolException("Object confirmation requires39 bytes and the confirmed zero fields");
+        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),BinaryPrimitives.ReadUInt16LittleEndian(body),body.ToArray().ToImmutableArray());
     }
     public static LocalDungeonPlayResult ReadPlayResult(ReadOnlySpan<byte> body)
     {
@@ -47,6 +48,10 @@ public static class LocalDungeonSettlementPackets
         return new(body[0],body[1],body.ToArray().ToImmutableArray());
     }
     public static byte[] BossConfirmed(ushort actor)=>new PacketWriter(4).U8(1).U8(1).U16(actor).Bytes();
+    // Native033D17A0 consumes the actor but returns before scene-clear handling
+    // when the second flag is0. This acknowledgement supplies no death fact.
+    public static byte[] ObjectConfirmed(ushort actor)=>new PacketWriter(4).U8(1).U8(0).U16(actor).Bytes();
+    public static byte[] ConfirmationRejected()=>[0,0];
     public static byte[] Entry()=>[0];
     public static byte[] PlayResult(ushort character,uint elapsedMilliseconds,byte rankPoint)
         =>new PacketWriter(16).U8(0).U32(elapsedMilliseconds).U8(0).U8(rankPoint).U8(1).U8(1)
