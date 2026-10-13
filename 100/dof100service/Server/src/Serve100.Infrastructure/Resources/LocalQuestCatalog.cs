@@ -7,8 +7,9 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed class LocalQuestCatalog(PvfResourceProvider resources) : ILocalQuestCatalog
+public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog
 {
+    private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private ImmutableDictionary<ushort,LocalQuestDefinition> _quests=ImmutableDictionary<ushort,LocalQuestDefinition>.Empty;
     private ImmutableDictionary<ushort,LocalQuestExperiencePolicy> _experience=ImmutableDictionary<ushort,LocalQuestExperiencePolicy>.Empty;
     private LocalQuestExperienceTable? _table;
@@ -34,7 +35,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources) : ILocalQue
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {
         if(_table is null || !_experience.TryGetValue(quest.Id,out var policy))throw new InvalidDataException("Quest experience policy is unsupported or unprepared");
-        return _table.Calculate(policy,level);
+        uint ordinaryReward=_table.Calculate(policy,level);
+        return _experienceEvent.Apply(ordinaryReward);
     }
     private static readonly string[] Jobs=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage","demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
     private static int Job(string text){string tag=LocalGameplayResourceText.Tag(text);int value=Array.IndexOf(Jobs,tag);return tag is "" or "all"?-1:value>=0?value:throw new InvalidDataException("Unknown quest job restriction");}

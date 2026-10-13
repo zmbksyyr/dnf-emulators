@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
 using Serve100.Host;
 
 namespace Serve100.Tests;
@@ -29,11 +30,16 @@ internal static class ConfigurationTests
         ["Diagnostics"]=new JsonObject{["Frames"]="runtime/logs/must-not-create.jsonl"},
         // Stop requests must not start/validate gameplay listeners or resource/database services.
         ["Server"]=new JsonObject{["ChannelPort"]=7001,["GamePort"]=10019},
+        ["Gameplay"]=new JsonObject{["ExperienceMultiplier"]=1},
         ["TestModules"]=new JsonObject{["SharedBoundaryEnabled"]=true,["CounterEnabled"]=false}
     };
     private static Task Priority()
     {
         var formal=new LocalEntryOptions{LocalAccountEnabled=true,ChannelScript="external readonly/channel.etc"};
+        Check.Equal(1,formal.ExperienceMultiplier);
+        foreach(int multiplier in new[]{1,10,100})new LocalEntryOptions{ExperienceMultiplier=multiplier}.Validate(false,new ServerOptions());
+        foreach(int multiplier in new[]{int.MinValue,-1,0,101,int.MaxValue})
+            Check.Throws<InvalidOperationException>(()=>new LocalEntryOptions{ExperienceMultiplier=multiplier}.Validate(false,new ServerOptions()));
         formal.Validate(false,new ServerOptions());
         new LocalEntryOptions{LocalAccountEnabled=true,ClientDelegatedCombatEnabled=true,ChannelScript="external readonly/channel.etc"}.Validate(false,new ServerOptions());
         Check.Throws<InvalidOperationException>(()=>new LocalEntryOptions{ClientDelegatedCombatEnabled=true}.Validate(false,new ServerOptions()));
@@ -50,27 +56,39 @@ internal static class ConfigurationTests
         {
             Check.Equal(Path.GetFullPath("missing default/Script.pvf",root),defaults.PvfPath);
             Check.Equal("default/probe",defaults.PvfProbe);
+            Check.Equal(1,defaults.Settings.GetSection("Gameplay").Get<LocalEntryOptions>()!.ExperienceMultiplier);
             Check.Equal(Path.GetFullPath("missing default/profile.json",root),defaults.ClientProfilePath);
             Check.Equal(Path.GetFullPath("runtime/requests/server stop.request",root),defaults.OwnedRuntimePath("Lifecycle:StopFile"));
         }
         File.WriteAllText(Path.Combine(root,"config/local.json"),new JsonObject
         {
             ["Resources"]=new JsonObject{["Pvf"]="valid local/Script.pvf",["Probe"]="local/probe",["ClientProfile"]="valid local/profile.json"},
+            ["Gameplay"]=new JsonObject{["ExperienceMultiplier"]=10},
             ["Lifecycle"]=new JsonObject{["StopFile"]="runtime/requests/local stop.request"}
         }.ToJsonString());
         using(var local=EffectiveConfiguration.Load(root))
-        {Check.Equal(Path.GetFullPath("valid local/Script.pvf",root),local.PvfPath);Check.Equal("local/probe",local.PvfProbe);Check.Equal(Path.GetFullPath("valid local/profile.json",root),local.ClientProfilePath);}
+        {Check.Equal(Path.GetFullPath("valid local/Script.pvf",root),local.PvfPath);Check.Equal("local/probe",local.PvfProbe);Check.Equal(Path.GetFullPath("valid local/profile.json",root),local.ClientProfilePath);
+            Check.Equal(10,local.Settings.GetSection("Gameplay").Get<LocalEntryOptions>()!.ExperienceMultiplier);}
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Resources__Pvf","valid environment/Script.pvf");
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Resources__Probe","environment/probe");
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Resources__ClientProfile","valid environment/profile.json");
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Lifecycle__StopFile","runtime/requests/env stop.request");
+        Environment.SetEnvironmentVariable("SERVE100_NEXT_Gameplay__ExperienceMultiplier","100");
         using(var effective=EffectiveConfiguration.Load(root))
         {
             Check.Equal(Path.GetFullPath("valid environment/Script.pvf",root),effective.PvfPath);Check.Equal("environment/probe",effective.PvfProbe);
             Check.Equal(Path.GetFullPath("valid environment/profile.json",root),effective.ClientProfilePath);
             Check.Equal(Path.GetFullPath("runtime/requests/env stop.request",root),effective.OwnedRuntimePath("Lifecycle:StopFile"));
             Check.Equal("runtime/data/must-not-create.db",effective.Settings["Storage:Database"]);
+            Check.Equal(100,effective.Settings.GetSection("Gameplay").Get<LocalEntryOptions>()!.ExperienceMultiplier);
         }
+        foreach(string multiplier in new[]{"0","101","-1","1.5","not-number"})
+        {
+            Environment.SetEnvironmentVariable("SERVE100_NEXT_Gameplay__ExperienceMultiplier",multiplier);
+            using var invalidRate=EffectiveConfiguration.Load(root);
+            Check.Throws<InvalidOperationException>(()=>invalidRate.Settings.GetSection("Gameplay").Get<LocalEntryOptions>()!.Validate(false,new ServerOptions()));
+        }
+        Environment.SetEnvironmentVariable("SERVE100_NEXT_Gameplay__ExperienceMultiplier","100");
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Lifecycle__StopFile","../outside stop.request");
         using(var invalid=EffectiveConfiguration.Load(root))Check.Throws<InvalidOperationException>(()=>invalid.OwnedRuntimePath("Lifecycle:StopFile"));
         Environment.SetEnvironmentVariable("SERVE100_NEXT_Lifecycle__StopFile","Runtime/requests/case stop.request");

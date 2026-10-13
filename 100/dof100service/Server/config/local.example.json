@@ -2,6 +2,7 @@
   "Gameplay": {
     "LocalAccountEnabled": true,
     "ClientDelegatedCombatEnabled": true,
+    "ExperienceMultiplier": 1,
     "ChannelScript": "Data/channel_info.etc"
   },
   "Resources": {

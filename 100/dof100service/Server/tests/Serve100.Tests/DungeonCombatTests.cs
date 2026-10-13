@@ -16,7 +16,8 @@ internal static class DungeonCombatTests
     {
         yield return("Dungeon ordinary PVF grammar freezes team blockers layered quest maps and selected boss provenance",CatalogGrammar);
         yield return("Dungeon native no-drop death notice and character-state projection retain exact widths",DeathWire);
-        yield return("Dungeon delegated death SQLite rollback retains HP EXP task-map quest and permanent full report as one commit",DeathTransaction);
+        yield return("Dungeon delegated death SQLite rollback retains HP EXP task-map quest and permanent full report as one commit",()=>DeathTransaction(1));
+        yield return("Dungeon tenfold monster EXP commits once and rejects replay under a changed event qualification",()=>DeathTransaction(10));
     }
     private const string Dungeon="""
         [basis level]
@@ -88,9 +89,9 @@ internal static class DungeonCombatTests
         Check.Equal((ushort)7,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(15)));
         return Task.CompletedTask;
     }
-    private sealed class Experience : ILocalDungeonExperienceCatalog
-    {public string Hash=>new('E',64);public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>25;}
-    private static async Task DeathTransaction()
+    private sealed class Experience(int eventMultiplier=1) : ILocalDungeonExperienceCatalog
+    {public string Hash=>new(eventMultiplier==1?'E':'F',64);public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>new LocalExperienceEventPolicy(eventMultiplier).Apply(25);}
+    private static async Task DeathTransaction(int experienceMultiplier)
     {
         string file=Path.Combine(Program.Work,"DELEGATED-COMBAT-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -114,7 +115,8 @@ internal static class DungeonCombatTests
         {RunId=Guid.NewGuid(),RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
             .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets).Add(typeof(LocalDungeonState),run)));
-        var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true);
+        uint expectedAward=experienceMultiplier==10?250U:25U;
+        var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(experienceMultiplier),new FoundationExecutor(),true);
         byte[] body=new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,402);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),account.Selected.Id);body[30]=1;body[^1]=0xA5;
         var command=new LocalDungeonDeathCommand(402,account.Selected.Id,body.ToImmutableArray());
         foreach(var invalid in new[]{command with {ReportedOwnerKey=0},command with {ActorKey=403},command with {CompleteBody=[]}})
@@ -136,22 +138,31 @@ internal static class DungeonCombatTests
             var next=(LocalDungeonCombatOutcome)effect.Prepared!.Success.Outcome!;
             Check.True(run.DeadActors.IsEmpty);Check.Equal(0,assets.Receipts.Count);
             Check.True(effect.Prepared.Commit() is null);account=next.Account;assets=next.Assets!;run=next.Run;
-            Check.Equal(25U,next.ExperienceAward);Check.True(next.QuestChanged);
+            Check.Equal(expectedAward,next.ExperienceAward);Check.True(next.QuestChanged);
         }
         Check.True(run.DeadActors.SetEquals(new ushort[]{402}));Check.True(run.ClearedRooms.Contains((0,0)));Check.True(run.DungeonCleared);
-        Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[3145].Remaining[0]);Check.Equal(25U,account.Selected.Gameplay.Progression.Experience);
-        Check.Equal(25U,run.MonsterExperienceTotals[3]);Check.Equal(1,assets.Receipts.Count);
+        Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[3145].Remaining[0]);Check.Equal(expectedAward,account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(expectedAward,run.MonsterExperienceTotals[3]);Check.Equal(1,assets.Receipts.Count);
         var key=LocalDungeonCombatRules.DeathKey(run,room,402);var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(assets.Receipts[key].Input)!;
         Check.Bytes(body,Convert.FromBase64String(input.Body));Check.Equal(LocalDungeonCombatRules.Source,input.Source);
+        Check.Equal(expectedAward,input.ExperienceAward);
         Check.True(assets.Receipts[key].Revision==account.Selected.Revision);
         Check.True(LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,402).DungeonCleared);
         long revision=account.Selected.Revision;
         var replay=await combat.ExecuteAsync(command,Context(),default);Check.True(replay.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)replay.Outcome!).Result);
+        Check.Equal(0U,((LocalDungeonCombatOutcome)replay.Outcome!).ExperienceAward);Check.Equal(revision,((LocalDungeonCombatOutcome)replay.Outcome!).Account.Selected!.Revision);
+        if(experienceMultiplier==10)
+        {
+            var ordinaryCombat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true);
+            var changedRate=await ordinaryCombat.ExecuteAsync(command,Context(),default);
+            Check.True(changedRate.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)changedRate.Outcome!).Result);
+            Check.Equal(expectedAward,((LocalDungeonCombatOutcome)changedRate.Outcome!).Account.Selected!.Gameplay.Progression.Experience);
+        }
         body[^1]^=1;var conflict=await combat.ExecuteAsync(command with {CompleteBody=body.ToImmutableArray()},Context(),default);
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)conflict.Outcome!).Result);
         var reopened=new SqliteStateStore(file);await reopened.InitializeLocalEntryAsync(default);
         var durable=await reopened.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);var durableAssets=await reopened.ReadAssetsAsync(durable,default);
-        Check.Equal(revision,durable.Selected!.Revision);Check.Equal(25U,durable.Selected.Gameplay.Progression.Experience);
+        Check.Equal(revision,durable.Selected!.Revision);Check.Equal(expectedAward,durable.Selected.Gameplay.Progression.Experience);
         Check.Equal(0U,durable.Selected.Gameplay.Quests.Active[3145].Remaining[0]);Check.Equal(1,durableAssets.Receipts.Count);
         Check.Equal(assets.Receipts[key].Input,durableAssets.Receipts[key].Input);
     }

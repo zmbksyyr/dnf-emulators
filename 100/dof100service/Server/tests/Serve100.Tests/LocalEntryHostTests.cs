@@ -100,6 +100,7 @@ internal static class LocalEntryHostTests
         var monsterExperience=new LocalDungeonExperienceCatalog(resources);
         Check.Equal(300,monsterExperience.Prepare());
         GranForestTests.ActualQuestMaze(resources,local,actualStarterQuests,monsterExperience);
+        CheckExperienceEventCatalogs(resources,actualStarterQuests,monsterExperience);
         var view=LocalEntryModule.View(local);Check.Equal(92,view.Stats.Length);
         Check.Equal(checked((uint)template.Stats.Get("hp_max")),BinaryPrimitives.ReadUInt32LittleEndian(view.Stats));
         Check.Equal(checked((uint)template.Stats.Get("mp_max")),BinaryPrimitives.ReadUInt32LittleEndian(view.Stats.AsSpan(4)));
@@ -119,7 +120,8 @@ internal static class LocalEntryHostTests
             ["Resources"]=new JsonObject{["Pvf"]="missing default/Script.pvf",["Probe"]="missing/default",["ClientProfile"]=""}
         }.ToJsonString());
         File.WriteAllText(Path.Combine(root,"config/local.json"),new JsonObject
-        {["Resources"]=new JsonObject{["Pvf"]=pvf,["Probe"]=effective.PvfProbe,["ClientProfile"]=profile}}.ToJsonString());
+        {["Resources"]=new JsonObject{["Pvf"]=pvf,["Probe"]=effective.PvfProbe,["ClientProfile"]=profile},
+            ["Gameplay"]=new JsonObject{["ExperienceMultiplier"]=10}}.ToJsonString());
         Check.True(!File.Exists(Path.GetFullPath("missing default/Script.pvf",root)),"The default PVF must actually be absent");
         Check.True(!File.Exists(database),"Formal process test must begin with an independent new database");
         var passes=new List<object>();bool normal=false;
@@ -225,6 +227,41 @@ internal static class LocalEntryHostTests
         }
     }
 
+    private static void CheckExperienceEventCatalogs(PvfResourceProvider resources,LocalQuestCatalog ordinaryQuests,LocalDungeonExperienceCatalog ordinaryMonsters)
+    {
+        // This Full owner is already loaded; only selected quest scripts and the
+        // small monster table are prepared again, never another PVF archive.
+        var eventQuests=new LocalQuestCatalog(resources,10);ushort[] ids=[3145,4873,3146,3147,3148,3157,3054];
+        Check.Equal(7,eventQuests.Prepare(ids));
+        foreach(ushort id in ids.Take(5))
+        {
+            var ordinary=ordinaryQuests.Get(id)!;var boosted=eventQuests.Get(id)!;Check.Equal(ordinary.Hash,boosted.Hash);
+            foreach(byte level in new byte[]{1,10,90})
+            {
+                uint reward=ordinaryQuests.ExperienceReward(ordinary,level);
+                Check.Equal((uint)Math.Min(uint.MaxValue,(ulong)reward*10),eventQuests.ExperienceReward(boosted,level));
+            }
+        }
+        foreach(ushort id in new ushort[]{3157,3054})Check.Equal(0U,eventQuests.ExperienceReward(eventQuests.Get(id)!,1));
+        uint starterReward=eventQuests.ExperienceReward(eventQuests.Get(3145)!,1);
+        Check.True(starterReward>0,"The real starter reward must exercise a nonzero event award");
+        Check.Equal(7,eventQuests.Prepare(ids));Check.Equal(starterReward,eventQuests.ExperienceReward(eventQuests.Get(3145)!,1));
+        var eventMonsters=new LocalDungeonExperienceCatalog(resources,10);Check.Equal(300,eventMonsters.Prepare());
+        string eventHash=eventMonsters.Hash;Check.True(eventHash!=ordinaryMonsters.Hash);
+        foreach(var row in new (uint Monster,uint Player,uint Type,decimal Rate)[]{(1,1,0,1),(1,1,3,1.999m),(1,8,0,0.001m),(10,1,0,decimal.MaxValue/100000)})
+        {
+            uint reward=ordinaryMonsters.Reward(row.Monster,row.Player,row.Type,row.Rate);
+            Check.Equal((uint)Math.Min(uint.MaxValue,(ulong)reward*10),eventMonsters.Reward(row.Monster,row.Player,row.Type,row.Rate));
+        }
+        Check.Equal(300,eventMonsters.Prepare());Check.Equal(eventHash,eventMonsters.Hash);
+        var explicitOrdinary=new LocalDungeonExperienceCatalog(resources,1);Check.Equal(300,explicitOrdinary.Prepare());
+        Check.Equal(ordinaryMonsters.Hash,explicitOrdinary.Hash);Check.Equal(ordinaryMonsters.Reward(1,1,0,1),explicitOrdinary.Reward(1,1,0,1));
+        foreach(int invalid in new[]{0,101})
+        {
+            Check.Throws<ArgumentOutOfRangeException>(()=>new LocalQuestCatalog(resources,invalid));
+            Check.Throws<ArgumentOutOfRangeException>(()=>new LocalDungeonExperienceCatalog(resources,invalid));
+        }
+    }
     private static async Task<object> RunPass(string root,string cwd,string database,string trace,string stop,int pass,LocalCharacterTemplate template,ResourceProbe resourceProbe,
         InitialSkills initial,PvfResourceProvider resources,ResourceIndex questIndex)
     {
@@ -242,6 +279,12 @@ internal static class LocalEntryHostTests
                 if(timer.Elapsed>TimeSpan.FromSeconds(70))throw new TimeoutException("Formal Host readiness timeout");await Task.Delay(50);
             }
             Check.True(lines.Any(line=>line.Contains("LocalEntryReady",StringComparison.Ordinal)));
+            await Check.Eventually(()=>lines.Any(line=>line.Contains("LocalExperienceEventConfigured",StringComparison.Ordinal)),"Host must log the configured event after startup");
+            using(var experience=JsonDocument.Parse(lines.First(line=>line.Contains("LocalExperienceEventConfigured",StringComparison.Ordinal))))
+            {
+                var state=experience.RootElement.GetProperty("State");Check.Equal(10,state.GetProperty("Multiplier").GetInt32());
+                Check.True(state.GetProperty("MonsterDeath").GetBoolean());
+            }
             using(var actualResource=JsonDocument.Parse(lines.First(line=>line.Contains("ResourceReady",StringComparison.Ordinal))))
             {
                 var state=actualResource.RootElement.GetProperty("State");

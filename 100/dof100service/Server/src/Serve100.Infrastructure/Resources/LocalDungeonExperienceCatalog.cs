@@ -9,8 +9,9 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Prepared once with the shared provider. Missing levels never become
 /// fabricated EXP. Penalty/type rates are the explicitly inherited local100 policy.</summary>
-public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources) : ILocalDungeonExperienceCatalog
+public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalDungeonExperienceCatalog
 {
+    private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private readonly object _gate=new();
     private ImmutableDictionary<uint,uint>? _levels;
     private string? _hash;
@@ -23,6 +24,12 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources)
             string text=resources.ReadText("monster/monsterexp.tbl",1024*1024);
             var levels=Parse(text);
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            if(_experienceEvent.Multiplier!=1)
+            {
+                string source="LocalExperienceEvent/v1\nResourceHash:"+hash+"\nMultiplier:"
+                    +_experienceEvent.Multiplier.ToString(CultureInfo.InvariantCulture)+"\n";
+                hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+            }
             _levels=levels;_hash=hash;return levels.Count;
         }
     }
@@ -31,7 +38,8 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources)
         lock(_gate)
         {
             if(_levels is null)throw new InvalidOperationException("Monster experience must be prepared outside the owner");
-            return Reward(_levels,monsterLevel,playerLevel,type,multiplier);
+            uint ordinaryReward=Reward(_levels,monsterLevel,playerLevel,type,multiplier);
+            return _experienceEvent.Apply(ordinaryReward);
         }
     }
     public static ImmutableDictionary<uint,uint> Parse(string text)

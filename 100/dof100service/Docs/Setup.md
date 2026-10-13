@@ -50,6 +50,8 @@ ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源�
 
 ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计算伤害与怪物HP，服务端校验当前生成对象并共同保存死亡、经验、任务和收据。此模式依赖LocalAccountEnabled和127.0.0.1入口，未开启时报告只作观察；它不提供逐击服务端伤害裁决。具体范围见[Combat](Modules/Combat.md)。
 
+经验活动在本机 `Server/config/local.json` 的 `Gameplay` 中设置 `ExperienceMultiplier`，例如10开启十倍、1恢复普通经验。只修改该字段并保留原配置，重启服务端后生效；支持1～100的整数，没有自动结束时间。活动计算、封顶及历史领取边界见[成长规则](Modules/Skills.md#经验与疲劳)。启动日志 `LocalExperienceEventConfigured` 记录实际倍率与已启用经验来源。
+
 默认数据库runtime/data/next-local.db在首次成功运行时自动创建，不要求复制玩家库。数据处理前正常停止自己的实例并备份runtime/data。个人local.json、数据库、日志和就绪文件不上传。
 
 ## 编译与修复

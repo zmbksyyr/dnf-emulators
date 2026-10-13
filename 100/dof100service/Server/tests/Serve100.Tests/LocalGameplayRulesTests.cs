@@ -14,10 +14,12 @@ internal static class LocalGameplayRulesTests
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
+        yield return("Gameplay experience event validates rates and preserves zero final rounding and native caps",ExperienceEvent);
         yield return("Gameplay independent skill and quest native wire boundaries and clearflag compression",Wire);
         yield return("Gameplay typed PVF synthetic skill quest EXP potion cores and unsupported resource shapes",Resources);
         yield return("Gameplay old-character initialize once SQLite reconnect retains level stats and exact SP",Initialization);
-        yield return("Gameplay quest material reward EXP share SQLite commit receipt and bounded awakening rule",QuestTransaction);
+        yield return("Gameplay quest material reward EXP share SQLite commit receipt and bounded awakening rule",()=>QuestTransaction(1));
+        yield return("Gameplay tenfold quest EXP keeps rollback and frozen claim replay without rewarding twice",()=>QuestTransaction(10));
         yield return("Gameplay authoritative quest evidence deduplicates and client increments never create kills",QuestEvidence);
     }
     internal sealed class SkillsCatalog : ILocalSkillCatalog
@@ -60,6 +62,24 @@ internal static class LocalGameplayRulesTests
         Check.Equal((ushort)0,LocalProgressionRules.ChargeFatigue(exhausted,before,false).Fatigue);
         Check.True(ReferenceEquals(exhausted,LocalProgressionRules.ChargeFatigue(exhausted,after,true,true)));
         return Task.CompletedTask;
+    }
+    private static Task ExperienceEvent()
+    {
+        Check.Equal(1,new LocalExperienceEventPolicy().Multiplier);
+        foreach(var row in new (int Rate,uint Base,uint Expected)[]{(1,0,0),(1,uint.MaxValue,uint.MaxValue),
+            (10,0,0),(10,1,10),(10,429496729,4294967290),(10,429496730,uint.MaxValue),
+            (100,0,0),(100,42949672,4294967200),(100,42949673,uint.MaxValue)})
+        {var policy=new LocalExperienceEventPolicy(row.Rate);Check.Equal(row.Rate,policy.Multiplier);Check.Equal(row.Expected,policy.Apply(row.Base));}
+        foreach(int rate in new[]{int.MinValue,-1,0,101,int.MaxValue})Check.Throws<ArgumentOutOfRangeException>(()=>new LocalExperienceEventPolicy(rate));
+        // Ordinary dungeon rounding happens before the event rate: 229 * 1.999
+        // floors to 457, then tenfold becomes 4570, rather than rounding 4577.71.
+        var levels=LocalDungeonExperienceCatalog.Parse("1 229");
+        Check.Equal(4570U,new LocalExperienceEventPolicy(10).Apply(LocalDungeonExperienceCatalog.Reward(levels,1,1,0,1.999m)));
+        var capped=Profile().Progression with {Experience=uint.MaxValue-5};
+        var change=LocalProgressionRules.AddExperience(0,LocalProgressionRules.MaximumLevel,new(ImmutableDictionary<string,long>.Empty),
+            capped,10,new ProgressionCatalog());
+        Check.Equal(uint.MaxValue,change.Progression.Experience);Check.Equal(LocalProgressionRules.MaximumLevel,change.Level);
+        Check.Equal(capped.Sp,change.Progression.Sp);return Task.CompletedTask;
     }
     private static Task Wire()
     {
@@ -184,15 +204,18 @@ internal static class LocalGameplayRulesTests
     {
         public LocalQuestDefinition? Get(ushort id)=>definitions.SingleOrDefault(q=>q.Id==id);
         public ImmutableArray<LocalQuestDefinition> All=>definitions.ToImmutableArray();
-        public uint ExperienceReward(LocalQuestDefinition quest,byte level)=>250;
+        public uint Award {get;init;}=250;
+        public uint ExperienceReward(LocalQuestDefinition quest,byte level)=>Award;
     }
-    private static async Task QuestTransaction()
+    private static async Task QuestTransaction(int experienceMultiplier)
     {
         var seeded=await Seed("QUEST",true);var store=seeded.Store;var account=seeded.Account;
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
         var item=new LocalItemTemplate(123,LocalItemKind.Stackable,65,150,ushort.MaxValue,999,0,1,ushort.MaxValue,new string('A',64));
         var q=LocalQuestCatalog.Parse(100,MeetNpc.Replace("meet npc","seeking").Replace("100\n[/int data]","123 2\n[/int data]")+"[reward type]\n`[item]`\n[reward int data]\n123 `[job]` 0 0 1 321 `[job]` 1 -1 2\n[/reward int data]\n");
-        var catalog=new QuestCatalog(q);var assets=await store.ReadAssetsAsync(account,default);
+        uint expectedAward=experienceMultiplier==10?2500U:250U;byte expectedLevel=experienceMultiplier==10?(byte)26:(byte)3;
+        ushort expectedSp=experienceMultiplier==10?(ushort)800:(ushort)110;
+        var catalog=new QuestCatalog(q){Award=new LocalExperienceEventPolicy(experienceMultiplier).Apply(250)};var assets=await store.ReadAssetsAsync(account,default);
         var grant=LocalAssetsRules.PlanChange(account,assets,[],[new(item,2,new(0,0))],new());
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,grant,default)){write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
         Guid original=assets.Items.Single().InstanceId;
@@ -211,7 +234,8 @@ internal static class LocalGameplayRulesTests
         var effect=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.True(effect.Prepared is not null);
         using(effect.Prepared!)
         {
-            var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal((byte)3,preview.Account.Selected!.Level);
+            var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal(expectedLevel,preview.Account.Selected!.Level);
+            Check.Equal(expectedAward,preview.ExperienceAward);
             Check.True(!preview.QuestReplay!.SuppressedIds.Contains(100));
             Check.True(!preview.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
         }
@@ -230,15 +254,27 @@ internal static class LocalGameplayRulesTests
         Check.Equal(LocalQuestReply.Suppressed,((LocalGameplayOutcome)afterFailureReplay.Outcome!).QuestReply);
         var afterFailure=await store.ReadAssetsAsync(account,default);Check.Equal(assets.Revision,afterFailure.Revision);Check.Equal(2U,afterFailure.Items.Single().Count);Check.Equal(0,afterFailure.Receipts.Count);
         var savedAfterFailure=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.Equal((byte)1,savedAfterFailure.Selected!.Level);Check.True(savedAfterFailure.Selected.Gameplay.Quests.Active.ContainsKey(100));
+        Check.Equal(0U,savedAfterFailure.Selected.Gameplay.Progression.Experience);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString())){db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER synthetic_quest_failure";sql.ExecuteNonQuery();}
         var complete=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default));Check.Equal(LocalGameplayStatus.Completed,complete.Result);
         Check.True(!complete.QuestReplay!.SuppressedIds.Contains(100));
         Check.True(!complete.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
-        Check.Equal((byte)3,complete.Account.Selected!.Level);Check.Equal((ushort)110,complete.Account.Selected.Gameplay.Progression.Sp);Check.Equal((byte)1,complete.Account.Selected.Gameplay.Quests.Cleared[100]);
+        Check.Equal(expectedLevel,complete.Account.Selected!.Level);Check.Equal(expectedSp,complete.Account.Selected.Gameplay.Progression.Sp);Check.Equal((byte)1,complete.Account.Selected.Gameplay.Quests.Cleared[100]);
+        Check.Equal(expectedAward,complete.ExperienceAward);Check.Equal(expectedAward,complete.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(1U,complete.Assets!.Items.Single().Count);Check.True(complete.Assets.Items.Single().InstanceId!=Guid.Empty);Check.True(complete.Assets.Items.Single().InstanceId!=original);
         Check.Equal(complete.Account.Selected.Revision,complete.Assets.Receipts["quest:100"].Revision);Check.Equal(1,complete.Assets.Receipts["quest:100"].Grants.Length);
-        var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(complete.Account,complete.Assets),default);Check.True(replay.Prepared is null);Check.Equal(250U,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);
+        var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(complete.Account,complete.Assets),default);Check.True(replay.Prepared is null);Check.Equal(expectedAward,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);
+        var replayed=(LocalGameplayOutcome)replay.Outcome!;Check.Equal(complete.Account.Selected.Revision,replayed.Account.Selected!.Revision);
+        Check.Equal(expectedAward,replayed.Account.Selected.Gameplay.Progression.Experience);Check.True(LocalItemRules.SameAssets(complete.Assets!,replayed.Assets!));
+        if(experienceMultiplier==10)
+        {
+            var ordinaryExecutor=new LocalQuestsExecutor(store,new QuestCatalog(q),new ProgressionCatalog(),id=>id==123?item:null,new FoundationExecutor());
+            var afterEvent=await ordinaryExecutor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(complete.Account,complete.Assets),default);
+            Check.True(afterEvent.Prepared is null);Check.Equal(expectedAward,((LocalGameplayOutcome)afterEvent.Outcome!).ExperienceAward);
+            Check.Equal(complete.Account.Selected.Revision,((LocalGameplayOutcome)afterEvent.Outcome!).Account.Selected!.Revision);
+        }
         var bad=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100,0),Context(complete.Account,complete.Assets),default);Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)bad.Outcome!).Result);
+        if(experienceMultiplier!=1)return; // The existing awakening/potion matrix is independent of the event rate.
         string awakening=MeetNpc.Replace("normal","epic").Replace("meet npc","clear map")+"[job]\n`[swordman]`\n[grow type]\n1\n[grow number]\n0\n[job change quest]\n2\n[reward type]\n`[awakening type]`\n[reward int data]\n1\n[/reward int data]\n";
         var award=LocalQuestCatalog.Parse(101,awakening);var character=complete.Account.Selected with {Gameplay=complete.Account.Selected.Gameplay with {Progression=complete.Account.Selected.Gameplay.Progression with {GrowType=1}}};
         Check.Equal((byte)17,LocalQuestsRules.MarkCompleted(character,award).Gameplay.Progression.GrowType);

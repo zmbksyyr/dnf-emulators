@@ -5,11 +5,14 @@ public sealed class LocalEntryOptions
 {
     public bool LocalAccountEnabled { get; set; }
     public bool ClientDelegatedCombatEnabled { get; set; }
+    public int ExperienceMultiplier { get; set; } = 1;
     public string ChannelScript { get; set; } = "";
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";
     public void Validate(bool testModulesEnabled,ServerOptions server)
     {
+        if(ExperienceMultiplier is <1 or >100)
+            throw new InvalidOperationException("Gameplay:ExperienceMultiplier must be an integer from 1 to 100");
         if(ClientDelegatedCombatEnabled && !LocalAccountEnabled)
             throw new InvalidOperationException("Client delegated combat requires the isolated local account mode");
         if (LocalAccountEnabled && testModulesEnabled)
