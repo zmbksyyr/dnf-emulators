@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Root = '',
     [switch]$DigestOnly
@@ -123,7 +123,17 @@ function Get-LocalCandidateFileHash([string]$Path) {
     finally { $stream.Dispose(); $algorithm.Dispose() }
 }
 
-function Get-LocalCandidateSourceState([string]$Repository) {
+function Get-LocalCandidateManifestDigest($Records) {
+    $manifest = New-Object Text.StringBuilder
+    foreach ($record in $Records) {
+        [void]$manifest.Append($record.Path).Append([char]0).Append($record.SHA256).Append([char]0)
+    }
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($algorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($manifest.ToString()))).Replace('-', '') }
+    finally { $algorithm.Dispose() }
+}
+
+function Get-LocalCandidateSourceState([string]$Repository, [string[]]$Scope = @('.')) {
     $repositoryPath = [IO.Path]::GetFullPath($Repository).TrimEnd('\', '/')
     if (![IO.Directory]::Exists($repositoryPath)) { throw ('Repository does not exist: ' + $repositoryPath) }
     Assert-LocalCandidateNoReparse $repositoryPath $repositoryPath
@@ -133,7 +143,7 @@ function Get-LocalCandidateSourceState([string]$Repository) {
     }
     $commit = (Invoke-LocalCandidateGit $repositoryPath @('rev-parse', '--verify', 'HEAD')).TrimEnd("`r", "`n")
     if ($commit -notmatch '^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$') { throw 'A committed Git HEAD is required for the detached candidate.' }
-    $text = Invoke-LocalCandidateGit $repositoryPath @('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.')
+    $text = Invoke-LocalCandidateGit $repositoryPath (@('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--') + $Scope)
     $names = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
     foreach ($name in $text.Split([char[]]@([char]0), [StringSplitOptions]::RemoveEmptyEntries)) {
         $relative = $name.Replace('\', '/')
@@ -141,20 +151,33 @@ function Get-LocalCandidateSourceState([string]$Repository) {
     }
     [string[]]$paths = @($names)
     [Array]::Sort($paths, [StringComparer]::Ordinal)
-    $manifest = New-Object Text.StringBuilder
     $records = New-Object 'Collections.Generic.List[object]'
     foreach ($relative in $paths) {
         $path = Get-LocalCandidateChildPath $repositoryPath $relative
         if ([IO.Directory]::Exists($path)) { throw ('Git submodules/directories are not supported as source files: ' + $relative) }
         $exists = [IO.File]::Exists($path)
         $sha = if ($exists) { Get-LocalCandidateFileHash $path } else { '<DELETED>' }
-        [void]$manifest.Append($relative).Append([char]0).Append($sha).Append([char]0)
         $records.Add([pscustomobject]@{ Path = $relative; Exists = $exists; SHA256 = $sha })
     }
-    $algorithm = [Security.Cryptography.SHA256]::Create()
-    try { $digest = [BitConverter]::ToString($algorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($manifest.ToString()))).Replace('-', '') }
-    finally { $algorithm.Dispose() }
+    $digest = Get-LocalCandidateManifestDigest $records.ToArray()
     return [pscustomobject]@{ Root = $repositoryPath; SourceCommit = $commit; SourceDigest = $digest; Files = @($records.ToArray()) }
+}
+
+function Get-LocalCandidateDeploymentState([string]$Repository) {
+    # These files remain in the main checkout when only artifacts are installed.
+    # Include the ignored local configuration and PVF without copying either.
+    $state = Get-LocalCandidateSourceState $Repository @('Server/config', 'Server/Data')
+    $records = @{}
+    foreach ($record in $state.Files) { $records[$record.Path] = $record }
+    foreach ($relative in @('Server/config/local.json', 'Server/Data/Pvf/Script.pvf')) {
+        $path = Get-LocalCandidateChildPath $state.Root $relative
+        $exists = [IO.File]::Exists($path)
+        $records[$relative] = [pscustomobject]@{ Path = $relative; Exists = $exists; SHA256 = $(if ($exists) { Get-LocalCandidateFileHash $path } else { '<DELETED>' }) }
+    }
+    [string[]]$paths = @($records.Keys)
+    [Array]::Sort($paths, [StringComparer]::Ordinal)
+    $files = @($paths | ForEach-Object { $records[$_] })
+    return [pscustomobject]@{ Root = $state.Root; SourceDigest = (Get-LocalCandidateManifestDigest $files); Files = $files }
 }
 
 function Get-LocalSourceDigest {
@@ -166,8 +189,16 @@ function Get-LocalSourceDigest {
 
 function Assert-LocalCandidateSourceFrozen($Initial) {
     $current = Get-LocalCandidateSourceState $Initial.Root
-    if ($current.SourceCommit -ne $Initial.SourceCommit -or $current.SourceDigest -ne $Initial.SourceDigest) {
-        throw 'The main checkout source or HEAD changed during the candidate build. Preserve the candidate and rebuild from stable source.'
+    if ($current.SourceDigest -ne $Initial.SourceDigest) {
+        throw ('Source snapshot changed: ' + $Initial.Root + '. Preserve the candidate and rebuild from stable source.')
+    }
+}
+
+function Assert-LocalCandidateBuildReady($Snapshot, $Deployment) {
+    Assert-LocalCandidateSourceFrozen $Snapshot
+    $current = Get-LocalCandidateDeploymentState $Deployment.Root
+    if ($current.SourceDigest -ne $Deployment.SourceDigest) {
+        throw 'The runtime configuration or resources changed during the candidate build. The candidate cannot be installed with different runtime inputs.'
     }
 }
 
@@ -329,6 +360,7 @@ try {
     $initial = Get-LocalCandidateSourceState $Root
     if ($DigestOnly) { [Console]::Out.WriteLine($initial.SourceDigest); exit 0 }
     if ($env:OS -ne 'Windows_NT') { throw 'Local candidate deployment requires Windows PowerShell and the Windows process boundary.' }
+    $deployment = Get-LocalCandidateDeploymentState $initial.Root
     Assert-LocalCandidateServerStopped $initial.Root
     $builds = Get-LocalCandidateChildPath $initial.Root 'Work/LocalBuilds'
     [IO.Directory]::CreateDirectory($builds) | Out-Null
@@ -369,17 +401,21 @@ try {
         if ((Get-LocalCandidateFileHash $target) -ne $record.SHA256) { throw ('Source changed while copying the candidate: ' + $record.Path) }
     }
     Assert-LocalCandidateSourceFrozen $initial
+    $snapshot = Get-LocalCandidateSourceState $candidate
+    [IO.File]::WriteAllText((Get-LocalCandidateChildPath $run 'source-snapshot.json'),
+        ([ordered]@{ Schema = 1; SourceCommit = $initial.SourceCommit; SourceDigest = $initial.SourceDigest; Files = $initial.Files; CandidateDigest = $snapshot.SourceDigest; Deployment = $deployment } | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
     $buildScript = Get-LocalCandidateChildPath $candidate 'Tool/Build-Source.ps1'
     if (![IO.File]::Exists($buildScript)) { throw 'The current source is missing Tool/Build-Source.ps1.' }
     $shell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
     Write-Host ('Building the isolated current source without running tests: ' + $candidate)
+    Write-Host '本次编译使用已冻结的源码；构建期间的后续编辑将在下次编译生效。'
     $build = Invoke-LocalCandidateNative $shell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $buildScript, '-Mode', 'CompileRun') $candidate
     [IO.File]::WriteAllText((Get-LocalCandidateChildPath $run 'build.stdout.log'), $build.Stdout, [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Get-LocalCandidateChildPath $run 'build.stderr.log'), $build.Stderr, [Text.UTF8Encoding]::new($false))
     if ($build.Stdout) { Write-Host $build.Stdout.TrimEnd("`r", "`n") }
     if ($build.Stderr) { [Console]::Error.Write($build.Stderr) }
     if ($build.ExitCode -ne 0) { throw ('Candidate compilation failed (exit=' + $build.ExitCode + '). The previous installed artifacts were preserved.') }
-    Assert-LocalCandidateSourceFrozen $initial
+    Assert-LocalCandidateBuildReady $snapshot $deployment
     Assert-LocalCandidateServerStopped $initial.Root
 
     $candidateArtifacts = Get-LocalCandidateChildPath $candidate 'Server/artifacts'
@@ -397,7 +433,7 @@ try {
     $pendingReceipt = Get-LocalCandidateChildPath $runtime ('.installed-source-' + $runName + '.tmp')
     $previousReceipt = Get-LocalCandidateChildPath $run 'previous-installed-source.json'
     $failedReceipt = Get-LocalCandidateChildPath $run 'failed-installed-source.json'
-    $receiptJson = ([ordered]@{ Schema = 1; SourceDigest = $initial.SourceDigest; SourceCommit = $initial.SourceCommit; HostSHA256 = $hostHash } | ConvertTo-Json)
+    $receiptJson = ([ordered]@{ Schema = 1; SourceDigest = $initial.SourceDigest; SourceCommit = $initial.SourceCommit; CandidateDigest = $snapshot.SourceDigest; DeploymentDigest = $deployment.SourceDigest; HostSHA256 = $hostHash } | ConvertTo-Json)
     [IO.File]::WriteAllText($pendingReceipt, $receiptJson, [Text.UTF8Encoding]::new($false))
     $oldArtifactsMoved = $false
     $newArtifactsMoved = $false
@@ -412,7 +448,7 @@ try {
         $newArtifactsMoved = $true
         $installedHost = Get-LocalCandidateChildPath $installedArtifacts 'bin/Serve100.Host/release/Serve100.Host.dll'
         if ((Get-LocalCandidateFileHash $installedHost) -ne $hostHash) { throw 'Installed Host hash does not match the validated candidate.' }
-        Assert-LocalCandidateSourceFrozen $initial
+        Assert-LocalCandidateBuildReady $snapshot $deployment
         Assert-LocalCandidateServerStopped $initial.Root
         if ($hadReceipt) { [IO.File]::Replace($pendingReceipt, $receiptPath, $previousReceipt, $true) }
         else { [IO.File]::Move($pendingReceipt, $receiptPath) }
