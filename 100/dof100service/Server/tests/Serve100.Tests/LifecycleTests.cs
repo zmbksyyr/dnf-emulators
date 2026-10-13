@@ -65,14 +65,25 @@ internal static class LifecycleTests
         var resources=new PvfResourceProvider(path,config.ClientProfilePath);
         try
         {
-            var result=resources.Probe(probe);Check.Equal("client100_nkpi",result.Format);
+            // Identify the external input independently before asserting its
+            // envelope. The public reference is NKPI; the currently verified
+            // client copy has an SK envelope with the same pinned probe bytes.
+            using var input=File.OpenRead(path);
+            string inputHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input));
+            string expectedFormat=inputHash switch
+            {
+                "C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348"=>"client100_nkpi",
+                "8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465"=>"client100_sk_nkpi",
+                _=>throw new InvalidDataException("Actual PVF has no independently identified envelope fixture")
+            };
+            var result=resources.Probe(probe);Check.Equal(expectedFormat,result.Format);
             Check.True(result.FileCount>0 && result.Bytes>0);Check.Equal(64,result.Sha256.Length);
             if(probe=="character/exptable.tbl")
             {Check.Equal(1050,result.Bytes);Check.Equal("4890A0A848A6E086F3F241548E57DBDE83BD1F7DDF51486533C440FB7F2C82B7",result.Sha256);}
             byte[] raw=resources.Read(probe,1024*1024);Check.Equal(result.Bytes,raw.Length);
             Check.Throws<InvalidDataException>(()=>resources.Read(probe,0));
             Check.Throws<FileNotFoundException>(()=>resources.Read("not-a-real-file/in-phase-one",100));
-            File.WriteAllText(Path.Combine(Program.Work,"pvf-probe.json"),JsonSerializer.Serialize(result));
+            File.WriteAllText(Path.Combine(Program.Work,"pvf-probe.json"),JsonSerializer.Serialize(new{InputSha256=inputHash,Probe=result}));
         }
         finally {resources.Dispose();}
         Check.Throws<ObjectDisposedException>(()=>resources.Read(probe,100));

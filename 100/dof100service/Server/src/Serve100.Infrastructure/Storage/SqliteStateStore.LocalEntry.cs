@@ -112,7 +112,7 @@ public sealed partial class SqliteStateStore
                 {
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
                     bool roomSelection=expected.Selected is null && expected.Phase==LocalEntryPhase.CharacterList
-                        && next.Phase==LocalEntryPhase.Selected && persisted.Town==38 && persisted.Area is 0 or 2
+                        && next.Phase==LocalEntryPhase.Selected && persisted.Town==38 && persisted.Area is 0 or 2 or 3
                         && selected.Town==38 && selected.Area==1 && selected.State==0
                         && selected.RoomReturnPoint==LocalTownRules.Point(persisted)
                         && JsonSerializer.Serialize(selected with {Town=persisted.Town,Area=persisted.Area,X=persisted.X,Y=persisted.Y,

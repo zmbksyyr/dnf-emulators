@@ -24,6 +24,7 @@ internal static class TownProtocolTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Town source-derived request21 preserves opaque6 and signed identifier boundaries",TownChangeBoundaries);
+        yield return("Town native36 rejection consumes resultU8 errorU16 and destinationU32U8 without launcher widening",TownChangeFailureView);
         yield return("Town synthetic complete1418 request and response retain independent CRC and no-match selector",RoomReturnVectors);
         yield return("Town source-derived1418 rejection uses legacyU8 error and one nativeU16 launcher expansion",RoomReturnFailureView);
         yield return("Town synthetic native623 complete frames parse13 axis1to9 and exact reserved tail",MotionVectors);
@@ -69,6 +70,22 @@ internal static class TownProtocolTests
         var widths=LocalEntryPackets.ReadTownChangeRequest(changed);
         Check.Equal(byte.MaxValue,widths.Area);Check.Equal(byte.MaxValue,widths.PreviousArea);
         Check.Equal(ushort.MaxValue,widths.X);Check.Equal(ushort.MaxValue,widths.Y);Check.Equal(byte.MaxValue,widths.Direction);
+        return Task.CompletedTask;
+    }
+
+    private static Task TownChangeFailureView()
+    {
+        // Synthetic literals from the matched native dispatch03A41C50 and
+        // opcode36 consumer033C2BE0, independently encoded from that layout.
+        byte[] body=Convert.FromHexString("0000002600000003");
+        Check.Bytes(body,LocalEntryPackets.TownChangeRejected(38,3));
+        var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,36,6036,body),TransportKind.Game,PacketDirection.ServerToClient);
+        Check.Equal(24,packet.Raw.Length);Check.Equal((ushort)6036,packet.Sequence);
+        var view=LauncherCompatibility.ReceiveView(packet);Check.Bytes(body,view.Body);Check.Equal(0,view.Adaptations.Count);
+        Check.Equal((ushort)36,view.NativeOpcode);
+        var reader=new PacketReader(view.Body);Check.Equal((byte)0,reader.U8());Check.Equal((ushort)0,reader.U16());
+        Check.Equal(38u,reader.U32());Check.Equal((byte)3,reader.U8());reader.End();
+        Check.Bytes(Convert.FromHexString("0000002700000000"),LocalEntryPackets.TownChangeRejected(39,0));
         return Task.CompletedTask;
     }
 

@@ -33,6 +33,8 @@ internal static class TownTransitionTests
         yield return("Town transition duplicate36 and1418 and late120143 never recommit or reset area",ReplayAndLateSync);
         yield return("Town transition illegal routes fields origins and phases leave durable characters unchanged",Invalid);
         yield return("Town transition confirmed1418 refusal preserves phase lease and durable position",RoomReturnRefusal);
+        yield return("Town transition native36 refusal preserves phase lease and permits subsequent allowed route",TownChangeRefusal);
+        yield return("Town bridge real TCP saves cross-town routes quests and qualified home return across reconnect",BridgeRoundTrip);
         yield return("Town transition complete invalid saved return point never silently falls back or commits",InvalidSavedReturnPoint);
         yield return("Town transition real SQLite prepare and deferred COMMIT rollback preserve published character",Rollback);
         yield return("Town transition prepared SQLite write cancels on peer close and server stop with bounded queues",CanceledPrepare);
@@ -139,13 +141,11 @@ internal static class TownTransitionTests
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         var invalid=new List<(ushort Opcode,byte[] Body)>
         {
-            (36,TownBody(town:99,previousArea:1)),(36,TownBody(area:2,previousArea:1)),
-            (36,TownBody(previousTown:37,previousArea:1)),(36,TownBody(previousArea:9)),
-            (36,TownBody(x:ushort.MaxValue,previousArea:1)),(36,TownBody(direction:8,previousArea:1)),
             (36,TownBody()[..^1]),(36,[..TownBody(),0]),
             (623,MotionBody(grid:0)),(623,MotionBody(grid:10)),(623,MotionBody(parameter:1)),
             (623,MotionBody()[..^1]),(1418,[0])
         };
+        byte[] signedTown=TownBody();BinaryPrimitives.WriteUInt32LittleEndian(signedTown,0x80000000);invalid.Add((36,signedTown));
         byte[] badZeros=MotionBody();badZeros[12]=1;invalid.Add((623,badZeros));
         foreach(var request in invalid)
         {
@@ -155,11 +155,54 @@ internal static class TownTransitionTests
             Check.True(ReferenceEquals(selected,f.Owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected));
             Check.Equal(before,CharacterRows(f.Database));Check.Equal(commits,f.Boundary.SuccessfulSaveCommits);
         }
-        foreach(ushort opcode in new ushort[]{36,623})
+        foreach(ushort opcode in new ushort[]{623})
         {
             using var client=await Open(f);await LocalEntryTests.List(client);string before=CharacterRows(f.Database);
             await LocalEntryTests.Send(client,opcode,opcode==36?TownBody():opcode==623?MotionBody():[],41);await Eof(client);
             await Check.Eventually(()=>f.Server.ActiveConnections==0);Check.Equal(before,CharacterRows(f.Database));
+        }
+    }
+    private static async Task TownChangeRefusal()
+    {
+        await using(var fixture=await Fixture.Create())
+        {
+            using var client=await Open(fixture);ushort id=await CreateReady(client,"SOFTROUTE");
+            foreach(var body in new[]{TownBody(town:99,previousArea:1),TownBody(area:2,previousArea:1),
+                TownBody(previousTown:37,previousArea:1),TownBody(previousArea:9),
+                TownBody(x:ushort.MaxValue,previousArea:1),TownBody(direction:8,previousArea:1)})
+                await Refused(fixture,client,body,50);
+            await LocalEntryTests.Send(client,36,TownBody(area:0,x:433,y:311,previousArea:1),52);
+            await ReadAreaAndTown(client,52,id,38,0,433,311,5);AssertCharacter(fixture,38,0,433,311,5,1);
+        }
+        foreach(string phase in new[]{"Authenticated","CharacterList","TownLoading","NoRoutes"})
+        {
+            await using var fixture=await Fixture.Create(routesAvailable:phase!="NoRoutes");using var client=await Open(fixture);
+            if(phase=="CharacterList")await LocalEntryTests.List(client);
+            else if(phase=="TownLoading")
+            {
+                await LocalEntryTests.List(client);ushort id=await LocalEntryTests.Create(client,"LOADINGROUTE",2);
+                await EnterTown(client,3,id,confirm:false);
+            }
+            else if(phase=="NoRoutes")await CreateReady(client,"MISSINGROUTE");
+            await Refused(fixture,client,TownBody(),53);
+            if(phase=="TownLoading")
+            {
+                await LocalEntryTests.Send(client,120,[],55);await LocalEntryTests.ReadExpected(client,1,120,55);
+                await LocalEntryTests.ReadExpected(client,0,2,55);Check.Equal(LocalEntryPhase.TownReady,fixture.State.Phase);
+                ushort id=fixture.State.Selected!.Id;
+                await LocalEntryTests.Send(client,36,TownBody(area:0,x:433,y:311,previousArea:1),56);
+                await ReadAreaAndTown(client,56,id,38,0,433,311,5);
+            }
+        }
+        static async Task Refused(Fixture fixture,Socket client,byte[] body,ushort sequence)
+        {
+            var before=fixture.State;string rows=CharacterRows(fixture.Database);int commits=fixture.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client,36,body,sequence);var failure=await LocalEntryTests.ReadExpected(client,1,36,sequence);
+            byte[] expected=[0,0,0,body[0],body[1],body[2],body[3],body[4]];
+            Check.Equal(24,failure.Raw.Length);Check.Bytes(expected,failure.Body);await Heartbeat(client,checked((ushort)(sequence+1)));
+            Check.True(ReferenceEquals(before,fixture.State));Check.Equal(rows,CharacterRows(fixture.Database));
+            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);Check.True(fixture.Owner.Snapshot.Active);
+            Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Opcode is 23 or 24 && Sequence(t.Raw)==sequence));
         }
     }
     private static async Task RoomReturnRefusal()
@@ -191,6 +234,58 @@ internal static class TownTransitionTests
                 Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Opcode is 23 or 24 && Sequence(t.Raw)==50));
             }
             finally{socket.Dispose();}
+        }
+    }
+    private static async Task BridgeRoundTrip()
+    {
+        await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.ConnectionRoutes());ushort id;
+        using(var initial=await Open(fixture)){id=await CreateReady(initial,"BRIDGEROUTE");}
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        string gameplay=JsonSerializer.Serialize(LocalTownResourceTests.ConnectionCharacter(20,3155,3156).Gameplay);
+        using(var db=Database(fixture.Database))
+        using(var command=db.CreateCommand())
+        {
+            command.CommandText="UPDATE local_entry_characters SET level=20,gameplay_json=$gameplay WHERE id=$id";
+            command.Parameters.AddWithValue("$gameplay",gameplay);command.Parameters.AddWithValue("$id",id);Check.Equal(1,command.ExecuteNonQuery());
+        }
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id);
+            await LocalEntryTests.Send(client,1418,[],60);await ReadRoomReturn(client,60,id);
+            await LocalEntryTests.Send(client,623,MotionBody(1605,337),61);await Heartbeat(client,62);
+            await LocalEntryTests.Send(client,36,TownBody(area:3,x:176,y:154),63);
+            await ReadAreaAndTown(client,63,id,38,3,176,154,5);AssertCharacter(fixture,38,3,176,154,5,3);
+            int commits=fixture.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client,36,TownBody(area:3,x:176,y:154),64);
+            await ReadAreaAndTown(client,64,id,38,3,176,154,5);Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);
+            await LocalEntryTests.Send(client,36,TownBody(town:39,area:0,x:300,y:130,previousArea:3),65);
+            await ReadAreaAndTown(client,65,id,39,0,300,130,5);AssertCharacter(fixture,39,0,300,130,5,4);
+        }
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,39,0,300,130,state:0);
+            Check.Equal(gameplay,GameplayRow(fixture.Database,id));
+            await LocalEntryTests.Send(client,36,TownBody(area:3,x:750,y:340,previousTown:39),66);
+            await ReadAreaAndTown(client,66,id,38,3,750,340,5);AssertCharacter(fixture,38,3,750,340,5,5);
+        }
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            AssertCharacter(fixture,38,1,450,234,5,6);AssertReturnPoint(fixture,new(38,3,750,340,5));
+            await LocalEntryTests.Send(client,1418,[],67);
+            var returned=await LocalEntryTests.ReadExpected(client,1,1418,67);Check.Bytes([1,255,255,255,255],returned.Body);
+            await ReadAreaAndTown(client,67,id,38,3,750,340,5);AssertCharacter(fixture,38,3,750,340,5,7);
+            await LocalEntryTests.Send(client,36,TownBody(area:0,x:1400,y:360,previousArea:3),68);
+            await ReadAreaAndTown(client,68,id,38,0,1400,360,5);AssertCharacter(fixture,38,0,1400,360,5,8);
+            Check.Equal(gameplay,GameplayRow(fixture.Database,id));await Heartbeat(client,69);
+        }
+        static string GameplayRow(string database,ushort id)
+        {
+            using var db=Database(database);using var command=db.CreateCommand();
+            command.CommandText="SELECT gameplay_json FROM local_entry_characters WHERE id=$id";command.Parameters.AddWithValue("$id",id);
+            return (string)command.ExecuteScalar()!;
         }
     }
     private static async Task InvalidSavedReturnPoint()
@@ -560,7 +655,7 @@ internal static class TownTransitionTests
         public GameSession Owner=>Sessions.Last(session=>session.Snapshot.Get<LocalAccountSnapshot>()!=null);
         public LocalAccountSnapshot State=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         private int _disposed;
-        public static async Task<Fixture> Create(string? database=null,bool ignoreCancellation=false,TraceGate? traceGate=null,bool routesAvailable=true,bool homeEntry=false)
+        public static async Task<Fixture> Create(string? database=null,bool ignoreCancellation=false,TraceGate? traceGate=null,bool routesAvailable=true,bool homeEntry=false,ILocalTownRoutes? townRoutes=null)
         {
             string folder=Path.Combine(Program.Work,"town-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -569,7 +664,7 @@ internal static class TownTransitionTests
             var module=new LocalEntryModule(boundary,Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort);
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1},
                 RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(boundary,new LocalEntryTests.SyntheticTemplates(),routesAvailable?new SyntheticRoutes(homeEntry):null)));
+                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(boundary,new LocalEntryTests.SyntheticTemplates(),routesAvailable?townRoutes??new SyntheticRoutes(homeEntry):null)));
                     result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Boundary=boundary,Database=database,TracePath=trace,Gate=traceGate};
             try{await server.StartAsync();return result;}catch{await result.DisposeAsync();throw;}

@@ -218,6 +218,10 @@ public static class LocalEntryPackets
     }
 
     public static byte[] Ack()=>[1];
+    // Native class1 dispatch consumes resultU8/errorU16; op36 then consumes
+    // targetTownU32/targetAreaU8. Error0 takes the native transition cleanup
+    // path without selecting an unconfirmed localized failure reason.
+    public static byte[] TownChangeRejected(uint town,byte area)=>new PacketWriter(8).U8(0).U16(0).U32(town).U8(area).Bytes();
     // Fixed fae case1418 and independent retry packets726/728. FFFFFFFF
     // preserves the native no-match return selector, followed by actual23/24.
     public static byte[] RoomReturnAccepted()=>[1,255,255,255,255];

@@ -175,8 +175,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     {
                         var outdoor=LocalTownRules.Point(selected);
                         if(!towns.IsRoom(home.Town,home.Area) || home.Direction>7
-                            || !towns.AllowsPosition(home.Town,home.Area,selected.Level,home.X,home.Y)
-                            || !towns.AllowsPosition(outdoor.Town,outdoor.Area,selected.Level,outdoor.X,outdoor.Y))
+                            || !towns.AllowsPosition(selected,home)
+                            || !towns.AllowsPosition(selected,outdoor))
                             return Result(LocalEntryStatus.Invalid);
                         selected=selected with {Town=home.Town,Area=home.Area,X=home.X,Y=home.Y,Direction=home.Direction,
                             State=0,RoomReturnPoint=outdoor,Revision=checked(selected.Revision+1)};
@@ -193,7 +193,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalPositionCommand position:
                     if(!LocalEntryRules.ValidPosition(position))return Result(LocalEntryStatus.Invalid);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
-                    if(towns!=null && !towns.AllowsPosition(before.Selected!.Town,before.Selected.Area,before.Selected.Level,position.X,position.Y))
+                    if(towns!=null && !towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 use the same grid-axis producer. Scene
                     // projection direction is updated by a confirmed transition,
@@ -205,10 +205,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(!LocalTownRules.ValidMotion(motion))return Result(LocalEntryStatus.Invalid);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    if(!towns.AllowsPosition(before.Selected!.Town,before.Selected.Area,before.Selected.Level,motion.X,motion.Y))return Result(LocalEntryStatus.Invalid);
+                    if(!towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
-                    return await SaveTown(before.Selected with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
-                        Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.MotionSaved);
+                    return await SaveTown(before.Selected! with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
+                        Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
                     if(!LocalTownRules.ValidChangeFields(change))return Result(LocalEntryStatus.Invalid);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
@@ -217,7 +217,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
                     if(LocalTownRules.Replay(before,target,declared,false))return Result(LocalEntryStatus.TownAreaReplay);
-                    if(!LocalTownRules.SameArea(origin,declared) || !towns.AllowsTransition(origin,target,before.Selected!.Level))return Result(LocalEntryStatus.Invalid);
+                    if(!LocalTownRules.SameArea(origin,declared) || !towns.AllowsTransition(before.Selected!,origin,target))return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area)?origin:before.Selected!.RoomReturnPoint;
                     return await SaveTown(before.Selected! with {Town=target.Town,Area=target.Area,X=target.X,Y=target.Y,
                         Direction=target.Direction,State=0,RoomReturnPoint=returnPoint,Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.TownAreaChanged);
@@ -233,7 +233,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     }
                     var exit=before.Selected!.RoomReturnPoint;
                     if(exit!=null && (towns.IsRoom(exit.Town,exit.Area) || exit.Direction>7
-                        || !towns.AllowsPosition(exit.Town,exit.Area,before.Selected.Level,exit.X,exit.Y)))
+                        || !towns.AllowsPosition(before.Selected,exit)))
                         return Result(LocalEntryStatus.Invalid);
                     exit ??=towns.RoomExit(room.Town,room.Area,before.Selected.Level);
                     if(exit==null)return Result(LocalEntryStatus.TownRouteUnavailable);

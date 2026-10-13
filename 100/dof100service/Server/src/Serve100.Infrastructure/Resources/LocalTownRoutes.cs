@@ -5,45 +5,66 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Resource-backed town38 room, outdoor and Gran entrance edges, without inferred collision.</summary>
+/// <summary>Resource-backed town38 routes and its town39 connection, without inferred collision.</summary>
 public sealed class LocalTownRoutes : ILocalTownRoutes
 {
     private const int MaximumBytes = 1024 * 1024;
     private const ushort LocalTown = 38;
+    private const ushort HendonTown = 39;
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate = new();
     private Snapshot? _snapshot;
-    private sealed record Area(ushort Id, string MapPath, byte MinimumLevel, bool Room, LocalTownPoint? Gate, int? DungeonGate);
-    private sealed record Snapshot(ImmutableDictionary<ushort, Area> Areas,
-        ImmutableHashSet<(ushort From, ushort To)> Edges, LocalTownPoint Exit, ImmutableArray<ResourceProbe> Probes);
+    private readonly record struct AreaKey(ushort Town, ushort Area);
+    private sealed record Area(string MapPath, byte MinimumLevel, bool Room, LocalTownPoint? Gate,
+        int? DungeonGate, ushort? RequiredQuest);
+    private sealed record MapRoute(int Town, int Area, ushort? RequiredQuest);
+    private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
+        ImmutableDictionary<(AreaKey From, AreaKey To), ushort?> Edges,
+        LocalTownPoint Exit, ImmutableArray<ResourceProbe> Probes);
 
     public LocalTownRoutes(PvfResourceProvider resources) => _resources = resources ?? throw new ArgumentNullException(nameof(resources));
     private LocalTownRoutes(Snapshot snapshot) => _snapshot = snapshot;
 
     public int Prepare() => Current().Areas.Count;
     public ImmutableArray<ResourceProbe> ResourceProbes => Current().Probes;
-    public LocalTownPoint RoomEntryPoint => Current().Areas[1].Gate!;
+    public LocalTownPoint RoomEntryPoint => Current().Areas[new(LocalTown, 1)].Gate!;
     public LocalTownPoint? RoomEntry(ushort town, byte level) => town == LocalTown
-        && level >= Current().Areas[1].MinimumLevel ? RoomEntryPoint : null;
-    public int? DungeonGate(ushort town, ushort area) => town == LocalTown
-        && Current().Areas.TryGetValue(area, out var value) ? value.DungeonGate : null;
+        && AllowsPosition(LocalTown, 1, level, RoomEntryPoint.X, RoomEntryPoint.Y) ? RoomEntryPoint : null;
+    public int? DungeonGate(ushort town, ushort area) => town == LocalTown && area == 2
+        && Current().Areas.TryGetValue(new(town, area), out var value) ? value.DungeonGate : null;
 
-    public bool IsRoom(ushort town, ushort area) => town == LocalTown
-        && Current().Areas.TryGetValue(area, out var value) && value.Room;
+    public bool IsRoom(ushort town, ushort area) =>
+        Current().Areas.TryGetValue(new(town, area), out var value) && value.Room;
 
-    public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) => town == LocalTown
-        && x <= short.MaxValue && y <= short.MaxValue
-        && Current().Areas.TryGetValue(area, out var value) && level >= value.MinimumLevel;
+    // Level-only callers cannot establish a required quest's completed state.
+    public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) =>
+        Position(Current(), town, area, level, x, y, null);
+    public bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
+        Position(Current(), point.Town, point.Area, character.Level, point.X, point.Y, character);
 
-    public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) => from.Direction <= 7 && to.Direction <= 7
-        && AllowsPosition(from.Town, from.Area, level, from.X, from.Y)
-        && AllowsPosition(to.Town, to.Area, level, to.X, to.Y)
-        && Current().Edges.Contains((from.Area, to.Area));
+    public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) =>
+        Transition(Current(), from, to, level, null);
+    public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
+        Transition(Current(), from, to, character.Level, character);
+
+    private static bool Position(Snapshot snapshot, ushort town, ushort area, byte level,
+        ushort x, ushort y, LocalCharacter? character) => x <= short.MaxValue && y <= short.MaxValue
+        && snapshot.Areas.TryGetValue(new(town, area), out var value) && level >= value.MinimumLevel
+        && QuestCleared(value.RequiredQuest, character);
+    private static bool Transition(Snapshot snapshot, LocalTownPoint from, LocalTownPoint to,
+        byte level, LocalCharacter? character) => from.Direction <= 7 && to.Direction <= 7
+        && Position(snapshot, from.Town, from.Area, level, from.X, from.Y, character)
+        && Position(snapshot, to.Town, to.Area, level, to.X, to.Y, character)
+        && snapshot.Edges.TryGetValue((new(from.Town, from.Area), new(to.Town, to.Area)), out var quest)
+        && QuestCleared(quest, character);
+    private static bool QuestCleared(ushort? requiredQuest, LocalCharacter? character) =>
+        requiredQuest is not { } quest || character is not null
+        && character.Gameplay.Quests.Cleared.GetValueOrDefault(quest) != 0;
 
     public LocalTownPoint? RoomExit(ushort town, ushort area, byte level)
     {
         var snapshot = Current();
-        return town == LocalTown && area == 1 && level >= snapshot.Areas[1].MinimumLevel
+        return town == LocalTown && area == 1 && Position(snapshot, town, area, level, 0, 0, null)
             && AllowsPosition(snapshot.Exit.Town, snapshot.Exit.Area, level, snapshot.Exit.X, snapshot.Exit.Y)
             ? snapshot.Exit : null;
     }
@@ -59,78 +80,92 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
                 throw new InvalidDataException("PVF has no local town38 definition");
             path = ResourcePath(path, "town", ".twn");
             string definition = resources.ReadText(path, MaximumBytes);
-            var areas = ReadAreas(definition);
-            string outdoor = resources.ReadText(areas[0].MapPath, MaximumBytes);
-            string room = resources.ReadText(areas[1].MapPath, MaximumBytes);
-            string? entrance = areas.TryGetValue(2, out var gateArea) ? resources.ReadText(gateArea.MapPath, MaximumBytes) : null;
-            var parsed = ReadSnapshot(areas, outdoor, room, entrance);
+            var areas = ReadAreas(definition, LocalTown);
+            string outdoor = resources.ReadText(areas[new(LocalTown, 0)].MapPath, MaximumBytes);
+            string room = resources.ReadText(areas[new(LocalTown, 1)].MapPath, MaximumBytes);
+            string? entrance = areas.TryGetValue(new(LocalTown, 2), out var gateArea)
+                ? resources.ReadText(gateArea.MapPath, MaximumBytes) : null;
             var probes = ImmutableArray.Create(resources.Probe(index.SourcePath), resources.Probe(path),
-                resources.Probe(areas[0].MapPath), resources.Probe(areas[1].MapPath));
+                resources.Probe(areas[new(LocalTown, 0)].MapPath), resources.Probe(areas[new(LocalTown, 1)].MapPath));
             if (gateArea is not null) probes = probes.Add(resources.Probe(gateArea.MapPath));
+            string? bridge = null, hendon = null;
+            if (areas.TryGetValue(new(LocalTown, 3), out var bridgeArea))
+            {
+                if (!index.Entries.TryGetValue(HendonTown, out var hendonPath))
+                    throw new InvalidDataException("PVF local bridge has no town39 definition");
+                hendonPath = ResourcePath(hendonPath, "town", ".twn");
+                areas = areas.AddRange(ReadAreas(resources.ReadText(hendonPath, MaximumBytes), HendonTown));
+                bridge = resources.ReadText(bridgeArea.MapPath, MaximumBytes);
+                hendon = resources.ReadText(areas[new(HendonTown, 0)].MapPath, MaximumBytes);
+                probes = probes.Add(resources.Probe(bridgeArea.MapPath)).Add(resources.Probe(hendonPath))
+                    .Add(resources.Probe(areas[new(HendonTown, 0)].MapPath));
+            }
+            var parsed = ReadSnapshot(areas, outdoor, room, entrance, bridge, hendon);
             _snapshot = parsed with { Probes = probes };
             return _snapshot;
         }
     }
 
     /// <summary>Focused parser entry for synthetic texts; production must use the PVF-backed constructor.</summary>
-    public static LocalTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null) =>
-        new(ReadSnapshot(ReadAreas(townDefinition), outdoorMap, roomMap, entranceMap));
+    public static LocalTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null,
+        string? bridgeMap = null, string? hendonTownDefinition = null, string? hendonMap = null)
+    {
+        var areas = ReadAreas(townDefinition, LocalTown);
+        if (areas.ContainsKey(new(LocalTown, 3)))
+        {
+            if (hendonTownDefinition is null) throw new InvalidDataException("Local bridge requires the town39 definition");
+            areas = areas.AddRange(ReadAreas(hendonTownDefinition, HendonTown));
+        }
+        else if (bridgeMap is not null || hendonTownDefinition is not null || hendonMap is not null)
+            throw new InvalidDataException("Connection resources have no local bridge area");
+        return new(ReadSnapshot(areas, outdoorMap, roomMap, entranceMap, bridgeMap, hendonMap));
+    }
 
-    private static ImmutableDictionary<ushort, Area> ReadAreas(string text)
+    private static ImmutableDictionary<AreaKey, Area> ReadAreas(string text, ushort town)
     {
         Bounded(text);
-        var areas = ImmutableDictionary.CreateBuilder<ushort, Area>();
+        var areas = ImmutableDictionary.CreateBuilder<AreaKey, Area>();
         foreach (Match block in Matches(text, @"^\[area\]\s*(.*?)^\[/area\]"))
         {
             var header = Match(block.Groups[1].Value, @"^\s*(\d+)\s+`([^`]+\.map)`");
             if (!header.Success) throw new InvalidDataException("Invalid town area header");
             int id = Number(header.Groups[1].Value);
-            if (id is not (0 or 1 or 2)) continue;
+            if (town == LocalTown ? id is not (0 or 1 or 2 or 3) : id != 0) continue;
             string body = block.Groups[1].Value;
-            if (Match(body, @"\[(?:need quest|need quest or|except quest)\]").Success)
-                throw new InvalidDataException("Local town area has unsupported quest permissions");
+            if (Match(body, @"\[(?:need quest or|except quest)\]").Success)
+                throw new InvalidDataException("Local town area has unsupported alternative quest permissions");
+            ushort? requiredQuest = QuestCondition(body, "need quest");
             var minimum = Match(body, @"^\[need level\]\s*(\d+)(?=\s|$)");
             if (!minimum.Success || Number(minimum.Groups[1].Value) is < 1 or > byte.MaxValue)
                 throw new InvalidDataException("Local town area lacks a valid minimum level");
             string map = ResourcePath(header.Groups[2].Value, "map", ".map", addPrefix: true);
             var home = Match(body, @"`\[gate\]`\s+(\d+)\s+(\d+)(?=\s|$)");
-            bool room = id == 1;
+            bool room = town == LocalTown && id == 1;
             if (room != home.Success || room && !map.Contains("seria_room", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Local town room/gate definition is not confirmed");
             LocalTownPoint? gate = null;
             var dungeon = Match(body, @"`\[dungeon gate\]`\s+(\d+)(?=\s|$)");
-            if (id == 2 && (!dungeon.Success || Number(dungeon.Groups[1].Value) != 2))
+            if (town == LocalTown && id == 2 && (!dungeon.Success || Number(dungeon.Groups[1].Value) != 2))
                 throw new InvalidDataException("Local entrance must reference the Gran worldmap gate2");
             if (home.Success)
-                gate = new(LocalTown, (ushort)id, Coordinate(home.Groups[1].Value), Coordinate(home.Groups[2].Value), 5);
-            if (!areas.TryAdd((ushort)id, new((ushort)id, map, (byte)Number(minimum.Groups[1].Value), room, gate,
-                    dungeon.Success ? Number(dungeon.Groups[1].Value) : null)))
+                gate = new(town, (ushort)id, Coordinate(home.Groups[1].Value), Coordinate(home.Groups[2].Value), 5);
+            // Only the already-supported Gran gate is exposed to the dungeon owner.
+            int? dungeonGate = town == LocalTown && id == 2 ? 2 : null;
+            if (!areas.TryAdd(new(town, (ushort)id), new(map, (byte)Number(minimum.Groups[1].Value), room, gate,
+                    dungeonGate, requiredQuest)))
                 throw new InvalidDataException("Duplicate local town area");
         }
-        if (!areas.ContainsKey(0) || !areas.ContainsKey(1)) throw new InvalidDataException("PVF requires both town38 area0 and area1");
+        if (!areas.ContainsKey(new(town, 0)) || town == LocalTown && !areas.ContainsKey(new(town, 1)))
+            throw new InvalidDataException("PVF lacks a required local town area");
         return areas.ToImmutable();
     }
 
-    private static Snapshot ReadSnapshot(ImmutableDictionary<ushort, Area> areas, string outdoor, string room, string? entrance)
+    private static Snapshot ReadSnapshot(ImmutableDictionary<AreaKey, Area> areas, string outdoor, string room,
+        string? entrance, string? bridge, string? hendon)
     {
         Bounded(outdoor); Bounded(room);
-        string outdoorRoutes = Block(outdoor, "town movable area");
-        // Outdoor rows are rectangle4 + town/area2. A following quest block qualifies that row.
-        bool roomEdge = false;
-        bool entranceEdge = false;
-        int cursor = 0;
-        foreach (Match row in Matches(outdoorRoutes,
-                     @"(?:\G|\A)\s*(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)(\s*\[quest condition\].*?\[/quest condition\])?"))
-        {
-            if (row.Index != cursor) throw new InvalidDataException("Outdoor route text has an unknown boundary");
-            cursor = row.Index + row.Length;
-            var values = Enumerable.Range(1, 6).Select(i => Number(row.Groups[i].Value)).ToArray();
-            if (values[0] < 0 || values[1] < 0 || values[2] < 0 || values[3] < 0)
-                throw new InvalidDataException("Outdoor route has an invalid rectangle");
-            if (values[4] == LocalTown && values[5] == 1 && !row.Groups[7].Success) roomEdge = true;
-            if (values[4] == LocalTown && values[5] == 2 && !row.Groups[7].Success) entranceEdge = true;
-        }
-        if (outdoorRoutes[cursor..].Trim().Length != 0 || !roomEdge)
+        var outdoorRoutes = ReadMapRoutes(outdoor);
+        if (!outdoorRoutes.Any(row => row.Town == LocalTown && row.Area == 1 && row.RequiredQuest is null))
             throw new InvalidDataException("PVF has no unqualified town38 outdoor-to-room edge");
 
         string roomRoutes = Block(room, "town movable area");
@@ -163,27 +198,82 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
             if (!terminated) throw new InvalidDataException("Room route lacks its -1/-1 terminator");
         }
         if (exit is null) throw new InvalidDataException("PVF has no ordinary town38 room-to-outdoor exit");
-        var edges = ImmutableHashSet.Create(((ushort)0, (ushort)1), ((ushort)1, (ushort)0));
-        if (areas.ContainsKey(2))
+        var edges = ImmutableDictionary.CreateBuilder<(AreaKey From, AreaKey To), ushort?>();
+        var outsideKey = new AreaKey(LocalTown, 0);
+        var roomKey = new AreaKey(LocalTown, 1);
+        edges.Add((outsideKey, roomKey), null);
+        edges.Add((roomKey, outsideKey), null);
+        if (areas.ContainsKey(new(LocalTown, 2)))
         {
+            bool entranceEdge = outdoorRoutes.Any(row => row.Town == LocalTown && row.Area == 2 && row.RequiredQuest is null);
             if (entrance is null || !entranceEdge) throw new InvalidDataException("Gran entrance lacks its outdoor route or map");
-            Bounded(entrance);
-            string routes = Block(entrance, "town movable area");
-            if (!Match(routes, @"\A\s*-?\d+(?:\s+-?\d+)*\s*\z").Success)
-                throw new InvalidDataException("Gran entrance route has unsupported conditions");
-            var values = Matches(routes, @"-?\d+").Select(x => Number(x.Value)).ToArray();
-            if (values.Length % 6 != 0) throw new InvalidDataException("Truncated Gran entrance route");
-            bool selector = false, back = false;
-            foreach (var row in values.Chunk(6))
-            {
-                if (row.Take(4).Any(x => x < 0)) throw new InvalidDataException("Invalid Gran entrance rectangle");
-                selector |= row[4] == -1 && row[5] == -1;
-                back |= row[4] == LocalTown && row[5] == 0;
-            }
+            var routes = ReadMapRoutes(entrance);
+            bool selector = routes.Any(row => row.Town == -1 && row.Area == -1 && row.RequiredQuest is null);
+            bool back = routes.Any(row => row.Town == LocalTown && row.Area == 0 && row.RequiredQuest is null);
             if (!selector || !back) throw new InvalidDataException("Gran entrance lacks selector or outdoor return");
-            edges = edges.Add(((ushort)0, (ushort)2)).Add(((ushort)2, (ushort)0));
+            var entranceKey = new AreaKey(LocalTown, 2);
+            edges.Add((outsideKey, entranceKey), null);
+            edges.Add((entranceKey, outsideKey), null);
         }
-        return new(areas, edges, exit, []);
+        if (areas.ContainsKey(new(LocalTown, 3)))
+        {
+            if (bridge is null || hendon is null || !areas.ContainsKey(new(HendonTown, 0)))
+                throw new InvalidDataException("Local bridge requires both connection maps and town39 area0");
+            var bridgeRoutes = ReadMapRoutes(bridge);
+            var hendonRoutes = ReadMapRoutes(hendon);
+            var bridgeKey = new AreaKey(LocalTown, 3);
+            var hendonKey = new AreaKey(HendonTown, 0);
+            edges.Add((outsideKey, bridgeKey), RouteQuest(outdoorRoutes, bridgeKey));
+            edges.Add((bridgeKey, outsideKey), RouteQuest(bridgeRoutes, outsideKey));
+            edges.Add((bridgeKey, hendonKey), RouteQuest(bridgeRoutes, hendonKey));
+            edges.Add((hendonKey, bridgeKey), RouteQuest(hendonRoutes, bridgeKey));
+        }
+        return new(areas, edges.ToImmutable(), exit, []);
+    }
+
+    private static ImmutableArray<MapRoute> ReadMapRoutes(string map)
+    {
+        Bounded(map);
+        string text = Block(map, "town movable area");
+        var routes = ImmutableArray.CreateBuilder<MapRoute>();
+        int cursor = 0;
+        // Ordinary rows are rectangle4 + town/area2; the next quest block qualifies that row.
+        foreach (Match row in Matches(text,
+                     @"(?:\G|\A)\s*(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)(\s*\[quest condition\].*?\[/quest condition\])?"))
+        {
+            if (row.Index != cursor) throw new InvalidDataException("Town route text has an unknown boundary");
+            cursor = row.Index + row.Length;
+            var values = Enumerable.Range(1, 6).Select(i => Number(row.Groups[i].Value)).ToArray();
+            if (values.Take(4).Any(value => value < 0)) throw new InvalidDataException("Town route has an invalid rectangle");
+            bool selector = values[4] == -1 && values[5] == -1;
+            if (!selector && (values[4] is < 0 or > byte.MaxValue || values[5] is < 0 or > byte.MaxValue))
+                throw new InvalidDataException("Town route has an invalid destination");
+            routes.Add(new(values[4], values[5], QuestCondition(row.Groups[7].Value, "quest condition")));
+        }
+        if (text[cursor..].Trim().Length != 0) throw new InvalidDataException("Town route has an invalid token boundary");
+        return routes.ToImmutable();
+    }
+
+    private static ushort? RouteQuest(ImmutableArray<MapRoute> routes, AreaKey destination)
+    {
+        var conditions = routes.Where(row => row.Town == destination.Town && row.Area == destination.Area)
+            .Select(row => row.RequiredQuest).Distinct().ToArray();
+        if (conditions.Length != 1) throw new InvalidDataException("Local connection route is missing or ambiguous");
+        return conditions[0];
+    }
+
+    private static ushort? QuestCondition(string text, string tag)
+    {
+        int opening = Matches(text, @"\[" + Regex.Escape(tag) + @"\]").Count;
+        int closing = Matches(text, @"\[/" + Regex.Escape(tag) + @"\]").Count;
+        if (opening == 0 && closing == 0) return null;
+        if (opening != 1 || closing != 1) throw new InvalidDataException("Town quest condition is missing or duplicated");
+        var block = Match(text, @"^\s*\[" + Regex.Escape(tag) + @"\]\s*(.*?)^\s*\[/" + Regex.Escape(tag) + @"\]");
+        if (!block.Success) throw new InvalidDataException("Town quest condition has an invalid boundary");
+        var quest = Match(block.Groups[1].Value, @"\A\s*(\d+)\s*\z");
+        if (!quest.Success || Number(quest.Groups[1].Value) is <= 0 or >= 30000)
+            throw new InvalidDataException("Only one valid completed quest condition is supported");
+        return (ushort)Number(quest.Groups[1].Value);
     }
 
     private static string ResourcePath(string path, string category, string suffix, bool addPrefix = false)

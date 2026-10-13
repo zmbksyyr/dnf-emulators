@@ -149,6 +149,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.Failure(0));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
+            if(packet.Opcode==LocalEntryPackets.TownChangeOpcode
+                && outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
+            {
+                var rejected=(LocalTownChangeCommand)command;
+                await Reply(LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.TownChangeRejected(rejected.Town,rejected.Area));
+                return new("LocalEntryRejected",outcome.Status.ToString());
+            }
             if(outcome.Status is LocalEntryStatus.LeaseLost or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
                 throw new ProtocolException("Local entry session/phase rejected: "+outcome.Status);
             if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.NameTaken or LocalEntryStatus.CapacityReached

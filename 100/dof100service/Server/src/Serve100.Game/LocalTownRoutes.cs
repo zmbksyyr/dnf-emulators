@@ -9,6 +9,10 @@ public interface ILocalTownRoutes
     bool IsRoom(ushort town, ushort area);
     bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y);
     bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level);
+    bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
+        AllowsPosition(point.Town, point.Area, character.Level, point.X, point.Y);
+    bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
+        AllowsTransition(from, to, character.Level);
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     int? DungeonGate(ushort town, ushort area) => null;
