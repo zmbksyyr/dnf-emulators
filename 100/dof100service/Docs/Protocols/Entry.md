@@ -19,4 +19,4 @@ Game打开时发送登录opcode1；class0列表2、class1创建5、选角4、返
 
 Channel C2S前缀class0的11/9/17分别要求32/0/24字节；使用ChannelEntry握手状态和ChannelProtection产生回复，不是Game账号登录请求。测试环境与正式本地流程的路由冲突由注册阶段拒绝。
 
-重复请求、账号接管、创建上限、取消与保存见模块合同；它们不是所有未来功能的统一去重政策。测试命令：TEST.bat --suite basic；修改Channel或帧保护再跑basic。真实资源兼容用full（显式外部证据），客户端画面独立验收。
+重复请求、账号接管、创建上限、取消与保存见模块合同；它们不是所有未来功能的统一去重政策。测试命令：TEST.bat --group entry；修改Channel或帧保护时补对应协议与代表性TCP用例，不默认跑完整basic。真实资源兼容从full选择对应覆盖，原始兼容另需显式外部证据，客户端画面独立验收。

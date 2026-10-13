@@ -14,21 +14,10 @@ internal static class Program
     {
         try
         {
-            string? root=null;string suite="basic";bool suiteSeen=false,evidenceSeen=false;
-            for(int index=0;index<args.Length;index++)
-            {
-                string argument=args[index];
-                if(argument is not "--root" and not "--suite" and not "--evidence-root" || index+1>=args.Length) throw new ArgumentException("Use --root <directory> [--suite basic|portable|full] [--evidence-root <readonly directory>]");
-                string value=args[++index];
-                if(argument=="--root") {if(root!=null)throw new ArgumentException("Duplicate --root");root=value;}
-                else if(argument=="--suite") {if(suiteSeen)throw new ArgumentException("Duplicate --suite");suiteSeen=true;suite=value;}
-                else {if(evidenceSeen)throw new ArgumentException("Duplicate --evidence-root");evidenceSeen=true;ExternalFixtures=Path.GetFullPath(value);}
-            }
-            if(root==null || suite is not "basic" and not "portable" and not "full")throw new ArgumentException("Use --root <directory> [--suite basic|portable|full]");
-            if(evidenceSeen && suite!="full")throw new ArgumentException("External original evidence is an explicit full-suite input");
+            var options=TestOptions.Parse(args);string suite=options.Suite;bool evidenceSeen=options.EvidenceRoot!=null;
+            if(evidenceSeen)ExternalFixtures=Path.GetFullPath(options.EvidenceRoot!);
             if(evidenceSeen && !Directory.Exists(ExternalFixtures))throw new DirectoryNotFoundException("Explicit external evidence directory is missing: "+ExternalFixtures);
-            Root=Path.GetFullPath(root);Work=Path.Combine(Root,"artifacts","test-runs",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Work);
-            Build=BuildIdentity.Capture();
+            Root=Path.GetFullPath(options.Root);
             var lifecycle=LifecycleTests.Cases();var bats=BatTests.Cases();var configuration=ConfigurationTests.Cases();
             if(suite is "basic" or "portable")
             {
@@ -44,43 +33,66 @@ internal static class Program
                 configuration=configuration.Where(x=>x.Item1=="Effective configuration shares server local environment priority and runtime path checks");
             }
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
-            var tests=BuildIdentity.Cases().Concat(ArchitectureTests.Cases()).Concat(ProtocolTests.Cases()).Concat(lifecycle).Concat(TcpTests.Cases()).Concat(CounterTests.Cases()).Concat(LocalEntryTests.Cases())
-                .Concat(InputPreflightTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?InputPreflightTests.WindowsCases():[])
-                .Concat(ClientSourcePackageTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?ClientSourcePackageTests.WindowsCases():[])
-                .Concat(TownTransitionTests.Cases()).Concat(TownProtocolTests.Cases()).Concat(LocalTownResourceTests.Cases())
-                .Concat(GranForestTests.Cases()).Concat(DungeonCombatTests.Cases()).Concat(LocalDungeonSettlementTests.Cases()).Concat(LocalDungeonSelectionReturnTests.Cases()).Concat(GameplayFullFlowTests.Cases()).Concat(LocalWeaponTests.Cases()).Concat(suite=="full"?GranForestTests.FullCases():[])
-                .Concat(DungeonDropProtocolTests.Cases()).Concat(DungeonDropTests.Cases()).Concat(DungeonDropResourceTests.Cases()).Concat(DungeonDropIntegrationTests.Cases())
-                .Concat(QuestDungeonCompletionTests.Cases()).Concat(LocalDungeonCardRewardCatalogTests.Cases())
-                .Concat(QuestCallbackReplayTests.Cases())
-                .Concat(DungeonPassiveCombatTests.Cases())
-                .Concat(PlayerMailTests.Cases()).Concat(MailboxManagementTests.Cases()).Concat(AssetCarryingTests.Cases())
-                .Concat(InventoryExpansionTests.Cases()).Concat(RewardCarryingTests.Cases())
-                .Concat(DatabaseMigrationTests.Cases()).Concat(AssetsTests.Cases()).Concat(EquipmentAssetsTests.Cases()).Concat(GameplayAssetsTests.Cases()).Concat(CommerceTests.Cases()).Concat(CommerceIntegrationTests.Cases()).Concat(DungeonCommerceTests.Cases()).Concat(LocalGameplayRulesTests.Cases()).Concat(SpecialAssetsTests.Cases()).Concat(SpecialAssetsIntegrationTests.Cases()).Concat(RevivalMigrationTests.Cases()).Concat(ResourceCacheTests.Cases()).Concat(SharedBoundaryTests.Cases()).Concat(LongTaskTests.Cases()).Concat(PublicationTests.Cases())
-                .Concat(ConnectionQuotaTests.Cases()).Concat(CommitDiagnosticTests.Cases()).Concat(DiagnosticsTests.Cases()).Concat(ServerLoggingTests.Cases()).Concat(DiagnosticHostFailureTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?DiagnosticLifecycleTests.Cases():[]).Concat(configuration).Concat(bats).Concat(sqliteBoundary)
-                .Concat(BoundedLogRetentionTests.Cases()).Concat(BoundedConsoleTests.Cases())
-                .Concat(ResourceProfileTests.Cases()).Concat(suite=="full"?LocalEntryHostTests.Cases():[]).Concat(suite=="full"?LocalTownResourceTests.FullCases():[])
-                .Concat(evidenceSeen?EvidenceTests.Cases():[]).Concat(evidenceSeen?InputPreflightTests.FullCases():[]).ToArray();
+            var tests=Group(nameof(BuildIdentity),BuildIdentity.Cases()).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
+                .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
+                .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
+                .Concat(Group(nameof(TownTransitionTests),TownTransitionTests.Cases())).Concat(Group(nameof(TownProtocolTests),TownProtocolTests.Cases())).Concat(Group(nameof(LocalTownResourceTests),LocalTownResourceTests.Cases()))
+                .Concat(Group(nameof(GranForestTests),GranForestTests.Cases())).Concat(Group(nameof(DungeonCombatTests),DungeonCombatTests.Cases())).Concat(Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.Cases())).Concat(Group(nameof(LocalDungeonSelectionReturnTests),LocalDungeonSelectionReturnTests.Cases())).Concat(Group(nameof(GameplayFullFlowTests),GameplayFullFlowTests.Cases())).Concat(Group(nameof(LocalWeaponTests),LocalWeaponTests.Cases())).Concat(suite=="full"?Group(nameof(GranForestTests),GranForestTests.FullCases()):[])
+                .Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropResourceTests),DungeonDropResourceTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
+                .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases())).Concat(Group(nameof(LocalDungeonCardRewardCatalogTests),LocalDungeonCardRewardCatalogTests.Cases()))
+                .Concat(Group(nameof(QuestCallbackReplayTests),QuestCallbackReplayTests.Cases()))
+                .Concat(Group(nameof(DungeonPassiveCombatTests),DungeonPassiveCombatTests.Cases()))
+                .Concat(Group(nameof(PlayerMailTests),PlayerMailTests.Cases())).Concat(Group(nameof(MailboxManagementTests),MailboxManagementTests.Cases())).Concat(Group(nameof(AssetCarryingTests),AssetCarryingTests.Cases()))
+                .Concat(Group(nameof(InventoryExpansionTests),InventoryExpansionTests.Cases())).Concat(Group(nameof(RewardCarryingTests),RewardCarryingTests.Cases()))
+                .Concat(Group(nameof(DatabaseMigrationTests),DatabaseMigrationTests.Cases())).Concat(Group(nameof(AssetsTests),AssetsTests.Cases())).Concat(Group(nameof(EquipmentAssetsTests),EquipmentAssetsTests.Cases())).Concat(Group(nameof(GameplayAssetsTests),GameplayAssetsTests.Cases())).Concat(Group(nameof(CommerceTests),CommerceTests.Cases())).Concat(Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.Cases())).Concat(Group(nameof(DungeonCommerceTests),DungeonCommerceTests.Cases())).Concat(Group(nameof(LocalGameplayRulesTests),LocalGameplayRulesTests.Cases())).Concat(Group(nameof(SpecialAssetsTests),SpecialAssetsTests.Cases())).Concat(Group(nameof(SpecialAssetsIntegrationTests),SpecialAssetsIntegrationTests.Cases())).Concat(Group(nameof(RevivalMigrationTests),RevivalMigrationTests.Cases())).Concat(Group(nameof(ResourceCacheTests),ResourceCacheTests.Cases())).Concat(Group(nameof(SharedBoundaryTests),SharedBoundaryTests.Cases())).Concat(Group(nameof(LongTaskTests),LongTaskTests.Cases())).Concat(Group(nameof(PublicationTests),PublicationTests.Cases()))
+                .Concat(Group(nameof(ConnectionQuotaTests),ConnectionQuotaTests.Cases())).Concat(Group(nameof(CommitDiagnosticTests),CommitDiagnosticTests.Cases())).Concat(Group(nameof(DiagnosticsTests),DiagnosticsTests.Cases())).Concat(Group(nameof(ServerLoggingTests),ServerLoggingTests.Cases())).Concat(Group(nameof(DiagnosticHostFailureTests),DiagnosticHostFailureTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(DiagnosticLifecycleTests),DiagnosticLifecycleTests.Cases()):[]).Concat(Group(nameof(ConfigurationTests),configuration)).Concat(Group(nameof(BatTests),bats)).Concat(Group(nameof(SqlitePathBoundaryTests),sqliteBoundary))
+                .Concat(Group(nameof(BoundedLogRetentionTests),BoundedLogRetentionTests.Cases())).Concat(Group(nameof(BoundedConsoleTests),BoundedConsoleTests.Cases()))
+                .Concat(Group(nameof(ResourceProfileTests),ResourceProfileTests.Cases())).Concat(suite=="full"?Group(nameof(LocalEntryHostTests),LocalEntryHostTests.Cases()):[]).Concat(suite=="full"?Group(nameof(LocalTownResourceTests),LocalTownResourceTests.FullCases()):[])
+                .Concat(evidenceSeen?Group(nameof(EvidenceTests),EvidenceTests.Cases()):[]).Concat(evidenceSeen?Group(nameof(InputPreflightTests),InputPreflightTests.FullCases()):[]).Concat(Group(nameof(TestSelectionTests),TestSelectionTests.Cases())).ToArray();
+            var selected=TestSelection.Select(tests,options);
+            if(options.List)
+            {
+                Console.WriteLine("Groups: smoke, "+string.Join(", ",TestSelection.Aliases.Keys));
+                foreach(var test in selected)Console.WriteLine(test.Id+(test.Smoke?" [smoke]":""));
+                Console.WriteLine($"Available {tests.Length}; selected {selected.Count}; suite {suite}; LIST ONLY");
+                return 0;
+            }
+            Work=Path.Combine(Root,"artifacts","test-runs",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(Work);
+            Build=BuildIdentity.Capture();
             var results=new List<object>();int failed=0;
-            foreach(var (name,run) in tests)
+            foreach(var test in selected)
             {
                 var watch=Stopwatch.StartNew();string? error=null;
-                try { await run().WaitAsync(TimeSpan.FromSeconds(120)); }
+                try { await test.Run().WaitAsync(TimeSpan.FromSeconds(120)); }
                 catch(Exception ex) { failed++;error=ex.ToString(); }
-                results.Add(new {Name=name,Passed=error==null,Milliseconds=watch.ElapsedMilliseconds,Error=error});
-                Console.WriteLine($"{(error==null?"PASS":"FAIL")} {name} ({watch.ElapsedMilliseconds} ms)");
+                results.Add(new {test.Id,test.Group,test.Name,Passed=error==null,Milliseconds=watch.ElapsedMilliseconds,Error=error});
+                Console.WriteLine($"{(error==null?"PASS":"FAIL")} {test.Name} ({watch.ElapsedMilliseconds} ms)");
                 if(error!=null) Console.Error.WriteLine(error);
             }
             string output=Path.Combine(Root,"artifacts/test-results/latest.json");Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             string report=JsonSerializer.Serialize(new {Time=DateTimeOffset.UtcNow,Suite=suite,Build,ExternalEvidence=evidenceSeen?new {Root=ExternalFixtures,Mode="OriginalReadonly"}:null,
-                ProtocolSamples="Independent synthetic public schema vectors; original replay only with explicit external evidence",Total=tests.Length,Passed=tests.Length-failed,Failed=failed,
+                ProtocolSamples="Independent synthetic public schema vectors; original replay only with explicit external evidence",
+                Selection=new {Mode=options.DefaultSmoke?"smoke":options.IsFiltered?"filtered":"suite",AvailableTotal=tests.Length,SelectedTotal=selected.Count,
+                    Groups=options.Groups,Cases=options.Cases,FailedReport=options.FailedReport},Total=selected.Count,Passed=selected.Count-failed,Failed=failed,
                 Assertions=Check.Assertions,WorkDirectory=Work,ClientUI="NOT_OBSERVED",Results=results},new JsonSerializerOptions {WriteIndented=true});
             await File.WriteAllTextAsync(output,report);
-            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(output)!,"latest-"+suite+".json"),report);
+            await File.WriteAllTextAsync(Path.Combine(Path.GetDirectoryName(output)!,"latest-"+suite+(options.IsFiltered?"-selected":"")+".json"),report);
             await File.WriteAllTextAsync(Path.Combine(Work,"test-report.json"),report); // Keep failures and build identities after later runs replace latest.
-            Console.WriteLine($"Tests {tests.Length-failed}/{tests.Length}; assertions {Check.Assertions}; report {output}");
+            Console.WriteLine($"Tests {selected.Count-failed}/{selected.Count} of {tests.Length} available; assertions {Check.Assertions}; report {output}");
             return failed==0?0:1;
         }
         catch(Exception ex) { Console.Error.WriteLine(ex);return 2; }
+    }
+
+    private static IEnumerable<TestCase> Group(string group,IEnumerable<(string,Func<Task>)> cases)
+    {
+        foreach(var (name,run) in cases)
+            yield return new TestCase(group,name,run,group is nameof(ArchitectureTests) or nameof(ProtocolTests) or nameof(TestSelectionTests)
+                ||group==nameof(BuildIdentity)&&name=="Compiled source identity and five assembly hashes are recorded"
+                ||group==nameof(TcpTests)&&name is "Real TCP split/coalesced requests and no fake gameplay ACK"
+                    or "Real TCP bounded send path using independent synthetic reply"
+                    or "Real TCP normal stop joins tasks and releases both ports"
+                    or "Startup bind failure releases earlier listener");
     }
 }
 internal static class Check

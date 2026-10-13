@@ -190,6 +190,8 @@ internal static class BatTests
         {string target=Path.Combine(commands,bat);File.Copy(Path.Combine(repository,"Tool","Commands",bat),target);bats.Add(new{Path=target,Sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)))});}
         foreach(string bat in new[]{"TEST.bat","START_SERVER.bat","STOP_SERVER.bat","LAUNCH_CLIENT.bat"})
         {string target=Path.Combine(next,bat);File.Copy(Path.Combine(Program.Root,bat),target);bats.Add(new{Path=target,Sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(target)))});}
+        Directory.CreateDirectory(Path.Combine(next,"Tool"));
+        File.Copy(Path.Combine(Program.Root,"Tool","Test-Source.ps1"),Path.Combine(next,"Tool","Test-Source.ps1"));
         Check.True(!Directory.Exists(Path.Combine(fixture,"Server","Serve100")) && !Directory.Exists(Path.Combine(fixture,"LegacyEntries")),"Only actual Next outputs and current entry BATs belong in this fixture");
         string stop=Path.GetFullPath("runtime/requests/root stop.request",next),database=Path.GetFullPath("runtime/data/root entry.db",next),trace=Path.GetFullPath("runtime/logs/root entry frames.jsonl",next);
         var config=new JsonObject

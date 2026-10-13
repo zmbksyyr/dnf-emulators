@@ -14,7 +14,7 @@ TCP对端断线监测使用一字节异步Peek，只以非空缓冲读取返回0
 
 ## 注册与扩展
 
-IFrameHandler和RouteContext只适配，不直接操作SQL；RouteRegistry按transport、direction、class、opcode唯一注册，重复键启动即失败。Protocol与Game各自独立；Game不能引用Host/Protocol/Infrastructure、Socket或SQLite。CHECK.bat执行文件边界、构建和完整basic，包含五项目及实际DLL依赖检查；具体能力与限制见[自动依赖检查](../Architecture.md#自动依赖检查)。同程序集内的调用职责及运行行为仍需代码审查和回归确认。
+IFrameHandler和RouteContext只适配，不直接操作SQL；RouteRegistry按transport、direction、class、opcode唯一注册，重复键启动即失败。Protocol与Game各自独立；Game不能引用Host/Protocol/Infrastructure、Socket或SQLite。CHECK.bat默认执行文件边界、必要构建和smoke，包含五项目及实际DLL依赖检查；框架变化按影响选择对应组或用例，并扩展实际受影响调用方，完整basic显式按需执行。具体能力与限制见[自动依赖检查](../Architecture.md#自动依赖检查)。同程序集内的调用职责及运行行为仍需代码审查和回归确认。
 
 新增锁、长规划、临时占用、公共投递或后台工作遵循[并发规范](../ConcurrencyAndLatency.md)，明确快照、资格复验、容量、取消及关闭等待。沿既有串行队列和发送机制扩展，不能以第二套状态、无界任务或提前ACK降低局部耗时。
 

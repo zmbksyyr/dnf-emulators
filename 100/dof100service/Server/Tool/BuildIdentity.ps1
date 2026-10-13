@@ -1,12 +1,13 @@
-param(
-    [Parameter(Mandatory=$true)][ValidateSet('Capture','Embed','Verify')][string]$Mode,
+﻿param(
+    [Parameter(Mandatory=$true)][ValidateSet('Capture','Embed','Verify','Probe','Reuse')][string]$Mode,
     [Parameter(Mandatory=$true)][string]$Root,
     [Parameter(Mandatory=$true)][string]$Output,
     [string]$SnapshotPath,
     [string]$SdkVersion,
     [string]$TargetFramework = 'net10.0',
     [string]$Configuration = 'Release',
-    [switch]$CaptureFresh
+    [switch]$CaptureFresh,
+    [string]$RequestPath
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
@@ -96,6 +97,70 @@ function Source-State {
         SourceFiles=$taskRecords
     }
 }
+function File-Record([string]$Relative, [string]$Absolute) {
+    $taskPath = File-SystemPath $Absolute
+    if (![IO.File]::Exists($taskPath)) { return [ordered]@{Path=$Relative; Exists=$false; Bytes=0; Sha256=$null} }
+    $taskHash = [Security.Cryptography.SHA256]::Create()
+    $taskStream = [IO.File]::OpenRead($taskPath)
+    try { return [ordered]@{Path=$Relative; Exists=$true; Bytes=$taskStream.Length; Sha256=[BitConverter]::ToString($taskHash.ComputeHash($taskStream)).Replace('-','')} }
+    finally { $taskStream.Dispose(); $taskHash.Dispose() }
+}
+function Records-Digest($Records) {
+    $taskManifest = ($Records | ForEach-Object { $_.Path+"`n"+$_.Exists+"`n"+$_.Bytes+"`n"+$_.Sha256+"`n" }) -join ''
+    $taskAlgorithm = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($taskAlgorithm.ComputeHash($taskUtf8.GetBytes($taskManifest))).Replace('-','') }
+    finally { $taskAlgorithm.Dispose() }
+}
+function Build-Inputs {
+    # Git's framework manifest remains the original schema-2 boundary. Also
+    # inspect physical compile directories so ignored source/content cannot be
+    # changed unnoticed, and include inherited SDK/NuGet/MSBuild settings.
+    $taskPaths = New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    foreach ($taskDirectory in @('src','tests')) {
+        $taskDirectoryPath = Join-Path $taskRoot $taskDirectory
+        if (![IO.Directory]::Exists($taskDirectoryPath)) { continue }
+        foreach ($taskPath in [IO.Directory]::EnumerateFiles((File-SystemPath $taskDirectoryPath),'*',[IO.SearchOption]::AllDirectories)) {
+            $taskNormalPath = $taskPath
+            if ($taskNormalPath.StartsWith('\\?\UNC\')) { $taskNormalPath = '\\'+$taskNormalPath.Substring(8) }
+            elseif ($taskNormalPath.StartsWith('\\?\')) { $taskNormalPath = $taskNormalPath.Substring(4) }
+            $taskRelative = $taskNormalPath.Substring($taskRoot.Length+1).Replace('\','/')
+            if ($taskRelative -match '(^|/)(bin|obj|artifacts)(/|$)') { continue }
+            $taskPaths[$taskRelative] = $taskNormalPath
+        }
+    }
+    $taskAncestor = $taskRoot
+    $taskDepth = 0
+    while ($taskAncestor) {
+        foreach ($taskName in @('global.json','NuGet.Config','nuget.config','Directory.Build.props','Directory.Build.targets','Directory.Build.rsp','Directory.Packages.props','Directory.Packages.targets','.editorconfig')) {
+            $taskRelative = ('../' * $taskDepth) + $taskName
+            $taskPaths[$taskRelative] = Join-Path $taskAncestor $taskName
+        }
+        $taskParent = [IO.Directory]::GetParent($taskAncestor)
+        $taskAncestor = if ($null -eq $taskParent) { $null } else { $taskParent.FullName }
+        $taskDepth++
+    }
+    $taskRecords = @($taskPaths.Keys | Sort-Object -CaseSensitive | ForEach-Object { File-Record $_ $taskPaths[$_] })
+    return [ordered]@{Digest=(Records-Digest $taskRecords); Files=$taskRecords}
+}
+function Artifact-State([string]$BuildConfiguration) {
+    $taskRecords = @()
+    foreach ($taskProject in @('Serve100.Tests','Serve100.Host')) {
+        $taskDirectory = Join-Path $taskRoot ('artifacts/bin/'+$taskProject+'/'+$BuildConfiguration.ToLowerInvariant())
+        if (![IO.Directory]::Exists($taskDirectory)) { throw "Build artifact directory missing: $taskProject" }
+        $taskRequired = @('Serve100.Host.dll','Serve100.Protocol.dll','Serve100.Game.dll','Serve100.Infrastructure.dll',
+            'Serve100.Host.deps.json','Serve100.Host.runtimeconfig.json')
+        if ($taskProject -eq 'Serve100.Tests') { $taskRequired += @('Serve100.Tests.dll','Serve100.Tests.deps.json','Serve100.Tests.runtimeconfig.json') }
+        foreach ($taskName in $taskRequired) {
+            if (![IO.File]::Exists((File-SystemPath (Join-Path $taskDirectory $taskName)))) { throw "Required build artifact missing: $taskProject/$taskName" }
+        }
+        foreach ($taskFile in Get-ChildItem -LiteralPath $taskDirectory -File -Recurse | Sort-Object FullName) {
+            $taskRelative = $taskFile.FullName.Substring($taskRoot.Length+1).Replace('\','/')
+            if ($taskFile.Name -eq 'build-verified.json' -or $taskFile.Name -like 'execution-receipt*.json') { continue }
+            $taskRecords += File-Record $taskRelative $taskFile.FullName
+        }
+    }
+    return [ordered]@{Digest=(Records-Digest $taskRecords); Files=$taskRecords}
+}
 function Capture-Identity([string]$Path, [string]$Boundary) {
     $taskState = Source-State
     if ([string]::IsNullOrEmpty($SdkVersion)) {
@@ -122,6 +187,7 @@ function Capture-Identity([string]$Path, [string]$Boundary) {
         TargetFramework=$TargetFramework
         Configuration=$Configuration
         SourceFiles=$taskState.SourceFiles
+        BuildInputs=(Build-Inputs)
     }
     Write-Utf8 $Path ($taskIdentity | ConvertTo-Json -Depth 8)
 }
@@ -135,6 +201,9 @@ function Assert-Frozen($Identity, $Current) {
     }
     if ($Identity.RepoDirty -ne $Current.RepoDirty) {
         throw 'Repository dirty state changed during compilation; the captured repository status is no longer accurate. Rebuild.'
+    }
+    if ($Identity.BuildInputs -and $Identity.BuildInputs.Digest -ne (Build-Inputs).Digest) {
+        throw 'Compilation inputs changed during compilation. Discard this build and rebuild.'
     }
 }
 try {
@@ -151,12 +220,53 @@ try {
         }
         $taskCode = 'namespace Serve100.Tests; internal static class CompiledBuildIdentity { internal const string Json = @"' + $taskJson.Replace('"','""') + '"; }'
         Write-Utf8 $Output $taskCode
-    } else {
+    } elseif ($Mode -eq 'Verify') {
         $taskIdentity = [IO.File]::ReadAllText((File-SystemPath $SnapshotPath)) | ConvertFrom-Json
         $taskCurrent = Source-State
         Assert-Frozen $taskIdentity $taskCurrent
         $taskReceipt = [ordered]@{ SchemaVersion=2; BuildId=$taskIdentity.BuildId; SourceDigest=$taskIdentity.SourceDigest; SourceCommit=$taskIdentity.SourceCommit; SourceTree=$taskIdentity.SourceTree; RepoRelativeFramework=$taskIdentity.RepoRelativeFramework; RepoDirty=$taskIdentity.RepoDirty; FrameworkDirty=$taskIdentity.FrameworkDirty; Dirty=$taskIdentity.Dirty; RepositoryCommitVerified=$true; FrameworkSourceVerified=$true; VerifiedAfterBuild=$true; VerifiedAtUtc=[DateTimeOffset]::UtcNow.ToString('o') }
-        Write-Utf8 $Output ($taskReceipt | ConvertTo-Json)
+        # Synthetic Source-State fixtures have no actual solution artifacts;
+        # real builds record every delivered output, including native/runtime
+        # dependencies and fixtures, rather than just the five main DLLs.
+        if ([IO.File]::Exists((File-SystemPath (Join-Path $taskRoot ('artifacts/bin/Serve100.Tests/'+$taskIdentity.Configuration.ToLowerInvariant()+'/Serve100.Tests.dll'))))) {
+            $taskReceipt.Artifacts = Artifact-State $taskIdentity.Configuration
+        }
+        Write-Utf8 $Output ($taskReceipt | ConvertTo-Json -Depth 8)
+    } else {
+        $taskIdentity = [IO.File]::ReadAllText((File-SystemPath $SnapshotPath)) | ConvertFrom-Json
+        if ($taskIdentity.SchemaVersion -ne 2 -or !$taskIdentity.BuildInputs) { throw 'Build reuse metadata missing; a fresh build is required.' }
+        if ([string]::IsNullOrEmpty($SdkVersion)) {
+            $SdkVersion = @(& dotnet --version)[0]
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot determine .NET SDK version.' }
+        }
+        $taskCurrent = Source-State
+        if ($taskIdentity.SourceDigest -ne $taskCurrent.SourceDigest -or $taskIdentity.RepoRelativeFramework -ne $taskCurrent.RepoRelativeFramework) {
+            throw 'Framework source differs from the existing build.'
+        }
+        if ($taskIdentity.SdkVersion -ne $SdkVersion -or $taskIdentity.TargetFramework -ne $TargetFramework -or $taskIdentity.Configuration -ne $Configuration -or $taskIdentity.BuildInputs.Digest -ne (Build-Inputs).Digest) {
+            throw 'SDK, configuration or compilation inputs differ from the existing build.'
+        }
+        $taskVerifiedPath = Join-Path $taskRoot ('artifacts/bin/Serve100.Tests/'+$Configuration.ToLowerInvariant()+'/build-verified.json')
+        $taskVerified = [IO.File]::ReadAllText((File-SystemPath $taskVerifiedPath)) | ConvertFrom-Json
+        if ($taskVerified.SchemaVersion -ne 2 -or !$taskVerified.VerifiedAfterBuild -or !$taskVerified.RepositoryCommitVerified -or !$taskVerified.FrameworkSourceVerified -or !$taskVerified.Artifacts) {
+            throw 'Build artifact verification receipt missing; rebuild.'
+        }
+        foreach ($taskProperty in @('BuildId','SourceDigest','SourceCommit','SourceTree','RepoRelativeFramework','RepoDirty','FrameworkDirty')) {
+            if ($taskIdentity.$taskProperty -ne $taskVerified.$taskProperty) { throw 'Build verification receipt does not match the captured compilation identity.' }
+        }
+        $taskArtifacts = Artifact-State $Configuration
+        if ($taskVerified.Artifacts.Digest -ne (Records-Digest $taskVerified.Artifacts.Files) -or $taskVerified.Artifacts.Digest -ne $taskArtifacts.Digest) {
+            throw 'Build artifacts are missing, modified or corrupt; rebuild.'
+        }
+        $taskRequest = if ($RequestPath) { [IO.File]::ReadAllText((File-SystemPath $RequestPath)) | ConvertFrom-Json } else { $null }
+        $taskExecution = [ordered]@{
+            SchemaVersion=1; RequestedAtUtc=[DateTimeOffset]::UtcNow.ToString('o'); BuildReused=($Mode -eq 'Reuse')
+            BuildId=$taskIdentity.BuildId; CompiledSourceCommit=$taskIdentity.SourceCommit; CompiledSourceTree=$taskIdentity.SourceTree
+            RequestedSourceCommit=$taskCurrent.SourceCommit; RequestedSourceTree=$taskCurrent.SourceTree
+            SourceDigest=$taskCurrent.SourceDigest; SdkVersion=$SdkVersion; TargetFramework=$TargetFramework; Configuration=$Configuration
+            CompilationInputsVerified=$true; ArtifactsVerified=$true; ArtifactDigest=$taskArtifacts.Digest; Request=$taskRequest
+        }
+        Write-Utf8 $Output ($taskExecution | ConvertTo-Json -Depth 8)
     }
     exit 0
 } catch {

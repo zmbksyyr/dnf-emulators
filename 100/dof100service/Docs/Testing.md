@@ -2,41 +2,59 @@
 
 ## 公共检查
 
-从仓库根运行完整公共检查：
+从仓库根运行公共静态检查与快速smoke：
 
 ```powershell
 .\Tool\Commands\CHECK.bat
 ```
 
-CHECK编排公开文件/Markdown链接与平台模板一致性扫描、构建与完整basic，另需Python3。不能以定向用例、测试精简或portable替代这个基本组。分层责任与依赖检查范围见[Architecture](Architecture.md)。各步骤也可通过现有入口单独执行：
+CHECK默认编排公开文件/Markdown链接与平台模板一致性扫描、必要构建和快速smoke，另需Python3；可用`--group`/`--case`选择本轮回归，显式`--all`才运行完整basic。普通修复按影响编译并运行模块或用例，不把完整basic/full作为交付门槛；共享依赖变化扩展到实际受影响的调用方和组合边界。分层责任与依赖检查范围见[Architecture](Architecture.md)。各步骤也可单独执行：
 
 ```powershell
 .\Tool\Commands\BUILD.bat
-.\Tool\Commands\TEST.bat --suite basic
+.\Tool\Commands\TEST.bat
+.\Tool\Commands\TEST.bat --group quests
 python .\Tool\Check-PublicSource.py --root .
 python .\Tool\Check-Templates.py --root .
 ```
 
-basic本身不依赖真实客户端/PVF/profile/原始抓包，也不要求自行提供PVF。Git提供三个配套资源，但basic不读取它们；普通启动及full测试所需PVF按[Setup](Setup.md)在本地补齐。basic使用独立合成协议向量、合成资源、动态回环TCP和临时SQLite。构建要求0warning/0error；合成结果不证明真实客户端UI。
+smoke/basic不依赖真实客户端/PVF/profile/原始抓包，也不要求自行提供PVF。Git提供三个配套资源，但basic不读取它们；普通启动及实际资源验证所需PVF按[Setup](Setup.md)在本地补齐。basic使用独立合成协议向量、合成资源、动态回环TCP和临时SQLite。构建要求0warning/0error；合成结果不证明真实客户端UI。
 
-任务修改前保存Check源码基线，并记录已有失败与实际输入；完成后复用原基线：
+保留已有失败与实际输入；需要比较变更范围时可保存Check源码基线，完成后复用，简单修复不要求修改前生成完整源码清单：
 
 ```powershell
 .\Tool\Commands\BUILD.bat -Mode Check -CaptureBaseline -TaskBaseline Work/CodeCheck/my-task.json
 .\Tool\Commands\BUILD.bat -Mode Check -TaskBaseline Work/CodeCheck/my-task.json
 ```
 
-CaptureBaseline只保存源码清单，不执行构建或测试；完成后的Check记录差异并运行公共边界扫描、构建与完整basic，不依赖旧工程的检查工具。Python3用于这个边界扫描；普通BUILD/basic不需要Python。生成器重新生成样本另需cryptography。
+CaptureBaseline只保存源码清单，不执行构建或测试；完成后的Check按提供的基线记录差异，并运行公共边界扫描、必要构建和快速smoke。基线不是Check的必填输入；完整basic须显式选择。Python3用于这个边界扫描；普通BUILD/basic不需要Python。生成器重新生成样本另需cryptography。
 
-当前C#测试入口为[Program.cs](../Server/tests/Serve100.Tests/Program.cs)，只支持basic/portable/full套件选择，没有按模块或用例名选组的命令行参数：
+当前C#测试入口为[Program.cs](../Server/tests/Serve100.Tests/Program.cs)。`TEST.bat`支持测试组、用例名称筛选、失败复跑和显式套件选择：
 
 | 套件 | 当前范围与入口 |
 | --- | --- |
-| basic | 公共合成边界与真实回环TCP；默认TEST入口及CHECK使用它，Windows上仍含独立Host的文件路径边界验证 |
-| portable | 与basic共用主要合成边界，排除BAT及仅Windows的用例；通过[Check-Portable.ps1](../Server/Tool/Check-Portable.ps1)或C# DLL入口执行 |
+| 默认smoke | 编译身份快速校验、五项目依赖、帧协议、代表性TCP收发/停止/绑定失败和筛选器；不默认运行独立Host、BAT、退出监视或PVF |
+| basic | 公共合成边界与真实回环TCP；显式`--suite basic`且无筛选或`--all`运行完整范围，Windows上仍含独立Host的文件路径边界验证 |
+| portable | 与basic共用主要合成边界，排除BAT及仅Windows的用例；可通过TEST入口、[Check-Portable.ps1](../Server/Tool/Check-Portable.ps1)或C# DLL入口执行 |
 | full | 加入实际PVF、资源集成及独立Host启动/重启验证；显式提供证据目录才加入原始兼容用例，包含Windows BAT集成 |
 
-TEST.bat目前只接受basic/full。portable的现有入口从仓库根运行如下；它只证明实际执行的平台：
+定向命令示例：
+
+```powershell
+.\Tool\Commands\TEST.bat --group quests,storage
+.\Tool\Commands\TEST.bat --group ServerLoggingTests --case '<用例名称子串>'
+.\Tool\Commands\TEST.bat --rerun-failed '<此前JSON报告路径>'
+.\Tool\Commands\TEST.bat --list --group diagnostics
+.\Tool\Commands\TEST.bat --suite basic
+.\Tool\Commands\CHECK.bat --group logging
+.\Tool\Commands\CHECK.bat --all
+```
+
+`--group`接受业务别名或完整测试类名；逗号分组与重复`--group`取并集，与`--case`名称子串、`--rerun-failed`报告失败名单取交集。业务别名有`quests/town/dungeon/assets/commerce/mail/storage/resources/protocol/framework/logging/diagnostics/entry/client-tools/test-tools/smoke`；用`--list`查看实际用例，它不执行用例。未知组、空匹配、旧失败报告中的用例已不存在均报错，不能将空跑记为通过。
+
+没有筛选且未显式选择`--suite`或`--all`时默认smoke；显式`--suite basic|portable|full`且没有筛选，或`--all`，才请求完整范围。`--all`与筛选互斥；选择full后仍可筛选实际资源相关用例。源码、构建配置和产物哈希匹配时复用已有构建，源码变化自动构建，`--rebuild`可强制重新编译。复用构建不等于复用未执行的测试结果。
+
+portable的独立入口从仓库根运行如下；它只证明实际执行的平台：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Server\Tool\Check-Portable.ps1
@@ -51,15 +69,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Server\Tool\Check-Portable
 .\Tool\Commands\TEST.bat --suite full --evidence-root '<实际原始证据目录>'
 ```
 
-full读取实际资源；只有显式提供--evidence-root才加入原始回放与冻结输入用例。完整原始兼容验收必须使用上面的完整命令，未提供证据不能声称原始回放已通过。预检是输入与资源检查，不启动Host或客户端，不证明UI。
+full读取实际资源；只有显式提供--evidence-root才加入原始回放与冻结输入用例。上面的命令请求完整原始兼容验收；定向回放只报告实际覆盖，未提供证据不能声称原始回放已通过。预检是输入与资源检查，不启动Host或客户端，不证明UI。
 
 ## 用例影响
 
-先查当前代码、已有Cases和所属模块文档，再确定本次独有风险与验收位置。规则改动验证允许/拒绝、重复和不变量；存储改动验证保存、真实SQL回滚、未知提交、发送失败恢复、升级和旧owner；跨模块改动验证共同事务；协议改动验证独立字节、真实TCP和消费者；涉及其他模块时补受影响的组合流程。
+先查当前代码、已有Cases和所属模块文档，再确定本次独有风险与验收位置。规则选择受影响的允许/拒绝、重复和不变量；存储按风险选择保存、真实SQL回滚、未知提交、发送失败恢复、升级和旧owner；跨模块核对共同事务；协议选择受影响的独立字节、真实TCP和消费者；涉及其他模块时补必要的组合流程。按风险选择覆盖不削弱已知失败边界，也不要求每次运行该类别的全部用例。
 
-迭代时按风险定位受影响用例；当前入口没有定向组参数，不能声称已执行不存在的选组命令。代码或测试结构交付时完成完整CHECK/basic，并按影响补full、原始兼容、目标平台或UI验证。公共夹具、只读资源共享或测试入口变化，须复查全部依赖用例并运行受影响的完整套件，不能只验证受益用例。相同代码、配置与输入已通过的结果可复用；源码修改、冲突解决、新失败或影响范围不明时补测并更新结果身份。
+迭代与交付都按风险定位受影响的组或用例，完成必要编译及回归；协议、存储、公共夹具、资源共享、测试入口或其他任何改动类别都不自动要求完整套件。共享依赖变化先查使用关系，覆盖受影响的调用方与必要组合边界，不只验证受益用例；范围不明时先定位影响，确有广泛风险、完整验收目标或用户要求时再显式选择完整basic/full。外部兼容、目标平台和UI按本轮实际影响另验。相同代码、配置与输入已通过的结果可复用；源码修改、冲突解决、新失败或影响范围不明时补测并更新结果身份。
 
-低影响文档修改使用链接/路径检查，不机械复制实现测试。实际执行报告位于Server/artifacts/test-results，绑定当前提交、源码摘要、BuildId和程序集哈希，输出不提交。
+低影响文档修改使用链接/路径检查，不构建或启动服务，不机械复制实现测试。实际执行报告位于Server/artifacts/test-results，绑定当前提交、源码摘要、BuildId和程序集哈希，输出不提交。定向报告使用`latest-<suite>-selected.json`，完整套件报告保留`latest-<suite>.json`，单例通过不覆盖或改写整轮失败；失败复跑使用明确的报告路径，并分别记录原失败与复跑结果。
 
 ## 新增、修改与精简测试的约束
 
@@ -82,7 +100,7 @@ full读取实际资源；只有显式提供--evidence-root才加入原始回放�
 - 按本轮输入、平台和覆盖选择必要的耗时及进程树资源统计；将驱动及其启动的Host、shell和其他子进程计入，工作集与提交量分别注明口径及采样间隔。统计用于定位实际资源故障，不设置固定进程数量或项目总存储量上限，不因正常子进程增加中断验证；不能将单进程瞬时值当作进程树峰值。
 - 每个等待和操作都有截止与取消边界。越界立即停止本轮输入、取消实际操作并定位，不靠加大超时、强制GC、反复重跑或无上限加压掩盖问题。输出流式写日志，限制内存中的stdout/stderr缓冲及错误摘要。
 - 成功、失败和取消均通过finally或等价生命周期回收本轮连接、监听、owner任务、资源和子进程，并等待退出；检查端口、文件锁、子进程和待完成任务已释放。终止进程前核对完整路径、PID、启动时间及归属，只处理本轮夹具或已授权的本项目进程。不能仅停止等待就让旧任务进入下一例。
-- 测试结构、资源复用或性能调整在同构建配置、同输入身份、同套件和相同覆盖条件下比较整轮耗时、进程树峰值内存及冷启动次数，并报告测试有效代码量增减（排除空行和纯注释）。覆盖范围变化单独列出；代码增长应对应独有风险或必要夹具支持，不设机械行数比例，也不把一次机器测量写成固定门槛。
+- 需要证明测试结构、资源复用或性能调整的效率变化时，在同构建配置、同输入身份和相同受影响覆盖下比较耗时及必要的进程树资源成本；完整套件仅在需要其覆盖时选择。报告实际测量口径，未测项目明确说明；覆盖范围变化单独列出，代码增长应对应独有风险或必要夹具支持，不设机械行数比例，也不把一次机器测量写成固定门槛。
 - 只有当前改动或未决证据需要才做性能长测。预热、首次操作/冷启动、正常负载和故障注入分别记录；慢请求包含前序排队及完整必要响应，保留失败、超时、未完成和欠账样本。停止输入后检查欠账排空及存活资源；短观察不能证明无长期泄漏，完成既定正确性与预算验收后停止扩大压力矩阵。
 
 ## UI、平台与审阅

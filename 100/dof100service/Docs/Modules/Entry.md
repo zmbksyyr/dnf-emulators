@@ -18,7 +18,7 @@ ILocalEntryStore定义初始化、查询、PrepareLogin、PrepareCreate、Prepar
 
 ## 依赖与验收
 
-需要匹配频道脚本、PVF及该封装的外部profile；玩家模板字段由资源provider校验。协议与通知顺序见[Entry协议](../Protocols/Entry.md)。公共测试：TEST.bat --suite basic；框架/存储改动加basic及对应存储用例；实际资源联调用full（显式外部证据）。客户端UI另行记录，缺失观察保持NOT_OBSERVED。
+需要匹配频道脚本、PVF及该封装的外部profile；玩家模板字段由资源provider校验。协议与通知顺序见[Entry协议](../Protocols/Entry.md)。入口修复用TEST.bat --group entry及受影响用例；框架/存储变化扩展实际依赖边界，实际资源联调从full选择对应用例，原始兼容另需显式外部证据。完整套件按需要选择。客户端UI另行记录，缺失观察保持NOT_OBSERVED。
 
 当前不提供公网认证、完整职业成长、角色删除或完整资产模块。对31接受任务请求只实现有依据的拒绝边界。
 

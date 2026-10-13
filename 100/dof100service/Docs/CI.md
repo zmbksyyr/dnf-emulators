@@ -41,6 +41,6 @@ runner使用一次性工作区或经核验的任务隔离机制，由runner生�
 
 管理员须将工作流放入目标Forgejo仓库，启用Actions，核实对应标签的在线runner及实例/runner版本对workflow_dispatch、矩阵、容器和forgejo上下文的支持。runner不可用时任务可能排队，不能写PASS；工作流的自动触发规则也不配置分支保护或独立评审。
 
-交付材料分别登记本地命令/平台/结果与远端run链接、被测head SHA、配置和报告身份；未执行的Windows或LinuxCI填NOT_RUN，未观察客户端UI填NOT_OBSERVED。portable不替代Windows的完整basic、外部兼容、客户端UI或性能预算验收。
+交付材料分别登记本地命令/平台/结果与远端run链接、被测head SHA、配置和报告身份；未执行的Windows或LinuxCI填NOT_RUN，未观察客户端UI填NOT_OBSERVED。portable只证明其实际平台和覆盖，不替代本轮需要的Windows边界、外部兼容、客户端UI或性能验证。现有远端工作流选择完整套件不等于每次本地修复必须全量；本地回归范围按Testing的实际影响选择。
 
 工作流语法与runner标签匹配依据[Forgejo Actions参考](https://forgejo.org/docs/latest/user/actions/reference/)，PR执行边界依据[Forgejo安全说明](https://forgejo.org/docs/latest/user/actions/security/)；SDK镜像所带PowerShell见[Microsoft说明](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-in-docker)。正式远端验收需结合目标实例版本与实际日志核对。

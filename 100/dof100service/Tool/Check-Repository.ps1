@@ -1,13 +1,18 @@
-﻿[CmdletBinding()]
-param([string]$Root='')
-$ErrorActionPreference='Stop'
-if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
-Push-Location -LiteralPath $Root
+﻿param(
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Release'
+)
+$ErrorActionPreference = 'Stop'
+$taskRoot = [IO.Path]::GetFullPath($Root)
+$taskServer = Join-Path $taskRoot 'Server'
+$taskSelectionArguments = @($args)
+. (Join-Path $taskServer 'Tool/Test-Source.ps1') -DefineOnly -Configuration $Configuration
+try { $taskRequest = Get-TestSourceRequest $taskSelectionArguments }
+catch { [Console]::Error.WriteLine('Invalid CHECK test selection: '+$_.Exception.Message); exit 2 }
+Push-Location -LiteralPath $taskRoot
 try {
-    & python (Join-Path $Root 'Tool/Check-PublicSource.py') --root $Root
-    if($LASTEXITCODE -ne 0){throw 'Public file and Markdown link check failed'}
-    & (Join-Path $Root 'Tool/Commands/BUILD.bat')
-    if($LASTEXITCODE -ne 0){throw 'Build failed'}
-    & dotnet (Join-Path $Root 'Server/artifacts/bin/Serve100.Tests/release/Serve100.Tests.dll') --root (Join-Path $Root 'Server') --suite basic
-    exit $LASTEXITCODE
-}catch{[Console]::Error.WriteLine($_.Exception.Message);exit 1}finally{Pop-Location}
+    & python (Join-Path $taskRoot 'Tool/Check-PublicSource.py') --root $taskRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Public file, Markdown link or platform template check failed.' }
+    exit (Invoke-TestSourceRequest $taskRequest $taskServer $Configuration)
+} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+finally { Pop-Location }

@@ -22,7 +22,7 @@ Host引用Protocol/Game/Infrastructure；Infrastructure实现Game接口。Game�
 
 ## 自动依赖检查
 
-[ArchitectureTests](../Server/tests/Serve100.Tests/ArchitectureTests.cs)已登记到现有basic/portable/full，CHECK在构建后随完整basic执行，不增加第六个项目。检查solution中的五项目集合、各项目显式ProjectReference，以及本次实际DLL的程序集/类型引用；允许依赖如下：
+[ArchitectureTests](../Server/tests/Serve100.Tests/ArchitectureTests.cs)已登记到smoke及现有basic/portable/full，CHECK默认在必要构建后随smoke执行，不增加第六个项目。项目或依赖变化核对这些用例及实际受影响边界，不要求完整basic。检查solution中的五项目集合、各项目显式ProjectReference，以及本次实际DLL的程序集/类型引用；允许依赖如下：
 
 | 调用方 | 可引用的本项目程序集 |
 | --- | --- |

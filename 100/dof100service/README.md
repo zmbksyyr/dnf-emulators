@@ -43,13 +43,13 @@ Git 仓库不提供 `Script.pvf`，需自行提供匹配的客户端原始文件
 
 ```powershell
 .\Tool\Commands\BUILD.bat
-.\Tool\Commands\TEST.bat --suite basic
+.\Tool\Commands\TEST.bat
 .\Tool\Commands\START_SERVER.bat
 ```
 
-第三条命令仅启动服务端。构建输出位于 `Server/artifacts`；基础测试使用独立合成数据，不需要客户端。
+第三条命令仅启动服务端。构建输出位于 `Server/artifacts`；TEST默认快速smoke，使用独立合成数据，不需要客户端。普通修复可用`TEST.bat --group quests`或`--case '<用例名称子串>'`运行受影响回归；`--list`查看用例，`--rerun-failed '<JSON报告路径>'`复跑失败项。源码、配置和产物哈希匹配时复用构建，源码变化自动构建，`--rebuild`强制重编译。
 
-完整公共检查使用 `.\Tool\Commands\CHECK.bat`，另需 Python 3。开发与验证要求见[CONTRIBUTING](CONTRIBUTING.md)、[AGENTS](AGENTS.md)和[Testing](Docs/Testing.md)。
+公共静态检查与smoke使用 `.\Tool\Commands\CHECK.bat`，另需 Python 3，也可用`--group`/`--case`选择回归。完整basic用`CHECK.bat --all`或`TEST.bat --suite basic`显式执行，完整full用`TEST.bat --suite full`；完整套件按需要选择，不是普通修复的默认门槛。开发与验证要求见[CONTRIBUTING](CONTRIBUTING.md)、[AGENTS](AGENTS.md)和[Testing](Docs/Testing.md)。
 
 ## 客户端测试插件
 

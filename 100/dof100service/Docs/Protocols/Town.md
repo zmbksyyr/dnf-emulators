@@ -17,4 +17,4 @@ grid接受1..9，保留字段需满足当前规则；town宽度在进入Game前�
 
 S2C位置22、area23、town24、scene index376、scene complete124、actor9等布局由LocalEntryPackets定义；启动器分发可能转换scene opcode，必须查LauncherCompatibility。所有回复通知顺序由LocalEntryModule控制，不能把Frame Sending/Sent当客户端界面完成。
 
-当前覆盖38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、移动和返回点保存/重连恢复；桥及贝尔玛尔条件见[城镇规则](../Modules/Town.md)。并未据此证明全部城镇、碰撞、传送或NPC。格兰入口的选图与首房间加载见[Dungeon](Dungeon.md)。运行TEST.bat --suite basic；改帧或消费者同时验证协议用例，实际PVF边界用full，原始回放须显式外部证据。
+当前覆盖38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、移动和返回点保存/重连恢复；桥及贝尔玛尔条件见[城镇规则](../Modules/Town.md)。并未据此证明全部城镇、碰撞、传送或NPC。格兰入口的选图与首房间加载见[Dungeon](Dungeon.md)。运行TEST.bat --group town并选择受影响用例；改帧或消费者补对应协议边界，实际PVF边界从full选择覆盖，原始回放须显式外部证据，完整套件按需要选择。

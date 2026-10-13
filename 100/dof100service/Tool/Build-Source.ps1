@@ -4,7 +4,13 @@ param(
     [ValidateSet('Debug','Release')][string]$Configuration='Release',
     [string]$TaskBaseline='',
     [switch]$CaptureBaseline,
-    [string]$EvidenceRoot=''
+    [string]$EvidenceRoot='',
+    [string[]]$Group=@(),
+    [string[]]$Case=@(),
+    [string]$RerunFailed='',
+    [switch]$All,
+    [switch]$List,
+    [switch]$Rebuild
 )
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
@@ -16,8 +22,21 @@ Push-Location -LiteralPath $entryRoot
 try {
     if(($TaskBaseline -or $CaptureBaseline) -and $Mode -ne 'Check'){throw 'Task baseline arguments belong to Mode Check.'}
     if($EvidenceRoot -and $Mode -ne 'Full'){throw 'External evidence belongs to Mode Full.'}
+    if(($Group.Count -or $Case.Count -or $RerunFailed -or $All -or $List) -and $Mode -notin @('Check','Quick','Full')){throw 'Test selection arguments require Mode Check, Quick or Full.'}
+    . (Join-Path $entryNext 'Tool/Test-Source.ps1') -DefineOnly -Configuration $Configuration
+    $entrySelection=@()
+    if($Mode -eq 'Full'){$entrySelection+=@('--suite','full')}
+    foreach($entryGroup in $Group){$entrySelection+=@('--group',$entryGroup)}
+    foreach($entryCase in $Case){$entrySelection+=@('--case',$entryCase)}
+    if($RerunFailed){$entrySelection+=@('--rerun-failed',$RerunFailed)}
+    if($EvidenceRoot){$entrySelection+=@('--evidence-root',$EvidenceRoot)}
+    if($All){$entrySelection+='--all'}
+    if($List){$entrySelection+='--list'}
+    if($Rebuild){$entrySelection+='--rebuild'}
+    $entryRequest=Get-TestSourceRequest $entrySelection
     if($Mode -eq 'Check') {
-        if(!$TaskBaseline){throw 'Check requires -TaskBaseline Work/CodeCheck/<task>.json.'}
+        if($CaptureBaseline -and !$TaskBaseline){throw 'CaptureBaseline requires -TaskBaseline Work/CodeCheck/<task>.json.'}
+        if($TaskBaseline) {
         $entryBaseline=[IO.Path]::GetFullPath($(if([IO.Path]::IsPathRooted($TaskBaseline)){$TaskBaseline}else{Join-Path $entryRoot $TaskBaseline}))
         $entryAllowed=[IO.Path]::GetFullPath((Join-Path $entryRoot 'Work'))+[IO.Path]::DirectorySeparatorChar
         $entryComparison=if($env:OS -eq 'Windows_NT'){[StringComparison]::OrdinalIgnoreCase}else{[StringComparison]::Ordinal}
@@ -40,18 +59,20 @@ try {
         $entryBeforePaths=@($entryBefore.Files|ForEach-Object{$_.Path+'='+$_.SHA256+'='+$_.Exists})
         $entryAfterPaths=@($entryManifest|ForEach-Object{$_.Path+'='+$_.SHA256+'='+$_.Exists})
         $entryChanged=@(Compare-Object $entryBeforePaths $entryAfterPaths).Count
-        Write-Host "Check task difference records=$entryChanged; running public source scan and full basic suite."
+        Write-Host "Check task difference records=$entryChanged."
+        }
+        Write-Host 'Running public source, Markdown link and platform template scan.'
         & python (Join-Path $entryRoot 'Tool/Check-PublicSource.py') --root $entryRoot
         if($LASTEXITCODE -ne 0){throw 'Public source boundary check failed.'}
     }
-    & $entryShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $entryNext 'BUILD.ps1') -Root $entryNext -Configuration $Configuration
-    if($LASTEXITCODE -ne 0){throw "Build failed (exit=$LASTEXITCODE)."}
     if($Mode -in @('Check','Quick','Full')) {
-        $entrySuite=if($Mode -eq 'Full'){'full'}else{'basic'}
-        $entryArguments=@((Join-Path $entryNext ('artifacts/bin/Serve100.Tests/'+$Configuration.ToLowerInvariant()+'/Serve100.Tests.dll')),'--root',$entryNext,'--suite',$entrySuite)
-        if($EvidenceRoot){$entryArguments+=@('--evidence-root',[IO.Path]::GetFullPath($EvidenceRoot))}
-        & dotnet @entryArguments
-        if($LASTEXITCODE -ne 0){throw "Tests failed (exit=$LASTEXITCODE)."}
+        $entryTestExit=Invoke-TestSourceRequest $entryRequest $entryNext $Configuration
+        if($entryTestExit -ne 0){throw "Tests failed (exit=$entryTestExit)."}
+    } else {
+        $entryBuildArguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $entryNext 'BUILD.ps1'),'-Root',$entryNext,'-Configuration',$Configuration)
+        if($Rebuild){$entryBuildArguments+='-Rebuild'}
+        & $entryShell @entryBuildArguments
+        if($LASTEXITCODE -ne 0){throw "Build failed (exit=$LASTEXITCODE)."}
     }
     $entryExit=0
 }catch{[Console]::Error.WriteLine($_.Exception.Message)}finally{Pop-Location}
