@@ -301,10 +301,10 @@ internal static class LocalGameplayRulesTests
             Check.True(row.InstanceId!=Guid.Empty);Check.Equal(row.InstanceId,actual.InstanceId);Check.Equal(5U,actual.Granted);
         }
         var potionReplay=await potionExecutor.ExecuteAsync(new LocalQuestCompleteCommand(102),Context(potionComplete.Account,potionAssets),default);
-        Check.True(potionReplay.Prepared is null);var replayed=(LocalGameplayOutcome)potionReplay.Outcome!;
-        Check.Equal(LocalGameplayStatus.Completed,replayed.Result);Check.Equal(250U,replayed.ExperienceAward);
-        Check.Equal(potionComplete.Account.Selected.Revision,replayed.Account.Selected!.Revision);
-        Check.True(LocalItemRules.SameAssets(potionAssets,replayed.Assets!));
+        Check.True(potionReplay.Prepared is null);var potionReplayed=(LocalGameplayOutcome)potionReplay.Outcome!;
+        Check.Equal(LocalGameplayStatus.Completed,potionReplayed.Result);Check.Equal(250U,potionReplayed.ExperienceAward);
+        Check.Equal(potionComplete.Account.Selected.Revision,potionReplayed.Account.Selected!.Revision);
+        Check.True(LocalItemRules.SameAssets(potionAssets,potionReplayed.Assets!));
         Check.True(LocalItemRules.SameAssets(potionAssets,await store.ReadAssetsAsync(potionComplete.Account,default)));
     }
     private static Task QuestEvidence()
