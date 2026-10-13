@@ -328,7 +328,7 @@ function Stop-Local{
     Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
 }
 function Prepare-LocalConfig{
-    return (Get-StartupClientConfig -Root $Root -ClientDirectory $ClientDirectory -ServerOnly:$ServerOnly -NonInteractive:$NonInteractive)
+    return (Get-StartupClientConfig -Root $Root -ClientDirectory $ClientDirectory -ServerOnly:$ServerOnly -NonInteractive:$NonInteractive -PrepareRuntimeInputs -ForceClientToolsBuild:($Mode -eq 'BuildRun'))
 }
 Push-Location -LiteralPath $Root
 try{

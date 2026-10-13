@@ -5,7 +5,7 @@ Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提�
 ## 首次准备与启动
 
 1. 安装Git与.NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。
-2. 自行提供匹配的原始Script.pvf，放到 `Server/Data/Pvf/Script.pvf`，从仓库根运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认大小与SHA256。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
+2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动校验并准备本地副本。仅启动服务端时也可自行将原始Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认大小与SHA256。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
 3. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF由Git忽略，不纳入源码快照。
 5. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
@@ -60,7 +60,7 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 ## 客户端与可选研究输入
 
-首次启动游戏前，从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'`，编译并安装仓库中的启动器和资源兼容工具；不需要另找启动器二进制。安装时该客户端应已关闭，工具包按版本保存，已有本机配置保留。随后使用一键启动，或在服务端就绪后按[客户端工具](../ClientTools/README.md)使用独立客户端入口。当前匹配启动器与入口仅支持本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序、PVF与编译输出不在Git源码包内。
+一键启动会在关闭旧会话后选择完整客户端，工具缺失或损坏时自动编译并安装启动器与资源兼容工具，不需要另找二进制；已有完整工具复用。也可从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'` 提前单独准备，或在服务端就绪后按[客户端工具](../ClientTools/README.md)使用独立客户端入口。工具包按版本保存，已有本机配置保留；日常入口传递 `-BuildOnly` 不执行开发自测，单独构建入口保留自测。当前匹配启动器与入口仅支持本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序、PVF与编译输出不在Git源码包内。
 
 PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
 

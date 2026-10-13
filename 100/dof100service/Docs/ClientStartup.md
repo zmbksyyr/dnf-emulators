@@ -26,7 +26,7 @@ Git提供配套sk.dat、资源解码profile及频道脚本，不提供Script.pvf
 
 ## 客户端目录
 
-从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'`，成对编译并安装[启动器源码](../ClientTools/Launcher/README.md)和[资源兼容源码](../ClientTools/ResourceCompatibility/README.md)。安装前关闭该客户端。独立启动另复制[ClientTools](../ClientTools/README.md)中列出的工具文件到DNF.exe旁边，直接双击START_CLIENT.bat；一键启动不需要复制这些脚本。首次运行自动生成client-launch.local.json，已有配置保留；不需要先运行配置BAT。
+一键启动可直接选择完整客户端中的 DNF.exe；同目录须包含 Script.pvf 及配套文件。服务端缺少PVF时，从该目录校验并准备只读副本；两套工具缺失或损坏时自动成对构建并安装，准备失败就停止启动。也可从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'`，提前编译安装[启动器源码](../ClientTools/Launcher/README.md)和[资源兼容源码](../ClientTools/ResourceCompatibility/README.md)。安装前关闭该客户端。独立启动另复制[ClientTools](../ClientTools/README.md)中列出的工具文件到DNF.exe旁边，双击START_CLIENT.bat；一键启动不需要复制这些脚本。独立入口首次运行自动生成client-launch.local.json，已有配置保留。
 
 客户端脚本不读取服务器的local.json、PVF、源码、DLL、数据库或就绪文件。它只按客户端自己的配置连接已启动的服务器，服务端和客户端的配置不互相复制。启动器兼容投影写在客户端的client-start目录。
 

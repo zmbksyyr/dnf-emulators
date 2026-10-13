@@ -29,9 +29,9 @@ public static class ClientLaunchPreparation
         string client=Path.GetFullPath(gameplay.ClientDirectory,effective.Root),launcher=Path.GetFullPath(gameplay.Launcher,effective.Root);
         if(string.IsNullOrWhiteSpace(gameplay.ClientDirectory) || !File.Exists(Path.Combine(client,"DNF.exe")))
             throw new FileNotFoundException("Set Gameplay:ClientDirectory to the external readonly matching client");
-        if(string.IsNullOrWhiteSpace(gameplay.Launcher) || !File.Exists(launcher)
-            || Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(launcher,token)))!=MatchingLauncherSha256)
-            throw new InvalidDataException("Gameplay:Launcher must be the independently matched readonly launcher (SHA256 mismatch/missing)");
+        var launcherIdentity=await ClientSourcePackage.ValidateLauncherAsync(client,
+            string.IsNullOrWhiteSpace(gameplay.Launcher)?null:launcher,token);
+        if(!launcherIdentity.Accepted)throw new InvalidDataException(launcherIdentity.Error);
         using var ready=JsonDocument.Parse(await File.ReadAllTextAsync(ReadyPath(effective.Root),token));
         var row=ready.RootElement;
         using var process=Process.GetProcessById(row.GetProperty("ProcessId").GetInt32());

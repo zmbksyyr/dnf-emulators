@@ -8,9 +8,11 @@
 
 需要 Windows x64、Git、.NET 10 SDK、Windows PowerShell 5.1，以及匹配的完整客户端。启动器和资源兼容工具可从本仓库编译，首次编译需要访问 NuGet。
 
-Git 仓库不提供 `Script.pvf`。首次运行前自行提供匹配的原始文件，放到 `Server/Data/Pvf/Script.pvf`，再按[Setup](Docs/Setup.md)校验；服务端将其作为本地只读输入。
+Git 仓库不提供 `Script.pvf`，需自行提供匹配的客户端原始文件。一键启动可从客户端准备服务端副本，也可手动放到 `Server/Data/Pvf/Script.pvf` 后按[Setup](Docs/Setup.md)校验；服务端将其作为本地只读输入。
 
-首次使用先编译并安装客户端工具（只编译和安装工具，不启动游戏）：
+首次使用可直接双击“一键启动”：缺少客户端路径时选择 `DNF.exe`，脚本从同目录读取 `Script.pvf`。服务端缺少 PVF 时，按资源清单校验后准备本地副本；缺少启动器或资源兼容工具时，自动成对编译并安装。已有工具齐全时复用，“编译并启动”会强制重编译工具；两个日常入口均不执行开发自测。
+
+也可提前单独编译并安装客户端工具：
 
 ```powershell
 .\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory "D:\DNF\DNF100"
@@ -25,7 +27,7 @@ Git 仓库不提供 `Script.pvf`。首次运行前自行提供匹配的原始文
 | [一键关闭.bat](一键关闭.bat) | 关闭本项目的客户端、启动器、服务端和抓包窗口 |
 | [工具菜单.bat](工具菜单.bat) | 配置、测试、日志、抓包和资源检查 |
 
-找不到客户端或已保存路径失效时，会弹窗选择 `DNF.exe`；启动器缺失时也会提示选择。路径保存在本机 `Server/config/local.json`。
+找不到客户端、已保存路径失效或目录缺少必需文件时，会弹窗重新选择 `DNF.exe`。验证和准备完成后，客户端与启动器路径保存在本机 `Server/config/local.json`。取消选择或构建失败时保留原配置，停止本次启动。
 
 也可指定客户端目录：
 

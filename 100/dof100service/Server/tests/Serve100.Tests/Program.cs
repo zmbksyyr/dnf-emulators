@@ -46,6 +46,7 @@ internal static class Program
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
             var tests=BuildIdentity.Cases().Concat(ArchitectureTests.Cases()).Concat(ProtocolTests.Cases()).Concat(lifecycle).Concat(TcpTests.Cases()).Concat(CounterTests.Cases()).Concat(LocalEntryTests.Cases())
                 .Concat(InputPreflightTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?InputPreflightTests.WindowsCases():[])
+                .Concat(ClientSourcePackageTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?ClientSourcePackageTests.WindowsCases():[])
                 .Concat(TownTransitionTests.Cases()).Concat(TownProtocolTests.Cases()).Concat(LocalTownResourceTests.Cases())
                 .Concat(GranForestTests.Cases()).Concat(DungeonCombatTests.Cases()).Concat(LocalDungeonSettlementTests.Cases()).Concat(LocalDungeonSelectionReturnTests.Cases()).Concat(GameplayFullFlowTests.Cases()).Concat(LocalWeaponTests.Cases()).Concat(suite=="full"?GranForestTests.FullCases():[])
                 .Concat(DungeonDropProtocolTests.Cases()).Concat(DungeonDropTests.Cases()).Concat(DungeonDropResourceTests.Cases()).Concat(DungeonDropIntegrationTests.Cases())

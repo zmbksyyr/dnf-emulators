@@ -36,7 +36,12 @@ public static class InputPreflight
         await Add("Client","Gameplay:ClientDirectory/DNF.exe",ClientFile("DNF.exe"),true,"C1B772ACB7C4C5086A4AD64DA619DEA3547B73BFD2D06DB93A24367186DD0E8B");
         await Add("ClientBase","Gameplay:ClientDirectory/DNFBase.dll",ClientFile("DNFBase.dll"),true,"5A5CA2ED784EE7D6351DAECCFBC8DF91D0D8D58842AECF6B3CA6C7F335F5BBEA");
         await Add("ClientProxy","Gameplay:ClientDirectory/TenProxy.dll",ClientFile("TenProxy.dll"),true,"8E6C978EE255996FCBBE235EDFD502DEB5BAF3D5210A3130AEF98BA3D66E0FA3");
-        await Add("Launcher","Gameplay:Launcher",Resolve(gameplay.Launcher),true,ClientLaunchPreparation.MatchingLauncherSha256);
+        string? launcherPath=Resolve(gameplay.Launcher);
+        var launcherIdentity=await ClientSourcePackage.ValidateLauncherAsync(client,launcherPath,token);
+        var launcher=await Add("Launcher","Gameplay:Launcher",launcherPath,true,
+            launcherIdentity.ExpectedLauncherSha256 ?? ClientLaunchPreparation.MatchingLauncherSha256);
+        if(launcherIdentity.SourceBuild && launcherIdentity.Accepted)files[^1]=launcher with {IdentityBasis="VerifiedSourceBuildManifest"};
+        checks.Add(new("ClientLauncherIdentity",launcherIdentity.Accepted?"Passed":"Failed",launcherIdentity.Error));
         // These names are required by the matching launcher. Their historical hashes
         // were not sealed in 7f's input receipt, so current fingerprints are not called matched.
         foreach(string name in new[]{"Script.pvf","sk.dat","dstr.dat","D3DX9_43.dll","fmodex64.dll"})
@@ -87,12 +92,18 @@ public static class InputPreflight
             {stable=false;checks.Add(new("InputStable:"+row.Name,"Failed","Input changed or became unreadable during precheck"));}
         }
         checks.Add(new("InputsStableAtCompletion",stable?"Passed":"Failed",null));
+        if(launcherIdentity.SourceBuild && launcherIdentity.Accepted)
+        {
+            var after=await ClientSourcePackage.ValidateLauncherAsync(client,launcherPath,token);
+            checks.Add(new("ClientSourcePackageStableAtCompletion",after==launcherIdentity?"Passed":"Failed",
+                after==launcherIdentity?null:"Selected source build changed or became unreadable during precheck"));
+        }
         if(evidence==null)pending.Add("Complete original replay evidence is missing; public or synthetic fixtures cannot authorize full acceptance");
         pending.Add("Client companion fingerprints establish current presence only; full client package compatibility and client UI are not observed by this precheck");
         bool passed=files.All(row=>row.Outcome is "Matched" or "PresentFingerprinted" || !row.Required && row.Outcome=="OptionalAbsent")
             && checks.All(row=>row.Outcome=="Passed");
         return new(1,passed?"InputsVerified":"InputPreflightFailed",passed,BaselineCommit,
-            "Passed means required files exist, historically pinned inputs and original evidence match, and readonly server resource preparation succeeds; unpinned companions are fingerprinted only. Normal startup keeps its existing configurable resource policy. No listening, database, launcher, bridge or resource writes.",
+            "Passed means required files exist, historically pinned inputs and original evidence match, the launcher matches the legacy pin or a fully verified paired source build, and readonly server resource preparation succeeds; unpinned companions are fingerprinted only. Normal startup keeps its existing configurable resource policy. No listening, database, launcher, bridge or resource writes.",
             effective.Root,evidence,files,checks,pending);
     }
 

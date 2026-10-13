@@ -3,7 +3,8 @@ param(
     [string]$Root = '',
     [string]$ClientDirectory = '',
     [string]$OutputRoot = '',
-    [ValidateSet('Debug','Release')][string]$Configuration = 'Release'
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
+    [switch]$BuildOnly
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
@@ -23,6 +24,7 @@ $logs = Join-Path $runDirectory 'logs'
 $operations = [Collections.Generic.List[object]]::new()
 $failure = $null
 $deployed = ''
+$selfTest='NOT_RUN'
 
 function Assert-ClientToolsNoReparse([string]$Path) {
     for ($current = [IO.Path]::GetFullPath($Path); $current; $current = [IO.Path]::GetDirectoryName($current)) {
@@ -295,7 +297,11 @@ try {
     Invoke-ClientToolsOperation 'publish-launcher' $dotnet (@('publish',(Join-Path $Root 'ClientTools/Launcher/DNF100Launcher.csproj')) + $common + @('-o',$launcher))
     $delegateHash = (Get-FileHash -LiteralPath (Join-Path $launcher 'DNF100Launcher.exe') -Algorithm SHA256).Hash
     Invoke-ClientToolsOperation 'publish-resource' $dotnet (@('publish',(Join-Path $Root 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj')) + $common + @('-o',$resource,('-p:DelegateLauncherSHA256='+$delegateHash)))
-    Invoke-ClientToolsOperation 'resource-self-test' (Join-Path $resource 'DNF100ResourceLauncher.exe') @('--self-test')
+    if(!$BuildOnly){
+        $selfTest='Failed'
+        Invoke-ClientToolsOperation 'resource-self-test' (Join-Path $resource 'DNF100ResourceLauncher.exe') @('--self-test')
+        $selfTest='Passed'
+    }
     if ((Get-ClientToolsSourceDigest) -cne $sourceDigest) { throw 'Client tools source changed during the build; the candidate remains unselected.' }
     foreach ($required in @('Launcher/DNF100Launcher.exe','ResourceCompatibility/DNF100ResourceLauncher.exe','ResourceCompatibility/DNF100ResourceLauncher.dll','ResourceCompatibility/DNF100ResourceLauncher.deps.json','ResourceCompatibility/DNF100ResourceLauncher.runtimeconfig.json')) {
         if (![IO.File]::Exists((Join-Path $candidate $required))) { throw ('Published client package is incomplete: ' + $required) }
@@ -341,7 +347,7 @@ try {
     [Console]::Error.WriteLine($failure)
 } finally {
     if ([IO.Directory]::Exists($runDirectory)) {
-        Write-ClientToolsJson (Join-Path $runDirectory 'build-result.json') ([ordered]@{Schema=1;BuildId=$buildId;Outcome=$(if($failure){'Failed'}else{'Passed'});SourceDigest=$sourceDigest;Candidate=$candidate;Deployed=$deployed;ElapsedSeconds=$clock.Elapsed.TotalSeconds;Budget=@{TotalSeconds=600;OperationSeconds=180;OwnedProcessCount=8;OwnedWorkingSetMiB=2048;OwnedCommitMiB=2048;DriverReserveMiB=512};Operations=@($operations);ClientUI='NOT_OBSERVED';Failure=$failure})
+        Write-ClientToolsJson (Join-Path $runDirectory 'build-result.json') ([ordered]@{Schema=1;BuildId=$buildId;Outcome=$(if($failure){'Failed'}else{'Passed'});SourceDigest=$sourceDigest;Candidate=$candidate;Deployed=$deployed;SelfTest=$selfTest;ElapsedSeconds=$clock.Elapsed.TotalSeconds;Budget=@{TotalSeconds=600;OperationSeconds=180;OwnedProcessCount=8;OwnedWorkingSetMiB=2048;OwnedCommitMiB=2048;DriverReserveMiB=512};Operations=@($operations);ClientUI='NOT_OBSERVED';Failure=$failure})
     }
 }
 if ($failure) { exit 1 }

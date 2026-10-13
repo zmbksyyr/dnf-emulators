@@ -233,7 +233,7 @@ internal static class InputPreflightTests
         Unchanged(isolated,before);
         // A passed precheck establishes inputs only; it neither launches nor observes the client.
     }
-    private sealed class IsolatedEnvironment : IDisposable
+    internal sealed class IsolatedEnvironment : IDisposable
     {
         private readonly Dictionary<string,string?> _saved=[];
         public IsolatedEnvironment()
