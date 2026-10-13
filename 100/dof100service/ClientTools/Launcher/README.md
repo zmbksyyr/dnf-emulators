@@ -19,12 +19,14 @@
 ```powershell
 dotnet publish .\ClientTools\Launcher\DNF100Launcher.csproj -c Release -r win-x64 --self-contained false -o .\Work\ClientTools\launcher-candidate
 $launcherSha = (Get-FileHash .\Work\ClientTools\launcher-candidate\DNF100Launcher.exe -Algorithm SHA256).Hash
-dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj -c Release -r win-x64 --self-contained false -p:DelegateLauncherSHA256=$launcherSha -o .\Work\ClientTools\resource-candidate
+dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj -c Release -r win-x64 --self-contained false -p:DelegateLauncherSHA256=$launcherSha -p:DelegateResourcePathsExternal=true -o .\Work\ClientTools\resource-candidate
 ```
 
 单独 `dotnet publish` 只编译，不部署、不更新本机产物登记，也不启动客户端。ResourceCompatibility 的单独编译、验证与四件套要求见[模块说明](../ResourceCompatibility/README.md)。统一入口负责关联实际启动器哈希及部署结果。
 
 ## 启动边界
+
+成对源码构建时，资源兼容工具通过编译属性 `DelegateResourcePathsExternal=true` 登记资源补丁由外层统一管理，并向匹配启动器传入 `--resource-paths-external`。启动器跳过自己的 NPK/音乐安装，就绪记录注明外部管理；外层仍核对原始签名、安装贴图、音乐和音效三类补丁，确认资源就绪后才允许自动加载测试插件。两层不能重复修改同一入口，否则后安装者会等不到原始签名并超时。启动器独立使用且未收到该参数时，仍自行安装 NPK/音乐并检查完成状态。资源工具单独编译时该属性默认为 `false`，不向旧固定启动器发送新增参数。
 
 正常使用仓库根的[一键启动](../../一键启动.bat)，或按[独立客户端说明](../README.md)启动；两条流程负责生成启动器需要的兼容配置，并传入 `--server-verified`，使启动器使用已就绪的服务端。
 

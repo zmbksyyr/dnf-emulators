@@ -10,6 +10,7 @@ internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
+ static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
  const string Arguments="99?127.0.0.1?7001?0?de509f65e9ccaae621cb7278fc2b8e6c?01?1?0?0?0?0?1?9n2b1c8r3w7y?0?0?19847";
  static readonly Stopwatch Clock=Stopwatch.StartNew();
@@ -40,6 +41,7 @@ internal static partial class Program
    if(!string.IsNullOrWhiteSpace(imageLoadEnvironment))ImageLoadProbeRequest=Path.GetFullPath(imageLoadEnvironment);
    for(int i=0;i<args.Length;i++){
     if(args[i] is "--check" or "--check-fast" or "--profile-startup" or "--companion" or "--select-client" or "--configure")continue;
+    if(ResourcePathOwnership.TryConsumeArgument(args[i],ref ResourcePathsExternal))continue;
     if(args[i]=="--client"&&i+1<args.Length){requestedClient=args[++i];continue;}
     if(args[i]=="--server-verified"){ServerVerified=true;continue;}
     if(args[i]=="--project"&&i+1<args.Length){explicitRoot=args[++i];continue;}
@@ -52,6 +54,7 @@ internal static partial class Program
    Directory.CreateDirectory(Path.Combine(Project,"runtime","logs"));
    LogPath=Path.Combine(Project,"runtime","logs","client-launcher-latest.log");
    File.WriteAllText(LogPath,"");Log("DNF100 97.9 MB local launcher started");
+   if(ResourcePathsExternal)Log("RESOURCE_PATHS_EXTERNAL; resource tool owns NPK, Music and Sound installation and final resource readiness; launcher does not install NPK/Music paths");
    if(!check && (!ServerVerified || selectClient || requestedClient!=null || !File.Exists(Path.Combine(Project,"runtime","config","instance.json"))))
     InitializeConfiguration(selectClient,requestedClient);
    LoadConfiguration();
@@ -97,8 +100,7 @@ internal static partial class Program
     foreach(var target in owned.Values){
      target.Process.Refresh();if(target.Process.HasExited)continue;
      if(target.Base==0){try{target.Base=target.Process.MainModule!.BaseAddress.ToInt64();}catch{continue;}}
-     TryPatchNpkAbsolutePath(target);
-     TryPatchMusicAbsolutePath(target);
+     ResourcePathOwnership.TryInstall(ResourcePathsExternal,target,TryPatchNpkAbsolutePath,TryPatchMusicAbsolutePath);
      TryInstallImageLoadObserver(target);
      PollImageLoadObserver(target);
      TryPatchLocalBackgroundFromNotification(target);
@@ -144,8 +146,10 @@ internal static partial class Program
      // This exact client excludes 127.0.0.1 before checking channel eligibility.
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
-     if(target.MusicAbsolutePath&&target.NpkAbsolutePath&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
-      Log($"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
+     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+      Log(ResourcePathsExternal
+       ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
+       : $"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
       complete=true; // Observation failure must never terminate a working client.
       try{StartupObserver.Observe(Project,target.Process,target.Handle,target.Base,profile,Log);}catch(Exception e){Log("STARTUP_OBSERVER_FAILED "+e.Message);}
       MonitorLocalBackground(target);
@@ -155,8 +159,10 @@ internal static partial class Program
     if(owned.Values.All(target=>target.Process.HasExited))throw new Exception("客户端在完成启动前退出，请查看启动日志。");
     Thread.Sleep(2);
    }
-   foreach(var target in owned.Values) if(!target.Process.HasExited&&target.MusicAbsolutePath&&target.NpkAbsolutePath&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&(!UnwrappedPvf||target.PvfRaw)){
-    complete=true;Log("CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
+   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+    complete=true;Log(ResourcePathsExternal
+     ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
+     : "CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
    }
    throw new Exception("客户端启动超时，未能完成全部兼容修改。");
   }catch(Exception error){Log("ERROR "+error);if(!check)MessageBox(IntPtr.Zero,error.Message+(LogPath.Length==0?"":"\n\n日志："+LogPath),"DNF 本地启动器",0x10);return 1;}

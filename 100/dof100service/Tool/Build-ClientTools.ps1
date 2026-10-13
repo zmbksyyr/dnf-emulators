@@ -296,7 +296,7 @@ try {
     $common = @('-c',$Configuration,'-r','win-x64','--self-contained','false','--disable-build-servers','-p:UseSharedCompilation=false','-maxcpucount:1')
     Invoke-ClientToolsOperation 'publish-launcher' $dotnet (@('publish',(Join-Path $Root 'ClientTools/Launcher/DNF100Launcher.csproj')) + $common + @('-o',$launcher))
     $delegateHash = (Get-FileHash -LiteralPath (Join-Path $launcher 'DNF100Launcher.exe') -Algorithm SHA256).Hash
-    Invoke-ClientToolsOperation 'publish-resource' $dotnet (@('publish',(Join-Path $Root 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj')) + $common + @('-o',$resource,('-p:DelegateLauncherSHA256='+$delegateHash)))
+    Invoke-ClientToolsOperation 'publish-resource' $dotnet (@('publish',(Join-Path $Root 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj')) + $common + @('-o',$resource,('-p:DelegateLauncherSHA256='+$delegateHash),'-p:DelegateResourcePathsExternal=true'))
     if(!$BuildOnly){
         $selfTest='Failed'
         Invoke-ClientToolsOperation 'resource-self-test' (Join-Path $resource 'DNF100ResourceLauncher.exe') @('--self-test')

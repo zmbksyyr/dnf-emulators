@@ -158,14 +158,21 @@ internal static class Program
         return installs.All(TryStage) && verifyExit() == 0;
     }
 
+    internal static string[] BuildDelegateArguments(string project, bool serverVerified, bool resourcePathsExternal)
+    {
+        var arguments = new List<string> { "--project", project };
+        if (serverVerified) arguments.Add("--server-verified");
+        if (resourcePathsExternal) arguments.Add(ResourcePathOwnership.ExternalArgument);
+        return arguments.ToArray();
+    }
+
     private static int Launch(Options options)
     {
         string clientImage = Path.Combine(options.Client, "DNF.exe");
         Ownership.RejectExisting(clientImage);
         var start = new ProcessStartInfo(options.Delegate) { UseShellExecute = false, WorkingDirectory = options.Client, CreateNoWindow = true };
-        start.ArgumentList.Add("--project");
-        start.ArgumentList.Add(options.Project);
-        if (options.ServerVerified) start.ArgumentList.Add("--server-verified");
+        foreach (string argument in BuildDelegateArguments(options.Project, options.ServerVerified, LauncherBuildPin.ResourcePathsExternal))
+            start.ArgumentList.Add(argument);
         var owned = new List<OwnedProcess>();
         using var delegated = Process.Start(start) ?? throw new InvalidOperationException("无法启动固定代理启动器。");
         try

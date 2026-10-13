@@ -10,12 +10,18 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>DNF100ResourceLauncher</AssemblyName>
     <Version>1.1.0</Version>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Work/**;artifacts/**</DefaultItemExcludes>
+    <!-- Keep local build caches excluded when BaseIntermediateOutputPath/BaseOutputPath move elsewhere. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;Work/**;artifacts/**</DefaultItemExcludes>
     <DelegateLauncherSHA256 Condition="'$(DelegateLauncherSHA256)' == ''">82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31</DelegateLauncherSHA256>
+    <DelegateResourcePathsExternal Condition="'$(DelegateResourcePathsExternal)' == ''">false</DelegateResourcePathsExternal>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Launcher/ResourcePathOwnership.cs" Link="ResourcePathOwnership.cs" />
+  </ItemGroup>
   <Target Name="GenerateLauncherPin" BeforeTargets="CoreCompile">
     <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(DelegateLauncherSHA256)', '^[A-Fa-f0-9]{64}$')) != 'True'" Text="DelegateLauncherSHA256 must contain exactly 64 hexadecimal characters." />
-    <WriteLinesToFile File="$(IntermediateOutputPath)LauncherBuildPin.g.cs" Lines="internal static class LauncherBuildPin { internal const string SHA256 = &quot;$(DelegateLauncherSHA256)&quot;%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(DelegateResourcePathsExternal)', '^(true|false)$')) != 'True'" Text="DelegateResourcePathsExternal must be true or false." />
+    <WriteLinesToFile File="$(IntermediateOutputPath)LauncherBuildPin.g.cs" Lines="internal static class LauncherBuildPin { internal const string SHA256 = &quot;$(DelegateLauncherSHA256)&quot;%3B internal const bool ResourcePathsExternal = $(DelegateResourcePathsExternal)%3B }" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <ItemGroup>
       <Compile Include="$(IntermediateOutputPath)LauncherBuildPin.g.cs" />
     </ItemGroup>
