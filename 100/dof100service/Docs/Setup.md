@@ -60,7 +60,7 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 ## 客户端与可选研究输入
 
-服务端就绪后在客户端DNF.exe旁边使用[客户端工具](../ClientTools/README.md)。当前匹配启动器与入口仅已验证本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序与启动器二进制不在此服务端源码包内。
+首次启动游戏前，从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'`，编译并安装仓库中的启动器和资源兼容工具；不需要另找启动器二进制。安装时该客户端应已关闭，工具包按版本保存，已有本机配置保留。随后使用一键启动，或在服务端就绪后按[客户端工具](../ClientTools/README.md)使用独立客户端入口。当前匹配启动器与入口仅支持本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序、PVF与编译输出不在Git源码包内。
 
 PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
 

@@ -1,0 +1,39 @@
+# DNF100 启动器源码
+
+本目录迁入同一工作区历史 `Serve100/Patch/Launcher` 的启动器源码、应用清单和 stub 生成器，生成 `DNF100Launcher.exe`。客户端补丁、固定版本校验和本机协议保持原实现。历史目录不自动同步；后续修改与构建以本仓库为准。沿用仓库的[来源与第三方通知](../../THIRD_PARTY_NOTICES.md)和[许可状态](../../LICENSE_STATUS.md)，迁入不授予额外许可。
+
+需要 Windows x64 和 .NET 10 SDK。项目发布为依赖 .NET 10 x64 运行时的单文件启动器，首次还原需要访问 NuGet。源码已包含生成后的机器码，普通编译不需要 Python 或 keystone，也不需要从历史目录复制文件。
+
+## 编译与安装
+
+从仓库根执行统一入口：
+
+```powershell
+.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<客户端目录>'
+```
+
+此入口先编译本启动器，再将实际生成的 `DNF100Launcher.exe` SHA256 传入 ResourceCompatibility 的 `DelegateLauncherSHA256` 编译属性，构建匹配的资源兼容工具，随后按入口说明安装并登记这一组产物。启动器和资源兼容工具必须成对使用；不能将旧启动器哈希套在新编译产物上。完整参数和部署边界见[ClientTools](../README.md)。
+
+仅需要编译候选时，可单独发布：
+
+```powershell
+dotnet publish .\ClientTools\Launcher\DNF100Launcher.csproj -c Release -r win-x64 --self-contained false -o .\Work\ClientTools\launcher-candidate
+$launcherSha = (Get-FileHash .\Work\ClientTools\launcher-candidate\DNF100Launcher.exe -Algorithm SHA256).Hash
+dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj -c Release -r win-x64 --self-contained false -p:DelegateLauncherSHA256=$launcherSha -o .\Work\ClientTools\resource-candidate
+```
+
+单独 `dotnet publish` 只编译，不部署、不更新本机产物登记，也不启动客户端。ResourceCompatibility 的单独编译、验证与四件套要求见[模块说明](../ResourceCompatibility/README.md)。统一入口负责关联实际启动器哈希及部署结果。
+
+## 启动边界
+
+正常使用仓库根的[一键启动](../../一键启动.bat)，或按[独立客户端说明](../README.md)启动；两条流程负责生成启动器需要的兼容配置，并传入 `--server-verified`，使启动器使用已就绪的服务端。
+
+源码保留的 `--configure`、`--select-client`、`--client` 和自行检查、启动服务端路径依赖历史 Serve100 的 `Tool/Initialize-Instance.ps1` 与 `runtime/bin/Serve100.exe` 控制器。它们不是 S9A1 的配置或启动入口；直接双击候选 EXE 也不构成完整启动流程。启动器固定对应本机 `127.0.0.1:7001/10019` 和匹配的完整客户端，修改地址尚需另行实现与验证。应用清单要求管理员权限。
+
+`--server-verified` 只跳过旧控制器就绪检查；兼容配置、客户端版本和完整配套文件仍由实际入口及启动器检查。构建成功不证明游戏已登录，客户端 UI 与游戏内补丁效果由用户验收，未观察时记录为 `NOT_OBSERVED`。
+
+## stub 生成器
+
+顶层 `build_*.py` 和 `protocol_stubs.py` 用于重新生成对应 C# 文件内的机器码，依赖 Python 3 和 `keystone-engine`。生成器按自身路径写入同目录的 C# 文件，重新生成会修改源码；应在确需改变 stub 时执行，并核对生成字节及匹配客户端证据。普通编译直接使用仓库中的 C# 机器码常量，不执行这些生成器。
+
+仓库不包含客户端 EXE/DLL、历史编译输出、私有运行配置或玩家数据。本目录的 `Work`、`artifacts`、`bin`、`obj` 和 Python 缓存均为本机产物，不随源码交付。

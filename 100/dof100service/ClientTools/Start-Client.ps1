@@ -33,9 +33,12 @@ try {
     $clientLauncher=[string]$clientConfig.Launcher
     if(![IO.Path]::IsPathRooted($clientLauncher)){$clientLauncher=Join-Path $clientRootPath $clientLauncher}
     $clientLauncher=[IO.Path]::GetFullPath($clientLauncher)
-    if(!(Test-Path -LiteralPath $clientLauncher -PathType Leaf)){throw 'Matching external launcher is missing: '+$clientLauncher}
-    $matchingLauncherHash='82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31'
-    if((Read-ClientSha256 $clientLauncher) -ne $matchingLauncherHash){throw 'External launcher version mismatch; the server does not perform this client-side check.'}
+    . (Join-Path $PSScriptRoot 'Resource-Launcher.ps1')
+    $clientSourcePackage=Get-ClientSourceBuildPackage -ClientRoot $clientRootPath
+    if($clientSourcePackage){$clientLauncher=$clientSourcePackage.Launcher}
+    if(!(Test-ClientDelegateLauncher -ClientRoot $clientRootPath -Launcher $clientLauncher)){
+        throw 'Matching launcher is missing or mismatched. Build and install it with Tool/Commands/BUILD_CLIENT_TOOLS.bat -ClientDirectory <client directory>.'
+    }
     foreach($clientName in @('DNF.exe','DNFBase.dll','TenProxy.dll','Script.pvf','sk.dat','dstr.dat','D3DX9_43.dll','fmodex64.dll')){
         if(!(Test-Path -LiteralPath (Join-Path $clientRootPath $clientName) -PathType Leaf)){throw 'Missing complete client file: '+$clientName}
     }
@@ -52,7 +55,6 @@ try {
         }
     }
     $clientBridge=Join-Path $clientRootPath 'client-start'
-    . (Join-Path $PSScriptRoot 'Resource-Launcher.ps1')
     $clientResourceLauncher=Get-ClientResourceLauncher -ClientRoot $clientRootPath -DelegateLauncher $clientLauncher -Project $clientBridge
     $clientBridgeConfig=Join-Path $clientBridge 'runtime/config'
     [IO.Directory]::CreateDirectory($clientBridgeConfig) | Out-Null

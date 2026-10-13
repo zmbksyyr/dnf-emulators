@@ -233,7 +233,7 @@ function Owned-Clients($Receipt){
     foreach($c in $all){
         if($c.Name -in @('DNF100Launcher.exe','DNF100ResourceLauncher.exe') -and $c.CommandLine -match ('(?:^|\s)--project\s+"?'+[regex]::Escape($bridge)+'"?(?=\s|$)')){
             $p=Process-Identity ([int]$c.ProcessId)
-            $expectedLauncher=if($c.Name -eq 'DNF100ResourceLauncher.exe' -and $configuration){Join-Path $configuration.Gameplay.ClientDirectory 'LocalTools/DNF100ResourceLauncher.exe'}elseif($configuration){$configuration.Gameplay.Launcher}else{''}
+            $expectedLauncher=if($c.Name -eq 'DNF100ResourceLauncher.exe' -and $configuration){Get-ClientResourceLauncherPath -ClientRoot $configuration.Gameplay.ClientDirectory}elseif($configuration){$configuration.Gameplay.Launcher}else{''}
             if($p -and $expectedLauncher -and (Same-Path $p.ExecutablePath $expectedLauncher)){$found[$p.ProcessId]=$p;$parents[$p.ProcessId]=@{Start=[long]$p.StartedUtcTicks;End=[long]::MaxValue}}
         }
     }
@@ -335,6 +335,7 @@ try{
     . (Join-Path $Root 'Tool/Build-LocalCandidate.ps1') -Root $Root
     . (Join-Path $PSScriptRoot 'Client-Selection.ps1')
     . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
+    . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
     Assert-LocalCandidateNoReparse $Root $next
     Assert-LocalCandidateNoReparse $next $runtime
     # Shared start/stop lock prevents double clicks from starting competing sessions.

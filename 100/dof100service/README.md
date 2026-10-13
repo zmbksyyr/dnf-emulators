@@ -1,14 +1,22 @@
 # S9A1 / Server100
 
-面向匹配 DNF100 客户端的本地服务端，包含 **C# / .NET 10 服务端、SQLite 存储、抓包工具和客户端测试插件源码**。
+面向匹配 DNF100 客户端的本地服务端，包含 **C# / .NET 10 服务端、SQLite 存储、抓包工具、启动器、资源兼容工具和客户端测试插件源码**。
 
 已接入账号、角色、城镇、技能、任务、资产、商店、邮件及格兰之森副本流程。当前支持范围和未完成项见[功能状态](Docs/Features.md)。
 
 ## 启动
 
-需要 Windows x64、Git、.NET 10 SDK、Windows PowerShell 5.1，以及匹配的客户端和启动器。首次编译需要访问 NuGet。
+需要 Windows x64、Git、.NET 10 SDK、Windows PowerShell 5.1，以及匹配的完整客户端。启动器和资源兼容工具可从本仓库编译，首次编译需要访问 NuGet。
 
 Git 仓库不提供 `Script.pvf`。首次运行前自行提供匹配的原始文件，放到 `Server/Data/Pvf/Script.pvf`，再按[Setup](Docs/Setup.md)校验；服务端将其作为本地只读输入。
+
+首次使用先编译并安装客户端工具（只编译和安装工具，不启动游戏）：
+
+```powershell
+.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory "D:\DNF\DNF100"
+```
+
+此入口构建 `DNF100Launcher.exe` 与配套 `ResourceCompatibility`，按实际产物哈希登记到客户端 `LocalTools/SourceBuilds`；之后使用下面的日常启动入口。安装前关闭该客户端。仅编译时省略 `-ClientDirectory`，候选留在 `Work/ClientToolsBuild`。详细步骤见[客户端工具](ClientTools/README.md)。
 
 | 入口 | 用途 |
 | --- | --- |
@@ -68,6 +76,7 @@ pwsh -NoProfile -File .\Plugins\QuickTest100\BUILD.ps1 -Compiler "<zig.exe 路�
 | `Server/Data` | 频道脚本、sk.dat、资源解码配置及校验清单；PVF由用户在本地补齐 |
 | `Plugins/QuickTest100` | 客户端测试插件源码 |
 | `ClientTools` | 客户端启动与插件加载脚本 |
+| `ClientTools/Launcher`、`ClientTools/ResourceCompatibility` | DNF100Launcher 与贴图、音乐、音效路径兼容工具源码及生成器 |
 | `Tool` | 编译、启停、抓包和仓库检查工具 |
 | `Docs` | 配置、协议、模块和开发说明 |
 
@@ -77,6 +86,6 @@ pwsh -NoProfile -File .\Plugins\QuickTest100\BUILD.ps1 -Compiler "<zig.exe 路�
 
 主分支为 `main`，远程地址为 [codeberg.org/hongye/S9A1](https://codeberg.org/hongye/S9A1)。服务端与测试插件位于同一仓库，服务端直接放在 `Server` 下。
 
-仓库包含源码、文档、配置示例，以及[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：频道脚本、sk.dat和资源解码配置。`Script.pvf` 保留在本地并由Git忽略，禁止重新加入跟踪；清单仍校验其大小与SHA256。客户端、启动器二进制、编译输出、玩家数据库、本机配置和原始抓包不提交。后续上传步骤见[RepositoryUpload](Docs/RepositoryUpload.md)。
+仓库包含服务端、启动器、资源兼容工具、插件的源码、文档、配置示例，以及[资源清单](Server/Data/resource-manifest.json)中 `IncludedInGit=true` 的三个运行资源：频道脚本、sk.dat和资源解码配置。`Script.pvf` 保留在本地并由Git忽略，禁止重新加入跟踪；清单仍校验其大小与SHA256。客户端、启动器二进制、编译输出、玩家数据库、本机配置和原始抓包不提交。后续上传步骤见[RepositoryUpload](Docs/RepositoryUpload.md)。
 
 非官方研究项目，顶层许可证待定。保留[资源来源](Docs/BundledResources.md)、[许可状态](LICENSE_STATUS.md)和[第三方通知](THIRD_PARTY_NOTICES.md)。

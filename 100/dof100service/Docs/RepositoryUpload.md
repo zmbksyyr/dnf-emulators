@@ -1,6 +1,6 @@
 # 仓库与远程上传
 
-当前主仓库为 `S9A1`，主分支为 `main`。服务端位于 `Server/`，客户端测试插件位于 `Plugins/QuickTest100/`，两者随同一个 Git 仓库管理。
+当前主仓库为 `S9A1`，主分支为 `main`。服务端位于 `Server/`，启动器与资源兼容工具位于 `ClientTools/Launcher/`、`ClientTools/ResourceCompatibility/`，客户端测试插件位于 `Plugins/QuickTest100/`，随同一个 Git 仓库管理。
 
 `origin` 地址：`https://codeberg.org/hongye/S9A1.git`。
 
@@ -35,6 +35,6 @@ git fsck --full
 git archive --format=zip --output="S9A1-source.zip" HEAD
 ```
 
-`git archive` 包含已提交的服务端、插件及三个Git配套资源，不包含本地PVF或其他忽略文件。源码包运行前需要自行补齐匹配PVF；本地[PUBLISH程序包](Distribution.md)仍会校验并复制四个运行输入，其范围与Git源码包不同。新检出后的构建与启动见[README](../README.md)，完整测试要求见[Testing](Testing.md)。
+`git archive` 包含已提交的服务端、启动器、资源兼容工具、插件及三个Git配套资源，不包含本地PVF或其他忽略文件。新下载后按[README](../README.md)提供匹配客户端与PVF，运行 `BUILD_CLIENT_TOOLS.bat -ClientDirectory '<客户端目录>'` 成对构建安装工具，然后启动；无需历史源码目录或预先取得启动器EXE。本地[PUBLISH程序包](Distribution.md)仍会校验并复制四个运行输入，其范围与Git源码包不同。完整测试要求见[Testing](Testing.md)。
 
 顶层许可证待定；来源与授权范围见[LICENSE_STATUS](../LICENSE_STATUS.md)、[THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md)和[BundledResources](BundledResources.md)。

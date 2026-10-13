@@ -63,12 +63,13 @@ function Get-StartupClientConfig{
         }
         $client=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($selected))
     }
-    $launcher=Join-Path $client 'LocalTools/DNF100Launcher.exe'
+    . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
+    $sourcePackage=Get-ClientSourceBuildPackage -ClientRoot $client
+    $launcher=if($sourcePackage){$sourcePackage.Launcher}else{Join-Path $client 'LocalTools/DNF100Launcher.exe'}
     $configured=Resolve-StartupPath ([string]$config.Gameplay.Launcher) $framework
-    $matching='82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31'
-    if($configured -and [string]::Equals($client,$previous,[StringComparison]::OrdinalIgnoreCase)){$launcher=$configured}
-    while(![IO.File]::Exists($launcher) -or (Get-FileHash -LiteralPath $launcher -Algorithm SHA256).Hash -ne $matching){
-        if($NonInteractive){throw '未找到匹配的 DNF100Launcher.exe；请配置 Gameplay.Launcher，或使用交互启动重新选择。'}
+    if(!$sourcePackage -and $configured -and [string]::Equals($client,$previous,[StringComparison]::OrdinalIgnoreCase)){$launcher=$configured}
+    while(!(Test-ClientDelegateLauncher -ClientRoot $client -Launcher $launcher)){
+        if($NonInteractive){throw '未找到匹配的 DNF100Launcher.exe；请先运行 Tool/Commands/BUILD_CLIENT_TOOLS.bat -ClientDirectory <客户端目录>，或配置 Gameplay.Launcher。'}
         Write-Host '配套启动器缺失或版本不匹配，请选择 DNF100Launcher.exe。'
         $launcher=Select-StartupFile '请选择配套的 DNF100Launcher.exe' 'DNF100Launcher.exe' $client
     }

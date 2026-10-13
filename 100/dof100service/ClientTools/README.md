@@ -1,6 +1,20 @@
 # 放在客户端目录的启动工具
 
-将本目录的START_CLIENT.bat、INIT_CLIENT_CONFIG.bat、Start-Client.ps1、Resource-Launcher.ps1、QuickTest-Plugin.ps1与client-launch.example.json复制到完整客户端根目录，即DNF.exe旁边。匹配的外部DNF100Launcher.exe及DNF100ResourceLauncher的exe、dll、deps.json、runtimeconfig.json四件套自行提供，放到客户端的LocalTools目录；这些二进制不在公开源码包中。资源兼容工具需要Windows x64 .NET10运行时。
+将本目录的START_CLIENT.bat、INIT_CLIENT_CONFIG.bat、Start-Client.ps1、Resource-Launcher.ps1、QuickTest-Plugin.ps1与client-launch.example.json复制到完整客户端根目录，即DNF.exe旁边。使用仓库一键启动时不需要复制这些脚本。仓库自带 [DNF100Launcher](Launcher/README.md) 和 [ResourceCompatibility](ResourceCompatibility/README.md) 的完整源码，工具需要 Windows x64 .NET 10 运行时；二进制由本机编译，不随Git提供。
+
+## 首次编译与安装
+
+安装 .NET 10 SDK 后，从仓库根执行：
+
+```powershell
+.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'
+```
+
+入口先编译启动器，再把实际启动器 SHA256 编译进资源兼容工具，执行自测并生成完整文件哈希清单。安装到客户端 `LocalTools/SourceBuilds/<BuildId>` 后原子更新 `LocalTools/source-tools.local.json`；启动入口优先选择该清单中的成对工具，校验全部文件，拒绝缺失、修改或混用版本。客户端 EXE、资源与本机配置保持原文件。安装前须关闭该客户端；入口不会启动游戏或结束已有进程。省略 `-ClientDirectory` 时仅生成 `Work/ClientToolsBuild/<BuildId>/candidate`。
+
+旧工具包及旧配置保留；已有当前指针时备份为 `source-tools.previous.local.json`。回滚时关闭该客户端，将备份指针复制回当前指针。无源码构建指针时仍识别已匹配的 `LocalTools/DNF100Launcher.exe` 与 `LocalTools/ResourceCompatibility/sound-v1` 固定旧包。手工 `dotnet publish` 的产物须通过统一入口形成完整清单后才可用于正常启动。
+
+## 独立客户端启动
 
 直接双击START_CLIENT.bat即可；首次运行会自动生成仅供本机的client-launch.local.json，已有配置不会覆盖。默认启动器路径为LocalTools/DNF100Launcher.exe；若使用其他路径，修改配置中的Launcher。INIT_CLIENT_CONFIG.bat仅供需要提前编辑配置时使用，不是启动前置步骤。按顺序：
 
@@ -9,11 +23,11 @@
 
 客户端工具不访问服务端源码、数据库、PVF路径或next-ready.json，不启动/停止服务端。启动时只探测频道TCP端口，并将既有匹配启动器需要的兼容配置写在客户端client-start目录，使用--server-verified跳过旧控制器。
 
-独立客户端入口和仓库的一键启动均通过资源兼容工具委托上述匹配启动器。工具仅追踪本次新启动的匹配DNF后代，在原生入口签名匹配时将ImagePacks2和Music相对路径补为固定客户端绝对路径，避免工作目录变化后贴图重开失败，以及进出副本、回城或换房时音乐文件打开失败。音乐兼容核对fmodex64.dll完整路径和固定SHA256，覆盖ANSI与Unicode打开入口，保留原调用参数、实时IAT和LastError。贴图与音乐兼容均成功后才报告启动就绪，不修改资源或客户端磁盘文件。已有本项目游戏进程时拒绝附加，需先关闭游戏再从正常入口启动。启动成功只证明资源兼容安装完成，游戏内贴图和音乐切换仍由用户验收。
+独立客户端入口和仓库的一键启动均通过资源兼容工具委托上述匹配启动器。工具仅追踪本次新启动的匹配DNF后代，在原生入口签名匹配时将ImagePacks2、Music和SoundPacks相对路径补为固定客户端绝对路径，避免工作目录变化后贴图重开失败，以及进出副本、回城或换房时音乐文件打开失败。音乐兼容核对fmodex64.dll完整路径和固定SHA256，覆盖ANSI与Unicode打开入口，保留原调用参数、实时IAT和LastError。贴图、音乐与音效兼容均安装后才报告启动就绪，不修改资源或客户端磁盘文件。已有本项目游戏进程时拒绝附加，需先关闭游戏再从正常入口启动。启动成功只证明资源兼容安装完成，游戏内贴图、音乐切换与音效仍由用户验收。
 
 当前外部兼容启动器固定支持本机127.0.0.1:7001/10019；不能只改IP就声称已支持云端或局域网。远端部署需要另行实现并验证启动器地址、频道地址通知及相关服务端入口。当前分开启动的本机流程可独立使用。
 
-匹配启动器SHA256为82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31，要求97,925,648字节版本DNF.exe及其完整配套文件。客户端自身版本检查在客户端执行，服务端启动不检查这些文件。启动器要求管理员权限；取消权限提示就不会启动游戏，服务端继续运行。
+源码构建的启动器哈希由工具包清单登记，并编译进配套资源兼容工具；固定旧启动器SHA256为82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31。要求97,925,648字节版本DNF.exe及其完整配套文件。客户端自身版本检查在客户端执行，服务端启动不检查这些文件。启动器要求管理员权限；取消权限提示就不会启动游戏，服务端继续运行。
 
 排查时在客户端终端执行：
 
@@ -23,7 +37,7 @@
 
 此命令只核对客户端配置、启动器、资源兼容四件套和三个匹配客户端文件的哈希，生成兼容配置，不启动游戏，不运行启动器，也不请求管理员权限。它不能证明游戏UI已进入。-PrepareOnly检查文件存在及两项启动工具版本并写兼容配置，不执行三个客户端文件的哈希检查。
 
-兼容启动器日志在client-start/runtime/logs/client-launcher-latest.log；资源修复日志为同目录的texture-path-latest.log，成功分别记录NPK_ABSOLUTE_PATH_READY和MUSIC_ABSOLUTE_PATH_READY，写明PID和资源根目录；最终RESOURCE_STARTUP_READY要求两项均完成。一键启动的日志位于Server/runtime/client-launch/runtime/logs。包装脚本的连接或权限错误见终端及client-start/runtime/logs/start-client.log。直接双击失败时保留窗口；在终端带参数运行时返回非零退出码。
+兼容启动器日志在client-start/runtime/logs/client-launcher-latest.log；资源修复日志为同目录的texture-path-latest.log，成功分别记录NPK_ABSOLUTE_PATH_READY和MUSIC_ABSOLUTE_PATH_READY，写明PID和资源根目录；新增SOUND_ABSOLUTE_PATH_READY记录三个音效入口安装；最终RESOURCE_STARTUP_READY要求三项均完成。修复前已读取失败的音效元数据需重启客户端才能重建。一键启动的日志位于Server/runtime/client-launch/runtime/logs。包装脚本的连接或权限错误见终端及client-start/runtime/logs/start-client.log。直接双击失败时保留窗口；在终端带参数运行时返回非零退出码。
 
 服务端Git仓库不提供PVF，运行前按[Setup](../Docs/Setup.md)自行提供匹配的原始Script.pvf作为本地只读输入并校验，两边仍应保持版本匹配；此工具没有两端整份PVF的联网哈希校验。本地PVF、客户端文件、LocalTools二进制、client-launch.local.json和client-start输出不提交公开仓库。
 
