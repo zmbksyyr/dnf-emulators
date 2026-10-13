@@ -19,6 +19,7 @@ internal static class DiagnosticLifecycleTests
         yield return ("Interrupted diagnostic monitors recover without changing evidence or accepting unsafe receipts",InterruptedRecovery);
     }
     private static string Repository=>Directory.GetParent(Program.Root)!.FullName;
+    private static string PowerShellPath=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32/WindowsPowerShell/v1.0/powershell.exe");
     private static Process Start(string script,string[] args)
     {
         var info=new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32/WindowsPowerShell/v1.0/powershell.exe"))
@@ -41,11 +42,28 @@ internal static class DiagnosticLifecycleTests
     }
     private static async Task<(int Exit,string Out,string Error)> Local(string next,string mode,int timeoutSeconds=60)
     {
+        var elapsed=Stopwatch.StartNew();var started=DateTimeOffset.UtcNow;
         using var process=Start(Path.Combine(Repository,"Tool/Local-Run.ps1"),["-Root",Repository,"-ServerRoot",next,"-Mode",mode,"-ServerOnly","-NoCapture","-NonInteractive","-ReadyTimeoutSeconds","20"]);
+        long startedUtcTicks=process.StartTime.ToUniversalTime().Ticks;
         Task<string> output=process.StandardOutput.ReadToEndAsync(),error=process.StandardError.ReadToEndAsync();
+        Exception? failure=null;
         try{await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));}
-        catch{if(!process.HasExited)process.Kill(entireProcessTree:true);throw;}
-        return(process.ExitCode,await output,await error);
+        catch(Exception ex)
+        {
+            failure=ex;
+            if(!process.HasExited)process.Kill(entireProcessTree:true);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        string stdout=await output,stderr=await error;elapsed.Stop();
+        string calls=Path.Combine(Program.Work,"local-run-calls");Directory.CreateDirectory(calls);
+        await File.WriteAllTextAsync(Path.Combine(calls,Guid.NewGuid().ToString("N")+".json"),JsonSerializer.Serialize(new
+        {
+            StartedUtc=started,Mode=mode,ServerRoot=next,TimeoutSeconds=timeoutSeconds,ElapsedSeconds=elapsed.Elapsed.TotalSeconds,
+            ProcessId=process.Id,ExecutablePath=PowerShellPath,StartedUtcTicks=startedUtcTicks,Exited=process.HasExited,
+            ExitCode=process.ExitCode,Failure=failure?.ToString(),Stdout=stdout,Stderr=stderr
+        }));
+        if(failure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        return(process.ExitCode,stdout,stderr);
     }
     private static async Task LinkedPaths()
     {

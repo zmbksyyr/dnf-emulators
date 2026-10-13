@@ -653,7 +653,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         {DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
                             TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0});
                     next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(),
-                        new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result));
+                        new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;
                 if(terminal is not null)replay=replay with {SuppressedIds=replay.SuppressedIds.Remove(terminal.Id)};

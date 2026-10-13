@@ -51,7 +51,7 @@ public static class LocalCommerceModule
                 case LocalDisassembleCommand dis:
                     await Ack(LocalCommercePackets.Disassembled(dis.List,dis.Tool,dis.Slots,outcome.Grants.Select(g=>(g.Slot,g.TemplateId,g.Granted)).ToArray()));await Bag();break;
                 case LocalMailReadCommand:
-                    await Ack(LocalMailPackets.Open(Mails(outcome.Account)));await Mail();break;
+                    await Ack(LocalMailPackets.OpenAccepted(LocalMailboxRules.Project(outcome.Account.Selected!.Gameplay.Mailbox).NotLoaded));await Mail(true);break;
                 case LocalMailClaimCommand:
                     await Ack(LocalCommercePackets.Claimed(outcome.Claims));await Bag();await Mail();break;
                 case LocalMailChangeCommand change:
@@ -61,8 +61,8 @@ public static class LocalCommerceModule
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-            ValueTask Bag()=>Notice(13,LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),LocalItemRules.All(assets).Where(r=>r.Location==0).Select(View).ToArray()));
-            async ValueTask Mail(){var views=Mails(outcome.Account);await Notice(97,LocalMailPackets.Mailbox(views));await Notice(99,LocalMailPackets.Alarm(views));}
+            ValueTask Bag()=>Notice(13,LocalAssetsModule.BagPacket(assets));
+            ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
         }
         private LocalCommerceCommand Parse(WirePacket packet)
         {
@@ -82,8 +82,26 @@ public static class LocalCommerceModule
     private static LocalBagItemView View(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,
         row.Attributes.Durability,row.Raw119.ToArray(),row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
     public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account)
-    {var mails=Mails(account);return [(97,LocalMailPackets.Mailbox(mails)),(99,LocalMailPackets.Alarm(mails))];}
-    private static LocalMailView[] Mails(LocalAccountSnapshot account)=>account.Selected!.Gameplay.Mailbox.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
+    {
+        var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);
+        return [..LocalMailPackets.MailboxPages(Mails(page),page.NotLoaded).Select(body=>((ushort)97,body)),(99,LocalMailPackets.AlarmCount(page.Unread))];
+    }
+    public static async ValueTask ProjectMailboxAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,CancellationToken token,bool opening=false,bool reset=false)
+    {
+        var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);
+        var bodies=LocalMailPackets.MailboxPages(Mails(page),page.NotLoaded);
+        var effect=await context.Session.SubmitAsync(new LocalMailAlarmCommand(opening,reset),token);
+        var plan=(effect.Outcome as LocalMailAlarmOutcome)?.Plan??throw new ProtocolException("Mailbox projection lost its notification owner");
+        if(plan.Next.Owner!=account.OwnerGuid || plan.Next.Epoch!=account.Epoch || plan.Next.CharacterId!=account.Selected.Id
+            || plan.Revision!=account.Selected.Revision || plan.UnreadStamp!=page.UnreadStamp)
+            throw new ProtocolException("Mailbox projection differs from its current notification owner");
+        byte[]? alarm=plan.Count is {} count?LocalMailPackets.AlarmCount(count):null;
+        foreach(var body in bodies)await Notice(97,body);
+        if(alarm is not null)await Notice(99,alarm);
+        await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
+        ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
+    }
+    private static LocalMailView[] Mails(LocalMailboxPage page)=>page.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
         m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,
             a.Asset.Attributes.Durability,LocalAssetsPackets.ItemRow(View(a.Asset))),a.Claimed)).ToArray(),m.Read,m.Saved,m.Deleted,m.GoldClaimed)).ToArray();
 }

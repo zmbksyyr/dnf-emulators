@@ -70,12 +70,14 @@ public static class Program
             string pvf=effective.PvfPath,probe=effective.PvfProbe;
             if(File.Exists(stop)) File.Delete(stop); // Owned stop request only; never touches the original service.
             builder.Services.Configure<HostOptions>(o=>o.ShutdownTimeout=TimeSpan.FromSeconds(15));
-            var stateStore=new SqliteStateStore(database);
-            builder.Services.AddSingleton<IStateStore>(stateStore);
+            builder.Services.AddSingleton(sp=>new SqliteStateStore(database,gameplay.LocalAccountEnabled
+                ?sp.GetRequiredService<LocalPlayerMailPolicy>():null));
+            builder.Services.AddSingleton<IStateStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             if(gameplay.LocalAccountEnabled)
             {
-                builder.Services.AddSingleton<ILocalEntryStore>(stateStore);
-                builder.Services.AddSingleton<ILocalAssetsStore>(stateStore);
+                builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
+                builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
+                builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             }
             if(testDatabase!=null)
             {
@@ -97,6 +99,8 @@ public static class Program
                 builder.Services.AddSingleton<ILocalCommerceCatalog>(sp=>sp.GetRequiredService<LocalCommerceCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalPvfItemTemplates(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalItemTemplates>(sp=>sp.GetRequiredService<LocalPvfItemTemplates>());
+                builder.Services.AddSingleton(sp=>new LocalPlayerMailPolicy(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalItemTemplates>()));
+                builder.Services.AddSingleton<ILocalPlayerMailPolicy>(sp=>sp.GetRequiredService<LocalPlayerMailPolicy>());
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>sp.GetRequiredService<LocalTownRoutes>());
@@ -142,7 +146,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfItemTemplates>() : null,runtimeLog,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonExperienceCatalog>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null));
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPlayerMailPolicy>() : null));
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {
@@ -205,7 +210,8 @@ public static class Program
     {
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
-            .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes())))).Concat(LocalCommerceModule.Routes());
+            .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
+            .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes());
         if(delegatedCombat)routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)));
         return LocalRevivalModule.Routes(routes,quests);
     }
@@ -227,10 +233,11 @@ public static class Program
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor);
         executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor);
         executor=new LocalCommerceExecutor(assets,services.GetRequiredService<ILocalCommerceCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>());
-        return new ChannelEntryExecutor(executor);
+        return new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor));
     }
 }
 internal sealed class FoundationService(TcpServer server,IStateStore store,IResourceProvider resources,
@@ -239,7 +246,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     ILocalDungeonCatalog? dungeons=null,LocalSkillCatalog? skills=null,LocalProgressionCatalog? progression=null,
     LocalQuestCatalog? quests=null,LocalCommerceCatalog? commerce=null,LocalPvfItemTemplates? items=null,RuntimeLogging? runtimeLog=null,
     LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null,
-    LocalDungeonCardRewardCatalog? dungeonCards=null) : IHostedService
+    LocalDungeonCardRewardCatalog? dungeonCards=null,LocalPlayerMailPolicy? mailPolicy=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -279,6 +286,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);
             itemCount=items.Prepare(commerce.TemplateIds);
+            int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
+            log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();
             foreach(var townResource in towns.ResourceProbes)
                 log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);

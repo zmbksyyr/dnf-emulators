@@ -1,0 +1,79 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
+public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
+{
+    private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
+    private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
+    private ImmutableDictionary<uint,long> _weight=ImmutableDictionary<uint,long>.Empty;
+    private ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy> _attachments=ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy>.Empty;
+    public LocalPlayerMailPolicy(PvfResourceProvider resources,ILocalItemTemplates templates)
+        :this(new CommerceResourceTexts(resources),templates) { }
+    private LocalPlayerMailPolicy(CommerceResourceTexts resources,ILocalItemTemplates templates)
+    {_resources=resources;_templates=templates;}
+    public static LocalPlayerMailPolicy Parse(IReadOnlyDictionary<string,string> texts,
+        IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices,ILocalItemTemplates templates)
+        =>new(new CommerceResourceTexts(texts,indices),templates);
+    public int Prepare(IEnumerable<uint> ids)
+    {
+        if(_gold.Count==0)_gold=ParseGold(_resources.Text("etc/goldlimitbylevel.etc"));
+        var weights=_weight.ToBuilder();var attachments=_attachments.ToBuilder();
+        foreach(uint id in ids.Distinct())
+        {
+            if(id==0 || weights.ContainsKey(id) && (attachments.ContainsKey(id) || _templates.Get(id) is null))continue;
+            if(weights.Count>=8192)throw new InvalidDataException("Asset carry policy exceeds its prepared template budget");
+            string? path=_resources.TryResolve("equipment",id)??_resources.TryResolve("stackable",id);
+            if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");
+            string text=_resources.Text(path);weights[id]=ParseWeight(text);
+            var template=_templates.Get(id);
+            // Saved unsupported templates still get authoritative weight; they acquire no new mail/grant permission.
+            if(template is null)continue;
+            string hash=_resources.Hash(path);
+            if(hash!=template.ResourceHash)throw new InvalidDataException("Mail attachment and ordinary template resource identities differ");
+            string attach=CommerceResourceTexts.Section(text,"attach type").Trim();
+            var rule=attach switch
+            {
+                "`[free]`"=>LocalMailAttachmentRule.Free,
+                "`[account]`" or "`[account bound]`" or "`[account-bind]`"=>LocalMailAttachmentRule.Account,
+                "`[sealing]`" or "`[seal]`"=>LocalMailAttachmentRule.Sealed,
+                "`[trade limit]`"=>LocalMailAttachmentRule.TradeLimit,
+                _=>LocalMailAttachmentRule.Unsupported
+            };
+            bool timed=Regex.IsMatch(text,@"(?im)^\[(?:expiration date|usable period|period|expire time|lifetime|equipment duration)\][ \t]*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            attachments[id]=new(id,hash,rule,timed);
+        }
+        _weight=weights.ToImmutable();_attachments=attachments.ToImmutable();return _weight.Count;
+    }
+    public long GoldCarryLimit(byte level)=>_gold.TryGetValue(level,out long value)?value:throw new InvalidDataException("Asset gold limit requires a prepared actual level 0..100");
+    public long ItemWeight(uint templateId)=>_weight.TryGetValue(templateId,out long value)?value:throw new InvalidDataException("Asset weight metadata was not prepared");
+    public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)=>_attachments.GetValueOrDefault(templateId);
+    public static long ParseWeight(string text)
+    {
+        string weight=CommerceResourceTexts.Section(text,"weight").Trim();
+        if(weight.Length==0)return 0;
+        return long.TryParse(weight,NumberStyles.None,CultureInfo.InvariantCulture,out long value) && value>=0 && value<=int.MaxValue
+            ?value:throw new InvalidDataException("Ordinary item weight metadata is invalid");
+    }
+    public static ImmutableDictionary<byte,long> ParseGold(string text)
+    {
+        var section=Regex.Match(text,@"\A\s*\[gold limit from level\]\s*(.*?)\[/gold limit from level\]\s*\z",RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        if(!section.Success)throw new InvalidDataException("Missing complete authoritative gold limit table");
+        string[] fields=section.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(fields.Length!=202)throw new InvalidDataException("Gold limit table requires exactly level 0..100 pairs");
+        var values=ImmutableDictionary.CreateBuilder<byte,long>();
+        for(int level=0;level<=100;level++)
+        {
+            if(!int.TryParse(fields[level*2],NumberStyles.Integer,CultureInfo.InvariantCulture,out int actual) || actual!=level
+                || !long.TryParse(fields[level*2+1],NumberStyles.None,CultureInfo.InvariantCulture,out long maximum)
+                || maximum<0 || maximum>int.MaxValue || level>0 && maximum==0)
+                throw new InvalidDataException("Authoritative gold limit level/value is invalid");
+            values.Add((byte)level,maximum);
+        }
+        return values.ToImmutable();
+    }
+}

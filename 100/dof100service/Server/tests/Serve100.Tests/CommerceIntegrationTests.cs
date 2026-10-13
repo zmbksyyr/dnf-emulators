@@ -16,7 +16,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class CommerceIntegrationTests
+internal static partial class CommerceIntegrationTests
 {
     private static readonly string Hash=new('A',64);
     internal sealed class Items : ILocalItemTemplates
@@ -35,6 +35,7 @@ internal static class CommerceIntegrationTests
         yield return("Mail real SQLite delivery/claim UID gold receipt rollback deletion and restart",Mail);
         yield return("Commerce real TCP17B NPC purchase171B ACK wallet full bag and reconnect",Tcp);
         yield return("Mail real TCP open153 summary claim95 state134 and committed wallet inventory",MailTcp);
+        yield return("Player mail real TCP94/315/324 cross-character debit escrow reconnect and full64bit claim",PlayerMailTcp);
         yield return("Quests real TCP town and completion clearflags retain marker16 and independent native plaintext",QuestProjectionTcp);
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",Disassembly);
@@ -179,15 +180,15 @@ internal static class CommerceIntegrationTests
         await using var fixture=await Fixture.Create(folder);using var socket=await fixture.Open();await Enter(socket);
         await Run(fixture.Sessions.Last(),new LocalSystemMailCommand("tcp-mail",Draft(),10));
         var mail=fixture.Account.Selected!.Gameplay.Mailbox.Mails.Single();long claimId=mail.Attachments[0].ClaimId;Guid uid=mail.Attachments[0].Asset.InstanceId;
-        await Send(socket,96,[],50);Check.Bytes([1,1,0],(await Expected(socket,1,96,50)).Body);
-        var list=await Expected(socket,0,97,50);ReadMailSummary(list.Body,mail.MailId,claimId);Check.Bytes([1,0],(await Expected(socket,0,99,50)).Body);
+        await Send(socket,96,[],50);Check.Bytes([1,0,0],(await Expected(socket,1,96,50)).Body);
+        var list=await Expected(socket,0,97,50);ReadMailSummary(list.Body,mail.MailId,claimId);
         await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),51);
         var claim=await Expected(socket,1,95,51);Check.Equal(25,claim.Body.Length);Check.Equal(mail.MailId,BinaryPrimitives.ReadInt64LittleEndian(claim.Body.AsSpan(5)));
         Check.Equal(claimId,BinaryPrimitives.ReadInt64LittleEndian(claim.Body.AsSpan(13)));AssertBag((await Expected(socket,0,13,51)).Body,623,3);
-        await Expected(socket,0,97,51);Check.Bytes([0,0],(await Expected(socket,0,99,51)).Body);
+        await Expected(socket,0,97,51);
         Check.Equal(uid,LocalItemRules.All((await fixture.Store.ReadAssetsAsync(fixture.Account,default))).Single().InstanceId);
         await Send(socket,134,new PacketWriter().U32(1).I64(mail.MailId).U16(0).Bytes(),52);
-        Check.Equal(15,(await Expected(socket,1,134,52)).Body.Length);Check.Bytes(new byte[6],(await Expected(socket,0,97,52)).Body);Check.Bytes([0,0],(await Expected(socket,0,99,52)).Body);
+        Check.Equal(15,(await Expected(socket,1,134,52)).Body.Length);Check.Bytes(new byte[6],(await Expected(socket,0,97,52)).Body);
         await Send(socket,95,new PacketWriter().U32(1).I64(claimId).Bytes(),53);Check.Bytes([0,4,0],(await Expected(socket,1,95,53)).Body);
     }
     private static async Task QuestProjectionTcp()
@@ -251,37 +252,47 @@ internal static class CommerceIntegrationTests
     {var p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<40;i++){var p=await Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Commerce expected projection is absent");}
-    private static async Task<WirePacket> Enter(Socket socket,bool quests=false)
+    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false)
     {
-        await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[0,0],10);await Until(socket,0,1378);
+        await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[index,0],10);await Until(socket,0,1378);
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var bag=await Until(socket,0,13);
         Check.Equal((byte)0,bag.Body[0]);
         var worn=await Expected(socket,0,14,11);Check.Equal((byte)3,worn.Body[0]);
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
         if(quests){await ReadQuestProjection(socket,11,null);await Expected(socket,0,19,11);}
+        if(townMail)
+        {
+            foreach(ushort opcode in new ushort[]{13,13,105,14,14})await Expected(socket,0,opcode,11);
+            Check.Equal((byte)3,(await Expected(socket,0,97,11)).Body[0]);
+            Check.Bytes([2,0],(await Expected(socket,0,99,11)).Body);
+        }
         await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);return bag;
     }
     private sealed class Fixture : IAsyncDisposable
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false)
         {
-            var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"));await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
+            var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalAssetsModule.Routes(entry.Routes());
+            if(townMail)routes=LocalSpecialAssetsModule.Routes(routes);
             if(quests is not null)routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(routes));
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes.Concat(LocalCommerceModule.Routes()),false),sink,NullLogger.Instance,
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes.Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes()),false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()));
+                    if(townMail)executor=new LocalSpecialAssetsExecutor(store,executor);
                     if(quests is not null)
                     {
                         executor=new LocalSkillsExecutor(store,new LocalGameplayRulesTests.SkillsCatalog(),new LocalGameplayRulesTests.ProgressionCatalog(),executor);
                         executor=new LocalQuestsExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Items().Get,executor);
                     }
-                    var owner=new GameSession(8,new ChannelEntryExecutor(new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),new Items(),executor)));
+                    executor=new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),new Items(),executor);
+                    if(mailPolicy is not null)executor=new LocalPlayerMailExecutor(store,mailPolicy,executor);
+                    var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
                     fixture!.Sessions.Add(owner);return owner;
                 },entry);
             fixture=new(){Store=store,Server=server,Entry=entry,Sink=sink};await server.StartAsync();return fixture;

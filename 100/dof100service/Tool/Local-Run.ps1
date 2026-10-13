@@ -192,6 +192,10 @@ function Find-Servers{
         if((Is-Server $p) -and $p.StartedUtcTicks -eq [long]$ready.StartedUtcTicks){$found[$p.ProcessId]=$p}
     }
     foreach($c in @(Get-CimInstance Win32_Process -Filter "Name='dotnet.exe'")){
+        # Filter the already-read full image and Host/root arguments before
+        # opening handles and querying every unrelated dotnet identity again.
+        # A matching snapshot still requires the bound live identity below.
+        if(!(Is-Server $c)){continue}
         $p=Process-Identity ([int]$c.ProcessId)
         if(Is-Server $p){$found[$p.ProcessId]=$p}
     }

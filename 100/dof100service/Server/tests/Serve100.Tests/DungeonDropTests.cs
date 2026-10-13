@@ -108,9 +108,9 @@ internal static class DungeonDropTests
         var replacement=equipment with {Reward=equipment.Reward with {QualitySeed=1}};
         Rejected(await fixture.Execute(command,run:fixture.Run with {GroundDrops=fixture.Run.GroundDrops.SetItem(equipment.ObjectKey,replacement)}));
         var full=LocalAssetMutations.PlanGrant(fixture.Account,fixture.Assets,
-            Enumerable.Range(0,56).Select(i=>new LocalAssetGrant(Weapon,1,new(checked((uint)(i+1)),45))).ToArray());
+            Enumerable.Range(0,32).Select(i=>new LocalAssetGrant(Weapon,1,new(checked((uint)(i+1)),45))).ToArray());
         await fixture.Save(full);Rejected(await fixture.Execute(command));
-        Check.Equal(56,fixture.Assets.Weapons.Length);Check.True(fixture.Run.GroundDrops.ContainsKey(equipment.ObjectKey));
+        Check.Equal((ushort)0,fixture.Assets.BagExpansion);Check.Equal(32,fixture.Assets.Weapons.Length);Check.True(fixture.Run.GroundDrops.ContainsKey(equipment.ObjectKey));
         await fixture.Save(LocalAssetMutations.PlanChange(fixture.Account,fixture.Assets,[],[],new(Gold:uint.MaxValue)));
         Rejected(await fixture.Execute(Pickup(gold.ObjectKey)));
         Check.Equal((long)uint.MaxValue,fixture.Assets.Gold);Check.Equal(1,fixture.Assets.Receipts.Count);

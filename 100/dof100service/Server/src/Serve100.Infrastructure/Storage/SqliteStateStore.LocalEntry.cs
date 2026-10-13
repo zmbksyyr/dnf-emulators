@@ -67,8 +67,8 @@ public sealed partial class SqliteStateStore
             // inventory, quest progress or later business implementation is copied.
             command.CommandText="""
                 INSERT INTO local_entry_characters(account,storage_slot,name,name_key,job,level,created,revision,
-                    stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json)
-                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,38,1,450,234,5,3,100,$gameplay
+                    stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion)
+                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,38,1,450,234,5,3,100,$gameplay,0
                 WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
                 """;
             command.Parameters.AddWithValue("$slot",slot);command.Parameters.AddWithValue("$name",name);command.Parameters.AddWithValue("$nameKey",key);

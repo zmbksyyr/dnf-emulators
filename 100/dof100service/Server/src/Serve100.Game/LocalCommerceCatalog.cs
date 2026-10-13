@@ -5,7 +5,10 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
 {
     public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
 }
-public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera);
+public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
+{
+    public ushort TargetBagExpansion { get; init; }
+}
 public interface ILocalCommerceCatalog
 {
     LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template);

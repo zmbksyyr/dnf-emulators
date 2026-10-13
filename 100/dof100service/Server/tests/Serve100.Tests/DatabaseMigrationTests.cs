@@ -76,6 +76,7 @@ internal static class DatabaseMigrationTests
         yield return ("Next schema v4 to v5 preserves raw identities revisions leases and auxiliary weapon objects", GameplayAssetsUpgrade);
         yield return ("Next schema v5 full DDL fault rolls back the complete v4 image before retry", GameplayAssetsRollback);
         yield return ("Next schema v6 allocator DDL failure preserves v5 assets and leases before retry", SpecialAllocatorUpgrade);
+        yield return ("Next schema v7 bag capacity preserves v6 wallet mailbox receipt UID and rolls back full DDL failure", BagCapacityUpgrade);
         yield return ("Next schema enabled local entry restores only an empty missing account and preserves existing leases", EmptyLocalSeed);
     }
 
@@ -455,8 +456,42 @@ internal static class DatabaseMigrationTests
             Sql(db,"UPDATE local_entry_characters SET revision=99",tx);throw new InvalidOperationException("allocator DDL fault");}};
         using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
         Check.Equal(before,Image(path));Check.Equal(5L,ModuleVersion(path,"local-entry"));
-        await new SqliteStateStore(path).InitializeLocalEntryAsync(default);Check.Equal(6L,ModuleVersion(path,"local-entry"));
+        await new SqliteStateStore(path).InitializeLocalEntryAsync(default);Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));
         Check.Equal(1L,Number(path,"SELECT next FROM local_asset_sequences WHERE name='pet_serial'"));
         Check.Equal(7L,Number(path,"SELECT revision FROM local_entry_characters"));
+    }
+    private static async Task BagCapacityUpgrade()
+    {
+        string path=await PublishedV4();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+        using(var db=Open(path))using(var tx=db.BeginTransaction())
+        {
+            await steps[4].Apply(db,tx,default);await steps[5].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=6 WHERE module='local-entry'",tx);tx.Commit();
+        }
+        var template=new LocalItemTemplate(3037,LocalItemKind.Stackable,121,176,ushort.MaxValue,999,0,1,1,new string('A',64));
+        var delivery=LocalMailboxRules.Deliver(200,LocalMailboxState.Empty,"v6-preserved-system",new("SYSTEM","Old reward","Old body",88,[new(template,4,new(0,0))]),17);
+        var profile=(LocalGameplayProfile.Empty with {Mailbox=delivery.Next}).MaterializePendingAssets(()=>Guid.Parse("10112233-4455-6677-8899-aabbccddeeff"));
+        using(var db=Open(path))using(var update=db.CreateCommand())
+        {
+            update.CommandText="UPDATE local_entry_characters SET gold=123456,coin=78,gameplay_json=$profile,receipts_json=$receipts;UPDATE local_entry_accounts SET asset_revision=3,cargo_capacity=9;";
+            update.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));
+            update.Parameters.AddWithValue("$receipts","{\"old-reward\":{\"Key\":\"old-reward\",\"Input\":\"original\",\"Result\":\"frozen\",\"Revision\":7,\"Grants\":[]}}");update.ExecuteNonQuery();
+        }
+        string facts=Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"),lease=LeaseValues(path),characters=CharacterValues(path),oldWeapon=Values(path,"SELECT * FROM local_weapon_assets");
+        string original=Image(path);var published=steps[6];
+        steps[6]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_entry_characters SET revision=99,gold=0",tx);throw new InvalidOperationException("capacity DDL fault");}};
+        using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
+        Check.Equal(original,Image(path));Check.Equal(6L,ModuleVersion(path,"local-entry"));
+        Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM pragma_table_info('local_entry_characters') WHERE name='bag_expansion'"));
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));Check.Equal(24L,Number(path,"SELECT bag_expansion FROM local_entry_characters"));
+        Check.Equal(facts,Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"));
+        Check.Equal(lease,LeaseValues(path));Check.Equal(characters,CharacterValues(path));Check.Equal(oldWeapon,Values(path,"SELECT * FROM local_weapon_assets"));
+        var restored=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(restored,default);
+        Check.Equal(delivery.MailId,restored.Selected!.Gameplay.Mailbox.DeliveryReceipts["v6-preserved-system"].MailId);
+        Check.Equal(profile.Mailbox.Mails.Single().Attachments.Single().Asset.InstanceId,restored.Selected.Gameplay.ReservedAssets().Single().InstanceId);
+        Check.True(!restored.Selected.Gameplay.Initialized);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);Check.Equal((ushort)24,assets.BagExpansion);
+        string upgraded=Image(path);await new SqliteStateStore(path).InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
+        foreach(int invalid in new[]{-1,1,7,25})Check.Throws<SqliteException>(()=>Sql(path,"UPDATE local_entry_characters SET bag_expansion="+invalid));
     }
 }

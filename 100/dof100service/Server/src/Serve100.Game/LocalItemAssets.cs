@@ -29,6 +29,9 @@ public sealed record LocalAssetGrantResult(Guid InstanceId,uint TemplateId,byte 
 
 public static class LocalItemRules
 {
+    public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
+        =>checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
+    public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
         item.Template.Kind==LocalItemKind.Equipment && item.Template.WornSlotIsNative && item.Slot==item.Template.WornSlot
@@ -78,6 +81,7 @@ public static class LocalItemRules
     }
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
+        && a.BagExpansion==b.BagExpansion
         && a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r))
         && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>a.Key==b.Key && a.Input==b.Input
@@ -98,11 +102,40 @@ public static class LocalItemRules
 
 public static class LocalAssetMutations
 {
+    public static (LocalAssetsSnapshot Assets,ImmutableArray<LocalMailTransferTarget> Targets) PlanMailTransfer(
+        LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalItemAsset source)
+    {
+        if(!before.Current(account))throw new LocalEntryLeaseException();
+        var reserved=account.Selected!.Gameplay.ReservedAssets().SingleOrDefault(a=>a.InstanceId==source.InstanceId);
+        if(reserved is null || !LocalItemRules.Same(reserved,source) || source.InstanceId==Guid.Empty
+            || source.Attributes.Locked || source.Attributes.ExpiresAt is {} end && end<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+            throw new InvalidDataException("Mail transfer requires an exact unlocked, unexpired committed escrow instance");
+        var rows=LocalItemRules.All(before).ToList();
+        if(rows.Any(a=>a.InstanceId==source.InstanceId))throw new InvalidDataException("Mail source is already present in inventory");
+        var targets=ImmutableArray.CreateBuilder<LocalMailTransferTarget>();uint left=source.Count;
+        if(source.Template.Kind==LocalItemKind.Stackable)
+            foreach(var row in rows.Where(a=>a.Location==0 && a.Slot<=LocalItemRules.BagLastSlot(a,before) && LocalItemRules.Stack(a,source) && a.Count<a.Template.StackLimit).OrderBy(a=>a.Slot).ToArray())
+            {
+                uint take=Math.Min(left,row.Template.StackLimit-row.Count);
+                rows[rows.IndexOf(row)]=row with {Count=checked(row.Count+take)};
+                targets.Add(new(row.InstanceId,row.Slot,take));left-=take;if(left==0)break;
+            }
+        if(left>0)
+        {
+            int slot=Enumerable.Range(source.Template.FirstBagSlot,LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
+                .FirstOrDefault(n=>rows.All(a=>a.Location!=0 || a.Slot!=n),-1);
+            if(slot<0)throw new InvalidDataException("Asset destination category is full");
+            rows.Add(source with {Location=0,Slot=checked((ushort)slot),Count=left});
+            targets.Add(new(source.InstanceId,checked((ushort)slot),left));
+        }
+        var next=LocalItemRules.WithItems(before,rows);LocalAssetCarryingRules.ValidateTransition(account,before,next);
+        return(next,targets.ToImmutable());
+    }
     public static LocalGameplayProfile PlanSpecialGrant(LocalGameplayProfile before,params LocalSpecialAssetGrant[] grants)
         =>LocalSpecialAssetsRules.PlanGrant(before,grants.ToImmutableArray());
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalRewardReceipt? receipt=null)
+        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         if(receipt is not null && before.Receipts.TryGetValue(receipt.Key,out var prior))
@@ -133,11 +166,11 @@ public static class LocalAssetMutations
             }
             LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
             if(grant.Template.Kind==LocalItemKind.Stackable && grant.PreserveIdentity==Guid.Empty)
-                foreach(var row in items.Where(x=>x.Location==0 && LocalItemRules.Stack(x,sample) && x.Count<x.Template.StackLimit).OrderBy(x=>x.Slot).ToArray())
+                foreach(var row in items.Where(x=>x.Location==0 && x.Slot<=LocalItemRules.BagLastSlot(x,before) && LocalItemRules.Stack(x,sample) && x.Count<x.Template.StackLimit).OrderBy(x=>x.Slot).ToArray())
                 {uint take=Math.Min(left,row.Template.StackLimit-row.Count);items[items.IndexOf(row)]=row with {Count=row.Count+take};left-=take;if(left==0)break;}
             while(left>0)
             {
-                int slot=Enumerable.Range(grant.Template.FirstBagSlot,grant.Template.LastBagSlot-grant.Template.FirstBagSlot+1)
+                int slot=Enumerable.Range(grant.Template.FirstBagSlot,LocalItemRules.BagLastSlot(grant.Template,before)-grant.Template.FirstBagSlot+1)
                     .FirstOrDefault(n=>items.All(x=>x.Location!=0 || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException("Asset destination category is full");
                 uint take=Math.Min(left,grant.Template.StackLimit);
@@ -154,7 +187,7 @@ public static class LocalAssetMutations
                 throw new InvalidDataException("Reward receipt identity or payload exceeds capacity");
             next=next with {Receipts=next.Receipts.Add(receipt.Key,receipt)};
         }
-        return next;
+        LocalAssetCarryingRules.ValidateTransition(account,before,next,nextCharacter);return next;
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
         =>PlanChange(account,before,[],grants.ToImmutableArray(),new());

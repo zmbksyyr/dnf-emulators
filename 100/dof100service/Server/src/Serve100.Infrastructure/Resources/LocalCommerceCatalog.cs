@@ -16,7 +16,7 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0).Select(o=>o.TemplateId))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
     public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
@@ -98,6 +98,7 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
             try{var offer=cashCatalog.Resolve(character,commodity);_cash.Add(commodity,new(commodity,(uint)offer.Item,(uint)offer.Count,(uint)offer.Cera));supported.Add((uint)offer.Item);}
             catch(InvalidDataException){ }
         }
+        foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;

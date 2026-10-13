@@ -135,7 +135,7 @@ internal static class SpecialAssetsIntegrationTests
             var store=new SqliteStateStore(Path.Combine(folder,"special.db"));await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())),false),sink,NullLogger.Instance,
-                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters())))));fixture!.Sessions.Add(owner);return owner;},entry);
+                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters()))))));fixture!.Sessions.Add(owner);return owner;},entry);
             fixture=new(){Store=store,Server=server,Entry=entry,Sink=sink};await server.StartAsync();return fixture;
         }
         public async Task<Socket> Open(){var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort);await Expected(socket,1,1,0);return socket;}

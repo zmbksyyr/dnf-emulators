@@ -107,6 +107,9 @@ internal static partial class SqliteSchemaMigrations
                 CREATE TABLE local_asset_sequences(name TEXT PRIMARY KEY CHECK(name='pet_serial'),
                     next INTEGER NOT NULL CHECK(next BETWEEN 1 AND 4294967296));
                 INSERT INTO local_asset_sequences(name,next) VALUES('pet_serial',1);
+                """),
+             Sql(7, "保存主背包开放容量", """
+                ALTER TABLE local_entry_characters ADD COLUMN bag_expansion INTEGER NOT NULL DEFAULT 24 CHECK(bag_expansion IN (0,8,16,24));
                 """)])
     ];
 

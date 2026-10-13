@@ -28,6 +28,9 @@ public sealed partial class SqliteStateStore
                     throw new InvalidDataException("Saved special wearer does not meet frozen template requirements");
             }
         }
+        foreach(var receipt in account.Characters.SelectMany(c=>c.Gameplay.Mailbox.ClaimTransfers.Values)
+            .Where(r=>r.Targets.All(t=>t.InstanceId!=r.Source.InstanceId)))
+            Identity(receipt.Source.InstanceId);
         return(identities,serials);
         void Identity(Guid id)
         {if(id==Guid.Empty || !identities.Add(id))throw new InvalidDataException("Asset or detail identity is empty or duplicated across owners");}

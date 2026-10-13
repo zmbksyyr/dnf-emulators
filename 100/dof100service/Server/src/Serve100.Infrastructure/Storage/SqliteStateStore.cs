@@ -7,8 +7,10 @@ namespace Serve100.Infrastructure.Storage;
 public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILocalEntryStore
 {
     private readonly string _connectionString;
-    public SqliteStateStore(string path)
+    private readonly ILocalAssetCarryPolicy? _currentCarryPolicy;
+    public SqliteStateStore(string path,ILocalAssetCarryPolicy? carryPolicy=null)
     {
+        _currentCarryPolicy=carryPolicy;
         path = Path.GetFullPath(path);
         SqliteWindowsLoader.Register();
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

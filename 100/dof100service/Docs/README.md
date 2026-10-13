@@ -15,6 +15,7 @@
 | 格兰选图/普通房间与死亡复活 | [副本](Modules/Dungeon.md) | [副本协议](Protocols/Dungeon.md)、[资源](Modules/Resources.md) |
 | 普通与特殊穿戴的装备显示与恢复 | [装备](Modules/Equipment.md) | [账号角色](Modules/Entry.md)、[存储](Modules/Storage.md)、LocalEntryPackets |
 | 商店、点券购买、分解与系统邮件 | [商务](Modules/Commerce.md) | [资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
+| 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |
 | 技能学习、普通任务与成长 | [技能](Modules/Skills.md)、[任务](Modules/Quests.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |
 | 时装、宠物与宠物装备移动及投影 | [特殊资产](Modules/SpecialAssets.md) | [资产](Modules/Assets.md)、[装备](Modules/Equipment.md) |
 | 死亡、复活币与回城恢复 | [复活](Modules/Revival.md) | [副本](Modules/Dungeon.md)、[框架](Modules/Framework.md) |

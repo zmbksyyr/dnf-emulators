@@ -25,7 +25,7 @@
 
 ## 规划与提交
 
-`LocalAssetsRules.PlanGrant/Consume/PlanChange`是纯规则，支持批量授予、完整expected实例扣除、Gold/Coin/Cera增量与稳定 `LocalRewardReceipt`。金币/复活币在持久化uint32范围内，CERA在signed32范围内；余额不足或溢出拒绝。锁定和过期实例拒绝扣除/移动。堆叠只在模板、typed属性、Raw119和detail完全一致时合并；邮件保身份授予不合堆，必须有一整格空间。
+`LocalAssetsRules.PlanGrant/Consume/PlanChange`是纯规则，支持批量授予、完整expected实例扣除、Gold/Coin/Cera增量与稳定 `LocalRewardReceipt`。金币/复活币在持久化uint32范围内，CERA在signed32范围内；余额不足或溢出拒绝。锁定和过期实例拒绝扣除/移动。堆叠只在模板、typed属性、Raw119和detail完全一致时合并；邮件通过完整转移收据自动合堆，保留目标UID及未合入余量的源UID，全部吸收的源UID退休，详见 [Mailbox](Mailbox.md)。
 
 新普通资产禁止未知Raw119尾、detail以及强化、锻造、增幅、附魔、绑定、期限或锁定属性；保留存量的完整实例转移及堆叠拆分保留这些冻结事实。非空新增UID必须来自已提交的邮箱reserved实例，不能由调用者自造。新UID在规划阶段为Guid.Empty，只能由prepared实际事务分配，不预取序列，不把临时UID发送客户端。
 
@@ -36,6 +36,16 @@
 永久reward receipt保存稳定业务key、完整原文Input、冻结Result、提交revision和实际授予结果 `Grants(UID/template/location/slot/quantity)`。重放要求Input和Result都与历史完全一致；相同key不同冻结结果拒绝，旧receipt的revision/实际UID结果不能覆盖。消息序号不是业务receipt。邮件投递在同事务给reserved附件分配真实UID；领取时把该UID完整移入背包，并同事务保存claimed状态与金币。
 
 prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5/6/19异常仅在实际ROLLBACK成功后转为已知失败；未知COMMIT保留异常并退休owner，重连读实际持久事实。提交后ACK发送失败不撤销、不重跑业务。详见[Storage](Storage.md)和[Framework](Framework.md)。
+
+## 携带限制与背包容量
+
+[LocalAssetCarryingRules](../../Server/src/Serve100.Game/LocalAssetCarrying.cs) 统一检查所有普通购买、拾取、奖励、仓库取出和邮件领取。金币携带上限来自匹配 PVF `etc/goldlimitbylevel.etc`，物品重量来自已准备的模板资源。资源在监听前读取，owner 与 SQLite writer 内仅读不可变事实。普通背包 list0 的数量乘重量累计为当前检查范围；不把未核实的特殊资产重量或穿戴重量声称为已实现。
+
+已有超限金币/重量仍可读取、支付、减少和移出；禁止本次操作继续增加超限余额/重量。不同模板的换入换出按整笔最终重量比较，拒绝时不会先删来源或扣费。缺少权威重量元数据的新增携带请求明确拒绝。writer 使用实际存储快照再次检查，不能通过去掉计划中的临时 CarryLimits 绕过规则。
+
+`BagExpansion` 持久化为 0/8/16/24，每类普通背包开放 `32+BagExpansion` 格，再与模板本身格区间取交集。旧 S9A1 已开放每类 56 格，schema7 将存量映射为24；新建角色为0。旧关格内的资产仍可读取、减少和移出，新增、增量合堆和移动目的格必须已开放。完整 NOTI13 发送实际扩展格数，选角/重连恢复同一状态。商城扩展券的购买与使用合同由 [Commerce](Commerce.md) 维护。
+
+携带上限为当前保存的基础 `inventory_limit` 加 `BagExpansion/8 × 10000`，基础Stats不改，成长重新计算基础值后仍保留阶段附加值。存量三阶段采用本次统一的附加上限政策；这不表示迁移恢复了不存在的历史重量账本。原生附加奖励常数及基础尺度的已证/待验边界见商城说明。
 
 特殊资产保持完整153字节核心、独立详情Guid以及宠物原生uint32序号。新实例与详情Guid在相同事务分配；schema6序号表通过事务内UPDATE RETURNING分配非零pet serial，释放或SQL故障同时回滚序号。读写核对所有角色、普通表、邮箱reserved的UID/detail唯一和宠物serial唯一。统一 `LocalAssetMutations.PlanSpecialGrant`只接受完整pending baseline详情，未知特殊字段拒绝新增，旧实例只允许完整移动。回城共同变更允许State保持原值或清0，坐标与其他身份事实仍冻结，钱包/profile/receipt在一次提交内保存。
 

@@ -21,6 +21,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
     {
         definition=definition.Replace("\r","");

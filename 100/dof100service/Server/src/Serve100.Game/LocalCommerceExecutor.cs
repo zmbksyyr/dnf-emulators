@@ -88,7 +88,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Dungeon product does not permit selected character");
                     next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
-                    var cashOffer=catalog.ResolveCash(character,cash.Commodity);var cashTemplate=Template(cashOffer.TemplateId);
+                    var cashOffer=catalog.ResolveCash(character,cash.Commodity);
+                    if(cashOffer.TargetBagExpansion!=0)
+                    {
+                        if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
+                        next=LocalInventoryExpansionRules.PlanPurchase(account,before,cashOffer);status=LocalCommerceStatus.CashBought;break;
+                    }
+                    var cashTemplate=Template(cashOffer.TemplateId);
                     if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
                         throw new InvalidDataException("Cash recovery product does not permit selected character");
                     if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
@@ -121,8 +127,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(rewards.Count==0 || rewards.Keys.Any(id=>Template(id).Kind!=LocalItemKind.Stackable))throw new InvalidDataException("Disassembly reward pool is invalid");
                     next=LocalAssetMutations.PlanChange(account,before,consumes.ToImmutable(),rewards.Select(r=>Grant(r.Key,r.Value)).ToImmutableArray(),new());status=LocalCommerceStatus.Disassembled;break;
                 case LocalMailClaimCommand claim:
-                    var claimPlan=LocalMailboxRules.Claim(character.Gameplay.Mailbox,claim.Ids);
-                    next=LocalAssetMutations.PlanChange(account,before,[],claimPlan.Grants,new(Gold:claimPlan.Gold));
+                    var transferPlan=LocalMailboxRules.ClaimIntoInventory(account,before,claim.Ids);var claimPlan=transferPlan.Claim;
+                    next=transferPlan.Assets;
                     nextCharacter=character with {Gameplay=character.Gameplay with {Mailbox=claimPlan.Mailbox}};claims=claimPlan.Claims;status=LocalCommerceStatus.MailClaimed;break;
                 case LocalMailChangeCommand change:
                     var mailbox=LocalMailboxRules.Change(character.Gameplay.Mailbox,change.Ids,change.State);

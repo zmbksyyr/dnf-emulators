@@ -20,6 +20,9 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long AccountRevision { get; init; }
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
+    public ushort BagExpansion { get; init; } = 24;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public LocalAssetCarryLimits? CarryLimits { get; init; }
     public ImmutableDictionary<string,LocalRewardReceipt> Receipts { get; init; } = ImmutableDictionary<string,LocalRewardReceipt>.Empty;
     public bool Current(LocalAccountSnapshot account)=>account.Selected is {} character
         && Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==character.Id && Revision==character.Revision;
@@ -85,7 +88,8 @@ public static partial class LocalAssetsRules
         }
         if(assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>152
-            || assets.AccountCargoCapacity>256 || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet or capacity is invalid");
+            || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
+            || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
         if(!selected.Worn.IsDefaultOrEmpty && (selected.Worn.Length!=assets.Worn.Length
             || selected.Worn.Any(row=>!assets.Worn.Any(other=>LocalItemRules.Same(row,other)))))

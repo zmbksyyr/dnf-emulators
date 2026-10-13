@@ -56,7 +56,7 @@ public static class LocalSpecialAssetsModule
             var read=await context.Session.SubmitAsync(new LocalSpecialAssetsReadCommand(),token);
             if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected})throw new ProtocolException("Special town projection lost its account lease");
             foreach(var body in BuildProjection(character))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
-            foreach(var body in LocalCommerceModule.MailboxProjection(account))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+            await LocalCommerceModule.ProjectMailboxAsync(context,packet.Sequence,account,token,reset:true);
             return result;
         }
     }

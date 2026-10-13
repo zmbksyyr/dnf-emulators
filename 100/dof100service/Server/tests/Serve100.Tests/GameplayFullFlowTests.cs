@@ -667,7 +667,7 @@ internal static class GameplayFullFlowTests
                     executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,n=>n==RewardItem?reward:null,executor);
                     executor=new LocalRevivalExecutor(store,executor);executor=new LocalDungeonSettlementExecutor(store,store,executor);
-                    var session=new GameSession(8,new ChannelEntryExecutor(executor));fixture!.Sessions.Add(session);return session;
+                    var session=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));fixture!.Sessions.Add(session);return session;
                 },new LocalDeathLifecycle(entry));
             fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}

@@ -26,11 +26,11 @@ public static class LocalAssetsPackets
         foreach(var weapon in weapons.OrderBy(w=>w.Slot))writer.Raw(Row(weapon));
         return writer.Bytes();
     }
-    public static byte[] OrdinaryBag(uint gold,uint coin,IReadOnlyList<LocalBagItemView> items)
+    public static byte[] OrdinaryBag(uint gold,uint coin,IReadOnlyList<LocalBagItemView> items,ushort expansion=0)
     {
-        if(items.Count>342 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>x.Slot is <3 or >344))
+        if(expansion is not (0 or 8 or 16 or 24) || items.Count>342 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>x.Slot is <3 or >344))
             throw new ProtocolException("Ordinary inventory capacity or slot mismatch");
-        var writer=new PacketWriter(5+(items.Count+2)*119).U8(0).U16(0).U16(checked((ushort)(items.Count+2)));
+        var writer=new PacketWriter(5+(items.Count+2)*119).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
         writer.Raw(WalletRow(0,0,Math.Min(gold,int.MaxValue))).Raw(WalletRow(1,1,coin));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return writer.Bytes();

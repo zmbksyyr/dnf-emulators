@@ -17,7 +17,12 @@ public sealed record LocalMailDeliveryReceipt(string Fingerprint,long MailId);
 public sealed record LocalMailboxState(ImmutableArray<LocalMail> Mails,ImmutableDictionary<string,LocalMailDeliveryReceipt> DeliveryReceipts)
 {
     public static LocalMailboxState Empty { get; }=new([],ImmutableDictionary<string,LocalMailDeliveryReceipt>.Empty);
+    // A claim that merges an escrow instance records exactly where its quantity went.
+    // Historical claimed attachments remain intact; only unclaimed assets are active owners.
+    public ImmutableDictionary<long,LocalMailTransferReceipt> ClaimTransfers { get; init; }=ImmutableDictionary<long,LocalMailTransferReceipt>.Empty;
 }
+public sealed record LocalMailTransferTarget(Guid InstanceId,ushort Slot,uint Count);
+public sealed record LocalMailTransferReceipt(long ClaimId,LocalItemAsset Source,ImmutableArray<LocalMailTransferTarget> Targets);
 public sealed partial record LocalGameplayProfile
 {
     public LocalMailboxState Mailbox {get;init;}=LocalMailboxState.Empty;
@@ -32,8 +37,24 @@ public sealed partial record LocalGameplayProfile
 public sealed record LocalSystemMailDraft(string Sender,string Title,string Body,uint Gold,ImmutableArray<LocalAssetGrant> Attachments);
 public sealed record LocalMailClaimPlan(LocalMailboxState Mailbox,ImmutableArray<LocalAssetGrant> Grants,long Gold,
     ImmutableArray<(long Mail,long Claim)> Claims);
-public static class LocalMailboxRules
+public static partial class LocalMailboxRules
 {
+    public static (LocalMailClaimPlan Claim,LocalAssetsSnapshot Assets) ClaimIntoInventory(LocalAccountSnapshot account,
+        LocalAssetsSnapshot before,ImmutableArray<long> ids)
+    {
+        var claim=Claim(account.Selected!.Gameplay.Mailbox,ids);
+        var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:claim.Gold));
+        var transfers=claim.Mailbox.ClaimTransfers;
+        foreach(var grant in claim.Grants)
+        {
+            var source=account.Selected.Gameplay.ReservedAssets().Single(a=>a.InstanceId==grant.PreserveIdentity);
+            var transfer=LocalAssetMutations.PlanMailTransfer(account,next,source);
+            next=transfer.Assets;
+            long id=account.Selected.Gameplay.Mailbox.Mails.SelectMany(m=>m.Attachments).Single(a=>a.Asset.InstanceId==source.InstanceId && !a.Claimed).ClaimId;
+            transfers=transfers.Add(id,new(id,source,transfer.Targets));
+        }
+        return(claim with {Mailbox=claim.Mailbox with {ClaimTransfers=transfers}},next);
+    }
     public static long StableId(string key)=>(BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(key)))&long.MaxValue) is var id && id>0?id:1;
     public static (LocalMailboxState Next,long MailId,bool Created) Deliver(ushort recipient,LocalMailboxState before,string key,LocalSystemMailDraft draft,uint created)
     {
@@ -70,7 +91,9 @@ public static class LocalMailboxRules
     }
     public static LocalMailClaimPlan Claim(LocalMailboxState before,ImmutableArray<long> ids)
     {
-        Batch(ids);var mails=before.Mails.ToArray();var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var claims=ImmutableArray.CreateBuilder<(long,long)>();long gold=0;
+        Batch(ids);var allowed=Project(before).ClaimToMail;
+        if(ids.Any(id=>!allowed.ContainsKey(id)))throw new InvalidDataException("Mail claim is outside the published mailbox page");
+        var mails=before.Mails.ToArray();var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var claims=ImmutableArray.CreateBuilder<(long,long)>();long gold=0;
         foreach(long id in ids)
         {
             var candidates=mails.SelectMany((mail,position)=>mail.Deleted?[]:mail.Attachments.Any(a=>!a.Claimed)
@@ -91,16 +114,7 @@ public static class LocalMailboxRules
         return new(before with {Mails=mails.ToImmutableArray()},grants.ToImmutable(),gold,claims.ToImmutable());
     }
     public static LocalMailboxState Change(LocalMailboxState before,ImmutableArray<long> ids,ushort state)
-    {
-        Batch(ids);if(state is not (0 or 2 or 3))throw new InvalidDataException("Unsupported mail state");
-        var next=before.Mails.ToArray();foreach(long id in ids)
-        {
-            int index=Array.FindIndex(next,m=>m.MailId==id && !m.Deleted);if(index<0)throw new InvalidDataException("Mail state identity is absent");
-            var mail=next[index];if(state==0 && !mail.FullyClaimed)throw new InvalidDataException("Mail assets must be claimed before deletion");
-            next[index]=state switch {0=>mail with {Deleted=true},2=>mail with {Read=true},_=>mail with {Saved=true}};
-        }
-        return before with {Mails=next.ToImmutableArray()};
-    }
+        =>ChangeVisible(before,ids,state);
     public static void Validate(LocalMailboxState mailbox)
     {
         if(mailbox.Mails.IsDefault || mailbox.Mails.Count(m=>!m.Deleted)>100 || mailbox.Mails.Sum(m=>!m.Deleted?Math.Max(1,m.Attachments.Count(a=>!a.Claimed)):0)>255)
@@ -108,6 +122,15 @@ public static class LocalMailboxRules
         var identities=new HashSet<long>();foreach(var mail in mailbox.Mails)
         {if(mail.MailId<=0 || !identities.Add(mail.MailId) || mail.Attachments.IsDefault || mail.Deleted && !mail.FullyClaimed)throw new InvalidDataException("Mail identity/state invalid");
             Text(mail.Sender,30);Text(mail.Title,512);Text(mail.Body,512);foreach(var a in mail.Attachments)if(a.ClaimId<=0 || !identities.Add(a.ClaimId))throw new InvalidDataException("Mail claim identity duplicated");}
+        foreach(var pair in mailbox.ClaimTransfers)
+        {
+            var receipt=pair.Value;var attachment=mailbox.Mails.SelectMany(m=>m.Attachments).SingleOrDefault(a=>a.ClaimId==pair.Key);
+            if(receipt.ClaimId!=pair.Key || attachment is null || !attachment.Claimed || !LocalItemRules.Same(receipt.Source,attachment.Asset)
+                || receipt.Source.InstanceId==Guid.Empty || receipt.Targets.IsDefaultOrEmpty || receipt.Targets.Any(t=>t.InstanceId==Guid.Empty || t.Count==0)
+                || receipt.Targets.Select(t=>t.InstanceId).Distinct().Count()!=receipt.Targets.Length
+                || receipt.Targets.Sum(t=>(long)t.Count)!=receipt.Source.Count)
+                throw new InvalidDataException("Saved mail transfer receipt is invalid");
+        }
     }
     private static void Batch(ImmutableArray<long> ids){if(ids.IsDefault || ids.Length is <1 or >100 || ids.Any(id=>id<=0) || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("Mail batch identity/count invalid");}
     private static void Text(string text,int maximum)

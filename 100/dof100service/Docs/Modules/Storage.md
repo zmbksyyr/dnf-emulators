@@ -18,13 +18,15 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
 
-LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
+LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
 
 v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归属，不修改角色revision；旧穿戴实例复制到location=3/slot=12。旧表没有119字节记录，迁移只把已有证据的slot、template、quality、durability写入相应位置，其余字节置零，不能称为恢复了历史未知字段。统一表保护实例唯一、角色位置唯一、有效包格9..64/穿戴格12、外键和BLOB类型/119字节长度。兼容视图的INSERT/UPDATE/DELETE触发器延续原九字段离线维护与测试；UPDATE保留119字节记录，独立列是已保存事实，协议输出覆写已证实字段。迁移精确验收视图与三个兼容触发器；旧武器表若挂有额外自定义索引或触发器，明确拒绝并回滚，因为表改为视图后无法原样保留它们。其他受保护表上的辅助对象不受此限制。
 
 建库、旧库登记、所选模块的连续DDL步骤、模块标记与最终结构验收在同一事务提交；失败或提交前取消整体回滚，原始错误保留，启动不宣告READY。检查使用已发布步骤重建的内存结构，包括列、键、外键及建表定义；接受空白、未引用关键字大小写和真实SQL注释差异，不声称支持任意等价重建。已登记Next库允许额外性能索引、辅助表/视图和故障注入触发器，但受保护表必须匹配登记版本，已知模块表不能缺少标记。仅实际LocalEntry初始化会在结构与外键验证后幂等补入缺失的空账号默认行；基础初始化不启用它，孤儿角色/武器明确拒绝。已有账号owner/epoch/cera/phase、角色资源事实、revision、位置及已保存武器不会被默认值覆盖。
 
 v4升级到v5保留全部武器UID/Raw119、租约、角色revision/等级/stats和返回点；新增gold/coin为0、个人仓库容量152、账号仓库容量0、账号资产revision0，旧Gameplay保持未初始化，不重算现有角色或补历史奖励。新通用资产表保存完整模板、数量、typed属性、Raw119及detail；账号仓库使用账号外键与空character_id归属，所有角色读取同一资产集合。角色钱包、Gameplay与永久业务receipt在角色aggregate保存，CERA及共享仓库变化通过账号AssetRevision共同CAS。prepared接口与保留UID的UPDATE/事务内位置暂存见[Assets](Assets.md)。升级保留武器表辅助索引、触发器和依赖视图原SQL；外部表若以外键引用武器资产，需要显式迁移该owner，v5拒绝并完整回滚，避免重建表破坏引用。兼容视图UPDATE同时更新已经保存的typed quality/durability，完整Raw119/detail仍保留。
+
+v7 只新增 `bag_expansion INTEGER NOT NULL DEFAULT 24 CHECK IN (0,8,16,24)`，存量原本56格映射24，不修改钱包、历史mail/claim ID、receipt、UID、revision或租约。新角色创建明确写0，不套存量兼容默认值。玩家邮件额度、领取转移收据继续保存于既有 typed Gameplay，无独立钱包/背包/UID登记表。寄信复用一个外层 prepared 连接/事务，对发送和接收双方做 revision CAS，写后重读共同事实。
 
 后续真实schema变化按已发布模块步骤追加连续版本，不重排或修改旧步骤；同步目标结构验收并补兼容、整链失败回滚、数据保留和恢复验证，不能删库绕过。旧程序没有版本检查，不能安全地直接回退运行升级后库；回退须使用匹配程序和升级前完整备份。目前没有备份CLI。业务用例的共同不变量复用同一事务，不在成功回复后再补写资产。
 
