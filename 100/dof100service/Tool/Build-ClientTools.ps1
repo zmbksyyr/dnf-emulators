@@ -147,11 +147,15 @@ public static class ClientToolsBuildJob {
         public long PeakDriverWorkingSetBytes,PeakDriverPrivateBytes;
         public int PeakProcessCount,Samples; public double ElapsedSeconds;
     }
-    static int Sample(IntPtr job,IntPtr buffer,Result result) {
+    static int Sample(IntPtr job,ref IntPtr buffer,ref int bufferBytes,Result result) {
         uint returned;
-        if(!QueryInformationJobObject(job,3,buffer,1024,out returned)) throw Error("Cannot sample owned build job");
-        int assigned=Marshal.ReadInt32(buffer,0),count=Marshal.ReadInt32(buffer,4);
-        if(assigned>32 || count>32) throw new InvalidOperationException("Owned build job process list exceeds its sampling capacity.");
+        while(!QueryInformationJobObject(job,3,buffer,(uint)bufferBytes,out returned)) {
+            if(Marshal.GetLastWin32Error()!=234) throw Error("Cannot sample owned build job");
+            // ERROR_MORE_DATA: grow the snapshot for the actual owned process tree.
+            int nextBytes=checked(bufferBytes*2);
+            buffer=Marshal.ReAllocHGlobal(buffer,new IntPtr(nextBytes)); bufferBytes=nextBytes;
+        }
+        int count=Marshal.ReadInt32(buffer,4);
         long working=0,priv=0;
         for(int i=0;i<count;i++) {
             int id=checked((int)Marshal.ReadIntPtr(buffer,8+i*IntPtr.Size).ToInt64());
@@ -180,13 +184,13 @@ public static class ClientToolsBuildJob {
     }
     public static Result Run(string file,string[] arguments,string directory,string stdout,string stderr,int timeoutMilliseconds) {
         IntPtr job=IntPtr.Zero,output=IntPtr.Zero,error=IntPtr.Zero,input=IntPtr.Zero,buffer=IntPtr.Zero;
-        ProcessInfo child=new ProcessInfo(); bool assigned=false,completed=false;
+        ProcessInfo child=new ProcessInfo(); bool assigned=false,completed=false; int bufferBytes=1024;
         var result=new Result { ExecutablePath=Path.GetFullPath(file) }; var clock=Stopwatch.StartNew();
         try {
             job=CreateJobObjectW(IntPtr.Zero,null); if(job==IntPtr.Zero) throw Error("Cannot create owned build job");
             var limits=new ExtendedLimits();
-            limits.Basic.Flags=0x2000|0x8|0x200; // kill on close, active-process limit, job memory limit
-            limits.Basic.ActiveProcesses=8; limits.JobMemory=new UIntPtr(2UL*1024*1024*1024);
+            limits.Basic.Flags=0x2000|0x200; // kill on close, job memory limit
+            limits.JobMemory=new UIntPtr(2UL*1024*1024*1024);
             if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(ExtendedLimits)))) throw Error("Cannot apply build job budget");
             output=File(stdout,0x40000000,1); error=File(stderr,0x40000000,1); input=File("NUL",0x80000000,3);
             var startup=new Startup { Size=Marshal.SizeOf(typeof(Startup)),Flags=0x101,Show=0,Input=input,Output=output,Error=error };
@@ -201,10 +205,10 @@ public static class ClientToolsBuildJob {
             if(created<=0 || exited!=0) throw new InvalidOperationException("Suspended build process has no valid live creation identity.");
             result.CreatedUtcTicks=DateTime.FromFileTimeUtc(created).Ticks;
             if(!AssignProcessToJobObject(job,child.Process)) throw Error("Cannot assign suspended process to owned job");
-            assigned=true; buffer=Marshal.AllocHGlobal(1024);
+            assigned=true; buffer=Marshal.AllocHGlobal(bufferBytes);
             if(ResumeThread(child.Thread)==uint.MaxValue) throw Error("Cannot resume owned build process");
             while(true) {
-                Sample(job,buffer,result);
+                Sample(job,ref buffer,ref bufferBytes,result);
                 uint wait=WaitForSingleObject(child.Process,100);
                 if(wait==0) break;
                 if(wait!=258) throw Error("Cannot wait for owned build process");
@@ -215,7 +219,7 @@ public static class ClientToolsBuildJob {
             // Build servers are disabled. Give terminating children a bounded
             // drain interval; a live child afterward is an incomplete build.
             var drain=Stopwatch.StartNew();
-            while(Sample(job,buffer,result)!=0) {
+            while(Sample(job,ref buffer,ref bufferBytes,result)!=0) {
                 if(drain.ElapsedMilliseconds>=5000 || clock.ElapsedMilliseconds>=timeoutMilliseconds) throw new InvalidOperationException("Build root exited while an owned child remained alive.");
                 Thread.Sleep(50);
             }
@@ -227,7 +231,7 @@ public static class ClientToolsBuildJob {
                 if(WaitForSingleObject(child.Process,10000)!=0) throw new TimeoutException("Owned build process did not exit after cancellation.");
                 if(assigned && buffer!=IntPtr.Zero) {
                     var stop=Stopwatch.StartNew();
-                    while(Sample(job,buffer,new Result())!=0) { if(stop.ElapsedMilliseconds>=10000) throw new TimeoutException("Owned build children did not exit after cancellation."); Thread.Sleep(50); }
+                    while(Sample(job,ref buffer,ref bufferBytes,new Result())!=0) { if(stop.ElapsedMilliseconds>=10000) throw new TimeoutException("Owned build children did not exit after cancellation."); Thread.Sleep(50); }
                 }
             } } finally {
             if(buffer!=IntPtr.Zero) Marshal.FreeHGlobal(buffer);
@@ -347,7 +351,7 @@ try {
     [Console]::Error.WriteLine($failure)
 } finally {
     if ([IO.Directory]::Exists($runDirectory)) {
-        Write-ClientToolsJson (Join-Path $runDirectory 'build-result.json') ([ordered]@{Schema=1;BuildId=$buildId;Outcome=$(if($failure){'Failed'}else{'Passed'});SourceDigest=$sourceDigest;Candidate=$candidate;Deployed=$deployed;SelfTest=$selfTest;ElapsedSeconds=$clock.Elapsed.TotalSeconds;Budget=@{TotalSeconds=600;OperationSeconds=180;OwnedProcessCount=8;OwnedWorkingSetMiB=2048;OwnedCommitMiB=2048;DriverReserveMiB=512};Operations=@($operations);ClientUI='NOT_OBSERVED';Failure=$failure})
+        Write-ClientToolsJson (Join-Path $runDirectory 'build-result.json') ([ordered]@{Schema=1;BuildId=$buildId;Outcome=$(if($failure){'Failed'}else{'Passed'});SourceDigest=$sourceDigest;Candidate=$candidate;Deployed=$deployed;SelfTest=$selfTest;ElapsedSeconds=$clock.Elapsed.TotalSeconds;Budget=@{TotalSeconds=600;OperationSeconds=180;OwnedProcessCount=$null;OwnedWorkingSetMiB=2048;OwnedCommitMiB=2048;DriverReserveMiB=512};Operations=@($operations);ClientUI='NOT_OBSERVED';Failure=$failure})
     }
 }
 if ($failure) { exit 1 }

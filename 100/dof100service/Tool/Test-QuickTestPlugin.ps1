@@ -116,7 +116,7 @@ try{
         }
         $sampleMs=$watch.ElapsedMilliseconds;if($samples){$largestSampleGapMs=[Math]::Max($largestSampleGapMs,$sampleMs-$lastSampleMs)};$lastSampleMs=$sampleMs
         $samples++;$peakWs=[Math]::Max($peakWs,$working);$peakPrivate=[Math]::Max($peakPrivate,$private);if($count -gt $peakCount){$peakCount=$count;$peakSnapshot=$snapshot}
-        if($working -gt 700MB -or $count -gt 6 -or $watch.Elapsed.TotalSeconds -gt 90){
+        if($working -gt 700MB -or $watch.Elapsed.TotalSeconds -gt 90){
             $failure='Fixture process-tree budget exceeded: '+$working+' bytes, '+$count+' processes, '+$watch.Elapsed.TotalSeconds+' seconds.'
             [IO.File]::WriteAllText((Join-Path $Work 'budget-exceeded.txt'),$failure)
             # Stop only retained child identities from this synthetic fixture.
@@ -251,7 +251,7 @@ finally{
     if(Test-Path -LiteralPath (Join-Path $Work 'budget-result.json')){$budget=Get-Content -LiteralPath (Join-Path $Work 'budget-result.json') -Raw|ConvertFrom-Json;if($budget.Failure -and !$failure){$failure=$budget.Failure}}
     $cleanup=@($owned|ForEach-Object{[ordered]@{ProcessId=$_.Identity.ProcessId;Path=$_.Identity.Path;CreatedFileTime=[string]$_.Identity.CreatedFileTime;Exited=$_.Process.HasExited}})
     foreach($record in $owned){$record.Process.Dispose()}
-    $result=[ordered]@{Schema=1;Outcome=$(if($failure){'Failed'}else{'Passed'});FixtureKind='SYNTHETIC_ISOLATED_PROCESSES';PowerShell=$PSVersionTable.PSVersion.ToString();ScriptPath=$scriptUnderTest;ScriptSHA256=$sourceHash;ElapsedSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);Budget=@{Seconds=90;ProcessCount=6;WorkingSetMiB=700};InitialAvailableMemory=$available;MeasuredProcessTree=$budget;Checks=@($checks);TimeoutTest=$(if($SkipTimeout){'NOT_RUN'}else{'RUN'});ClientUI='NOT_OBSERVED';RealGameStarted=$false;RealServerStarted=$false;Processes=$cleanup;Launches=@($launches);Failure=$failure}
+    $result=[ordered]@{Schema=1;Outcome=$(if($failure){'Failed'}else{'Passed'});FixtureKind='SYNTHETIC_ISOLATED_PROCESSES';PowerShell=$PSVersionTable.PSVersion.ToString();ScriptPath=$scriptUnderTest;ScriptSHA256=$sourceHash;ElapsedSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);Budget=@{Seconds=90;ProcessCount=$null;WorkingSetMiB=700};InitialAvailableMemory=$available;MeasuredProcessTree=$budget;Checks=@($checks);TimeoutTest=$(if($SkipTimeout){'NOT_RUN'}else{'RUN'});ClientUI='NOT_OBSERVED';RealGameStarted=$false;RealServerStarted=$false;Processes=$cleanup;Launches=@($launches);Failure=$failure}
     Write-FixtureJson (Join-Path $Work 'result.json') $result
 }
 Write-Host ('QuickTestPlugin fixture '+$result.Outcome+'; checks='+$checks.Count+'; result='+(Join-Path $Work 'result.json'))

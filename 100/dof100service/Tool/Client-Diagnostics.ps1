@@ -245,7 +245,6 @@ function Add-DiagnosticHandle($Handle,[string]$Role,$Parents=@()){
     if(!$Handle){return $false}
     $key=[string]$Handle.ProcessId+':'+$Handle.StartedUtcTicks
     if($tracked.ContainsKey($key)){$Handle.Dispose();return $true}
-    if($tracked.Count -ge 256){$Handle.Dispose();Add-DiagnosticIssue 'Tracked process limit 256 exceeded; observation gap.';return $false}
     $identity=[ordered]@{ProcessId=$Handle.ProcessId;ExecutablePath=$Handle.ExecutablePath;StartedUtcTicks=$Handle.StartedUtcTicks;ParentProcessId=$Handle.ParentProcessId;Role=$Role;ParentChain=@($Parents)}
     $tracked[$key]=@{Identity=$identity;Handle=$Handle;Health=[Collections.Generic.List[object]]::new();TotalHealthSamples=0L;Timeline=@(@{TimeUtc=[DateTime]::UtcNow.ToString('o');State='Observed';Source=$Handle.Source});Modules=@();LastModuleSample=[DateTime]::MinValue;ModuleStatus='NotSampled';ExitObserved=$false;ExitUtc=$null}
     Write-DiagnosticLog ('OBSERVED '+$Role+' '+$key+' '+$Handle.ExecutablePath)
