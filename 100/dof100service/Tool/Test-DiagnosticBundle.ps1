@@ -9,6 +9,7 @@ Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Management/Microsoft.PowerShell.Management.psd1')
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 $testUtf8=[Text.UTF8Encoding]::new($false,$true)
 $testPowerShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $testDirectory=Join-Path $Root ('Work/DiagnosticBundleTests/'+[Guid]::NewGuid().ToString('N'))
@@ -125,6 +126,10 @@ try{
         LauncherLogSnapshots=@(@{Path=$archive;Kind='PreviousRunArchive'});
         SecretConfiguration=@{Password='SECRET_SESSION_CONFIG_MUST_NOT_COPY'}
     }
+    foreach($pair in @(@{Path=$frames;Field='FrameStartFileIdentity'},@{Path=$stdout;Field='StandardOutStartFileIdentity'},@{Path=$stderr;Field='StandardErrStartFileIdentity'})){
+        $source=Open-CaptureReadFile (Get-TestIOPath $pair.Path)
+        try{$session[$pair.Field]=$source.Identity}finally{$source.Stream.Dispose()}
+    }
     Write-Test $testSessionPath ($session|ConvertTo-Json -Depth 8)
     $dump=Join-Path $testSessionDirectory 'incidents/fixture.dmp';Write-Test $dump 'SYNTHETIC_DUMP_NOT_REAL_MEMORY'
     $cra=Join-Path $testSessionDirectory 'incidents/CrashDNF-fixture.cra';Write-Test $cra 'SYNTHETIC_NATIVE_CRASH_REPORT'
@@ -200,6 +205,44 @@ try{
     Assert-Test ($boundedManifest.LogBytesUsed -le 512 -and $boundedFrames.OmittedPrefixBytes -gt 0 -and $boundedFrames.ValidJsonRecords -gt 0 -and !$boundedFrames.Complete) 'Log budget retains whole tail records and reports every omitted prefix'
     Assert-Test (@($boundedManifest.Entries|Where-Object{$_.Status -eq 'BudgetExceeded'}).Count -gt 0) 'Exhausted budget is explicit for later evidence sources'
 
+    $preRotation='{"Fixture":"PRE_ROTATION_MUST_BE_SKIPPED"}'+"`n"
+    $sessionRecord='{"Fixture":"RETAINED_SESSION_RECORD"}'+"`n"
+    Write-Test $frames ($preRotation+$sessionRecord)
+    $prepared=Open-CaptureReadFile (Get-TestIOPath $frames)
+    try{$session.FrameStartFileIdentity=$prepared.Identity;$sameLength=$prepared.Length}finally{$prepared.Stream.Dispose()}
+    $session.FrameStartOffset=$testUtf8.GetByteCount($preRotation)
+    $frameArchive=$frames+'.'+[DateTime]::UtcNow.Ticks.ToString('D20')+'-'+[Guid]::NewGuid().ToString('N')+'.retained'
+    [IO.File]::Move((Get-TestIOPath $frames),(Get-TestIOPath $frameArchive))
+    $newCurrent='{"Fixture":"NEW_CURRENT_GENERATION","Padding":""}'+"`n"
+    $padding=[int]($sameLength-$testUtf8.GetByteCount($newCurrent))
+    Write-Test $frames ('{"Fixture":"NEW_CURRENT_GENERATION","Padding":"'+(' '*$padding)+'"}'+"`n")
+    Assert-Test (([IO.FileInfo]::new((Get-TestIOPath $frames))).Length -eq $sameLength) 'Bundle replacement frame source deliberately reuses the old generation length'
+    $stdoutArchive=$stdout+'.'+[DateTime]::UtcNow.Ticks.ToString('D20')+'-'+[Guid]::NewGuid().ToString('N')+'.retained'
+    [IO.File]::Move((Get-TestIOPath $stdout),(Get-TestIOPath $stdoutArchive))
+    Write-Test $stdout "NEW_STDOUT_GENERATION`n"
+    Write-Test $testSessionPath ($session|ConvertTo-Json -Depth 8)
+    $rotated=New-TestIncident;$result=Invoke-TestBundle $rotated.Path $rotated.Output
+    Assert-Test ($result.ExitCode -eq 0) ('Rotated retained-source bundle is collected; '+$result.Error)
+    $rotatedManifest=Read-Test (Join-Path $rotated.Output 'manifest.json')
+    $rotatedFrames=@($rotatedManifest.Entries|Where-Object {$_.Kind -eq 'Frames'})
+    $frameTexts=@($rotatedFrames|ForEach-Object {[IO.File]::ReadAllText((Get-TestIOPath (Join-Path $rotated.Output $_.ArtifactPath)),$testUtf8)}) -join ''
+    Assert-Test ($rotatedFrames.Count -eq 2 -and !$frameTexts.Contains('PRE_ROTATION_MUST_BE_SKIPPED') -and $frameTexts.Contains('RETAINED_SESSION_RECORD') -and $frameTexts.Contains('NEW_CURRENT_GENERATION')) 'Bundle reads the matching retained identity at its session offset and the new current generation from zero'
+    Assert-Test ($rotatedFrames[0].SourceIdentity -eq $session.FrameStartFileIdentity -and $rotatedFrames[1].SourceIdentity -ne $session.FrameStartFileIdentity -and $rotatedFrames[1].CapturedStartOffset -eq 0 -and $rotatedFrames[1].HistoryScope -match 'not full') 'Each bundle source range identifies its generation and states retained-history scope'
+    $rotatedStdout=@($rotatedManifest.Entries|Where-Object {$_.Kind -eq 'ServerStdout'})
+    $stdoutTexts=@($rotatedStdout|ForEach-Object {[IO.File]::ReadAllText((Get-TestIOPath (Join-Path $rotated.Output $_.ArtifactPath)),$testUtf8)}) -join ''
+    Assert-Test ($rotatedStdout.Count -eq 2 -and !$stdoutTexts.Contains('BEFORE_STDOUT') -and $stdoutTexts.Contains('CURRENT_STDOUT') -and $stdoutTexts.Contains('NEW_STDOUT_GENERATION')) 'Long-path stdout rotation also uses identity-bound offsets across retained generations'
+
+    [IO.File]::Delete((Get-TestIOPath $frameArchive))
+    $evicted=New-TestIncident;Write-Test $testSessionPath ($session|ConvertTo-Json -Depth 8)
+    $result=Invoke-TestBundle $evicted.Path $evicted.Output
+    $evictedFrames=Get-TestEntry (Read-Test (Join-Path $evicted.Output 'manifest.json')) 'Frames'
+    Assert-Test ($result.ExitCode -eq 0 -and $evictedFrames.RetentionGap -and !$evictedFrames.Complete -and $evictedFrames.CapturedStartOffset -eq 0 -and $evictedFrames.ValidJsonRecords -eq 1) 'An evicted prepared generation reports a gap and never applies its old offset to an equal-length replacement'
+    $session.Remove('FrameStartFileIdentity');$session.FrameStartOffset=3
+    Write-Test $testSessionPath ($session|ConvertTo-Json -Depth 8)
+    $legacy=New-TestIncident;$result=Invoke-TestBundle $legacy.Path $legacy.Output
+    $legacyFrames=Get-TestEntry (Read-Test (Join-Path $legacy.Output 'manifest.json')) 'Frames'
+    Assert-Test ($result.ExitCode -eq 0 -and $legacyFrames.RetentionGap -and !$legacyFrames.Complete -and $legacyFrames.CapturedStartOffset -eq 0 -and $legacyFrames.SessionRequestedStartOffset -eq 3 -and $legacyFrames.ValidJsonRecords -eq 1) 'Legacy nonzero offsets without source identity collect from zero with explicit incomplete history'
+
     $secret=Join-Path $testDirectory 'config/secret.json';Write-Test $secret '{"Password":"SECRET_CONFIG_MUST_NOT_COPY"}'
     $database=Join-Path $testDirectory 'player.db';Write-Test $database 'SECRET_DATABASE_MUST_NOT_COPY'
     $unlistedClientLog=Join-Path $testDirectory 'client/other.log';Write-Test $unlistedClientLog 'SECRET_OTHER_CLIENT_LOG_MUST_NOT_COPY'
@@ -249,7 +292,7 @@ try{
     }
     $testClock.Stop()
     [IO.Directory]::CreateDirectory((Get-TestIOPath $testDirectory))|Out-Null
-    $report=[ordered]@{Schema=1;State=$(if($testFailure){'Failed'}else{'Passed'});Baseline='9c0b37a';Root=$Root;Output=$testDirectory;PowerShell=$testPowerShell;Checks=$testChecks.ToArray();ElapsedSeconds=[Math]::Round($testClock.Elapsed.TotalSeconds,3);MaximumWorkingSetMiB=[Math]::Round($testMaximumWorkingSet/1MB,2);Failure=$testFailure;Host='NOT_RUN';ClientUI='NOT_OBSERVED';RealClientMemory='NOT_READ';RealPvf='NOT_READ';Scripts=@{Bundle=(Get-TestSHA256 (Join-Path $PSScriptRoot 'New-DiagnosticBundle.ps1'));Test=(Get-TestSHA256 $PSCommandPath)}}
+    $report=[ordered]@{Schema=1;State=$(if($testFailure){'Failed'}else{'Passed'});Baseline=(@(& git -C $Root rev-parse HEAD)[0]);Root=$Root;Output=$testDirectory;PowerShell=$testPowerShell;Checks=$testChecks.ToArray();ElapsedSeconds=[Math]::Round($testClock.Elapsed.TotalSeconds,3);MaximumWorkingSetMiB=[Math]::Round($testMaximumWorkingSet/1MB,2);Failure=$testFailure;Host='NOT_RUN';ClientUI='NOT_OBSERVED';RealClientMemory='NOT_READ';RealPvf='NOT_READ';Scripts=@{Bundle=(Get-TestSHA256 (Join-Path $PSScriptRoot 'New-DiagnosticBundle.ps1'));Test=(Get-TestSHA256 $PSCommandPath);Source=(Get-TestSHA256 (Join-Path $PSScriptRoot 'Capture-Source.ps1'))}}
     [IO.File]::WriteAllText((Get-TestIOPath (Join-Path $testDirectory 'result.json')),($report|ConvertTo-Json -Depth 8),$testUtf8)
 }
 if($testFailure){[Console]::Error.WriteLine($testFailure);Write-Host ('Evidence: '+$testDirectory);exit 1}

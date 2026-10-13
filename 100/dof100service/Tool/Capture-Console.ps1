@@ -6,26 +6,36 @@ if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $captureRoot=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
 $captureNext=if($ServerRoot){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $captureRoot 'Server'}
 . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
+. (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
 $captureStream=$null;$captureWriter=$null;$captureErrorWriter=$null;$captureDirectory='';$captureStatus=''
 $captureRecords=0L;$captureErrors=0L;$capturePending=[Text.StringBuilder]::new();$capturePaused=$false
+$captureText=[Text.StringBuilder]::new();$captureDisplayed=0L;$captureSuppressed=0L;$captureRotations=0L
+$captureSourceIdentity='';$captureSourceName='';$captureRecentIdentities=@();$captureRetentionWarnings=0L
 function Save-CaptureStatus([string]$State){
-    $value=[ordered]@{Schema=1;Id=$CaptureId;State=$State;ProcessId=$PID;UpdatedUtc=[DateTime]::UtcNow.ToString('o');Records=$captureRecords;Errors=$captureErrors;SourceOffset=$(if($captureStream){$captureStream.Position}else{0});PacketLog=$(if($captureDirectory){Join-Path $captureDirectory 'packets.log'}else{''})}
-    $temporary=$captureStatus+'.pending'
-    [IO.File]::WriteAllText($temporary,($value|ConvertTo-Json -Depth 4),[Text.UTF8Encoding]::new($false))
-    Move-Item -LiteralPath $temporary -Destination $captureStatus -Force
+    $value=[ordered]@{Schema=2;Id=$CaptureId;State=$State;ProcessId=$PID;UpdatedUtc=[DateTime]::UtcNow.ToString('o');Records=$captureRecords;DisplayedRecords=$captureDisplayed;SuppressedRecords=$captureSuppressed;Errors=$captureErrors;Rotations=$captureRotations;RetentionWarnings=$captureRetentionWarnings;SourceIdentity=$captureSourceIdentity;SourceName=$captureSourceName;SourceOffset=$(if($captureStream){$captureStream.Position}else{0});PacketLog=$(if($captureDirectory){Join-Path $captureDirectory 'packets.log'}else{''})}
+    Write-BoundedMetadataJson $captureNext $captureStatus $value 4 @((Join-Path $captureDirectory 'session.json'),$captureStatus)
 }
 function Write-CaptureError([string]$Message){
     $script:captureErrors++
-    if($captureErrorWriter){$captureErrorWriter.WriteLine([DateTime]::UtcNow.ToString('o')+' '+$Message);$captureErrorWriter.Flush()}
+    if($captureErrorWriter){Write-BoundedLogText $captureErrorWriter ([DateTime]::UtcNow.ToString('o')+' '+$Message)}
     Write-Host $Message -ForegroundColor Red
+}
+function Write-CaptureRetentionWarning([string]$Message){
+    $script:captureRetentionWarnings++
+    if($captureErrorWriter){Write-BoundedLogText $captureErrorWriter ([DateTime]::UtcNow.ToString('o')+' RETENTION '+$Message)}
+    Write-Host $Message -ForegroundColor Yellow
 }
 function Show-CaptureLine([string]$Line,[string]$Color){
     # The log gets the complete line before the display-only limit is applied.
-    $captureWriter.WriteLine($Line)
+    [void]$captureText.AppendLine($Line)
     if(!$capturePaused){
         if($Line.Length -gt 1024){$Line=$Line.Substring(0,1024)+' …（完整内容已写入磁盘日志）'}
         Write-Host $Line -ForegroundColor $Color
     }
+}
+function Flush-CaptureText{
+    if($captureText.Length){$captureWriter.AppendRecord([Text.UTF8Encoding]::new($false,$true).GetBytes($captureText.ToString()));$captureWriter.Flush();[void]$captureText.Clear()}
 }
 function Format-CaptureHex([string]$Hex){
     return [regex]::Replace($Hex,'(..)(?=.)','$1 ')
@@ -62,7 +72,23 @@ function Write-CaptureRecord([string]$Line){
     }catch{
         Show-CaptureLine ('INVALID_JSON '+$Line) 'Red'
         Write-CaptureError ('Invalid complete frame-log record at source offset '+$captureStream.Position+': '+$_.Exception.Message)
-        $captureWriter.Flush();return
+        Flush-CaptureText;return
+    }
+    $script:captureRecords++
+    $isFrame=([string]$record.Outcome -ceq 'Received' -and [string]$record.Direction -ceq 'ClientToServer') -or
+        ([string]$record.Outcome -ceq 'Sent' -and [string]$record.Direction -ceq 'ServerToClient')
+    $isFailure=[string]$record.Outcome -match 'Failed|Failure|Rejected|Error|Unknown|Unsupported|Canceled|Incomplete' -or
+        $record.Exception -or $record.ParseError -or $record.DecodeError
+    if(!$isFrame -and !$isFailure){$script:captureSuppressed++;return}
+    $script:captureDisplayed++
+    if(!$isFrame){
+        # Lifecycle failures describe the existing frame without printing its
+        # bytes again or pretending that enqueue/attempt means network send.
+        Show-CaptureLine ('DIAGNOSTIC ['+$record.Time+'] '+$record.Transport+' conn='+$record.Connection+' outcome='+$record.Outcome) 'Yellow'
+        if($record.Detail){Show-CaptureLine (' detail: '+[string]$record.Detail) 'Yellow'}
+        if($record.DecodeError){Show-CaptureLine (' decode-error: '+[string]$record.DecodeError) 'Yellow'}
+        if($record.ParseError){Show-CaptureLine (' parse-error: '+[string]$record.ParseError) 'Yellow'}
+        Flush-CaptureText;return
     }
     $direction=if($record.Direction -eq 'ClientToServer'){'C->S [客户端发送]'}elseif($record.Direction -eq 'ServerToClient'){'S->C [服务端发送]'}else{[string]$record.Direction}
     $color=if($record.Direction -eq 'ClientToServer'){'Cyan'}elseif($record.Direction -eq 'ServerToClient'){'Green'}else{'Yellow'}
@@ -81,13 +107,41 @@ function Write-CaptureRecord([string]$Line){
     if($record.Detail){Show-CaptureLine (' detail: '+[string]$record.Detail) $color}
     if($record.DecodeError){Show-CaptureLine (' decode-error: '+[string]$record.DecodeError) 'Yellow'}
     if($record.ParseError){Show-CaptureLine (' parse-error: '+[string]$record.ParseError) 'Yellow'}
-    $captureWriter.Flush();$script:captureRecords++
+    Flush-CaptureText
+}
+function Set-CaptureSource($Source,[long]$Offset=0){
+    if($captureStream){$captureStream.Dispose()}
+    $script:captureStream=$Source.Stream;$script:captureSourceIdentity=$Source.Identity;$script:captureSourceName=$Source.Name
+    [void]$captureStream.Seek($Offset,[IO.SeekOrigin]::Begin)
+}
+function Update-CaptureSource{
+    # Finish the held generation before selecting the next retained identity.
+    if($captureStream.Position -lt $captureStream.Length){return $false}
+    $snapshot=Open-CaptureSourceSnapshot $framePath;$nextSource=$null
+    try{
+        $sources=@($snapshot.Sources);$heldIndex=-1
+        for($index=0;$index -lt $sources.Count;$index++){if($sources[$index].Identity -ceq $captureSourceIdentity){$heldIndex=$index;break}}
+        if($heldIndex -ge 0){
+            $script:captureSourceName=$sources[$heldIndex].Name
+            if($heldIndex+1 -lt $sources.Count){$nextSource=$sources[$heldIndex+1]}
+        }else{
+            $nextSource=@($sources|Where-Object {$captureRecentIdentities -cnotcontains $_.Identity}|Select-Object -First 1)[0]
+            if($nextSource){Write-CaptureRetentionWarning 'The previous frame generation is no longer retained; older records may have been evicted by the 100-MiB log limit.'}
+        }
+        if(!$nextSource){return $false}
+        if($capturePending.Length){Write-CaptureError ('Incomplete rotated JSON/UTF-8 tail discarded; source='+$captureSourceName+' bytes='+$capturePending.Length);[void]$capturePending.Clear()}
+        $script:captureRecentIdentities=@($captureRecentIdentities+$captureSourceIdentity|Select-Object -Last 3)
+        Set-CaptureSource $nextSource
+        $script:captureRotations++
+        return $true
+    }finally{foreach($source in $snapshot.Sources){if(!$nextSource -or ![object]::ReferenceEquals($source.Stream,$nextSource.Stream)){$source.Stream.Dispose()}}}
 }
 function Read-CaptureAvailable{
     # Preserve partial UTF-8 and JSON until a newline arrives; bound each poll.
     $buffer=New-Object byte[] 65536
     $latin=[Text.Encoding]::GetEncoding(28591);$utf8=[Text.UTF8Encoding]::new($false,$true)
     $reads=0
+    if($captureStream.Length -lt $captureStream.Position){throw 'Frame source was truncated in place; its old offset cannot be reused.'}
     while($captureStream.Position -lt $captureStream.Length -and $reads++ -lt 16){
         $count=$captureStream.Read($buffer,0,$buffer.Length)
         if(!$count){break}
@@ -102,6 +156,7 @@ function Read-CaptureAvailable{
         [void]$capturePending.Clear();[void]$capturePending.Append($text.Substring($begin))
         if($capturePending.Length -gt 8MB){throw 'An unfinished frame-log line exceeds 8 MiB; the original JSONL is retained.'}
     }
+    return (Update-CaptureSource)
 }
 try{
     if($CaptureId -notmatch '^[0-9a-f]{32}$'){throw 'Invalid capture session ID.'}
@@ -115,34 +170,54 @@ try{
     $framePath=Get-FramePath $captureNext
     if(![string]::Equals($framePath,[string]$session.FramePath,[StringComparison]::OrdinalIgnoreCase)){throw 'Frame log configuration changed after capture preparation.'}
     $captureStatus=Join-Path $captureDirectory 'status.json'
-    $captureWriter=[IO.StreamWriter]::new((Join-Path $captureDirectory 'packets.log'),$true,[Text.UTF8Encoding]::new($false))
-    $captureErrorWriter=[IO.StreamWriter]::new((Join-Path $captureDirectory 'viewer.log'),$true,[Text.UTF8Encoding]::new($false))
-    $captureErrorWriter.WriteLine([DateTime]::UtcNow.ToString('o')+' Capture window started; raw source='+$framePath);$captureErrorWriter.Flush()
+    $captureWriter=New-BoundedLogWriter $captureNext (Join-Path $captureDirectory 'packets.log') 'packets'
+    $captureErrorWriter=New-BoundedLogWriter $captureNext (Join-Path $captureDirectory 'viewer.log') 'viewer'
+    Write-BoundedLogText $captureErrorWriter ([DateTime]::UtcNow.ToString('o')+' Capture window started; raw source='+$framePath)
     try{$Host.UI.RawUI.WindowTitle='S9A1 明文抓包 | plain 明文包体 | raw 原始帧 | C->S / S->C'}catch{}
     Write-Host ('完整帧日志：'+$framePath) -ForegroundColor Yellow
     Write-Host ('完整显示日志：'+(Join-Path $captureDirectory 'packets.log')) -ForegroundColor Yellow
     Write-Host 'plain=OK 表示明文包体；codec 显示解压/解密方式；raw 保留完整线上帧。' -ForegroundColor Yellow
-    Write-Host 'P 暂停/恢复窗口显示；Q 关闭窗口。磁盘帧记录始终继续；重复记录按 Outcome 区分。' -ForegroundColor Yellow
+    Write-Host '只展开 Received/Sent；失败显示诊断。P 暂停/恢复显示；Q 关闭窗口。' -ForegroundColor Yellow
+    Write-Host '本地日志总额最多 100 MiB，旧记录按额度淘汰；完整字节仅保证当前保留范围。' -ForegroundColor Yellow
     $sourceDeadline=[DateTime]::UtcNow.AddSeconds(10)
     while(!(Test-Path -LiteralPath $framePath -PathType Leaf)){
         if([DateTime]::UtcNow -ge $sourceDeadline){throw 'Frame log did not appear before capture readiness deadline.'}
         Start-Sleep -Milliseconds 100
     }
-    $captureStream=[IO.FileStream]::new($framePath,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
-    if([long]$session.StartOffset -gt $captureStream.Length){throw 'Frame log was truncated after capture preparation.'}
-    [void]$captureStream.Seek([long]$session.StartOffset,[IO.SeekOrigin]::Begin)
+    $initial=Open-CaptureSourceSnapshot $framePath;$selected=$null
+    try{
+        $sources=@($initial.Sources)
+        if($session.PSObject.Properties['StartFileIdentity'] -and $session.StartFileIdentity){
+            $selected=@($sources|Where-Object {$_.Identity -ceq [string]$session.StartFileIdentity}|Select-Object -First 1)[0]
+            if(!$selected){
+                $selected=@($sources|Select-Object -First 1)[0]
+                if(!$selected){throw 'No retained frame source can be opened.'}
+                Write-CaptureRetentionWarning 'The prepared start generation was evicted; capture begins with currently retained records.'
+                Set-CaptureSource $selected
+            }else{
+                if([long]$session.StartOffset -gt $selected.Length){throw 'Frame log was truncated after capture preparation.'}
+                Set-CaptureSource $selected ([long]$session.StartOffset)
+            }
+        }else{
+            $selected=@($sources|Where-Object {$_.Name -ceq [IO.Path]::GetFileName($framePath)}|Select-Object -First 1)[0]
+            if(!$selected){throw 'Current frame source is unavailable during preparation.'}
+            if([long]$session.StartOffset -gt $selected.Length){throw 'Frame log was truncated after capture preparation.'}
+            Set-CaptureSource $selected ([long]$session.StartOffset)
+        }
+        if(!$selected){throw 'No retained frame source can be opened.'}
+    }finally{foreach($source in $initial.Sources){if(!$selected -or ![object]::ReferenceEquals($source.Stream,$selected.Stream)){$source.Stream.Dispose()}}}
     Save-CaptureStatus 'Ready'
     $stopPath=Join-Path $captureDirectory 'stop.request'
     $captureLastHeartbeat=[DateTime]::UtcNow
     while($true){
-        Read-CaptureAvailable
+        $changedSource=Read-CaptureAvailable
         $serverAlive=$false
         try{
             $server=Get-Process -Id ([int]$session.Server.ProcessId) -ErrorAction Stop
             $serverAlive=!$server.HasExited -and $server.StartTime.ToUniversalTime().Ticks -eq [long]$session.Server.StartedUtcTicks
         }catch{$serverAlive=$false}
         if((Test-Path -LiteralPath $stopPath) -or !$serverAlive){
-            if($captureStream.Position -lt $captureStream.Length){continue}
+            if($changedSource -or $captureStream.Position -lt $captureStream.Length){continue}
             if($capturePending.Length){Write-CaptureError ('Incomplete final JSON/UTF-8 line retained in source; bytes='+$capturePending.Length)}
             break
         }

@@ -29,8 +29,15 @@ $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe
 $dotnet=(Get-Command dotnet -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $lifecycleLock=$null
 $attemptStarted=$false
+. (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 $diagnosticSession=$null
 $diagnosticSessionFile=''
+function Log-FileIdentity([string]$Path){
+    if(![IO.File]::Exists($Path)){return ''}
+    $source=Open-CaptureReadFile $Path
+    try{return $source.Identity}finally{$source.Stream.Dispose()}
+}
 function File-Length([string]$Path){if(Test-Path -LiteralPath $Path -PathType Leaf){return [long](Get-Item -LiteralPath $Path).Length};return 0L}
 function Save-DiagnosticSession{if($diagnosticSessionFile -and $diagnosticSession){Save-Json $diagnosticSessionFile $diagnosticSession}}
 function Start-DiagnosticMonitor($Receipt){
@@ -161,6 +168,14 @@ function Read-Json([string]$Path){
     };return $null
 }
 function Save-Json([string]$Path,$Value){
+    $full=[IO.Path]::GetFullPath($Path);$prefix=$next.TrimEnd('\','/')+'\'
+    if($full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)){
+        $relative=$full.Substring($prefix.Length).Replace('\','/')
+        if($relative -eq 'runtime/local-run.json' -or $relative -match '^runtime/(logs/captures|diagnostics/sessions)/[0-9a-f]{32}/[^/]+\.json$'){
+            $protected=@();if($diagnosticSessionFile){$protected+=@($diagnosticSessionFile,(Join-Path (Split-Path -Parent $diagnosticSessionFile) 'status.json'))}
+            Write-BoundedMetadataJson $next $full $Value 12 $protected;return
+        }
+    }
     [void][IO.Directory]::CreateDirectory((Convert-DiagnosticIOPath (Split-Path -Parent $Path)))
     $tmp=Join-Path (Split-Path -Parent $Path) ('.entry-'+[guid]::NewGuid().ToString('N')+'.tmp')
     try{[IO.File]::WriteAllText((Convert-DiagnosticIOPath $tmp),($Value|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false));Move-DiagnosticAtomicFile $tmp $Path}
@@ -275,11 +290,11 @@ function Stop-CaptureWindows{
         if($process -and !$process.WaitForExit(5000)){Stop-Verified $identity}
     }
 }
-function Start-CaptureWindow($Receipt,[long]$StartOffset){
+function Start-CaptureWindow($Receipt,[long]$StartOffset,[string]$StartFileIdentity){
     $id=[guid]::NewGuid().ToString('N')
     $directory=Join-Path $runtime ('logs/captures/'+$id)
     [void][IO.Directory]::CreateDirectory($directory)
-    Save-Json (Join-Path $directory 'session.json') ([ordered]@{Schema=1;Id=$id;StartedUtc=[DateTime]::UtcNow.ToString('o');ProjectRoot=$Root;ServerRoot=$next;Server=$Receipt.Server;FramePath=(Get-FramePath $next);StartOffset=$StartOffset})
+    Save-Json (Join-Path $directory 'session.json') ([ordered]@{Schema=1;Id=$id;StartedUtc=[DateTime]::UtcNow.ToString('o');ProjectRoot=$Root;ServerRoot=$next;Server=$Receipt.Server;FramePath=(Get-FramePath $next);StartOffset=$StartOffset;StartFileIdentity=$StartFileIdentity})
     $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $Root 'Tool/Capture-Frames.ps1'),'-Mode','Watch','-Root',$Root,'-ServerRoot',$next,'-CaptureId',$id)
     $argumentLine=($arguments|ForEach-Object{if($_ -match '^[-a-zA-Z0-9]+$'){[string]$_}else{ConvertTo-LocalCandidateArgument ([string]$_)}}) -join ' '
     # Like the server, the viewer must survive the invoking shell's process job.
@@ -304,26 +319,57 @@ function Start-CaptureWindow($Receipt,[long]$StartOffset){
     Write-Host ('抓包已就绪；完整帧日志：'+$Receipt.Capture.FrameLog)
     Write-Host ('本次抓包显示日志：'+$Receipt.Capture.PacketLog)
 }
+function Get-ProvedServerHandle($Identity){
+    if(!$Identity){return $null}
+    if([int]$Identity.ProcessId -le 0 -or [long]$Identity.StartedUtcTicks -le 0 -or !$Identity.ExecutablePath){throw 'Incomplete server identity prevents shutdown verification.'}
+    $rows=@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Identity.ProcessId) -ErrorAction Stop)
+    if(!$rows.Count){return $null}
+    $process=$null
+    try{
+        try{$process=Get-Process -Id ([int]$Identity.ProcessId) -ErrorAction Stop;[void]$process.Handle}
+        catch{
+            if(!@(Get-CimInstance Win32_Process -Filter ('ProcessId='+[int]$Identity.ProcessId) -ErrorAction Stop).Count){return $null}
+            throw
+        }
+        if($process.HasExited -or $process.StartTime.ToUniversalTime().Ticks -ne [long]$Identity.StartedUtcTicks){$process.Dispose();return $null}
+        if(!$rows[0].ExecutablePath -or !(Same-Path $rows[0].ExecutablePath $Identity.ExecutablePath)){throw 'Server executable path could not be verified before shutdown.'}
+        return $process
+    }catch{if($process){$process.Dispose()};throw}
+}
 function Stop-Local{
+    $serverExitFailures=[Collections.Generic.List[string]]::new()
     $receipt=Read-Json $receiptFile
     Request-DiagnosticStop $receipt
     $owned=@(Owned-Clients $receipt)
     foreach($p in @($owned|Sort-Object @{Expression={if([IO.Path]::GetFileName($_.ExecutablePath) -eq 'DNF100Launcher.exe'){1}else{0}}})){Stop-Verified $p}
     $servers=@(Find-Servers)
     if($servers.Count){
+        $serverHandles=@{}
+        try{
+        foreach($identity in $servers){
+            $handle=Get-ProvedServerHandle $identity
+            if($handle){$serverHandles[$identity.ProcessId]=$handle}
+        }
         & $dotnet $hostFile --request-stop --root $next | Out-Host
         if($LASTEXITCODE -ne 0){throw 'Server stop request failed; existing artifacts were preserved.'}
         foreach($identity in $servers){
-            $p=Get-Process -Id $identity.ProcessId -ErrorAction SilentlyContinue
+            $p=$serverHandles[$identity.ProcessId]
+            $forced=$false
             if($p -and !$p.WaitForExit(25000)){
+                $forced=$true
                 $live=Match-Identity $identity
                 if(Is-Server $live){Write-Warning 'Server shutdown timed out; ending the verified project process.';Stop-Verified $identity}
             }
+            if($p -and !$forced -and $p.HasExited -and $p.ExitCode -ne 0){
+                $serverExitFailures.Add(('Server PID='+$identity.ProcessId+' exited with code '+$p.ExitCode+' during shutdown.'))
+            }
         }
+        }finally{foreach($handle in $serverHandles.Values){$handle.Dispose()}}
     }
     if(@(Find-Servers).Count){throw 'The project server is still running; startup was cancelled.'}
     Stop-CaptureWindows
     Wait-DiagnosticStop $receipt
+    if($serverExitFailures.Count){throw (($serverExitFailures -join ' ')+' Runtime logs and the receipt were preserved.')}
     if(Test-Path -LiteralPath $receiptFile){Remove-Item -LiteralPath $receiptFile -Force}
     Write-Host ('Closed this project: client processes='+$owned.Count+'; server processes='+$servers.Count)
 }
@@ -349,6 +395,7 @@ try{
     }
     Stop-Local
     if($Mode -eq 'Stop'){exit 0}
+    [Serve100.Infrastructure.Diagnostics.BoundedLogFile]::MaintainRuntimeHistory($next,(Get-FramePath $next),[string[]](Get-BoundedProtectedPaths $next))
     if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     if(!$isolated){
         $clientInfo=Prepare-LocalConfig
@@ -373,7 +420,12 @@ try{
     if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     [void][IO.Directory]::CreateDirectory($runtime)
     $framePath=Get-FramePath $next
-    $captureStartOffset=File-Length $framePath
+    $captureStartOffset=0L;$captureStartFileIdentity=''
+    if([IO.File]::Exists($framePath)){
+        $captureSource=Open-CaptureReadFile $framePath
+        try{$captureStartOffset=$captureSource.Length;$captureStartFileIdentity=$captureSource.Identity}
+        finally{$captureSource.Stream.Dispose()}
+    }
     $runId=[guid]::NewGuid().ToString('N')
     $sessionDir=Join-Path $runtime ('diagnostics/sessions/'+$runId)
     Assert-LocalCandidateNoReparse $runtime $sessionDir
@@ -384,15 +436,15 @@ try{
     $launcherArchives=@()
     if(Test-Path -LiteralPath $launcherLog -PathType Leaf){
         $archive=Join-Path $sessionDir 'archived-launcher-before-start.log'
-        [IO.File]::Copy($launcherLog,$archive,$false)
+        Write-BoundedMetadataText $next $archive ([IO.File]::ReadAllText($launcherLog,[Text.UTF8Encoding]::new($false,$true))) $false @($diagnosticSessionFile)
         $launcherArchives=@([ordered]@{Path=$archive;Kind='PreviousRunArchive';CreatedUtc=[DateTime]::UtcNow.ToString('o')})
     }
     $installed=Read-Json (Join-Path $runtime 'installed-source.json')
     $buildIdentity=Read-Json (Join-Path $next 'artifacts/build/identity.json')
     $diagnosticSession=[ordered]@{Schema=1;ProjectRoot=$Root;ServerRoot=$next;RunId=$runId;StartUtc=[DateTime]::UtcNow.ToString('o');ClientDirectory=$(if($ServerOnly){''}else{$clientInfo.Client});Server=$null;Launcher=$null;ClientProcesses=@();
         SourceCommit=(& git -C $Root rev-parse HEAD 2>$null);SourceDigest=$installed.SourceDigest;BuildId=$buildIdentity.BuildId;
-        FrameLogPath=$framePath;FrameStartOffset=$captureStartOffset;StandardOutPath=(Join-Path $runtime 'local-server.stdout.log');StandardOutStartOffset=(File-Length (Join-Path $runtime 'local-server.stdout.log'));
-        StandardErrPath=(Join-Path $runtime 'local-server.stderr.log');StandardErrStartOffset=(File-Length (Join-Path $runtime 'local-server.stderr.log'));
+        FrameLogPath=$framePath;FrameStartOffset=$captureStartOffset;FrameStartFileIdentity=$captureStartFileIdentity;StandardOutPath=(Join-Path $runtime 'local-server.stdout.log');StandardOutStartOffset=(File-Length (Join-Path $runtime 'local-server.stdout.log'));StandardOutStartFileIdentity=(Log-FileIdentity (Join-Path $runtime 'local-server.stdout.log'));
+        StandardErrPath=(Join-Path $runtime 'local-server.stderr.log');StandardErrStartOffset=(File-Length (Join-Path $runtime 'local-server.stderr.log'));StandardErrStartFileIdentity=(Log-FileIdentity (Join-Path $runtime 'local-server.stderr.log'));
         ServerEventsPath=(Join-Path $runtime ('logs/server/'+$runId+'/events.jsonl'));ServerEventsStartOffset=0;
         ClientMonitorLogPath=(Join-Path $sessionDir 'monitor.jsonl');ClientMonitorStartOffset=0;LauncherLogPath=$launcherLog;LauncherLogStartOffset=0;LauncherLogSnapshots=$launcherArchives;Capture=$null}
     Save-DiagnosticSession
@@ -405,9 +457,7 @@ try{
     # after PowerShell exits; CMD owns only the two project log file handles.
     $startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0}
     if($next.Contains('%') -or $dotnet.Contains('%')){throw 'Percent characters are unsupported in the server launch path.'}
-    $launchHeading='=== server launch '+[DateTime]::UtcNow.ToString('o')+' ==='+[Environment]::NewLine
-    foreach($logName in @('local-server.stdout.log','local-server.stderr.log')){[IO.File]::AppendAllText((Join-Path $runtime $logName),$launchHeading,[Text.UTF8Encoding]::new($false))}
-    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" --run-id '+$runId+' 1>>"'+(Join-Path $runtime 'local-server.stdout.log')+'" 2>>"'+(Join-Path $runtime 'local-server.stderr.log')+'""'
+    $command='"'+(Join-Path $env:SystemRoot 'System32/cmd.exe')+'" /d /v:off /s /c ""'+$dotnet+'" "'+$hostFile+'" --root "'+$next+'" --run-id '+$runId+' --bounded-console 1>NUL 2>NUL"'
     $created=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$command;CurrentDirectory=$next;ProcessStartupInformation=$startup}
     if($created.ReturnValue -ne 0){throw ('Server process creation failed: '+$created.ReturnValue)}
     $spawnDeadline=[DateTime]::UtcNow.AddSeconds(10)
@@ -438,7 +488,7 @@ try{
         Start-Sleep -Milliseconds 200
     }while($true)
     Write-Host ('Server ready. PID='+$server.Id)
-    if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset}
+    if(!$NoCapture){Start-CaptureWindow $receipt $captureStartOffset $captureStartFileIdentity}
     else{Write-Host 'Capture window disabled; complete server frame logging remains enabled.'}
     if($receipt.Capture){$diagnosticSession.Capture=[ordered]@{PacketLogPath=$receipt.Capture.PacketLog;ViewerLogPath=$receipt.Capture.ErrorLog;StatusPath=(Join-Path $receipt.Capture.Directory 'status.json')};Save-DiagnosticSession}
     if(!$ServerOnly){

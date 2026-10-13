@@ -15,11 +15,13 @@ public static class Program
     public static async Task<int> Main(string[] args)
     {
         RuntimeLogging? runtimeLog=null;
+        BoundedConsoleTextWriter? boundedOut=null,boundedError=null;
+        var originalOut=Console.Out;var originalError=Console.Error;
         UnhandledExceptionEventHandler? fatalHandler=null;
         EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
         try
         {
-            string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false;string? evidenceRoot=null,runId=null;
+            string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
             {
                 // BAT supplies its own default root; a later explicit root keeps the existing override contract.
@@ -29,11 +31,19 @@ public static class Program
                 else if(args[i]=="--check-inputs" && !checkInputs)checkInputs=true;
                 else if(args[i]=="--evidence-root" && evidenceRoot==null && i+1<args.Length)evidenceRoot=args[++i];
                 else if(args[i]=="--run-id" && runId==null && i+1<args.Length)runId=args[++i];
+                else if(args[i]=="--bounded-console" && !boundedConsole)boundedConsole=true;
                 else throw new ArgumentException("Supported arguments: [--root <directory>] [--request-stop | --prepare-client | --check-inputs [--evidence-root <readonly directory>]]");
             }
             if((requestStop?1:0)+(prepareClient?1:0)+(checkInputs?1:0)>1 || evidenceRoot!=null && !checkInputs)
                 throw new ArgumentException("Stop, client preparation and input precheck are separate operations; --evidence-root is for --check-inputs only");
             if(runId!=null && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--run-id is for a server run only");
+            if(boundedConsole && (requestStop || prepareClient || checkInputs))throw new ArgumentException("--bounded-console is for a server run only");
+            if(boundedConsole)
+            {
+                boundedOut=new(root,"stdout");Console.SetOut(boundedOut);
+                boundedError=new(root,"stderr");Console.SetError(boundedError);
+                Console.WriteLine("=== server launch "+DateTimeOffset.UtcNow.ToString("o")+" ===");
+            }
             using var effective=EffectiveConfiguration.Load(root);
             if(checkInputs)
             {
@@ -119,7 +129,7 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),script,()=>sp.GetRequiredService<TcpServer>().GamePort));
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>()));
             }
-            builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics));
+            builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));
             builder.Services.AddSingleton<IDiagnosticSink>(sp=>sp.GetRequiredService<JsonLinesDiagnosticSink>());
             builder.Services.AddSingleton(sp=>new TcpServer(options,RouteRegistry.Foundation(gameplay.LocalAccountEnabled
                     ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
@@ -169,6 +179,11 @@ public static class Program
             if(fatalHandler!=null)AppDomain.CurrentDomain.UnhandledException-=fatalHandler;
             if(unobservedHandler!=null)TaskScheduler.UnobservedTaskException-=unobservedHandler;
             if(runtimeLog!=null){try{await runtimeLog.DisposeAsync();}catch(Exception error){Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{Outcome="RuntimeLogDrainFailed",RunId=runtimeLog.RunId,Error=error.ToString()}));}}
+            Console.SetOut(originalOut);Console.SetError(originalError);
+            Exception? consoleFailure=null;
+            foreach(var writer in new[]{boundedOut,boundedError})
+                try{writer?.Dispose();}catch(Exception error){consoleFailure??=error;originalError.WriteLine("Bounded console drain failed: "+error);}
+            if(consoleFailure!=null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(consoleFailure).Throw();
         }
     }
     private static void WriteFatal(RuntimeLogging logger,Exception error,string origin)

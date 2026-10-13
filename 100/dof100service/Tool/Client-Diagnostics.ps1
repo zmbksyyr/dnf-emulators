@@ -197,6 +197,7 @@ if(![string]::Equals([IO.Path]::GetFullPath($SessionFile),$expectedSession,[Stri
 $allowedServer=Join-Path $Root 'Server';$allowedWork=([IO.Path]::GetFullPath((Join-Path $Root 'Work'))).TrimEnd('\')+'\'
 if(![string]::Equals($ServerRoot,$allowedServer,[StringComparison]::OrdinalIgnoreCase) -and !$ServerRoot.StartsWith($allowedWork,[StringComparison]::OrdinalIgnoreCase)){throw 'ServerRoot must belong to this project or its isolated Work directory.'}
 . (Join-Path $PSScriptRoot 'Read-MiniDump.ps1') -Library
+. (Join-Path $PSScriptRoot 'Bounded-Logs.ps1')
 $utf8=[Text.UTF8Encoding]::new($false)
 $statusPath=Join-Path $sessionDirectory 'status.json';$stopPath=Join-Path $sessionDirectory 'stop.request'
 $tracked=@{};$pending=@{};$baselineFiles=@{};$newFiles=@{};$claimedFiles=@{};$hashCache=@{};$nativeLogBaselines=@{};$nativeLogInitial=@{};$incidents=[Collections.Generic.List[object]]::new()
@@ -205,6 +206,9 @@ $issues=[Collections.Generic.List[string]]::new();$omittedIssueCount=0L;$totalIn
 $state='Starting';$start=[DateTime]::UtcNow;$clientDirectory='';$monitorIdentity=$null;$maximumLoopMilliseconds=0.0;$maximumFileScanGapMilliseconds=0.0;$lastFileScanCompleted=[DateTime]::MinValue;$fileScanCount=0L
 
 function Write-DiagnosticJson([string]$Path,$Value){
+    if([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path)) -eq $sessionDirectory){
+        Write-BoundedMetadataJson $ServerRoot $Path $Value 20 @($SessionFile,$statusPath);return
+    }
     $temporary=Join-Path ([IO.Path]::GetDirectoryName($Path)) ('.w-'+[Guid]::NewGuid().ToString('N').Substring(0,12)+'.tmp')
     $sourcePath=Convert-DiagnosticIOPath $temporary;$targetPath=Convert-DiagnosticIOPath $Path
     try{
@@ -219,7 +223,7 @@ function Read-DiagnosticSession{
     return $value
 }
 function Write-DiagnosticLog([string]$Message,[string]$Exception='',$Data=$null,[int]$TargetProcessId=0){
-    if($monitorLog){$monitorLog.WriteLine(([ordered]@{TimeUtc=[DateTime]::UtcNow.ToString('o');RunId=$RunId;ProcessId=$(if($TargetProcessId){$TargetProcessId}else{$PID});MonitorProcessId=$PID;Outcome=($Message.Split(' ')[0]);Message=$Message;Exception=$Exception;Data=$Data}|ConvertTo-Json -Depth 12 -Compress));$monitorLog.Flush()}
+    if($monitorLog){Write-BoundedMetadataText $ServerRoot $logPath ([ordered]@{TimeUtc=[DateTime]::UtcNow.ToString('o');RunId=$RunId;ProcessId=$(if($TargetProcessId){$TargetProcessId}else{$PID});MonitorProcessId=$PID;Outcome=($Message.Split(' ')[0]);Message=$Message;Exception=$Exception;Data=$Data}|ConvertTo-Json -Depth 12 -Compress) $true @($SessionFile,$statusPath)}
 }
 function Add-DiagnosticIssue([string]$Message){if(!$issues.Contains($Message)){if($issues.Count -lt 64){$issues.Add($Message)}else{$script:omittedIssueCount++};Write-DiagnosticLog ('ISSUE '+$Message)}}
 function Save-DiagnosticStatus([string]$State){
@@ -558,7 +562,7 @@ try{
     $session=Read-DiagnosticSession;$start=[DateTime]::Parse([string]$session.StartUtc).ToUniversalTime();$clientDirectory=if($session.ClientDirectory){[IO.Path]::GetFullPath([string]$session.ClientDirectory).TrimEnd('\','/')}else{''}
     $logPath=if($session.ClientMonitorLogPath){[IO.Path]::GetFullPath([string]$session.ClientMonitorLogPath)}else{Join-Path $sessionDirectory 'monitor.jsonl'}
     if(!$logPath.StartsWith($sessionDirectory+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'ClientMonitorLogPath must be inside this diagnostic session.'}
-    $monitorLog=[IO.StreamWriter]::new([IO.FileStream]::new((Convert-DiagnosticIOPath $logPath),'Append','Write',[IO.FileShare]::ReadWrite),$utf8)
+    $monitorLog=$true
     Write-DiagnosticLog ('START run='+$RunId+' passive monitor; debugger=false')
     $self=Get-Process -Id $PID;$monitorIdentity=@{ProcessId=$PID;ExecutablePath=$self.Path;StartedUtcTicks=$self.StartTime.ToUniversalTime().Ticks};$self.Dispose()
     Add-Type -ReferencedAssemblies @('System.Management','System.Core') -TypeDefinition @'
@@ -704,5 +708,4 @@ public sealed class ClientDiagnosticBirthSource : IDisposable {
             $incident.BundleProcess.Dispose()
         }
     }
-    if($monitorLog){$monitorLog.Dispose()}
 }

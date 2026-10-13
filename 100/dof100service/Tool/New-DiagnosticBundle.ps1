@@ -23,6 +23,14 @@ $bundleErrors=[Collections.Generic.List[string]]::new()
 $bundleRemaining=$LogBudgetBytes
 $bundleDirectory='';$bundleSafeIncident='';$bundleSession=$null;$bundleIncident=$null;$bundleCreated=$false
 $bundleComparison=[StringComparison]::OrdinalIgnoreCase
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
+
+function Read-BundleSharedText([string]$Path){
+    $stream=[IO.FileStream]::new((Get-BundleIOPath $Path),'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader=$null
+    try{$reader=[IO.StreamReader]::new($stream,$bundleUtf8);return $reader.ReadToEnd()}
+    finally{if($reader){$reader.Dispose()}else{$stream.Dispose()}}
+}
 
 function Get-BundleNormalPath([string]$Path){
     if($Path.StartsWith('\\?\UNC\',[StringComparison]::OrdinalIgnoreCase)){return '\\'+$Path.Substring(8)}
@@ -186,18 +194,32 @@ function Test-CompleteJsonLine([IO.MemoryStream]$Line,$Entry){
         if($Entry.InvalidJsonRecords -le 8){Add-EntryError $Entry 'InvalidCompleteJsonRecord' $_.Exception.Message}
     }
 }
-function Copy-LogSnapshot([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool]$JsonLines=$false){
+function Copy-LogSnapshot([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool]$JsonLines=$false,[string]$StartFileIdentity='',$OpenedSource=$null,[bool]$RetentionGap=$false){
     $entry=New-Entry $Kind $Path;$entry.RequestedStartOffset=$StartOffset
+    $entry['RequestedStartFileIdentity']=$StartFileIdentity;$entry['RetentionGap']=$RetentionGap
     $nativeLog=$Kind -eq 'NativeClientLog'
     $entry['ContentFormat']=if($nativeLog){'RAW_NATIVE_TEXT_UNKNOWN_ENCODING'}elseif($JsonLines){'JSONL'}elseif([IO.Path]::GetExtension($Path) -eq '.json'){'JSON_DOCUMENT'}else{'TEXT'}
     $source=$null;$target=$null;$hash=$null;$line=$null;$before=$null;$targetPath=''
     try{
         $full=if($nativeLog){Assert-ArtifactPath $Path 'NativeClientLog'}else{Assert-LogPath $Path};$entry.SourcePath=$full
         if($StartOffset -lt 0){throw 'The source start offset cannot be negative.'}
-        $before=Get-FileMetadata $full
+        if($OpenedSource){
+            Assert-NoReparse (Get-BundleNormalPath $OpenedSource.Path)
+            $source=$OpenedSource.Stream;$full=Get-BundleNormalPath $OpenedSource.Path;$entry.SourcePath=$full
+            $end=[long]$OpenedSource.Length;$before=@{Length=$end;LastWriteUtc=$null}
+            $entry['SourceMetadataScope']='Opened source handle and fixed captured length'
+        }else{
+            $before=Get-FileMetadata $full
+            $source=[IO.FileStream]::new((Get-BundleIOPath $full),'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete),131072)
+            $end=$source.Length
+        }
         $entry.SourceLengthBefore=$before.Length;$entry.SourceLastWriteUtcBefore=$before.LastWriteUtc
-        $source=[IO.FileStream]::new((Get-BundleIOPath $full),'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete),131072)
-        $end=$source.Length;$entry.SnapshotEndOffset=$end
+        $entry['SourceIdentity']=Get-CaptureFileIdentity $source;$entry.SnapshotEndOffset=$end
+        if($StartOffset -gt 0 -and (!$StartFileIdentity -or $StartFileIdentity -cne $entry.SourceIdentity) -and !$nativeLog){
+            $StartOffset=0;$entry.RetentionGap=$true
+            Add-EntryError $entry 'UnverifiedSessionStart' 'The session offset has no matching source identity; retained bytes are collected from zero and are not complete session history.'
+        }
+        if($entry.RetentionGap){Add-EntryError $entry 'RetentionGap' 'The session start generation is unavailable or unverified; only currently retained source ranges are collected.'}
         if($StartOffset -gt $end){$entry.Status='SourceTruncated';throw 'The source is shorter than its session start offset.'}
         $available=$end-$StartOffset
         if($available -gt 0 -and $bundleRemaining -le 0){
@@ -230,7 +252,7 @@ function Copy-LogSnapshot([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool
         $entry.CapturedStartOffset=$start
         $copyLength=$end-$start
         if((Get-FreeBytes $bundleDirectory) -lt $copyLength+16MB){$entry.Status='InsufficientDiskSpace';throw 'Insufficient disk space for this log snapshot and metadata reserve.'}
-        $name=('{0:D3}-{1}{2}' -f $bundleEntries.Count,($Kind -replace '[^A-Za-z0-9_-]','_'),[IO.Path]::GetExtension($full))
+        $name=('{0:D3}-{1}{2}' -f $bundleEntries.Count,($Kind -replace '[^A-Za-z0-9_-]','_'),[IO.Path]::GetExtension($Path))
         $targetPath=Join-Path $bundleDirectory ('evidence/'+$name)
         $target=[IO.FileStream]::new((Get-BundleIOPath $targetPath),'CreateNew','Write',[IO.FileShare]::Read,131072)
         $hash=[Security.Cryptography.SHA256]::Create();$buffer=New-Object byte[] 131072
@@ -279,7 +301,7 @@ function Copy-LogSnapshot([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool
         }
         if(!$nativeLog -and $entry.IncompleteTailBytes -gt 0){Add-EntryError $entry 'IncompleteTail' ('Retained '+$entry.IncompleteTailBytes+' bytes after the last newline; this tail is not a complete record.')}
         if($entry.JsonValidationSkippedRecords){Add-EntryError $entry 'JsonValidationBounded' ('Retained but did not parse '+$entry.JsonValidationSkippedRecords+' JSON records larger than 4 MiB.')}
-        $entry.Complete=($jsonDocumentValid -and $entry.OmittedPrefixBytes -eq 0 -and ($nativeLog -or $entry.IncompleteTailBytes -eq 0) -and $entry.InvalidJsonRecords -eq 0 -and $entry.JsonValidationSkippedRecords -eq 0)
+        $entry.Complete=(!$entry.RetentionGap -and $jsonDocumentValid -and $entry.OmittedPrefixBytes -eq 0 -and ($nativeLog -or $entry.IncompleteTailBytes -eq 0) -and $entry.InvalidJsonRecords -eq 0 -and $entry.JsonValidationSkippedRecords -eq 0)
         $entry.Status=if($nativeLog){if($entry.Complete){'NativeTextReference'}else{'NativeTextReferenceIncomplete'}}elseif($entry.Complete){'SnapshotCollected'}else{'SnapshotIncomplete'}
     }catch{
         if($entry.Status -eq 'Pending'){$entry.Status='ReadFailed'}
@@ -292,12 +314,44 @@ function Copy-LogSnapshot([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool
             $entry.SHA256=Get-BundleSHA256 $partial;$entry.HashScope='IncompleteCapturedByteRange'
         }
     }finally{
-        if($source){$source.Dispose()};if($target){$target.Dispose()};if($hash){$hash.Dispose()};if($line){$line.Dispose()}
-        if($before){
+        if($OpenedSource -and $source -and $before){
+            # The pathname may now refer to a different generation or disappear.
+            # Post-read length belongs to the same opened identity as the bytes.
+            $entry.SourceLengthAfter=$source.Length;$entry.SourceChanged=$source.Length -ne $before.Length
+            if($entry.SourceChanged){Add-EntryError $entry 'SourceChanged' 'The opened source grew or shortened after its captured byte boundary.';$entry.Complete=$false;$entry.Status='SourceChanged'}
+        }elseif($before){
             Set-AfterMetadata $entry $entry.SourcePath $before
             if($entry.SourceChanged){$entry.Complete=$false;$entry.Status='SourceChanged'}
         }
+        if($source -and !$OpenedSource){$source.Dispose()};if($target){$target.Dispose()};if($hash){$hash.Dispose()};if($line){$line.Dispose()}
     }
+}
+function Copy-RetainedLogSnapshots([string]$Kind,[string]$Path,[long]$StartOffset=0,[bool]$JsonLines=$false,[string]$StartFileIdentity=''){
+    $snapshot=$null
+    try{
+        $full=Assert-LogPath $Path
+        $snapshot=Open-CaptureSourceSnapshot (Get-BundleIOPath $full)
+        if(!$snapshot.Sources.Count){Copy-LogSnapshot $Kind $Path $StartOffset $JsonLines $StartFileIdentity;return}
+        $sources=@($snapshot.Sources);$startIndex=0;$matched=$false;$gap=$false
+        if($StartFileIdentity){
+            for($index=0;$index -lt $sources.Count;$index++){
+                if($sources[$index].Identity -ceq $StartFileIdentity){$startIndex=$index;$matched=$true;break}
+            }
+            if(!$matched){$gap=$true}
+        }elseif($StartOffset -gt 0){$gap=$true}
+        for($index=$startIndex;$index -lt $sources.Count;$index++){
+            $offset=if($matched -and $index -eq $startIndex){$StartOffset}else{0L}
+            if($offset -gt $sources[$index].Length){$offset=0L;$gap=$true}
+            Copy-LogSnapshot $Kind $Path $offset $JsonLines $sources[$index].Identity $sources[$index] $gap
+            $entry=$bundleEntries[$bundleEntries.Count-1]
+            $entry['SessionRequestedStartOffset']=$StartOffset;$entry['SessionRequestedStartFileIdentity']=$StartFileIdentity
+            $entry['HistoryScope']='Captured ranges of currently retained generations; not full runtime history'
+            $entry['SkippedDuringOpen']=$snapshot.SkippedDuringOpen
+            if($snapshot.SkippedDuringOpen.Count){$entry.RetentionGap=$true;$entry.Complete=$false;if($entry.Status -eq 'SnapshotCollected'){$entry.Status='SnapshotIncomplete'};Add-EntryError $entry 'RetainedSourceEvictedDuringOpen' 'A source discovered during enumeration was evicted before its read handle could be opened.'}
+        }
+    }catch{
+        $entry=New-Entry $Kind $Path;$entry.Status='ReadFailed';Add-EntryError $entry (Get-ReadErrorCode $_.Exception) $_.Exception.Message
+    }finally{if($snapshot){foreach($source in $snapshot.Sources){$source.Stream.Dispose()}}}
 }
 function Collect-IncidentArtifact($Artifact){
     $kind=[string](Get-Field $Artifact 'Kind' '');$path=[string](Get-Field $Artifact 'Path' (Get-Field $Artifact 'SourcePath' ''))
@@ -497,7 +551,7 @@ try{
     $toolProject=Get-FullSafePath (Split-Path -Parent $PSScriptRoot)
     $sessionPath=Get-FullSafePath $SessionFile;Assert-NoReparse $sessionPath
     if(([IO.FileInfo]::new((Get-BundleIOPath $sessionPath))).Length -gt 1MB){throw 'Session metadata exceeds the 1-MiB safety limit.'}
-    $bundleSession=[IO.File]::ReadAllText((Get-BundleIOPath $sessionPath),$bundleUtf8)|ConvertFrom-Json
+    $bundleSession=(Read-BundleSharedText $sessionPath)|ConvertFrom-Json
     if((Get-Field $bundleSession 'Schema') -ne 1){throw 'Unsupported diagnostic session schema.'}
     $bundleProjectRoot=Get-FullSafePath ([string]$bundleSession.ProjectRoot)
     if(!$bundleProjectRoot.Equals($toolProject,$bundleComparison)){throw 'Session ProjectRoot does not match this tool checkout.'}
@@ -511,7 +565,7 @@ try{
     if(!(Test-Within $incidentPath $bundleSessionDirectory) -or [IO.Path]::GetExtension($incidentPath) -ne '.json'){throw 'Incident file must be a JSON receipt inside this session.'}
     Assert-NoReparse $incidentPath;$bundleSafeIncident=$incidentPath
     if(([IO.FileInfo]::new((Get-BundleIOPath $incidentPath))).Length -gt 16MB){throw 'Incident metadata exceeds the 16-MiB safety limit; original retained in place.'}
-    $bundleIncident=[IO.File]::ReadAllText((Get-BundleIOPath $incidentPath),$bundleUtf8)|ConvertFrom-Json
+    $bundleIncident=(Read-BundleSharedText $incidentPath)|ConvertFrom-Json
     if((Get-Field $bundleIncident 'Schema') -ne 1 -or [string]$bundleIncident.Id -notmatch '^[0-9a-fA-F]{32}$'){throw 'Invalid incident schema or ID.'}
     $bundleClientDirectory=''
     if(Get-Field $bundleSession 'ClientDirectory'){$bundleClientDirectory=Get-FullSafePath ([string]$bundleSession.ClientDirectory);Assert-NoReparse $bundleClientDirectory}
@@ -532,9 +586,9 @@ try{
     Write-BundleJson (Join-Path $bundleDirectory 'session.json') $safeSession
 
     $logs=@(
-        @{Kind='Frames';Path=(Get-Field $bundleSession 'FrameLogPath');Offset=(Get-Field $bundleSession 'FrameStartOffset' 0);Json=$true},
-        @{Kind='ServerStdout';Path=(Get-Field $bundleSession 'StandardOutPath');Offset=(Get-Field $bundleSession 'StandardOutStartOffset' 0);Json=$false},
-        @{Kind='ServerStderr';Path=(Get-Field $bundleSession 'StandardErrPath');Offset=(Get-Field $bundleSession 'StandardErrStartOffset' 0);Json=$false},
+        @{Kind='Frames';Path=(Get-Field $bundleSession 'FrameLogPath');Offset=(Get-Field $bundleSession 'FrameStartOffset' 0);Identity=(Get-Field $bundleSession 'FrameStartFileIdentity' '');Json=$true},
+        @{Kind='ServerStdout';Path=(Get-Field $bundleSession 'StandardOutPath');Offset=(Get-Field $bundleSession 'StandardOutStartOffset' 0);Identity=(Get-Field $bundleSession 'StandardOutStartFileIdentity' '');Json=$false},
+        @{Kind='ServerStderr';Path=(Get-Field $bundleSession 'StandardErrPath');Offset=(Get-Field $bundleSession 'StandardErrStartOffset' 0);Identity=(Get-Field $bundleSession 'StandardErrStartFileIdentity' '');Json=$false},
         @{Kind='ServerEvents';Path=(Get-Field $bundleSession 'ServerEventsPath');Offset=(Get-Field $bundleSession 'ServerEventsStartOffset' 0);Json=$true},
         @{Kind='ClientMonitor';Path=(Get-Field $bundleSession 'ClientMonitorLogPath');Offset=(Get-Field $bundleSession 'ClientMonitorStartOffset' 0);Json=$true},
         @{Kind='Launcher';Path=(Get-Field $bundleSession 'LauncherLogPath');Offset=(Get-Field $bundleSession 'LauncherLogStartOffset' 0);Json=$false}
@@ -547,7 +601,7 @@ try{
         if($null -ne $snapshot){$logs+=@{Kind='LauncherSnapshot';Path=(Get-Field $snapshot 'Path');Offset=0;Json=$false;Context=(Get-Field $snapshot 'Kind' 'UnclassifiedSnapshot')}}
     }
     foreach($log in $logs){
-        if($log.Path){Copy-LogSnapshot $log.Kind ([string]$log.Path) ([long]$log.Offset) ([bool]$log.Json);if($log.Context){$bundleEntries[$bundleEntries.Count-1]['Context']=$log.Context}}
+        if($log.Path){Copy-RetainedLogSnapshots $log.Kind ([string]$log.Path) ([long]$log.Offset) ([bool]$log.Json) ([string]$log.Identity);if($log.Context){$bundleEntries[$bundleEntries.Count-1]['Context']=$log.Context}}
         else{Add-Missing ($log.Kind+' path not recorded in session; this log could not be collected.')}
     }
     # One server run only: run.json and synchronous emergency fatal records.

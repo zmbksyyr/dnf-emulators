@@ -26,7 +26,17 @@ internal static partial class Program
   (0x374F2E8,0x5078CC0,4),(0x374DAE7,0x5078CC0,5),
   (0x374A40E,0x4FB40F0,6),(0x3A41CCB,0x4FD0F70,7),
   (0x4FB1D9F,0x4FD15D0,8)}; // native outgoing body -> local plaintext codec
- static void Log(string value){if(LogPath.Length!=0)File.AppendAllText(LogPath,$"{DateTime.Now:O} {value}{Environment.NewLine}");}
+ static readonly object LogGate=new();
+ // One MiB is reserved for this independent executable in the 100 MiB runtime budget.
+ static void Log(string value){
+  if(LogPath.Length==0)return;
+  var record=new UTF8Encoding(false,true).GetBytes($"{DateTime.Now:O} {value}{Environment.NewLine}");
+  const long limit=1024*1024;
+  if(record.LongLength>limit)throw new IOException("Launcher log record exceeds its one MiB quota");
+  lock(LogGate){using var output=new FileStream(LogPath,FileMode.OpenOrCreate,FileAccess.Write,FileShare.ReadWrite);
+   if(output.Length>limit-record.LongLength)output.SetLength(0);
+   output.Position=output.Length;output.Write(record);output.Flush();}
+ }
  static int Main(string[] args)
  {
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");

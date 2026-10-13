@@ -5,9 +5,14 @@ param([ValidateSet('Menu','Start','Snapshot','Network','Watch')][string]$Mode='M
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
-$taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server'
+$taskRoot=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+$taskNext=if($ServerRoot){[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')}else{Join-Path $taskRoot 'Server'}
 . (Join-Path $PSScriptRoot 'Runtime-Config.ps1')
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 try {
+    $taskAllowedNext=Join-Path $taskRoot 'Server'
+    $taskAllowedWork=([IO.Path]::GetFullPath((Join-Path $taskRoot 'Work'))).TrimEnd('\')+'\'
+    if(![string]::Equals($taskNext,$taskAllowedNext,[StringComparison]::OrdinalIgnoreCase) -and !$taskNext.StartsWith($taskAllowedWork,[StringComparison]::OrdinalIgnoreCase)){throw 'Capture ServerRoot must belong to this project.'}
     if($Mode -eq 'Watch') {
         & (Join-Path $PSScriptRoot 'Capture-Console.ps1') -Root $taskRoot -ServerRoot $ServerRoot -CaptureId $CaptureId
         exit $LASTEXITCODE
@@ -34,35 +39,24 @@ try {
         Write-Host "Private network capture: $taskCapture";exit 0
     }
     $taskFrame=Get-FramePath $taskNext
-    $taskFiles=@();$taskTotal=0;$taskRaw=0;$taskIncomplete=0
-    # Read complete retained files without changing the existing diagnostic writer.
-    $taskInputs=@(Get-ChildItem -LiteralPath ([IO.Path]::GetDirectoryName($taskFrame)) -File | Where-Object {
-        $_.Name -eq [IO.Path]::GetFileName($taskFrame) -or $_.Name -match ('^'+[Regex]::Escape([IO.Path]::GetFileName($taskFrame))+'\.\d+$')
-    } | Sort-Object @{Expression={if($_.Name -eq [IO.Path]::GetFileName($taskFrame)){0}else{[int]($_.Name.Split('.')[-1])}};Descending=$true})
-    if(!$taskInputs){throw 'No frame logs yet; start with Tool/Commands/START_SERVER.bat, reproduce the action, then snapshot'}
-    foreach($taskInput in $taskInputs) {
-        $taskTarget=Join-Path $taskOutput ($taskInput.Name+'.snapshot.jsonl')
-        $taskStream=[IO.File]::Open($taskInput.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
-        $taskEndsWithNewline=$true
-        if($taskStream.Length -gt 0){[void]$taskStream.Seek(-1,[IO.SeekOrigin]::End);$taskEndsWithNewline=$taskStream.ReadByte() -eq 10;[void]$taskStream.Seek(0,[IO.SeekOrigin]::Begin)}
-        $taskReader=[IO.StreamReader]::new($taskStream,[Text.UTF8Encoding]::new($false,$true))
-        $taskWriter=[IO.StreamWriter]::new($taskTarget,$false,[Text.UTF8Encoding]::new($false));$taskWriter.NewLine="`n"
-        $taskCount=0
-        try {
-            while($null -ne ($taskLine=$taskReader.ReadLine())) {
-                if(!$taskLine){continue}
-                try{$taskRecord=$taskLine|ConvertFrom-Json}
-                catch{if($taskReader.EndOfStream -and !$taskEndsWithNewline){$taskIncomplete++;break};throw 'Invalid complete JSON record in frame log'}
-                if(!$taskRecord.PSObject.Properties['Outcome'] -or !$taskRecord.PSObject.Properties['Length']){throw 'File is not a frame diagnostic log'}
-                $taskWriter.WriteLine($taskLine);$taskCount++;$taskTotal++
-                if($taskRecord.RawHex){$taskRaw++}
-            }
-        }finally{$taskWriter.Dispose();$taskReader.Dispose()}
-        $taskFiles+=@{Name=[IO.Path]::GetFileName($taskTarget);Records=$taskCount;SHA256=(Get-FileHash -LiteralPath $taskTarget -Algorithm SHA256).Hash}
-    }
+    $taskFiles=@();$taskTotal=0L;$taskRaw=0L;$taskIncomplete=0L;$taskIncompleteBytes=0L
+    # Open retained identities before reading. A writer can rename or delete
+    # them afterwards; each fixed byte boundary still belongs to its handle.
+    $taskSnapshot=Open-CaptureSourceSnapshot $taskFrame
+    try{
+        if(!$taskSnapshot.Sources.Count){throw 'No frame logs yet; start with Tool/Commands/START_SERVER.bat, reproduce the action, then snapshot'}
+        foreach($taskInput in $taskSnapshot.Sources){
+            $taskTarget=Join-Path $taskOutput ($taskInput.Name+'.snapshot.jsonl')
+            $taskCopied=Copy-CaptureCompleteLines $taskInput $taskTarget
+            $taskTotal+=$taskCopied.Records;$taskRaw+=$taskCopied.RawRecords
+            $taskIncomplete+=$taskCopied.DroppedPartialTailLines;$taskIncompleteBytes+=$taskCopied.DroppedPartialTailBytes
+            $taskFiles+=@{Name=[IO.Path]::GetFileName($taskTarget);SourceName=$taskInput.Name;SourceIdentity=$taskInput.Identity;CapturedSourceBytes=$taskInput.Length;Records=$taskCopied.Records;DroppedPartialTailBytes=$taskCopied.DroppedPartialTailBytes;SHA256=(Get-FileHash -LiteralPath $taskTarget -Algorithm SHA256).Hash}
+        }
+    }finally{foreach($taskInput in $taskSnapshot.Sources){$taskInput.Stream.Dispose()}}
     if($taskTotal -eq 0){throw 'No complete frame records found'}
-    $taskManifest=@{Schema=1;CreatedUtc=[DateTime]::UtcNow.ToString('o');Scope='Complete retained application-log lines; RawHex unchanged; newline normalized; no IP/TCP headers';
-        Records=$taskTotal;RawRecords=$taskRaw;DroppedPartialTailLines=$taskIncomplete;Files=$taskFiles;Private=$true;ClientUI='NOT_OBSERVED'}
+    $taskManifest=@{Schema=2;CreatedUtc=[DateTime]::UtcNow.ToString('o');CapturedUtc=$taskSnapshot.CapturedUtc;Scope='Complete lines inside captured retained-file byte boundaries; RawHex unchanged; newline normalized; no IP/TCP headers';
+        Retention='Automatic runtime logs are bounded to 100 MiB; older records may have been evicted. This export is not full history and excludes pending writer queues. Explicit evidence exports use the project storage budget separately.';
+        Records=$taskTotal;RawRecords=$taskRaw;DroppedPartialTailLines=$taskIncomplete;DroppedPartialTailBytes=$taskIncompleteBytes;SkippedDuringOpen=$taskSnapshot.SkippedDuringOpen;Files=$taskFiles;Private=$true;ClientUI='NOT_OBSERVED'}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'manifest.json'),($taskManifest|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
     Write-Host "Private application-frame snapshot: $taskOutput; records=$taskTotal raw=$taskRaw"
     if($taskRaw -eq 0){Write-Host 'Metadata only: restart normally with Tool/Commands/START_SERVER.bat to record full RawHex'}

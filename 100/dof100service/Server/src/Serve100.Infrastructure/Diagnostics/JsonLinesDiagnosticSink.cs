@@ -15,27 +15,29 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
     private readonly Channel<FrameTrace> _queue;
     private readonly Task _writer;
     public Task Completion => _writer;
-    public JsonLinesDiagnosticSink(string path, int capacity = 64)
-        : this(OpenFile(path, capacity), TimeProvider.System, TimeSpan.FromSeconds(1), capacity)
+    public JsonLinesDiagnosticSink(string path, int capacity = 64, string? ownedRoot = null)
+        : this(null, OpenFile(path, ownedRoot), TimeProvider.System, TimeSpan.FromSeconds(1), capacity)
     {
     }
     internal JsonLinesDiagnosticSink(Func<Stream> openOutput, TimeProvider timeProvider, TimeSpan flushInterval, int capacity = 64)
+        : this(openOutput, null, timeProvider, flushInterval, capacity) { }
+    private JsonLinesDiagnosticSink(Func<Stream>? openOutput, Func<BoundedLogFile>? openBounded,
+        TimeProvider timeProvider, TimeSpan flushInterval, int capacity)
     {
         if (capacity is < 1 or > 4096) throw new ArgumentOutOfRangeException(nameof(capacity));
-        ArgumentNullException.ThrowIfNull(openOutput);
+        if (openOutput is null && openBounded is null) throw new ArgumentNullException(nameof(openOutput));
         ArgumentNullException.ThrowIfNull(timeProvider);
         if (flushInterval <= TimeSpan.Zero || flushInterval.TotalMilliseconds > uint.MaxValue - 1)
             throw new ArgumentOutOfRangeException(nameof(flushInterval));
         _queue = Channel.CreateBounded<FrameTrace>(new BoundedChannelOptions(capacity)
         { SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false });
-        _writer = WriteAsync(openOutput, timeProvider, flushInterval);
+        _writer = WriteAsync(openOutput, openBounded, timeProvider, flushInterval);
     }
-    private static Func<Stream> OpenFile(string path, int capacity)
+    private static Func<BoundedLogFile> OpenFile(string path, string? ownedRoot)
     {
-        if (capacity is < 1 or > 4096) throw new ArgumentOutOfRangeException(nameof(capacity));
         string fullPath = Path.GetFullPath(path);
-        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
-        return () => new FileStream(fullPath, FileMode.Append, FileAccess.Write, FileShare.Read, 8192, true);
+        return ownedRoot is null ? () => BoundedLogFile.OpenStandalone(fullPath)
+            : () => new BoundedLogFile(Path.GetFullPath(ownedRoot), fullPath, "frames");
     }
     public async ValueTask RecordAsync(FrameTrace trace, CancellationToken cancellationToken)
     {
@@ -59,25 +61,31 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
         }
         if (_writer.IsCompleted) await _writer;
     }
-    private async Task WriteAsync(Func<Stream> openOutput, TimeProvider timeProvider, TimeSpan flushInterval)
+    private async Task WriteAsync(Func<Stream>? openOutput, Func<BoundedLogFile>? openBounded,
+        TimeProvider timeProvider, TimeSpan flushInterval)
     {
         Stream? stream = null;
         StreamWriter? output = null;
+        BoundedLogFile? bounded = null;
         Task<bool>? ready = null;
         Task? flushDelay = null;
         CancellationTokenSource? flushCancellation = null;
         Exception? failure = null;
         try
         {
-            stream = openOutput();
-            output = new StreamWriter(stream, new UTF8Encoding(false, true), 8192, leaveOpen: true);
+            if (openBounded is not null) bounded = openBounded();
+            else
+            {
+                stream = openOutput!();
+                output = new StreamWriter(stream, new UTF8Encoding(false, true), 8192, leaveOpen: true);
+            }
             while (true)
             {
                 // Check before taking another record so a continuously busy queue cannot starve flush.
                 if (flushDelay?.IsCompleted == true)
                 {
                     await flushDelay;
-                    await output.FlushAsync();
+                    if (bounded is not null) bounded.Flush(); else await output!.FlushAsync();
                     flushCancellation!.Dispose();
                     flushCancellation = null;
                     flushDelay = null;
@@ -101,7 +109,7 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
                     flushCancellation = new CancellationTokenSource();
                     flushDelay = Task.Delay(flushInterval, timeProvider, flushCancellation.Token);
                 }
-                await output.WriteLineAsync(JsonSerializer.Serialize(new
+                string line = JsonSerializer.Serialize(new
                 {
                     trace.Time, trace.Connection, trace.Transport, trace.Direction, trace.Class, trace.Opcode,
                     RawHex = Convert.ToHexString(trace.Raw), Length = trace.Raw.Length, trace.Outcome, trace.Detail,
@@ -114,7 +122,9 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
                     DecodeStatus = trace.Payload?.DecodeStatus ?? (trace.Raw.Length==0 ? "NotApplicable" : "NotDecoded"),
                     DecodeError = trace.Payload?.DecodeError, ParseError = trace.Payload?.ParseError,
                     trace.Context, trace.Exception
-                },JsonOptions));
+                },JsonOptions);
+                if (bounded is not null) bounded.AppendRecord(Encoding.UTF8.GetBytes(line + Environment.NewLine));
+                else await output!.WriteLineAsync(line);
             }
         }
         catch (Exception ex) { failure = ex; _queue.Writer.TryComplete(ex); }
@@ -139,6 +149,11 @@ public sealed class JsonLinesDiagnosticSink : IDiagnosticSink, IAsyncDisposable
             if (stream is not null)
             {
                 try { await stream.DisposeAsync(); }
+                catch (Exception ex) { failure ??= ex; _queue.Writer.TryComplete(failure); }
+            }
+            if (bounded is not null)
+            {
+                try { bounded.Dispose(); }
                 catch (Exception ex) { failure ??= ex; _queue.Writer.TryComplete(failure); }
             }
         }

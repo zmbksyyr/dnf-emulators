@@ -57,6 +57,7 @@ internal static class Program
                 .Concat(InventoryExpansionTests.Cases()).Concat(RewardCarryingTests.Cases())
                 .Concat(DatabaseMigrationTests.Cases()).Concat(AssetsTests.Cases()).Concat(EquipmentAssetsTests.Cases()).Concat(GameplayAssetsTests.Cases()).Concat(CommerceTests.Cases()).Concat(CommerceIntegrationTests.Cases()).Concat(DungeonCommerceTests.Cases()).Concat(LocalGameplayRulesTests.Cases()).Concat(SpecialAssetsTests.Cases()).Concat(SpecialAssetsIntegrationTests.Cases()).Concat(RevivalMigrationTests.Cases()).Concat(ResourceCacheTests.Cases()).Concat(SharedBoundaryTests.Cases()).Concat(LongTaskTests.Cases()).Concat(PublicationTests.Cases())
                 .Concat(ConnectionQuotaTests.Cases()).Concat(CommitDiagnosticTests.Cases()).Concat(DiagnosticsTests.Cases()).Concat(ServerLoggingTests.Cases()).Concat(DiagnosticHostFailureTests.Cases()).Concat(OperatingSystem.IsWindows() && suite!="portable"?DiagnosticLifecycleTests.Cases():[]).Concat(configuration).Concat(bats).Concat(sqliteBoundary)
+                .Concat(BoundedLogRetentionTests.Cases()).Concat(BoundedConsoleTests.Cases())
                 .Concat(ResourceProfileTests.Cases()).Concat(suite=="full"?LocalEntryHostTests.Cases():[]).Concat(suite=="full"?LocalTownResourceTests.FullCases():[])
                 .Concat(evidenceSeen?EvidenceTests.Cases():[]).Concat(evidenceSeen?InputPreflightTests.FullCases():[]).ToArray();
             var results=new List<object>();int failed=0;

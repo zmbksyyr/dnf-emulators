@@ -3,6 +3,7 @@ param([string]$Root='')
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $Root=[IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+. (Join-Path $PSScriptRoot 'Capture-Source.ps1')
 $testPowerShell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $testClock=[Diagnostics.Stopwatch]::StartNew()
 $testUtf8=[Text.UTF8Encoding]::new($false,$true)
@@ -47,11 +48,12 @@ function Append-TestBytes([byte[]]$Bytes){
     try{$stream.Write($Bytes,0,$Bytes.Length);$stream.Flush()}finally{$stream.Dispose()}
 }
 function New-TestFrame([string]$Direction,[string]$Detail,[string]$Raw,[string]$Plain,
-    [string]$Decode='Decoded',[string]$Encoding='wire',[string]$Transport='Game',[int]$Opcode=623){
+    [string]$Decode='Decoded',[string]$Encoding='wire',[string]$Transport='Game',[int]$Opcode=623,[string]$Outcome=''){
+    if(!$Outcome){$Outcome=if($Direction -eq 'ClientToServer'){'Received'}else{'Sent'}}
     return ([ordered]@{
         Time='2026-10-11T00:00:00.0000000Z';Transport=$Transport;Connection='fixture';
         Direction=$Direction;Class=35;Opcode=$Opcode;Length=($Raw.Length/2);
-        Outcome='Fixture';DecodeStatus=$Decode;PlainBodyEncoding=$Encoding;
+        Outcome=$Outcome;DecodeStatus=$Decode;PlainBodyEncoding=$Encoding;
         RawHex=$Raw;PlainBodyHex=$Plain;Detail=$Detail
     }|ConvertTo-Json -Compress)
 }
@@ -80,6 +82,8 @@ try{
         Server=@{ProcessId=$PID;StartedUtcTicks=$driver.StartTime.ToUniversalTime().Ticks};
         FramePath=$testFrames;StartOffset=([IO.FileInfo]::new($testFrames)).Length
     }
+    $startSource=Open-CaptureReadFile $testFrames
+    try{$session.StartFileIdentity=$startSource.Identity}finally{$startSource.Stream.Dispose()}
     [IO.File]::WriteAllText((Join-Path $testCapture 'session.json'),($session|ConvertTo-Json -Depth 5),$testUtf8)
     if(!(Test-Path -LiteralPath $testPowerShell -PathType Leaf)){throw 'Windows PowerShell 5 executable is missing.'}
     $entry=Join-Path $PSScriptRoot 'Capture-Frames.ps1'
@@ -141,16 +145,48 @@ try{
     )
     Append-TestBytes ($testUtf8.GetBytes(($textRecords -join "`n")+"`n"))
     Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 9 } 'Plaintext display boundary records were not consumed'
+    $lifecycle=@(
+        (New-TestFrame 'ServerToClient' 'ENQUEUE_STAGE_MUST_BE_HIDDEN' 'FAFB' '0102' 'Decoded' 'wire' 'Game' 623 'SendEnqueued'),
+        (New-TestFrame 'ServerToClient' 'SENDING_STAGE_MUST_BE_HIDDEN' 'FAFB' '0102' 'Decoded' 'wire' 'Game' 623 'Sending'),
+        (New-TestFrame 'ClientToServer' 'DISPATCH_STAGE_MUST_BE_HIDDEN' 'FAFB' '0102' 'Decoded' 'wire' 'Game' 623 'DispatchStarted'),
+        (New-TestFrame 'ServerToClient' 'SEND_FAILED_SUMMARY' 'FEFD' '0102' 'Decoded' 'wire' 'Game' 623 'SendFailed')
+    )
+    Append-TestBytes ($testUtf8.GetBytes(($lifecycle -join "`n")+"`n"))
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 13 } 'Lifecycle records were not consumed'
+    Assert-Test ((Read-TestStatus).SuppressedRecords -eq 3 -and (Read-TestStatus).DisplayedRecords -eq 10) 'Only actual Received/Sent and failure summaries reach the display'
+
+    $sameLength=([IO.FileInfo]::new($testFrames)).Length
+    $newLine=New-TestFrame 'ClientToServer' 'ROTATED_SAME_LENGTH' '10111213' '14151617'
+    $padding=[int]($sameLength-$testUtf8.GetByteCount($newLine+"`n"))
+    $newLine=New-TestFrame 'ClientToServer' ('ROTATED_SAME_LENGTH'+(' '*$padding)) '10111213' '14151617'
+    $firstArchive=$testFrames+'.'+[DateTime]::UtcNow.Ticks.ToString('D20')+'-'+[Guid]::NewGuid().ToString('N')+'.retained'
+    [IO.File]::Move($testFrames,$firstArchive)
+    [IO.File]::WriteAllText($testFrames,($newLine+"`n"),$testUtf8)
+    Assert-Test (([IO.FileInfo]::new($testFrames)).Length -eq $sameLength) 'Replacement generation deliberately has the same length as the consumed file'
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 14 -and $state.Rotations -eq 1 } 'Same-length replacement generation was missed'
+
+    $rotatedTail=New-TestFrame 'ClientToServer' 'ROTATED_TAIL_MUST_BE_DROPPED' '21222324' '25262728'
+    Append-TestBytes ($testUtf8.GetBytes($rotatedTail))
+    $tailLength=([IO.FileInfo]::new($testFrames)).Length
+    Wait-Test { $state=Read-TestStatus; $state -and $state.SourceOffset -eq $tailLength } 'Rotated partial tail was not buffered'
+    $secondArchive=$testFrames+'.'+[DateTime]::UtcNow.Ticks.ToString('D20')+'-'+[Guid]::NewGuid().ToString('N')+'.retained'
+    [IO.File]::Delete($firstArchive)
+    [IO.File]::Move($testFrames,$secondArchive)
+    $afterRotation=New-TestFrame 'ServerToClient' 'AFTER_PARTIAL_ROTATION' '31323334' '35363738'
+    [IO.File]::WriteAllText($testFrames,($afterRotation+"`n"),$testUtf8)
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Records -eq 15 -and $state.Rotations -eq 2 -and $state.Errors -eq 1 } 'Rotation combined an old partial tail with the new generation'
     $badLine='{BROKEN_JSON:'+ $chinese +'}'
     Append-TestBytes ($testUtf8.GetBytes($badLine+"`n"))
-    Wait-Test { $state=Read-TestStatus; $state -and $state.Errors -eq 1 } 'Invalid complete JSON was not reported'
+    Wait-Test { $state=Read-TestStatus; $state -and $state.Errors -eq 2 } 'Invalid complete JSON was not reported'
     [IO.File]::WriteAllText((Join-Path $testCapture 'stop.request'),'fixture stop',$testUtf8)
     $stopDeadline=[DateTime]::UtcNow.AddSeconds(5)
     while(!$testChild.HasExited -and [DateTime]::UtcNow -lt $stopDeadline){Test-Budget;Start-Sleep -Milliseconds 50}
     Assert-Test $testChild.HasExited 'Viewer exits after stop.request without a hanging process'
+    # Join redirected-output callbacks before asserting bytes and released locks.
+    $testChild.WaitForExit()
     Assert-Test ($testChild.ExitCode -eq 0) ('Viewer stop completes successfully; exit='+$testChild.ExitCode)
     $state=Read-TestStatus
-    Assert-Test ($state.State -eq 'Stopped' -and $state.Records -eq 9 -and $state.Errors -eq 1) 'Final status seals the session as Stopped with exact record/error totals'
+    Assert-Test ($state.State -eq 'Stopped' -and $state.Records -eq 15 -and $state.Errors -eq 2 -and $state.Rotations -eq 2) 'Final status seals the rotated session with exact record/error totals'
     Assert-Test ($state.SourceOffset -eq ([IO.FileInfo]::new($testFrames)).Length) 'Stop drains every complete source record'
 
     $packets=[IO.File]::ReadAllText($testPackets,$testUtf8)
@@ -171,6 +207,9 @@ try{
     Assert-Test ($packets.Contains(' detail: '+$chinese) -and $console.Contains(' detail: '+$chinese) -and !$packets.Contains([string][char]0xFFFD)) 'Split Chinese UTF-8 survives intact in both outputs'
     Assert-Test ($packets.Contains('INVALID_JSON '+$badLine) -and $viewer.Contains('Invalid complete frame-log record')) 'Invalid complete JSON keeps its original text and writes viewer.log'
     Assert-Test (!$packets.Contains('PRE_SESSION_RECORD_MUST_BE_SKIPPED')) 'Earlier session data does not enter the packet log'
+    Assert-Test (!$packets.Contains('ENQUEUE_STAGE_MUST_BE_HIDDEN') -and !$packets.Contains('SENDING_STAGE_MUST_BE_HIDDEN') -and !$packets.Contains('DISPATCH_STAGE_MUST_BE_HIDDEN')) 'Sending, enqueue and dispatch stages never duplicate the frame text'
+    Assert-Test ($packets.Contains('SEND_FAILED_SUMMARY') -and !$packets.Contains(' raw: FE FD')) 'A send failure remains visible without printing its frame bytes again'
+    Assert-Test ($packets.Contains('ROTATED_SAME_LENGTH') -and $packets.Contains('AFTER_PARTIAL_ROTATION') -and !$packets.Contains('ROTATED_TAIL_MUST_BE_DROPPED')) 'Replacement generations start at zero and partial tails stay within their own generation'
     foreach($path in @($testFrames,$testPackets,$testViewer,$testStatus,$testStdout,$testStderr)){Assert-TestUnlocked $path}
     Assert-Test $true 'Source, output and status files have no surviving exclusive locks'
     Assert-Test ($null -eq (Get-Process -Id $testIdentity.ProcessId -ErrorAction SilentlyContinue)) 'The sole helper process no longer exists'
@@ -189,7 +228,7 @@ try{
     }
     $testClock.Stop()
     $result=[ordered]@{
-        Schema=1;State=$(if($testFailure){'Failed'}else{'Passed'});Baseline='d653afa';
+        Schema=2;State=$(if($testFailure){'Failed'}else{'Passed'});Baseline=(@(& git -C $Root rev-parse HEAD)[0]);
         Root=$Root;PowerShell=$testPowerShell;Output=$testOutput;Checks=$testChecks;
         ElapsedSeconds=[Math]::Round($testClock.Elapsed.TotalSeconds,3);
         MaximumWorkingSetMiB=[Math]::Round($testMaximumWorkingSet/1MB,2);Failure=$testFailure;
@@ -199,6 +238,9 @@ try{
             Console=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Capture-Console.ps1') -Algorithm SHA256).Hash;
             Watch=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Capture-Frames.ps1') -Algorithm SHA256).Hash;
             Configuration=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Runtime-Config.ps1') -Algorithm SHA256).Hash
+            Source=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Capture-Source.ps1') -Algorithm SHA256).Hash
+            Bounded=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'Bounded-Logs.ps1') -Algorithm SHA256).Hash
+            BoundedSource=(Get-FileHash -LiteralPath (Join-Path $Root 'Server/src/Serve100.Infrastructure/Diagnostics/BoundedLogFile.cs') -Algorithm SHA256).Hash
         }
     }
     [IO.Directory]::CreateDirectory($testOutput)|Out-Null

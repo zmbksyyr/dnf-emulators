@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Serve100.Game;
+using Serve100.Infrastructure.Diagnostics;
 
 [assembly: InternalsVisibleTo("Serve100.Tests")]
 
@@ -26,6 +27,7 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
     private readonly Task _writer;
     private readonly object _fatalGate=new();
     private readonly string _ownedRoot;
+    private BoundedLogFile? _bounded;
     private IExternalScopeProvider _scopes=new LoggerExternalScopeProvider();
     private Exception? _failure,_emergencyFailure;
     private long _recordId,_accepted,_written;
@@ -50,8 +52,13 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
         RunId=runId is null ? Guid.NewGuid().ToString("N") : Guid.ParseExact(runId,"N").ToString("N");
         _ownedRoot=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
         DirectoryPath=Path.Combine(_ownedRoot,"runtime","logs","server",RunId);
-        AssertOwnedPath(DirectoryPath);Directory.CreateDirectory(DirectoryPath);AssertOwnedPath(DirectoryPath);
+        AssertOwnedPath(DirectoryPath);
+        if(Directory.Exists(DirectoryPath))throw new IOException("Runtime diagnostic identity already exists: "+DirectoryPath);
+        Directory.CreateDirectory(DirectoryPath);AssertOwnedPath(DirectoryPath);
         EventsPath=Path.Combine(DirectoryPath,"events.jsonl");
+        _bounded=new BoundedLogFile(_ownedRoot,EventsPath,"events");
+        try
+        {
         using(var process=Process.GetCurrentProcess())
             WriteNewFile(Path.Combine(DirectoryPath,"run.json"),new
             {
@@ -61,12 +68,16 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
                 HostAssembly=typeof(RuntimeLogging).Assembly.FullName,MonotonicOrigin=Stopwatch.GetTimestamp(),
                 MonotonicFrequency=Stopwatch.Frequency,QueueCapacity=capacity,FlushIntervalMilliseconds=flushInterval.TotalMilliseconds,
                 ThreadIdMeaning="ThreadId is managed; NativeThreadId is Windows OS thread identity, null on other systems",
+                RetentionPool="events",RetentionLimitBytes=BoundedLogFile.QuotaBytes("events"),RuntimeLogTotalLimitBytes=BoundedLogFile.TotalQuotaBytes,
+                Retention="Complete records and evidence files share the events pool across all runs. Oldest retained files are removed when capacity is required; no field is truncated. A record larger than the entire source pool fails the writer.",
                 Acceptance="Log return means accepted into bounded memory queue; Completion/Dispose report disk failures. Capacity bounds record count; memory also depends on complete message/exception sizes. WrittenRecords counts serialized writes, not durable records.",
                 LossBoundary="Normal shutdown drains and flushes. Forced termination may lose queued or buffered records; flush does not guarantee power-loss durability. Native crashes need dumps and matching symbols for precise attribution."
             });
+        }
+        catch {_bounded.Dispose();_bounded=null;throw;}
         _queue=Channel.CreateBounded<EventRecord>(new BoundedChannelOptions(capacity)
         {SingleReader=true,FullMode=BoundedChannelFullMode.Wait,AllowSynchronousContinuations=false});
-        _writer=WriteAsync(openOutput ?? OpenEvents,clock,flushInterval);
+        _writer=WriteAsync(openOutput,clock,flushInterval);
     }
     public ILogger CreateLogger(string categoryName)=>new RuntimeLogger(this,categoryName);
     public void SetScopeProvider(IExternalScopeProvider scopeProvider)=>_scopes=scopeProvider ?? throw new ArgumentNullException(nameof(scopeProvider));
@@ -155,11 +166,6 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
             return path;
         }
     }
-    private Stream OpenEvents()
-    {
-        AssertOwnedPath(EventsPath);
-        return new FileStream(EventsPath,FileMode.CreateNew,FileAccess.Write,FileShare.Read,8192,true);
-    }
     private void AssertOwnedPath(string path)
     {
         string full=Path.GetFullPath(path);string relative=Path.GetRelativePath(_ownedRoot,full);
@@ -185,20 +191,28 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
     private void WriteNewFile(string path,object value)
     {
         AssertOwnedPath(path);
-        using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.Read);
-        JsonSerializer.Serialize(output,value,JsonOptions);output.Flush(true);
+        byte[] content=JsonSerializer.SerializeToUtf8Bytes(value,JsonOptions);
+        lock(_fatalGate)
+        {
+            if(_bounded is not null)_bounded.WriteNewFile(path,content);
+            else
+            {
+                using var evidence=new BoundedLogFile(_ownedRoot,EventsPath,"events");
+                evidence.WriteNewFile(path,content);
+            }
+        }
     }
-    private async Task WriteAsync(Func<Stream> openOutput,TimeProvider clock,TimeSpan flushInterval)
+    private async Task WriteAsync(Func<Stream>? openOutput,TimeProvider clock,TimeSpan flushInterval)
     {
         Stream? stream=null;StreamWriter? output=null;Task<bool>? ready=null;Task? delay=null;
         CancellationTokenSource? timer=null;Exception? failure=null;
         try
         {
-            stream=openOutput();output=new StreamWriter(stream,new UTF8Encoding(false,true),8192,leaveOpen:true);
+            if(openOutput is not null){stream=openOutput();output=new StreamWriter(stream,new UTF8Encoding(false,true),8192,leaveOpen:true);}
             while(true)
             {
                 if(delay?.IsCompleted==true)
-                {await delay;await output.FlushAsync();timer!.Dispose();timer=null;delay=null;}
+                {await delay;if(output is not null)await output.FlushAsync();else _bounded!.Flush();timer!.Dispose();timer=null;delay=null;}
                 if(!_queue.Reader.TryRead(out var record))
                 {
                     ready ??=_queue.Reader.WaitToReadAsync().AsTask();
@@ -206,7 +220,10 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
                     if(!await ready)break;ready=null;continue;
                 }
                 if(delay==null){timer=new();delay=Task.Delay(flushInterval,clock,timer.Token);}
-                await output.WriteLineAsync(JsonSerializer.Serialize(record,JsonOptions));Interlocked.Increment(ref _written);
+                string line=JsonSerializer.Serialize(record,JsonOptions);
+                if(output is not null)await output.WriteLineAsync(line);
+                else _bounded!.AppendRecord(Encoding.UTF8.GetBytes(line+Environment.NewLine));
+                Interlocked.Increment(ref _written);
             }
         }
         catch(Exception ex){failure=ex;PublishFailure(ex);}
@@ -216,6 +233,12 @@ public sealed class RuntimeLogging : ILoggerProvider, ISupportExternalScope, IAs
             if(ready!=null){try {await ready;}catch(Exception) when(failure!=null){}}
             if(output!=null){try {await output.DisposeAsync();}catch(Exception ex){failure ??=ex;PublishFailure(failure);}}
             if(stream!=null){try {await stream.DisposeAsync();}catch(Exception ex){failure ??=ex;PublishFailure(failure);}}
+            lock(_fatalGate)
+            {
+                try {_bounded?.Dispose();}
+                catch(Exception ex){failure ??=ex;PublishFailure(failure);}
+                finally {_bounded=null;}
+            }
         }
         if(failure!=null)
         {
