@@ -46,7 +46,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                 RunId=run?.RunId,DungeonPhase=run?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Quest account lease lost");
             if(outcome.QuestReply==LocalQuestReply.Suppressed)
-                return new("LocalQuestsAcceptReplaySuppressed",outcome.Reason);
+                return new(packet.Opcode==33?"LocalQuestsTriggerReplaySuppressed":"LocalQuestsAcceptReplaySuppressed",outcome.Reason);
             byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure?LocalQuestsPackets.Rejected(outcome.Error)
                 :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
                     33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};

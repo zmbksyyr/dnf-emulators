@@ -51,6 +51,7 @@ internal static class Program
                 .Concat(GranForestTests.Cases()).Concat(DungeonCombatTests.Cases()).Concat(LocalDungeonSettlementTests.Cases()).Concat(LocalDungeonSelectionReturnTests.Cases()).Concat(GameplayFullFlowTests.Cases()).Concat(LocalWeaponTests.Cases()).Concat(suite=="full"?GranForestTests.FullCases():[])
                 .Concat(DungeonDropProtocolTests.Cases()).Concat(DungeonDropTests.Cases()).Concat(DungeonDropResourceTests.Cases()).Concat(DungeonDropIntegrationTests.Cases())
                 .Concat(QuestDungeonCompletionTests.Cases()).Concat(LocalDungeonCardRewardCatalogTests.Cases())
+                .Concat(QuestCallbackReplayTests.Cases())
                 .Concat(DungeonPassiveCombatTests.Cases())
                 .Concat(PlayerMailTests.Cases()).Concat(MailboxManagementTests.Cases()).Concat(AssetCarryingTests.Cases())
                 .Concat(InventoryExpansionTests.Cases()).Concat(RewardCarryingTests.Cases())

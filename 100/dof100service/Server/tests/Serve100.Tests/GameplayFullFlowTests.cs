@@ -161,7 +161,7 @@ internal static class GameplayFullFlowTests
         // Independent synthetic vector from the native C33 field contract; no client increments.
         await LocalEntryTests.Send(socket,33,Convert.FromHexString("2100490C0000"),19);
         Check.Bytes(Convert.FromHexString("01490C00000000"),(await LocalEntryTests.ReadExpected(socket,1,33,19)).Body);
-        await QuestProjection(socket,19,FirstQuest,0,false);await Barrier(socket,20);
+        await Barrier(socket,20);
         Check.Equal(progressed,CharacterFacts(f.Database));Check.Equal(run,f.Run);
         await LocalEntryTests.Send(socket,33,Convert.FromHexString("2100490C0001"),21);
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,33,21)).Body);await Barrier(socket,22);

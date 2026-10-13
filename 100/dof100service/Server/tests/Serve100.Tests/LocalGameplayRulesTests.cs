@@ -23,6 +23,7 @@ internal static class LocalGameplayRulesTests
         yield return("Gameplay old-character initialize once SQLite reconnect retains level stats and exact SP",Initialization);
         yield return("Gameplay quest material reward EXP share SQLite commit receipt and bounded awakening rule",()=>QuestTransaction(1));
         yield return("Gameplay tenfold quest EXP keeps rollback and frozen claim replay without rewarding twice",()=>QuestTransaction(10));
+        yield return("Gameplay readonly quest callbacks preserve SQLite facts and range completion survives reconnect",QuestReadOnlyCallbacks);
         yield return("Gameplay authoritative quest evidence deduplicates and client increments never create kills",QuestEvidence);
     }
     internal sealed class SkillsCatalog : ILocalSkillCatalog
@@ -464,6 +465,113 @@ internal static class LocalGameplayRulesTests
         Check.Equal(potionComplete.Account.Selected.Revision,potionReplayed.Account.Selected!.Revision);
         Check.True(LocalItemRules.SameAssets(potionAssets,potionReplayed.Assets!));
         Check.True(LocalItemRules.SameAssets(potionAssets,await store.ReadAssetsAsync(potionComplete.Account,default)));
+    }
+    private static async Task QuestReadOnlyCallbacks()
+    {
+        // 合成3156保留实际资源的矩形、等级、前置和零物品占位；经验使用本夹具的固定政策。
+        var range=LocalQuestCatalog.Parse(3156,MeetNpc.Replace("normal","epic").Replace("meet npc","reach the range")
+            .Replace("[sub type]\n-1","[sub type]\n1").Replace("100\n[/int data]","38 3 445 115 400 300\n[/int data]")
+            .Replace("1 90","17 10000")+"[pre required quest]\n3155\n[/pre required quest]\n[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n");
+        var seeking=LocalQuestCatalog.Parse(100,MeetNpc.Replace("meet npc","seeking").Replace("100\n[/int data]","123 2\n[/int data]"));
+        var npc=LocalQuestCatalog.Parse(101,MeetNpc);
+        var handIn=LocalQuestCatalog.Parse(102,MeetNpc.Replace("meet npc","seek n meet npc").Replace("100\n[/int data]","123 2 100\n[/int data]"));
+        var clear=LocalQuestCatalog.Parse(103,MeetNpc.Replace("meet npc","quest clear").Replace("[sub type]\n-1","[sub type]\n2")
+            .Replace("100\n[/int data]","3155\n[/int data]"));
+        var catalog=new QuestCatalog(range,seeking,npc,handIn,clear,LocalQuestCatalog.Parse(3155,MeetNpc));
+        var profile=Profile() with {Quests=LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3155,1)}};
+        var seeded=await Seed("CALLBACK",true,profile);var store=seeded.Store;var account=seeded.Account;
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
+        var assets=await store.ReadAssetsAsync(account,default);
+        var item=new LocalItemTemplate(123,LocalItemKind.Stackable,65,150,ushort.MaxValue,999,0,1,ushort.MaxValue,new string('A',64));
+        var executor=new LocalQuestsExecutor(store,catalog,new ProgressionCatalog(),id=>id==123?item:null,new FoundationExecutor());
+        await SaveGameplay(account.Selected! with {Level=20});
+        await Position(38,3,176,154);
+        await Apply(new LocalQuestAcceptCommand(3156),LocalGameplayStatus.Accepted);
+        Check.Equal(1u,LocalQuestsRules.Remaining(account.Selected!,assets,range,catalog));
+        await Position(38,3,596,250);
+        await Confirm(3156,0,0);await Confirm(3156,0,0);
+        Check.Equal(1u,account.Selected!.Gameplay.Quests.Active[3156].Remaining.Single());
+        Check.True(!assets.Receipts.ContainsKey("quest:3156"));Check.Equal(0u,account.Selected.Gameplay.Progression.Experience);
+        foreach(var point in new (ushort Town,ushort Area,ushort X,ushort Y,uint Remaining)[]{
+            (38,3,445,115,0),(38,3,844,414,0),(38,3,444,250,1),(38,3,845,250,1),
+            (38,3,596,114,1),(38,3,596,415,1),(39,3,596,250,1),(38,0,596,250,1)})
+        {
+            await Position(point.Town,point.Area,point.X,point.Y);await Confirm(3156,0,point.Remaining);
+            if(point.Remaining!=0)await Reject(new LocalQuestCompleteCommand(3156));
+        }
+        await Position(38,3,596,250);
+        await Reject(new LocalQuestTriggerCommand(3156,0,1));await Reject(new LocalQuestTriggerCommand(3156,1,0));
+        var valid=account.Selected!.Gameplay.Quests.Active[3156];
+        foreach(var corrupt in new[]{valid with {ObjectiveHash=new string('B',64)},valid with {Remaining=[]}})
+        {
+            await SaveGameplay(account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=account.Selected.Gameplay.Quests with
+                {Active=account.Selected.Gameplay.Quests.Active.SetItem(3156,corrupt)}}});
+            await Reject(new LocalQuestTriggerCommand(3156,0,0));
+        }
+        await SaveGameplay(account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=account.Selected.Gameplay.Quests with
+            {Active=account.Selected.Gameplay.Quests.Active.SetItem(3156,valid)}}});
+        await Confirm(3156,0,0);
+        long beforeClaim=account.Selected!.Revision;
+        await Apply(new LocalQuestCompleteCommand(3156),LocalGameplayStatus.Completed);
+        Check.Equal(beforeClaim+1,account.Selected!.Revision);Check.Equal(250u,account.Selected.Gameplay.Progression.Experience);
+        Check.Equal((byte)1,account.Selected.Gameplay.Quests.Cleared[3156]);Check.True(!account.Selected.Gameplay.Quests.Active.ContainsKey(3156));
+        Check.Equal(1,assets.Receipts.Count);Check.True(assets.Receipts["quest:3156"].Grants.IsEmpty);Check.True(LocalItemRules.All(assets).IsEmpty);
+        await ReplayClaim();
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default)){select.Commit();account=select.Proposed;}
+        assets=await store.ReadAssetsAsync(account,default);
+        Check.Equal((byte)1,account.Selected!.Gameplay.Quests.Cleared[3156]);Check.True(!account.Selected.Gameplay.Quests.Active.ContainsKey(3156));
+        Check.Equal(250u,account.Selected.Gameplay.Progression.Experience);Check.Equal(1,assets.Receipts.Count);await ReplayClaim();
+        await SaveGameplay(account.Selected!,LocalAssetsRules.PlanChange(account,assets,[],[new(item,2,new(0,0))],new()));
+        foreach(ushort id in new ushort[]{100,101,102,103})await Apply(new LocalQuestAcceptCommand(id),LocalGameplayStatus.Accepted);
+        await Confirm(100,0,0);await Confirm(100,1,0);await Confirm(103,0,0);
+        await Apply(new LocalQuestTriggerCommand(101,0,0),LocalGameplayStatus.Progressed);await Confirm(101,0,0);
+        await Apply(new LocalQuestTriggerCommand(102,0,0),LocalGameplayStatus.Progressed);await Confirm(102,0,0);await Confirm(102,0x20,0);
+        Check.Equal(2u,assets.Items.Single().Count);Check.Equal(1,assets.Receipts.Count);
+
+        async Task SaveGameplay(LocalCharacter character,LocalAssetsSnapshot? plan=null)
+        {
+            using var write=await store.PrepareGameplayChangeAsync(account,assets,character,plan??assets,default);
+            write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;
+        }
+        async Task Position(ushort town,ushort area,ushort x,ushort y)
+        {
+            var character=account.Selected! with {Town=town,Area=area,X=x,Y=y,Revision=checked(account.Selected!.Revision+1)};
+            using var write=await store.PrepareSaveAsync(account,account with {Selected=character,Characters=[character]},false,default);
+            write.Commit();account=write.Proposed;assets=await store.ReadAssetsAsync(account,default);
+        }
+        async Task Apply(SessionCommand command,LocalGameplayStatus expected)
+        {
+            var outcome=Commit(await executor.ExecuteAsync(command,Context(account,assets),default));Check.Equal(expected,outcome.Result);
+            account=outcome.Account;assets=outcome.Assets!;
+        }
+        async Task Confirm(ushort id,byte trigger,uint remaining)
+        {
+            var effect=await executor.ExecuteAsync(new LocalQuestTriggerCommand(id,trigger,0),Context(account,assets),default);
+            Check.True(effect.Prepared is null);var outcome=(LocalGameplayOutcome)effect.Outcome!;
+            Check.Equal(LocalGameplayStatus.Progressed,outcome.Result);Check.Equal(remaining,outcome.Remaining);Check.True(outcome.Apply);
+            Check.True(ReferenceEquals(account,outcome.Account));Check.True(LocalItemRules.SameAssets(assets,outcome.Assets!));await SavedUnchanged();
+        }
+        async Task Reject(SessionCommand command)
+        {
+            var effect=await executor.ExecuteAsync(command,Context(account,assets),default);Check.True(effect.Prepared is null);
+            var outcome=(LocalGameplayOutcome)effect.Outcome!;Check.Equal(LocalGameplayStatus.Rejected,outcome.Result);
+            Check.True(outcome.StateChanges.IsEmpty);await SavedUnchanged();
+        }
+        async Task ReplayClaim()
+        {
+            var effect=await executor.ExecuteAsync(new LocalQuestCompleteCommand(3156),Context(account,assets),default);Check.True(effect.Prepared is null);
+            var replay=(LocalGameplayOutcome)effect.Outcome!;Check.Equal(LocalGameplayStatus.Completed,replay.Result);Check.Equal(250u,replay.ExperienceAward);
+            Check.Equal(account.Selected!.Revision,replay.Account.Selected!.Revision);Check.Equal(250u,replay.Account.Selected.Gameplay.Progression.Experience);
+            Check.True(LocalItemRules.SameAssets(assets,replay.Assets!));await SavedUnchanged();
+        }
+        async Task SavedUnchanged()
+        {
+            var saved=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
+            Check.True(LocalAssetsRules.SameAccountFacts(account,saved));Check.Equal(account.Selected!.Revision,saved.Selected!.Revision);
+            Check.True(LocalItemRules.SameAssets(assets,await store.ReadAssetsAsync(account,default)));
+        }
     }
     private static Task QuestEvidence()
     {

@@ -109,14 +109,7 @@ internal sealed class LocalGameplayPrepared : IPreparedCommandEffect
         LocalCharacter character,LocalAssetsSnapshot planned,Func<LocalAccountSnapshot,LocalAssetsSnapshot,LocalGameplayOutcome> outcome)
     {
         _write=write;var next=write.ProposedAccount;var items=write.ProposedAssets;
-        var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,planned);
-        LocalAssetsRules.Validate(items,next);
-        if(!LocalItemRules.SameProfile(next.Selected!.Gameplay,expected.Selected!.Gameplay))throw new InvalidDataException("Prepared gameplay differs from its complete plan");
-        // Account records include immutable collections whose JSON restore need not retain reference equality.
-        var comparable=next with {Selected=next.Selected with {Gameplay=expected.Selected!.Gameplay},
-            Characters=next.Characters.Select(c=>c.Id==character.Id?c with {Gameplay=expected.Selected!.Gameplay}:c).ToImmutableArray()};
-        if(!LocalAssetsRules.SameAccountFacts(comparable,expected))throw new InvalidDataException("Prepared gameplay changed unrelated account facts");
-        if(!LocalAssetsRules.MatchesMaterialization(before,planned,items))throw new InvalidDataException("Prepared gameplay assets differ from the frozen plan");
+        LocalPreparedGameplayProof.Validate(write,account,before,character,planned);
         Success=new("LocalGameplay",outcome(next,items));
         _failure=new("LocalGameplay",new LocalGameplayOutcome(LocalGameplayStatus.PersistenceFailure,account,before,Reason:"Commit"));
     }

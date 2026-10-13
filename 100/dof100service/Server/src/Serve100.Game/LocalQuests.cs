@@ -156,11 +156,22 @@ public static class LocalQuestsRules
             return c;
         }
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
-        if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)active=active with {Remaining=[0],NpcMet=true};
+        if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
+        {
+            if(active.NpcMet&&active.Remaining[0]==0)return c;
+            active=active with {Remaining=[0],NpcMet=true};
+        }
         else if(q.Kind==LocalQuestKind.SeekAndMeetNpc&&trigger is 0 or 0x20)
-        {if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");active=active with {NpcMet=true};}
-        else if(!(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind is LocalQuestKind.QuestClear or LocalQuestKind.ReachRange&&trigger==0))
-            throw new InvalidDataException("Quest callback does not have a supported local owner");
+        {
+            if(Requirements(q.Materials).Any(r=>Held(assets).GetValueOrDefault(r.Key)<r.Value))throw new InvalidDataException("NPC hand-in materials are missing");
+            if(active.NpcMet)return c;
+            active=active with {NpcMet=true};
+        }
+        else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind is LocalQuestKind.QuestClear or LocalQuestKind.ReachRange&&trigger==0)
+            // These callbacks confirm authoritative inventory, child flags or
+            // saved position; rebuilding an equal profile is not a progress write.
+            return c;
+        else throw new InvalidDataException("Quest callback does not have a supported local owner");
         return Set(c,q.Id,active);
     }
     public static bool IsDungeonObjective(LocalQuestDefinition q)=>q.Kind is LocalQuestKind.ClearMap
@@ -608,7 +619,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                             throw new InvalidDataException("Joint parent completion differs from its terminal claim");
                     }
                     return new("LocalQuests",new LocalGameplayOutcome(LocalGameplayStatus.Completed,account,before,QuestId:id,ExperienceAward:frozen.ExperienceAward,Apply:true)
-                        {QuestReplay=replay with {SuppressedIds=replay.SuppressedIds.Remove(id)}});
+                        {QuestReplay=replay.Forget(id)});
                 }
                 LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
                 if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
@@ -656,7 +667,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;
-                if(terminal is not null)replay=replay with {SuppressedIds=replay.SuppressedIds.Remove(terminal.Id)};
+                if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests);
             if(ReferenceEquals(character,selected))
@@ -664,18 +675,31 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 // This client's already-active op31 replay consumes one ACK,
                 // then no further replies. Full projections re-trigger its
                 // accept callback and sound indefinitely. Validate first.
-                var reply=status==LocalGameplayStatus.Accepted
-                    ? replay.SuppressedIds.Contains(id)?LocalQuestReply.Suppressed:LocalQuestReply.AckOnly
-                    : LocalQuestReply.FullProjection;
-                if(status==LocalGameplayStatus.Accepted)replay=replay with {SuppressedIds=replay.SuppressedIds.Add(id)};
+                LocalQuestReply reply;
+                if(command is LocalQuestTriggerCommand confirmation)
+                {
+                    // Rules and the durable owner fence ran above on every
+                    // callback. Equal confirmations require no task projection;
+                    // replying again can itself re-trigger the native callback.
+                    (replay,reply)=replay.Confirm(account,before,q,confirmation.Trigger,remaining,inDungeon?run:null);
+                }
+                else
+                {
+                    reply=status==LocalGameplayStatus.Accepted
+                        ? replay.SuppressedIds.Contains(id)?LocalQuestReply.Suppressed:LocalQuestReply.AckOnly
+                        : LocalQuestReply.FullProjection;
+                    if(status==LocalGameplayStatus.Accepted)replay=replay with {SuppressedIds=replay.SuppressedIds.Add(id)};
+                }
                 return new("LocalQuests",new LocalGameplayOutcome(status,account,before,QuestId:id,Remaining:remaining,Apply:true)
                     {QuestReplay=replay,QuestReply=reply});
             }
             if(status is LocalGameplayStatus.Accepted or LocalGameplayStatus.Abandoned or LocalGameplayStatus.Completed)
-                replay=replay with {SuppressedIds=replay.SuppressedIds.Remove(id)};
+                replay=replay.Forget(id);
             var write=await store.PrepareGameplayChangeAsync(account,before,character,next,token);
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
-                (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true){QuestReplay=replay}));}
+                (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
+                {QuestReplay=command is LocalQuestTriggerCommand changed
+                    ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Result(LocalGameplayStatus.LeaseLost);}

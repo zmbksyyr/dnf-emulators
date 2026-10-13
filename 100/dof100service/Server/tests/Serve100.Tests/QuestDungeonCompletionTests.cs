@@ -499,7 +499,6 @@ internal static class QuestDungeonCompletionTests
         long revision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
         await LocalEntryTests.Send(client,33,Convert.FromHexString("2100550C100000"),106);
         Check.Bytes([1,0x55,0x0C,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,33,106)).Body);
-        await TcpProjection(client,106,[(3146,2),(3157,0)],[]);
         Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
         await LocalEntryTests.Send(client,34,Convert.FromHexString("2200550CFFFF0100FFFF"),107);
         await TcpClaim(client,107,3157,0,0,[(3146,1)],[3157]);
@@ -526,7 +525,6 @@ internal static class QuestDungeonCompletionTests
         await TcpProjection(client,110,[(3054,0),(3146,0)],[3157]);
         await LocalEntryTests.Send(client,33,Convert.FromHexString("21004A0C0000"),111);
         Check.Bytes([1,0x4A,0x0C,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,33,111)).Body);
-        await TcpProjection(client,111,[(3054,0),(3146,0)],[3157]);
         // Native RVA0302B2E0 redirects the last child's completion to its
         // subtype-2 parent: no independent 3054 completion request is sent.
         await LocalEntryTests.Send(client,34,Convert.FromHexString("22004A0CFFFF0100FFFF"),112);
