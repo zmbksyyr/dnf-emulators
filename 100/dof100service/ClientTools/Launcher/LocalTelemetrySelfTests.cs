@@ -1,0 +1,95 @@
+using System.Buffers.Binary;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+
+internal static class LocalTelemetrySelfTests
+{
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate void Consumer(IntPtr emitted, IntPtr released);
+
+    internal static int Run()
+    {
+        int count = 0;
+        void Check(bool condition, string name)
+        {
+            if (!condition) throw new InvalidDataException("后台上报自测失败：" + name);
+            count++;
+        }
+        try
+        {
+            var originals = LocalTelemetrySuppression.Sites.ToDictionary(s => s.Rva, s => Convert.FromHexString(s.Original));
+            LocalTelemetrySuppression.Validate(rva => originals[rva]);
+            Check(true, "three original sites accepted");
+            foreach (var site in LocalTelemetrySuppression.Sites)
+            {
+                bool refused = false;
+                byte[] corrupt = originals[site.Rva].ToArray(); corrupt[4] ^= 1;
+                try { LocalTelemetrySuppression.Validate(rva => rva == site.Rva ? corrupt : originals[rva]); }
+                catch (InvalidDataException) { refused = true; }
+                Check(refused, "whole group rejects one mismatched site");
+            }
+            long image = 0x140000000;
+            Check(LocalTelemetrySuppression.HasActiveFrame(image, image + 0x3A49691, []), "active instruction defers patch");
+            byte[] stack = new byte[24];
+            BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3A496F7);
+            Check(LocalTelemetrySuppression.HasActiveFrame(image, image + 0x4FB1C00, stack), "callee with pending commit return defers patch");
+            BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3A496F8);
+            Check(!LocalTelemetrySuppression.HasActiveFrame(image, image + 0x3A49700, stack), "completed consumer does not block patch");
+            int[] destinations = [0x3A496A1, 0x3A496CD, 0x3A496F7];
+            for (int i = 0; i < LocalTelemetrySuppression.Sites.Length; i++)
+            {
+                var site = LocalTelemetrySuppression.Sites[i];
+                byte[] original = Convert.FromHexString(site.Original), patch = Convert.FromHexString(site.Replacement);
+                Check(site.Rva + 5 + BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(1)) == 0x4FB0260, "original getter target");
+                Check(patch[0] == 0xE9 && site.Rva + 5 + BinaryPrimitives.ReadInt32LittleEndian(patch.AsSpan(1)) == destinations[i], "independent skip destination");
+                ExecuteSynthetic(original, patch, Check);
+            }
+            Console.WriteLine($"Local telemetry self-test: {count}/{count}; synthetic Win64 code; no game launched");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    // Execute the real relative CALL/JMP bytes on Windows x64. The synthetic
+    // skipped block counts frame construction; the destination counts release.
+    // Two committed pages suffice for the original distant getter target.
+    static void ExecuteSynthetic(byte[] original, byte[] patch, Action<bool, string> check)
+    {
+        var process = new IntPtr(-1);
+        int getterOffset = 9 + BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(1));
+        int releaseOffset = 9 + BinaryPrimitives.ReadInt32LittleEndian(patch.AsSpan(1));
+        int getterPage = getterOffset & ~0xFFF;
+        IntPtr memory = Native.VirtualAllocEx(process, IntPtr.Zero, checked((nuint)(getterPage + 4096)), 0x2000, 1);
+        if (memory == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        IntPtr counters = Marshal.AllocHGlobal(8);
+        try
+        {
+            if (Native.VirtualAllocEx(process, memory, 4096, 0x1000, 4) != memory ||
+                Native.VirtualAllocEx(process, memory + getterPage, 4096, 0x1000, 4) != memory + getterPage)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            byte[] code = Enumerable.Repeat((byte)0x90, releaseOffset + 7).ToArray();
+            Convert.FromHexString("4883EC28").CopyTo(code, 0);
+            original.CopyTo(code, 4);
+            Convert.FromHexString("FF01").CopyTo(code, 9); // synthetic frame constructed
+            Convert.FromHexString("FF024883C428C3").CopyTo(code, releaseOffset); // release then return
+            Marshal.Copy(code, 0, memory, code.Length);
+            Marshal.WriteByte(memory + getterOffset, 0xC3); // side-effect-free getter
+            if (!Native.VirtualProtectEx(process, memory, 4096, 0x20, out _) ||
+                !Native.VirtualProtectEx(process, memory + getterPage, 4096, 0x20, out _) ||
+                !Native.FlushInstructionCache(process, memory, checked((nuint)(getterPage + 4096))))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var consume = Marshal.GetDelegateForFunctionPointer<Consumer>(memory);
+            Marshal.WriteInt64(counters, 0);
+            consume(counters, counters + 4);
+            check(Marshal.ReadInt32(counters) == 1 && Marshal.ReadInt32(counters, 4) == 1, "original flow constructs and releases");
+            if (!Native.VirtualProtectEx(process, memory, 4096, 4, out uint protection)) throw new Win32Exception();
+            Marshal.Copy(patch, 0, memory + 4, patch.Length);
+            if (!Native.VirtualProtectEx(process, memory, 4096, protection, out _) ||
+                !Native.FlushInstructionCache(process, memory, 4096)) throw new Win32Exception();
+            Marshal.WriteInt64(counters, 0);
+            consume(counters, counters + 4);
+            check(Marshal.ReadInt32(counters) == 0 && Marshal.ReadInt32(counters, 4) == 1, "patched flow skips frame and retains release");
+        }
+        finally { Marshal.FreeHGlobal(counters); Native.VirtualFreeEx(process, memory, 0, 0x8000); }
+    }
+}

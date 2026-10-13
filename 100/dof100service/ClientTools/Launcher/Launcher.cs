@@ -39,6 +39,7 @@ internal static partial class Program
  }
  static int Main(string[] args)
  {
+  if(args.Length==1 && args[0]=="--self-test-local-telemetry")return LocalTelemetrySelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
   try{
@@ -257,8 +258,10 @@ internal static partial class Program
   }finally{Resume(target);}
  }
  static void PatchGameCodec(Target target){
-  Suspend(target);var changed=new List<(long At,byte[] Old)>();
+  Suspend(target);var changed=new List<(long At,byte[] Old)>();bool resume=true;
   try{
+   if(!IsLocalTelemetryIdle(target)){if(target.Seen.Add("LOCAL_TELEMETRY_WAIT"))Log("LOCAL_TELEMETRY_WAIT: an existing1928 frame is active; codec installation deferred");return;}
+   LocalTelemetrySuppression.Validate(rva=>Read(target.Handle,target.Base+rva,5));
    foreach(var site in GameCalls)if(Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(RelativeCall(site.Rva,site.OriginalTarget))!=true)throw new Exception("游戏协议入口版本不匹配。");
    long notice=target.Base+0x3A41E4F;var noticeOriginal=Convert.FromHexString("E85C47EE00");
    if(Read(target.Handle,notice,5)?.SequenceEqual(noticeOriginal)!=true)throw new Exception("频道通知入口版本不匹配。");
@@ -270,9 +273,23 @@ internal static partial class Program
    }
    foreach(var site in GameCalls){long at=target.Base+site.Rva;changed.Add((at,RelativeCall(site.Rva,site.OriginalTarget)));WriteCode(target.Handle,at,RelativeCall(at,blocks[site.StubIndex]));}
    changed.Add((notice,noticeOriginal));WriteCode(target.Handle,notice,Convert.FromHexString("9090909090"));
+   foreach(var site in LocalTelemetrySuppression.Sites){
+    long at=target.Base+site.Rva;var original=Convert.FromHexString(site.Original);var replacement=Convert.FromHexString(site.Replacement);
+    changed.Add((at,original));WriteCode(target.Handle,at,replacement);
+    if(Read(target.Handle,at,5)?.SequenceEqual(replacement)!=true)throw new IOException("后台上报抑制补丁写入复验失败。");
+   }
+   Log("LOCAL_TELEMETRY_1928_SUPPRESSED: queue items drained and freed; no frame begun;1715 heartbeat and other opcodes preserved");
    target.GameCodec=true;Log("Local game codec, opcode mappings, actor formats and bidirectional local message routing applied");
-  }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
-  finally{Resume(target);}
+  }catch(Exception original){
+   try{foreach(var change in changed){WriteCode(target.Handle,change.At,change.Old);if(Read(target.Handle,change.At,change.Old.Length)?.SequenceEqual(change.Old)!=true)throw new IOException("协议补丁回滚复验失败。");}}
+   catch(Exception rollback){
+    resume=false;
+    if(!TerminateProcess(target.Handle,1))throw new AggregateException("协议补丁安装及回滚失败，关闭当前客户端也失败；进程保持暂停。",original,rollback,new Win32Exception(Marshal.GetLastWin32Error()));
+    throw new AggregateException("协议补丁安装及回滚失败，已关闭当前客户端。",original,rollback);
+   }
+   throw;
+  }
+  finally{if(resume)Resume(target);}
  }
  static void PatchSceneCompat(Target target){
   Suspend(target);var changed=new List<(long At,byte[] Old)>();
@@ -383,7 +400,7 @@ internal static partial class Program
  public bool FormulaProbeChecked,FormulaProbeFinished;public long FormulaProbeContext,FormulaProbeDeadline,FormulaProbeNextPoll;public ulong FormulaProbeRead,FormulaProbeLost;public string FormulaProbeOutput="";
  public Process Process;public IntPtr Handle;public long Base,HookCounter,Storage,HelperDeadline;
  public HashSet<string> Seen=new();public string CompanionReadiness="";public long BackgroundNotificationStorage;public bool HelperHook,Tcls,Channel,LocalChannels,LocalDisconnectNotice,BackgroundCallbackPatched,BackgroundDebuggerStarted,BackgroundNotificationInstalled,GameCodec,AttackPanel,AttackPanelChecked,SceneCompat,QuestNavigation,DungeonVisibility,PvfRaw,StartupBuffered,CompanionChecked,InvalidParameterHandler;
- public Target(Process process){Process=process;Handle=OpenProcess(0xC3A,false,process.Id);if(Handle==IntPtr.Zero)throw new Win32Exception();}
+ public Target(Process process){Process=process;Handle=OpenProcess(0xC3B,false,process.Id);if(Handle==IntPtr.Zero)throw new Win32Exception();}
  }
 }
 static class Native {
