@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -13,6 +14,8 @@ internal static class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);
+        yield return("Gameplay learned skill slot SQLite disposal SQL rollback and replacement owner restore one set",SkillSlotTransaction);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
         yield return("Gameplay experience event validates rates and preserves zero final rounding and native caps",ExperienceEvent);
         yield return("Gameplay independent skill and quest native wire boundaries and clearflag compression",Wire);
@@ -34,19 +37,79 @@ internal static class LocalGameplayRulesTests
         public ushort SkillPointsAtLevel(byte level)=>(ushort)(level==1?13:level*2);
         public LocalCharacterStats Growth(byte job,byte level,byte grow,LocalCharacterStats saved)=>saved with {Values=saved.Values.SetItem("hp_max",1000+level)};
     }
+    internal sealed class SlotSkillsCatalog : ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job!=0?null:id switch
+        {
+            10 or 11 or 12=>new(id,id!=12,1,0,[5],[],[],[],[],[10],[],0,"SYNTHETIC"),
+            282=>new(id,true,15,2,[60],[50,0,0,0,0,50],[5],[],[],[20],[],0,"SYNTHETIC"),
+            _=>null
+        };
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[new(10,2,8),new(11,1,2),new(12,1,102)];
+    }
+    private sealed class DefinitionSkillsCatalog(params LocalSkillDefinition[] definitions) : ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)=>job==0?definitions.SingleOrDefault(d=>d.Id==id):null;
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+    }
+    internal static void SkillError(ushort code,Action action)
+    {
+        try{action();}catch(LocalSkillRuleException ex){Check.Equal(code,ex.Code);return;}
+        throw new InvalidOperationException("Expected skill error "+code);
+    }
+    private static LocalGameplayProfile SlotProfile()=>Profile() with {Skills=new SlotSkillsCatalog().Initial(0)};
     private static LocalGameplayProfile Profile(ushort sp=100)=>new([new(12,1,0)],new(0,sp,0,0,156,156,0,100,100),LocalQuestState.Empty,true);
     private static Task Skills()
     {
         var catalog=new SkillsCatalog();var profile=Profile();
         var plan=LocalSkillsRules.Train(0,10,profile,new(0,0,[new(11,1,false),new(10,1,false)]),catalog);
         Check.Equal((ushort)80,plan.Sp);Check.Equal((ushort)100,profile.Progression.Sp);Check.Equal(3,plan.Skills.Length);
+        foreach(byte tree in new byte[]{1,255})
+        {
+            var alias=LocalSkillsRules.Train(0,10,profile,new(tree,0,[new(11,1,false),new(10,1,false)]),catalog);
+            Check.True(alias.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,1,2),new(11,1,1),new(12,1,0)}));
+            Check.Equal((ushort)80,alias.Sp);Check.Equal(tree,alias.Tree);
+        }
         var learned=profile with {Skills=plan.Skills,Progression=profile.Progression with {Sp=plan.Sp}};
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,learned,new(0,0,[new(10,1,true)]),catalog));
         var refund=LocalSkillsRules.Train(0,10,learned,new(255,0,[new(10,1,true),new(11,1,true)]),catalog);Check.Equal((ushort)100,refund.Sp);Check.Equal(1,refund.Skills.Length);
-        foreach(var request in new[]{new LocalSkillTrainingRequest(1,0,[new(10,1,false)]),new(0,1,[new(10,1,false)]),new(0,0,[new(12,1,true)]),new(0,0,[new(10,6,false)]),new(0,0,[new(10,1,false),new(10,1,false)])})
+        foreach(var request in new[]{new LocalSkillTrainingRequest(2,0,[new(10,1,false)]),new(0,1,[new(10,1,false)]),new(0,2,[new(10,1,false)]),new(0,0,[new(12,1,true)]),new(0,0,[new(10,1,false),new(10,1,false)])})
             Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,profile,request,catalog));
+        SkillError(217,()=>LocalSkillsRules.Train(0,10,profile,new(0,0,[new(10,6,false)]),catalog));
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,Profile(0),new(0,0,[new(10,1,false)]),catalog));
         var swapped=LocalSkillsRules.SwapSlots(0,learned,0,0,5,catalog);Check.Equal((ushort)5,swapped.Single(s=>s.Id==12).Slot);
+        return Task.CompletedTask;
+    }
+    private static Task SkillSlots()
+    {
+        var catalog=new SlotSkillsCatalog();var profile=SlotProfile();
+        foreach(byte tree in new byte[]{0,1,255})
+        foreach(byte destination in new byte[]{14,254})
+        {
+            var moved=LocalSkillsRules.SwapSlots(0,profile,tree,8,destination,catalog);
+            Check.True(moved.SequenceEqual(new LocalLearnedSkill[]{new(10,2,destination),new(11,1,2),new(12,1,102)}));
+            var returned=LocalSkillsRules.SwapSlots(0,profile with {Skills=moved},tree,destination,5,catalog);
+            Check.True(returned.SequenceEqual(new LocalLearnedSkill[]{new(10,2,5),new(11,1,2),new(12,1,102)}));
+        }
+        var swapped=LocalSkillsRules.SwapSlots(0,profile,1,8,2,catalog);
+        Check.True(swapped.SequenceEqual(new LocalLearnedSkill[]{new(10,2,2),new(11,1,8),new(12,1,102)}));
+        // Endpoints describe the current one saved collection. A replay cannot
+        // move the skill again after the source became empty.
+        var removed=profile with {Skills=LocalSkillsRules.SwapSlots(0,profile,0,8,14,catalog)};
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,removed,0,8,14,catalog));
+        foreach(var move in new (byte Tree,byte Source,byte Destination)[]{(2,8,14),(254,8,14),(0,8,8),(0,255,8),(0,8,255),
+            (0,3,14),(0,102,3),(0,8,102),(0,8,12),(0,8,13)})
+            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,profile,move.Tree,move.Source,move.Destination,catalog));
+        foreach(byte reserved in new byte[]{12,13})
+        {
+            var saved=profile with {Skills=profile.Skills.Select(s=>s.Id==10?s with {Slot=reserved}:s).ToImmutableArray()};
+            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,saved,0,reserved,5,catalog));
+        }
+        foreach(var context in new (int Index,byte Mode)[]{(-2,0),(0,0),(int.MaxValue,0),(-1,1),(-1,2),(-1,255)})
+            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,profile,0,8,14,catalog,context.Index,context.Mode));
+        Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,profile with {Initialized=false},0,8,14,catalog));
+        Check.True(profile.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,8),new(11,1,2),new(12,1,102)}));
+        Check.Equal((ushort)100,profile.Progression.Sp);Check.Equal((ushort)0,profile.Progression.Tp);
         return Task.CompletedTask;
     }
     private static Task Progression()
@@ -85,9 +148,26 @@ internal static class LocalGameplayRulesTests
     {
         var parsed=LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A00000100AABBCCDD"));Check.Equal((ushort)10,parsed.Entries.Single().Id);Check.Equal(4,parsed.Suffix.Length);
         Check.Bytes(Convert.FromHexString("01006400000001000A00010000"),LocalSkillsPackets.TrainingAccepted(0,100,0,[new(0,10,1)]));
+        Check.Equal((byte)1,LocalSkillsPackets.ReadTraining(Convert.FromHexString("01010A00000100AABBCCDD")).Tree);
+        Check.Bytes(Convert.FromHexString("01016400000001000A00010000"),LocalSkillsPackets.TrainingAccepted(1,100,0,[new(0,10,1)]));
         Check.Bytes(Convert.FromHexString("1E0000000813120C086410001A060800100A1801120C086410001A060800100A1801"),LocalSkillsPackets.Skills(100,0,[new(0,10,1)]));
         Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A0000010000")));
-        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadSlot(new byte[11]));
+        var slot=LocalSkillsPackets.ReadSlot(Convert.FromHexString("00080EFFFFFFFF00D4188AE0"));
+        Check.Equal((byte)0,slot.Tree);Check.Equal((byte)8,slot.Source);Check.Equal((byte)14,slot.Destination);
+        Check.Equal(-1,slot.ContextIndex);Check.Equal((byte)0,slot.Mode);Check.Equal(0xE08A18D4U,slot.Checksum);
+        (byte tree,byte source,byte destination)=slot;Check.Equal((byte)0,tree);Check.Equal((byte)8,source);Check.Equal((byte)14,destination);
+        foreach(int length in new[]{0,8,11,13})Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadSlot(new byte[length]));
+        // Complete semantic refusals survive parsing so the owning Game command
+        // can return a normal failed ACK instead of closing the connection.
+        foreach(string full in new[]{"02080EFFFFFFFF00D4188AE0","00FF0EFFFFFFFF00D4188AE0","000808FFFFFFFF00D4188AE0",
+            "00080E0000000000D4188AE0","00080EFFFFFFFF02D4188AE0"})
+        {
+            byte[] body=Convert.FromHexString(full);var refused=LocalSkillsPackets.ReadSlot(body);
+            Check.Equal(body[0],refused.Tree);Check.Equal(body[1],refused.Source);Check.Equal(body[2],refused.Destination);
+            Check.Equal(BinaryPrimitives.ReadInt32LittleEndian(body.AsSpan(3)),refused.ContextIndex);Check.Equal(body[7],refused.Mode);
+        }
+        Check.Bytes([1,0,8,14],LocalSkillsPackets.SlotAccepted(0,8,14));
+        Check.Bytes([0,7,0],LocalSkillsPackets.Rejected());Check.Bytes([0,217,0],LocalSkillsPackets.Rejected(217));
         Check.Equal((ushort)3145,LocalQuestsPackets.ReadId(Convert.FromHexString("1F00490C"),31));
         Check.Bytes(Convert.FromHexString("01490C0000000000"),LocalQuestsPackets.Accepted(3145,0));
         Check.Bytes(Convert.FromHexString("01490C002A000000000000"),LocalQuestsPackets.Completed(3145,42));
@@ -111,6 +191,25 @@ internal static class LocalGameplayRulesTests
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive+"[required level]\n1 2\n",1));
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[maximum level]\n1\n",""),1));
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[purchase cost]\n0\n",""),1));
+        // Distinct synthetic IDs prove that explicit branch caps control ordinary
+        // SP eligibility; neither fitness label acts as a purchase deny-list.
+        const string branchSkill="[type]\n`[active]`\n[required level]\n15\n[required level range]\n2\n[maximum level]\n60\n[growtype maximum level]\n50 0 0 0 0 50\n[skill fitness growtype]\n5\n[skill fitness second growtype]\n2\n[purchase cost]\n20\n";
+        var allowed=LocalSkillCatalog.Parse(40,branchSkill);
+        var excluded=LocalSkillCatalog.Parse(41,branchSkill.Replace("50 0 0 0 0 50","0 0 0 0 0 50"));
+        Check.True(allowed.Fitness.SequenceEqual(new[]{5}));Check.True(allowed.SecondFitness.SequenceEqual(new[]{2}));
+        foreach(var boundary in new (byte Level,int Cap)[]{(14,0),(15,1),(16,1),(17,2)})Check.Equal(boundary.Cap,allowed.Cap(boundary.Level,0));
+        Check.Equal(50,allowed.Cap(255,0));Check.Equal(0,excluded.Cap(90,0));Check.Equal(38,excluded.Cap(90,5));
+        Check.Equal(20,allowed.Cost(1));Check.Equal(20,allowed.Cost(2));
+        var branchCatalog=new DefinitionSkillsCatalog(allowed,excluded);var purchase=Profile() with {Skills=[]};
+        foreach(var boundary in new (byte Level,byte Rank,ushort Sp)[]{(15,1,80),(16,1,80),(17,2,60)})
+        {
+            var plan=LocalSkillsRules.Train(0,boundary.Level,purchase,new(0,0,[new(40,boundary.Rank,false)]),branchCatalog);
+            Check.True(plan.Skills.SequenceEqual(new LocalLearnedSkill[]{new(40,boundary.Rank,0)}));Check.Equal(boundary.Sp,plan.Sp);
+        }
+        foreach(var denied in new (byte Level,ushort Id,byte Rank)[]{(14,40,1),(16,40,2),(90,41,1)})
+            SkillError(217,()=>LocalSkillsRules.Train(0,denied.Level,purchase,new(0,0,[new(denied.Id,denied.Rank,false)]),branchCatalog));
+        SkillError(21,()=>LocalSkillsRules.Train(0,90,purchase,new(0,0,[new(42,1,false)]),branchCatalog));
+        Check.True(purchase.Skills.IsEmpty);Check.Equal((ushort)100,purchase.Progression.Sp);Check.Equal((ushort)0,purchase.Progression.Tp);
         Check.Equal(13,LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n2 4\n[/sp table]")[1]);
         Check.Throws<InvalidDataException>(()=>LocalProgressionCatalog.ParseSkillPoints("[sp table]\n1 13\n1 4\n[/sp table]"));
         Check.Equal(LocalQuestKind.MeetNpc,LocalQuestCatalog.Parse(100,MeetNpc).Kind);
@@ -164,14 +263,14 @@ internal static class LocalGameplayRulesTests
                 SyntheticPotion.Replace("`+` 180 1000 `myself`",recovery),new string('A',64)));
         return Task.CompletedTask;
     }
-    private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized)
+    private static async Task<(SqliteStateStore Store,LocalAccountSnapshot Account,string File)> Seed(string name,bool initialized,LocalGameplayProfile? initialProfile=null)
     {
         string file=Path.Combine(Program.Work,name+"-"+Guid.NewGuid().ToString("N")+".db");var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);
         LocalAccountSnapshot account;
         using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
-        if(initialized)template=template with {Gameplay=Profile()};
+        if(initialized)template=template with {Gameplay=initialProfile??Profile()};
         using(var write=await store.PrepareCreateAsync(account,name,template,1,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
         return(store,account,file);
@@ -199,6 +298,65 @@ internal static class LocalGameplayRulesTests
         await seeded.Store.ReleaseOwnerAsync(account.OwnerGuid,default);LocalAccountSnapshot reconnect;
         using(var write=await seeded.Store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();reconnect=write.Proposed;}
         Check.True(reconnect.Characters.Single().Gameplay.Initialized);Check.Equal((ushort)13,reconnect.Characters.Single().Gameplay.Progression.Sp);Check.Equal(revision,reconnect.Characters.Single().Revision);
+    }
+    private static async Task SkillSlotTransaction()
+    {
+        var seeded=await Seed("SLOTS",true,SlotProfile());var store=seeded.Store;var account=seeded.Account;
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
+        var assets=await store.ReadAssetsAsync(account,default);
+        var executor=new LocalSkillsExecutor(store,new SlotSkillsCatalog(),new ProgressionCatalog(),new FoundationExecutor());
+        string initial=Facts();
+        var abandoned=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default);
+        Check.True(abandoned.Prepared is not null);
+        using(abandoned.Prepared!)Check.Equal((ushort)14,((LocalGameplayOutcome)abandoned.Prepared!.Success.Outcome!).Account.Selected!.Gameplay.Skills.Single(s=>s.Id==10).Slot);
+        Check.Equal(initial,Facts());Check.Equal((ushort)8,account.Selected!.Gameplay.Skills.Single(s=>s.Id==10).Slot);
+        Sql("CREATE TRIGGER synthetic_slot_failure BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'synthetic skill slot failure'); END;");
+        var failed=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default);
+        Check.True(failed.Prepared is null);var failure=(LocalGameplayOutcome)failed.Outcome!;
+        Check.Equal(LocalGameplayStatus.PersistenceFailure,failure.Result);Check.True(failure.StateChanges.IsEmpty);Check.Equal(initial,Facts());
+        Sql("DROP TRIGGER synthetic_slot_failure");
+        var moved=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default));
+        Check.Equal(LocalGameplayStatus.Slotted,moved.Result);account=moved.Account;assets=moved.Assets!;
+        AssertSaved(14,2);Check.Equal((ushort)100,account.Selected!.Gameplay.Progression.Sp);
+        var returned=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(1,14,5),Context(account,assets),default));
+        account=returned.Account;assets=returned.Assets!;AssertSaved(5,2);
+        var stale=account;
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default)){select.Commit();account=select.Proposed;}
+        assets=await store.ReadAssetsAsync(account,default);
+        Check.True(account.Selected!.Gameplay.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,5),new(11,1,2),new(12,1,102)}));
+        Check.Equal((ushort)100,account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)0,account.Selected.Gameplay.Progression.Tp);
+        var swapped=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(255,5,2),Context(account,assets),default));
+        account=swapped.Account;assets=swapped.Assets!;AssertSaved(2,5);
+        string committed=Facts();
+        var oldOwner=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,5,14),Context(stale,returned.Assets),default);
+        Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)oldOwner.Outcome!).Result);Check.True(oldOwner.Prepared is null);Check.Equal(committed,Facts());
+        void Sql(string statement)
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();
+            using var command=db.CreateCommand();command.CommandText=statement;command.ExecuteNonQuery();
+        }
+        string Facts()
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
+            using var command=db.CreateCommand();command.CommandText="SELECT revision,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
+            using var reader=command.ExecuteReader();Check.True(reader.Read());var facts=new object[reader.FieldCount];reader.GetValues(facts);return JsonSerializer.Serialize(facts);
+        }
+        void AssertSaved(ushort active,ushort other)
+        {
+            using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
+            using var command=db.CreateCommand();command.CommandText="SELECT gameplay_json FROM local_entry_characters";
+            using var json=JsonDocument.Parse((string)command.ExecuteScalar()!);var rows=json.RootElement.GetProperty("Skills").EnumerateArray().ToArray();
+            Check.Equal(3,rows.Length);
+            foreach(var expected in new (ushort Id,byte Level,ushort Slot)[]{(10,2,active),(11,1,other),(12,1,102)})
+            {
+                var row=rows.Single(r=>r.GetProperty("Id").GetUInt16()==expected.Id);
+                Check.Equal(expected.Level,row.GetProperty("Level").GetByte());Check.Equal(expected.Slot,row.GetProperty("Slot").GetUInt16());
+            }
+            Check.Equal((ushort)100,json.RootElement.GetProperty("Progression").GetProperty("Sp").GetUInt16());
+            Check.Equal((ushort)0,json.RootElement.GetProperty("Progression").GetProperty("Tp").GetUInt16());
+        }
     }
     internal sealed class QuestCatalog(params LocalQuestDefinition[] definitions) : ILocalQuestCatalog
     {

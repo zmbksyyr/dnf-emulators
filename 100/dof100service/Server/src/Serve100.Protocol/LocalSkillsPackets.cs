@@ -4,6 +4,11 @@ namespace Serve100.Protocol;
 
 public sealed record LocalSkillTrainingRow(ushort Id,byte Levels,bool Refund);
 public sealed record LocalSkillTrainingDto(byte Tree,byte Mode,LocalSkillTrainingRow[] Entries,byte[] Suffix);
+public sealed record LocalSkillSlotDto(byte Tree,byte Source,byte Destination,int ContextIndex,byte Mode,uint Checksum)
+{
+    public void Deconstruct(out byte tree,out byte source,out byte destination)
+        =>(tree,source,destination)=(Tree,Source,Destination);
+}
 public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level);
 public static class LocalSkillsPackets
 {
@@ -12,7 +17,7 @@ public static class LocalSkillsPackets
         if(body.Length<3)throw new ProtocolException("Skill training header is truncated");
         int count=body[1],length=3+4*count;
         if(count==0 || body.Length!=length && body.Length!=length+4)throw new ProtocolException("Skill training row boundary mismatch");
-        if(body[0] is not (0 or 255))throw new ProtocolException("Alternate skill tree is unsupported");
+        if(body[0] is not (0 or 1 or 255))throw new ProtocolException("Alternate skill tree is unsupported");
         var rows=new LocalSkillTrainingRow[count];
         for(int i=0;i<count;i++)
         {
@@ -22,15 +27,17 @@ public static class LocalSkillsPackets
         byte mode=body[length-1];if(mode!=0 || rows.Select(r=>r.Id).Distinct().Count()!=count)throw new ProtocolException("Unsupported skill mode or duplicate rows");
         return new(body[0],mode,rows,body[length..].ToArray());
     }
-    public static (byte Tree,byte Source,byte Destination) ReadSlot(ReadOnlySpan<byte> body)
+    public static LocalSkillSlotDto ReadSlot(ReadOnlySpan<byte> body)
     {
-        if(body.Length!=12 || body[0] is not (0 or 255) || body[1]>11 || body[2]>11 || body[1]==body[2])
-            throw new ProtocolException("Unsupported native active-skill slot body");
-        return(body[0],body[1],body[2]);
+        if(body.Length!=12)throw new ProtocolException("Native active-skill slot body must contain 12 bytes");
+        // Mode and target context are business eligibility, not malformed framing.
+        // Preserve the native check tail; it does not grant target-player permissions.
+        return new(body[0],body[1],body[2],BinaryPrimitives.ReadInt32LittleEndian(body[3..]),body[7],
+            BinaryPrimitives.ReadUInt32LittleEndian(body[8..]));
     }
     public static byte[] TrainingAccepted(byte tree,ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> changed,byte mode=0)
     {
-        if(changed.Count>255 || tree is not (0 or 255) || mode!=0 || changed.Any(r=>r.Slot>254 || r.Id==0))throw new ProtocolException("Invalid skill ACK projection");
+        if(changed.Count>255 || tree is not (0 or 1 or 255) || mode!=0 || changed.Any(r=>r.Slot>254 || r.Id==0))throw new ProtocolException("Invalid skill ACK projection");
         var w=new PacketWriter(9+changed.Count*5).U8(1).U8(tree).U16(sp).U16(tp).U8((byte)changed.Count);
         foreach(var row in changed)w.U8((byte)row.Slot).U16(row.Id).U8(row.Level).U8(0);
         return w.U8(mode).Bytes();
@@ -43,8 +50,8 @@ public static class LocalSkillsPackets
             || rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count)throw new ProtocolException("Invalid learned skill projection");
         var tree=new LocalGameplayProto().UInt(1,sp).UInt(2,tp);
         foreach(var row in rows.OrderBy(r=>r.Id))tree.Message(3,new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level).Bytes());
-        // The proven native projection mirrors this one ordinary set into both
-        // visual trees; it does not grant separate saved builds or TP training.
+        // This server projects one ordinary set into both native display contexts;
+        // it does not grant separate saved builds or TP training.
         byte[] normal=tree.Bytes();
         byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,normal).Bytes();
         return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();

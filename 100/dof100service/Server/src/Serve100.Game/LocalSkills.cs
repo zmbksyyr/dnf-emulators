@@ -11,7 +11,8 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     public int Cap(byte level,byte growType)
     {
         int grow=growType&15,stage=growType>>4;
-        if((!Fitness.IsEmpty && !Fitness.Contains(grow)) || (!SecondFitness.IsEmpty && !SecondFitness.Contains(stage)))return 0;
+        // Ordinary SP purchase eligibility uses the branch level caps. Fitness
+        // classifies skills and must not override an explicit growtype cap (282).
         int max=Indexed(Maximum,grow);
         if(!GrowMaximum.IsEmpty)max=Math.Min(max,Indexed(GrowMaximum,grow));
         if(!SecondMaximum.IsEmpty)max=Math.Min(max,Indexed(SecondMaximum,stage));
@@ -35,16 +36,19 @@ public sealed class LocalSkillRuleException(string message,ushort code) : Invali
 
 public static class LocalSkillsRules
 {
-    public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,ILocalSkillCatalog catalog)
+    public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
+        ILocalSkillCatalog catalog,int contextIndex=-1,byte mode=0)
     {
-        if(!profile.Initialized || tree is not (0 or 255) || source>11 || destination>11 || source==destination)
+        if(!profile.Initialized || tree is not (0 or 1 or 255) || !OrdinarySlot(source) || !OrdinarySlot(destination)
+            || source==destination || contextIndex!=-1 || mode!=0)
             throw new LocalSkillRuleException("Unsupported tree or active slot move",7);
         Validate(profile.Skills);
         var from=profile.Skills.SingleOrDefault(s=>s.Slot==source);var to=profile.Skills.SingleOrDefault(s=>s.Slot==destination);
         if(from is null || catalog.Get(job,from.Id) is not {Active:true} || to is not null && catalog.Get(job,to.Id) is not {Active:true})
-            throw new LocalSkillRuleException("Only learned active skills can move between shortcuts",7);
+            throw new LocalSkillRuleException("Only learned active skills can move between ordinary learned slots",7);
         return profile.Skills.Select(s=>s==from?s with {Slot=destination}:s==to?s with {Slot=source}:s).ToImmutableArray();
     }
+    private static bool OrdinarySlot(byte slot)=>slot<=11 || slot is >=14 and <=254;
     public static void Validate(ImmutableArray<LocalLearnedSkill> skills)
     {
         if(skills.IsDefault || skills.Length>255)throw new InvalidDataException("Invalid learned skill count");
@@ -58,7 +62,7 @@ public static class LocalSkillsRules
     {
         if(!profile.Initialized || job>15 || level==0 || profile.Progression.GrowType>0x3f || (profile.Progression.GrowType&15)>5)
             throw new LocalSkillRuleException("Character gameplay is not initialized",7);
-        if(request.Tree is not (0 or 255) || request.Mode!=0 || request.Entries.IsDefaultOrEmpty || request.Entries.Length>255
+        if(request.Tree is not (0 or 1 or 255) || request.Mode!=0 || request.Entries.IsDefaultOrEmpty || request.Entries.Length>255
             || request.Entries.Any(e=>e is null || e.Id==0 || e.Levels==0) || request.Entries.Select(e=>e.Id).Distinct().Count()!=request.Entries.Length)
             throw new LocalSkillRuleException("Alternate trees/modes or invalid training batch are unsupported",7);
         Validate(profile.Skills);
@@ -67,7 +71,7 @@ public static class LocalSkillsRules
         var reserved=profile.Skills.Select(s=>s.Slot).ToHashSet();
         foreach(var entry in request.Entries)
         {
-            var definition=catalog.Get(job,entry.Id) ?? throw new LocalSkillRuleException("Skill is absent from character job",7);
+            var definition=catalog.Get(job,entry.Id) ?? throw new LocalSkillRuleException("Skill is absent from character job",21);
             ValidateDefinition(definition);
             if(!definition.OrdinarySp)throw new LocalSkillRuleException("Special/TP/fixed-level skills are unsupported",7);
             int index=next.FindIndex(s=>s.Id==entry.Id);var previous=index<0 ? null : next[index];
@@ -79,7 +83,7 @@ public static class LocalSkillsRules
             }
             else
             {
-                if(rank>definition.Cap(level,profile.Progression.GrowType))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",21);
+                if(rank>definition.Cap(level,profile.Progression.GrowType))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",217);
                 for(int i=before+1;i<=rank;i++)sp=checked(sp-definition.Cost(i));
             }
             ushort slot=previous?.Slot ?? Allocate(reserved,definition.Active);reserved.Add(slot);

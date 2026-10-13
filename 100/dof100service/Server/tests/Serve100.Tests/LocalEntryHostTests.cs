@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
@@ -64,6 +65,7 @@ internal static class LocalEntryHostTests
             Check.Equal(expected.Level,definition.FreeLevel);
             Check.Equal(initial.Sources.Single(s=>s.Id==expected.Id).Active,definition.Active);
         }
+        CheckOrdinarySkillPurchases(resources,skillCatalog,initial);
         var questIndex=resources.ReadIndex("quest",1024*1024);
         Check.Equal("list/quest.lst",questIndex.SourcePath);
         var independentQuestIndex=new Dictionary<long,string>();
@@ -404,6 +406,36 @@ internal static class LocalEntryHostTests
     }
     private sealed record InitialSkillSource(ushort Id,byte Rank,bool Active,string Path,string Sha256);
     private sealed record InitialSkills(LocalLearnedSkill[] Skills,ushort Sp,string CharacterPath,string JobListPath,InitialSkillSource[] Sources);
+    private static void CheckOrdinarySkillPurchases(PvfResourceProvider resources,ILocalSkillCatalog catalog,InitialSkills initial)
+    {
+        // Reuse this full round's resource owner and prepared job0 catalog. The
+        // independently read source fields distinguish eligible282 from283.
+        var jobs=SourceSkillList(resources.ReadText("skill/skilllist.lst",1024*1024));
+        var skills=SourceSkillList(resources.ReadText(jobs[0],1024*1024));
+        foreach(var expected in new (ushort Id,string Path,int BranchCap)[]{(282,"skill/Swordman/SpeedSlash.skl",50),(283,"skill/Swordman/SpiritMove.skl",0)})
+        {
+            Check.Equal(expected.Path,skills[expected.Id]);string text=resources.ReadText(expected.Path,1024*1024);
+            var definition=catalog.Get(0,expected.Id)??throw new InvalidDataException("Actual ordinary skill is absent: "+expected.Id);
+            Check.Equal(expected.Id,definition.Id);Check.True(definition.Active&&definition.OrdinarySp);
+            Check.Equal(HashBytes(resources.Read(expected.Path,1024*1024)),definition.SourceHash);
+            if(expected.Id==282)Check.Equal("7329C3EABF72E095FBE7FF296B239D96BC384AB5F204E429ECF3B30AD354F682",definition.SourceHash);
+            Check.Equal(expected.BranchCap,SourceNumbers(SourceSection(text,"growtype maximum level"))[0]);
+            Check.Equal(expected.BranchCap,definition.GrowMaximum[0]);Check.True(definition.Fitness.SequenceEqual(new[]{5}));
+            Check.Equal(15,definition.RequiredLevel);Check.Equal(2,definition.Interval);Check.Equal(20,definition.Cost(1));
+            Check.Equal(expected.Id==282?38:0,definition.Cap(90,0));
+            foreach(var boundary in new (byte Level,int Cap)[]{(14,0),(15,1),(16,1),(17,2)})
+                Check.Equal(expected.Id==282?boundary.Cap:0,definition.Cap(boundary.Level,0));
+        }
+        Check.True(initial.Skills.All(s=>s.Id is not (282 or 283)));
+        var profile=new LocalGameplayProfile(initial.Skills.ToImmutableArray(),new(0,100,0,0,156,156,0,100,100),LocalQuestState.Empty,true);
+        string before=JsonSerializer.Serialize(profile);
+        var learned=LocalSkillsRules.Train(0,15,profile,new(0,0,[new(282,1,false)]),catalog);
+        Check.Equal((ushort)80,learned.Sp);Check.Equal((ushort)0,learned.Tp);Check.Equal(initial.Skills.Length+1,learned.Skills.Length);
+        Check.Equal((byte)1,learned.Skills.Single(s=>s.Id==282).Level);Check.Equal((ushort)282,learned.Changed.Single().Id);
+        foreach(var original in initial.Skills)Check.Equal(original,learned.Skills.Single(s=>s.Id==original.Id));
+        LocalGameplayRulesTests.SkillError(217,()=>LocalSkillsRules.Train(0,90,profile,new(0,0,[new(283,1,false)]),catalog));
+        Check.Equal(before,JsonSerializer.Serialize(profile));
+    }
     private static void IndependentConsumerBoundaries()
     {
         // Hand-authored consumer vectors, independent of production encoders.

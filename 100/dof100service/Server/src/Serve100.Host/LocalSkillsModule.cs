@@ -40,7 +40,8 @@ public static class LocalSkillsModule
             SessionCommand command;byte tree=0,source=0,destination=0;
             if(packet.Opcode==29)
             {var dto=LocalSkillsPackets.ReadTraining(packet.Body);command=new LocalSkillTrainCommand(new(dto.Tree,dto.Mode,dto.Entries.Select(r=>new LocalSkillTrainingEntry(r.Id,r.Levels,r.Refund)).ToImmutableArray()));}
-            else{(tree,source,destination)=LocalSkillsPackets.ReadSlot(packet.Body);command=new LocalSkillSlotCommand(tree,source,destination);}
+            else{var dto=LocalSkillsPackets.ReadSlot(packet.Body);(tree,source,destination)=dto;
+                command=new LocalSkillSlotCommand(tree,source,destination,dto.ContextIndex,dto.Mode);}
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill executor returned an unexpected result");
             await context.RecordResultAsync("LocalSkills"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new {outcome.Reason,outcome.Error,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));

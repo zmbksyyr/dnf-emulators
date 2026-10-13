@@ -14,7 +14,7 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 }
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
-public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination) : SessionCommand;
+public sealed record LocalSkillSlotCommand(byte Tree,byte Source,byte Destination,int ContextIndex=-1,byte Mode=0) : SessionCommand;
 
 public static class LocalGameplayInitialization
 {
@@ -82,7 +82,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             else
             {
                 var move=(LocalSkillSlotCommand)command;
-                profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills)};status=LocalGameplayStatus.Slotted;
+                profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills,move.ContextIndex,move.Mode)};status=LocalGameplayStatus.Slotted;
             }
             var character=selected with {Gameplay=profile};
             var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
