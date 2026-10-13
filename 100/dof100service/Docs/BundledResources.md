@@ -2,7 +2,9 @@
 
 当前Git仓库提供三个精确配套资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Script.pvf` 不随Git提供，但仍是服务端运行必需的本地只读输入。全新检出或Git源码ZIP需要用户自行提供匹配的原始PVF，放到 `Server/Data/Pvf/Script.pvf`；本仓库不提供PVF下载链接。普通启动不需要旧服务器目录、脱壳研究材料或原始抓包。
 
-匹配的Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348，大小300635816字节。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，四个运行输入仍要求登记的原始字节。
+当前匹配的Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，大小302793466字节，封装识别为 `client100_sk_nkpi`。已核对配套客户端与服务端文件的完整大小和SHA256一致，并使用现有sk.dat及封装读取配置完成只读解析和full资源回归。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，四个运行输入仍要求登记的原始字节。
+
+此前登记的300635816字节、SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348` 是历史NKPI输入；它与当前SK输入的完整字节身份不同，不宣称整份资源等价。历史研究预检及冻结原始证据仍保留原身份，具体边界见[Setup](Setup.md#客户端与可选研究输入)。当前资源登记更新不改写PVF、sk.dat或读取配置，也不代表客户端UI已验收。
 
 精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)，其中 `IncludedInGit` 区分Git交付资源与本地PVF；四项均保留大小与SHA256运行校验。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失或损坏时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
 

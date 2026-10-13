@@ -26,7 +26,7 @@ Data/
     Client100Profile.json
 ```
 
-上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。匹配PVF为300635816字节，SHA256为 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查四个输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。当前匹配PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查四个输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
@@ -65,3 +65,5 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
 
 应用层帧记录在runtime/logs/frames.jsonl；工具菜单提供日志快照和网络抓包。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。
+
+`--check-inputs` 的输入预检仍绑定历史 `7f33f79` 输入及冻结的33文件原始证据，其中PVF身份是C54B开头的NKPI文件；当前SK输入会报告 `VersionMismatch`，不据此冒充历史队列匹配。当前运行资源使用上面的资源清单校验及Host只读准备；未指定原始证据的full资源回归与冻结证据预检分别记录。
