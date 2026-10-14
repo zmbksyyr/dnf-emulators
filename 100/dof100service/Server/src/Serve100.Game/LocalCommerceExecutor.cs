@@ -10,6 +10,13 @@ public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodi
 {
     public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
     public uint Commodity=>Commodities.IsDefaultOrEmpty?0:Commodities[0];
+    public ImmutableArray<LocalCashBuySelection> Selections {get;init;}=[];
+    public ImmutableArray<LocalCashBuySelection> Lines=>Selections.IsDefaultOrEmpty
+        ?Commodities.Select(id=>new LocalCashBuySelection(id,0,255,0)).ToImmutableArray():Selections;
+}
+public sealed record LocalCashBuySelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel)
+{
+    public bool Ordinary=>AvatarFlag==0 && AbilityId==255 && PurchaseModel is 0 or 255;
 }
 public sealed record LocalSaleInput(byte List,ushort Slot,uint Count);
 public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArray<LocalSaleInput> Rows) : LocalCommerceCommand(Seq);
@@ -32,7 +39,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 }
 
 /// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
-public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner,
+    ILocalCashAvatarCatalog? avatars=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -65,7 +73,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
                 || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault
                 || commerce is LocalCashBuyCommand cashInput && (cashInput.Commodities.IsDefaultOrEmpty || cashInput.Commodities.Length>255
-                    || cashInput.Commodities.Any(id=>id is 0 or uint.MaxValue)))
+                    || cashInput.Commodities.Any(id=>id is 0 or uint.MaxValue) || cashInput.Selections.IsDefault
+                    || !cashInput.Selections.IsEmpty && (cashInput.Selections.Length!=cashInput.Commodities.Length
+                        || cashInput.Selections.Where((row,i)=>row is null || row.Commodity!=cashInput.Commodities[i] || row.AvatarFlag>1).Any())))
                 throw new InvalidDataException("Commerce batch is unavailable");
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
@@ -94,12 +104,14 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Dungeon product does not permit selected character");
                     next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
-                    var cashOffers=cash.Commodities.Select(id=>catalog.ResolveCash(character,id)).ToImmutableArray();
-                    if(cashOffers.Where((offer,i)=>offer.Commodity!=cash.Commodities[i] || offer.Count==0 || offer.Cera==0).Any())
+                    var cashLines=cash.Lines;
+                    var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
+                    var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+                    if(cashOffers.Where((offer,i)=>offer.Commodity!=ordinaryLines[i].Commodity || offer.Count==0 || offer.Cera==0).Any())
                         throw new InvalidDataException("Cash catalog offer differs from requested cart identity or quantity");
                     if(cashOffers.Any(offer=>offer.TargetBagExpansion!=0))
                     {
-                        if(cashOffers.Length!=1)throw new InvalidDataException("Inventory expansion requires its single-stage purchase");
+                        if(cashLines.Length!=1)throw new InvalidDataException("Inventory expansion requires its single-stage purchase");
                         var cashOffer=cashOffers[0];
                         if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
                         next=LocalInventoryExpansionRules.PlanPurchase(account,before,cashOffer);status=LocalCommerceStatus.CashBought;break;
@@ -113,8 +125,13 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         cashDebit=checked(cashDebit+cashOffer.Cera);
                         cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));
                     }
+                    var avatarOffers=cashLines.Where(row=>!row.Ordinary).Select(row=>
+                        (avatars??throw new InvalidDataException("Cash avatar delivery is unavailable"))
+                        .Resolve(character,row.Commodity,row.AvatarFlag,row.AbilityId,row.PurchaseModel)).ToImmutableArray();
+                    foreach(var avatarOffer in avatarOffers){LocalCashAvatarRules.RequireOffer(avatarOffer);cashDebit=checked(cashDebit+avatarOffer.Cera);}
                     if(before.Cera<cashDebit)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA for complete cart",11);
-                    next=LocalAssetMutations.PlanChange(account,before,[],cashGrants.ToImmutable(),new(Cera:-cashDebit));status=LocalCommerceStatus.CashBought;break;
+                    if(!avatarOffers.IsEmpty)nextCharacter=character with {Gameplay=LocalCashAvatarRules.Append(character.Gameplay,avatarOffers)};
+                    next=LocalAssetMutations.PlanChange(account,before,[],cashGrants.ToImmutable(),new(Cera:-cashDebit),nextCharacter:nextCharacter);status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
                     if(dungeonRoom is null)catalog.RequireNpc(character,sale.Npc);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
@@ -218,7 +235,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(match is null || row.InstanceId==Guid.Empty && priorIds.Contains(match.InstanceId) || !LocalItemRules.Same(row with {InstanceId=match.InstanceId},match)
                 || row.InstanceId!=Guid.Empty && row.InstanceId!=match.InstanceId)throw new InvalidDataException("Prepared commerce asset core/detail differs from plan");
         }
-        var normalized=actualAccount.Selected!.Gameplay with {Mailbox=actualAccount.Selected.Gameplay.Mailbox with {Mails=actualAccount.Selected.Gameplay.Mailbox.Mails.Select(mail=>
+        if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(plannedCharacter.Gameplay,actualAccount.Selected!.Gameplay))
+            throw new InvalidDataException("Prepared commerce special instance, core or detail differs from plan");
+        var normalized=actualAccount.Selected.Gameplay with {SpecialAssets=plannedCharacter.Gameplay.SpecialAssets,Mailbox=actualAccount.Selected.Gameplay.Mailbox with {Mails=actualAccount.Selected.Gameplay.Mailbox.Mails.Select(mail=>
         {
             var plan=plannedCharacter.Gameplay.Mailbox.Mails.SingleOrDefault(m=>m.MailId==mail.MailId);if(plan is null)return mail;
             return mail with {Attachments=mail.Attachments.Select(a=>plan.Attachments.SingleOrDefault(p=>p.ClaimId==a.ClaimId) is {Asset.InstanceId:var id} && id==Guid.Empty

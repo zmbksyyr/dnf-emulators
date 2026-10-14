@@ -8,6 +8,7 @@ public sealed record LocalSaleRequest(uint Npc,uint Shop,LocalSaleRow[] Rows);
 public sealed record LocalDisassemblyRequest(byte List,ushort ToolSlot,uint Npc,ushort[] Slots);
 public sealed record LocalMailRequest(long[] Ids,ushort State);
 public sealed record LocalCommerceItemView(ushort Slot,uint TemplateId,uint CountOrQuality,ushort Durability,byte[] Raw119);
+public sealed record LocalCashSelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel);
 
 /// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
 public static class LocalCommercePackets
@@ -48,17 +49,24 @@ public static class LocalCommercePackets
     }
     public static uint[] ReadCashCart(ReadOnlySpan<byte> body)
     {
+        var selections=ReadCashSelections(body);
+        if(selections.Any(row=>row.AvatarFlag!=0 || row.AbilityId!=255 || row.PurchaseModel is not (0 or 255)))
+            throw new ProtocolException("Ordinary cash products have no avatar ability or purchase-model selection");
+        return selections.Select(row=>row.Commodity).ToArray();
+    }
+    public static LocalCashSelection[] ReadCashSelections(ReadOnlySpan<byte> body)
+    {
         if(body.Length<4 || body[0]!=0 || body[1]!=0 || body[2]==0 || body[3]!=0 || body.Length!=4+15*body[2])
             throw new ProtocolException("Cash cart length/count/payment/gift/coupon mismatch");
-        var items=new uint[body[2]];
+        var items=new LocalCashSelection[body[2]];
         for(int i=0;i<items.Length;i++)
         {
             var row=body.Slice(4+15*i,15);
-            if(row[0]!=0 || row[1]!=255 || row[2] is not (0 or 255) || row[7..].IndexOfAnyExcept((byte)0)>=0)
-                throw new ProtocolException("Cash cart requires ordinary products without clothing/expiry/coupon/options");
+            if(row[0]>1 || row[7..].IndexOfAnyExcept((byte)0)>=0)
+                throw new ProtocolException("Cash cart has unsupported clothing flag, variable detail or coupon fields");
             uint item=BinaryPrimitives.ReadUInt32LittleEndian(row[3..]);
             if(item is 0 or uint.MaxValue)throw new ProtocolException("Cash commodity is invalid");
-            items[i]=item;
+            items[i]=new(item,row[0],row[1],row[2]);
         }
         return items;
     }
@@ -87,10 +95,11 @@ public static class LocalCommercePackets
         var w=new PacketWriter().U8(1).U8((byte)slots.Count);foreach(ushort slot in slots)w.U16(slot);
         w.U8(list).U16(tool).U8((byte)grants.Count);foreach(var row in grants)w.U16(row.Slot).U32(row.Template).U32(row.Granted);return w.Bytes();
     }
-    public static byte[] CashBought(uint commodity,uint index=0,uint lastIndex=0)
+    public static byte[] CashBought(uint commodity,uint index=0,uint lastIndex=0,int category=-1)
     {
         if(commodity is 0 or uint.MaxValue || index>lastIndex || lastIndex>=255)throw new ProtocolException("Cash reply cart identity/index is invalid");
-        return new PacketWriter(24).U8(1).U8(0).I32(-1).U32(commodity).U32(index).U32(lastIndex).U32(0).U16(0).Bytes();
+        if(category is not (-1 or 0))throw new ProtocolException("Cash reply delivery category is unsupported");
+        return new PacketWriter(24).U8(1).U8(0).I32(category).U32(commodity).U32(index).U32(lastIndex).U32(0).U16(0).Bytes();
     }
     public static byte[] CashRejected(uint commodity,ushort error=20)
     {

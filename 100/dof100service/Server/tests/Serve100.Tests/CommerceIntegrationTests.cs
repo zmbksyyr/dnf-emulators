@@ -40,6 +40,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",Disassembly);
         foreach(var test in CashCartCases())yield return test;
+        foreach(var test in CashAvatarCases())yield return test;
     }
     private static SqliteConnection Open(string database)
     {
@@ -274,7 +275,7 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
@@ -291,7 +292,7 @@ internal static partial class CommerceIntegrationTests
                         executor=new LocalSkillsExecutor(store,new LocalGameplayRulesTests.SkillsCatalog(),new LocalGameplayRulesTests.ProgressionCatalog(),executor);
                         executor=new LocalQuestsExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Items().Get,executor);
                     }
-                    executor=new LocalCommerceExecutor(store,commerce??CommerceTests.FixtureCatalog(),new Items(),executor);
+                    executor=new LocalCommerceExecutor(store,commerce??CommerceTests.FixtureCatalog(),new Items(),executor,avatars);
                     if(mailPolicy is not null)executor=new LocalPlayerMailExecutor(store,mailPolicy,executor);
                     var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
                     fixture!.Sessions.Add(owner);return owner;

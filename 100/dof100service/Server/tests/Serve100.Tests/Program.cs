@@ -68,6 +68,7 @@ internal static class Program
             tests=tests.Concat(Group(nameof(LocalGmGameTests),LocalGmGameTests.Cases())).Concat(Group(nameof(LocalGmWireTests),LocalGmWireTests.Cases()))
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
+            tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
             var selected=TestSelection.Select(tests,options);
             if(options.List)
             {
