@@ -22,8 +22,10 @@ internal static partial class CommerceIntegrationTests
     internal sealed class Items : ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>id switch {10=>new(10,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash),
+            490708126 or 490708133 or 490708134=>LocalPvfItemTemplates.Parse(id,false,CashDisguiseResourceTests.Definitions()[id],Hash),
             20=>new(20,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash),
-            490709749=>LocalPvfItemTemplates.Parse(490709749,false,CommerceTests.CashPackageDefinition,Hash),_=>null};
+            490709749=>CommerceTests.FixtureCatalog(cashServices:true).ResolvePackage(490709749).Template,
+            490709750 or 490709751 or 490709752=>LocalPvfItemTemplates.Parse(id,false,CommerceTests.CashPackageRewardDefinition(id),Hash),_=>null};
     }
     internal sealed class Characters : ILocalCharacterTemplates
     {
@@ -43,6 +45,7 @@ internal static partial class CommerceIntegrationTests
         foreach(var test in CashCartCases())yield return test;
         foreach(var test in CashAvatarCases())yield return test;
         foreach(var test in CashProductCases())yield return test;
+        foreach(var test in CashPackageUseCases())yield return test;
     }
     private static SqliteConnection Open(string database)
     {

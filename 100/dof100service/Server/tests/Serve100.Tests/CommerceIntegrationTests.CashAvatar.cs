@@ -47,7 +47,8 @@ internal static partial class CommerceIntegrationTests
         {
             (140734,401500092,3,2970,9),(145734,401510071,4,2970,0),(135617,401520052,6,1980,0),
             (150638,401530040,7,1980,0),(155734,401540067,5,1980,0),(120665,401550102,0,1980,0),
-            (125746,401560059,1,2640,0),(130632,401570032,2,1980,0),(160029,401580062,8,1980,0)
+            (125746,401560059,1,2640,0),(130632,401570032,2,1980,0),(160029,401580062,8,1980,0),
+            (619004,401600042,10,1590,0)
         })
         {
             var part=catalog.Resolve(character,commodity,0,ability,3);Check.Equal(template,part.Template.TemplateId);
@@ -57,6 +58,9 @@ internal static partial class CommerceIntegrationTests
         }
         Check.Equal((byte)142,catalog.Resolve(character,140743,0,142,3).AbilityId);
         Check.Equal((byte)48,catalog.Resolve(character with {Job=9},140743,0,48,3).AbilityId);
+        Check.Equal("9A30B5E26411B2E65742A24375D4B7EA983183FD133F6DF986C1E171F439EA35",
+            catalog.Resolve(character,619004,0,0,3).Template.ResourceHash);
+        Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,619004,0,1,3));
         Check.Bytes(CashAvatarCore(1234567),LocalCashAvatarRules.Grant(offer,1234567).Core153.ToArray());
         foreach(var (flag,ability,model) in new (byte,byte,byte)[]{(1,9,3),(0,0,3),(0,9,1),(0,9,2),(0,9,4)})
             Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,140743,flag,ability,model));
@@ -89,6 +93,10 @@ internal static partial class CommerceIntegrationTests
             Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadCashSelections(malformed));
         }
         Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadCashSelections(request[..18]));
+        // Observed failed weapon-avatar purchase,2026-10-15: no selectable ability, neutral ID0, permanent3.
+        var weaponSelection=LocalCommercePackets.ReadCashSelections(Convert.FromHexString("00000100000003FC7109000000000000000000")).Single();
+        Check.Equal(619004u,weaponSelection.Commodity);Check.Equal((byte)0,weaponSelection.AvatarFlag);
+        Check.Equal((byte)0,weaponSelection.AbilityId);Check.Equal((byte)3,weaponSelection.PurchaseModel);
         var grant=LocalCashAvatarRules.Grant(KnownAvatarCatalog.Offer,1234567);
         Check.Bytes(CashAvatarCore(1234567),grant.Core153.ToArray());
         Check.Equal((ushort)9,grant.Attributes.Durability);Check.True(grant.Attributes.ExpiresAt is null);
@@ -110,7 +118,7 @@ internal static partial class CommerceIntegrationTests
         {
             uint id=(uint)(6000+slot),commodity=(uint)(7000+slot);
             catalogRows.Append($"{commodity} {id} 3 1 0 -1\n");
-            string abilities=slot==3?"[ability case index]\n50\n":
+            string abilities=slot==10?"":slot==3?"[ability case index]\n50\n":
                 "[avatar select ability]\n0 `[HP MAX]` `+` 280 2 `[MP MAX]` `+` 280\n[/avatar select ability]\n";
             definitions[id]=($"[equipment type]\n`[{parts[slot]} avatar]` 0\n[attach type]\n`[trade]`\n[usable job]\n`[swordman]` `[demonic swordman]`\n[/usable job]\n[minimum level]\n1\n"+
                 "[avatar type select]\n7 0 0 450 0 0 0 30 0 0 990 0 0 0 0 0 0 2970 0 0 0 0 0 0 6500 0 0 2 `[C socket]` `[C socket]`\n[/avatar type select]\n"+abilities,new string('A',64));
@@ -120,7 +128,7 @@ internal static partial class CommerceIntegrationTests
         var character=new LocalCharacter(1,0,"CATALOG",0,1,0,0,new Characters().Get(0)!.Stats,38,1,0,0,0,0,"");
         for(int slot=0;slot<parts.Length;slot++)
         {
-            byte ability=slot==3?(byte)142:(byte)2;var offer=catalog.Resolve(character,(uint)(7000+slot),0,ability,3);
+            byte ability=slot==10?(byte)0:slot==3?(byte)142:(byte)2;var offer=catalog.Resolve(character,(uint)(7000+slot),0,ability,3);
             Check.Equal((ushort)slot,offer.Template.WornSlot);Check.Equal(2970u,offer.Cera);
             var grant=LocalCashAvatarRules.Grant(offer,1234567);Check.Equal((ushort)ability,grant.Attributes.Durability);
             Check.Equal(ability,grant.Core153[11]);Check.Equal((byte)0,grant.Core153[12]);
@@ -129,6 +137,14 @@ internal static partial class CommerceIntegrationTests
             Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,(uint)(7000+slot),0,1,3));
         }
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,7003,0,48,3));
+        Check.Throws<InvalidDataException>(()=>catalog.Resolve(character,7010,0,2,3));
+        foreach(string invalidAbility in new[]{"[avatar select ability]\n[/avatar select ability]\n","[ability case index]\n","[ability case index]\n999\n"})
+        {
+            var changed=new Dictionary<uint,(string Definition,string Hash)>(definitions);
+            changed[6010]=(definitions[6010].Definition+invalidAbility,new string('A',64));
+            var invalid=LocalCashAvatarCatalog.Parse(rows,changed,cases);Check.Equal(11,invalid.Prepare());
+            Check.Throws<InvalidDataException>(()=>invalid.Resolve(character,7010,0,0,3));
+        }
         Check.Equal((byte)48,catalog.Resolve(character with {Job=9},7003,0,48,3).AbilityId);
         Check.Throws<InvalidDataException>(()=>catalog.Resolve(character with {Job=1},7004,0,0,3));
         foreach(var (flag,model) in new (byte,byte)[]{(1,3),(0,1),(0,2),(0,4)})

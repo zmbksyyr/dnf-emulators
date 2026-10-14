@@ -39,6 +39,16 @@ internal static partial class CommerceIntegrationTests
         }
         var autumn=catalog.ResolveCash(character,106036);Check.Equal(666u,autumn.Cera);Check.Equal(310u,autumn.AccountRestriction);Check.Equal(1u,autumn.AccountLimit);
         var box=items.Get(490709749)!;Check.True(box.CashPackage);Check.Equal(1918159200L,box.ResourceExpiration!.Value);
+        var package=catalog.ResolvePackage(490709749);Check.Equal(3,package.Contents.Length);
+        Check.Equal(2u,package.Contents.Single(c=>c.Template.TemplateId==490709751).Count);
+        Check.Equal((byte)100,items.Get(490709751)!.MinimumLevel);
+        Check.Equal(1919368800L,items.Get(490709752)!.ResourceExpiration!.Value);
+        foreach(var (id,count) in new (uint,uint)[]{(105872,1),(105873,10),(105874,50),(105875,100)})
+        {
+            var disguise=catalog.ResolveCash(character,id);Check.Equal(count,disguise.Count);Check.Equal(500*count,disguise.Cera);
+            Check.Equal(2,disguise.BonusItems.Length);Check.True(disguise.BonusItems.All(b=>b.Count==count));
+        }
+        Check.Equal((ushort)65,items.Get(490708126)!.FirstBagSlot);Check.Equal((ushort)121,items.Get(490708134)!.FirstBagSlot);
         var large=catalog.ResolveCash(character,106034);Check.Equal(33800u,large.Cera);Check.Equal(490709585u,large.TemplateId);
         Check.Equal(1922997600L,items.Get(large.TemplateId)!.ResourceExpiration!.Value);
         foreach(uint discounted in new uint[]{108749,108750})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(character,discounted));

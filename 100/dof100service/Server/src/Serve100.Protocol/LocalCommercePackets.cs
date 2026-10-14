@@ -13,6 +13,13 @@ public sealed record LocalCashSelection(uint Commodity,byte AvatarFlag,byte Abil
 /// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
 public static class LocalCommercePackets
 {
+    public static ushort ReadCashPackageOpen(ReadOnlySpan<byte> body)
+    {
+        var reader=new PacketReader(body);ushort slot=reader.U16();byte selections=reader.U8();
+        if(slot is <65 or >120 || selections!=0)throw new ProtocolException("Fixed cash package requires a bag slot and no selections");
+        reader.End();return slot;
+    }
+    public static byte[] CashPackageOpened(ushort slot)=>new PacketWriter().U8(1).U16(slot).Bytes();
     public static LocalNpcBuyRequest ReadBuy(ReadOnlySpan<byte> body)
     {
         if(body.Length!=17 || body[16]!=0)throw new ProtocolException("Ordinary NPC buy requires17 bytes and kind0");

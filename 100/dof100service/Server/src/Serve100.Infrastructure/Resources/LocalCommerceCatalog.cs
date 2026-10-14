@@ -16,7 +16,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    private LocalCashPackageOffer? _autumnPackage;
     public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
+        .Concat(_autumnPackage?.Contents.Select(r=>r.Template.TemplateId)??[])
+        .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
     public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
@@ -102,6 +105,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPvfCashPackageCatalog.Prepare(_resources)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        _autumnPackage=LocalPvfCashPackageUse.Prepare(_resources);
+        foreach(var offer in LocalPvfCashDisguiseCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
@@ -144,6 +149,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
     {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}
+    public LocalCashPackageOffer ResolvePackage(uint template)
+    {Ready();return _autumnPackage is {} package && package.Template.TemplateId==template?package:throw new InvalidDataException("Cash package opening is unavailable");}
     public uint SalePrice(uint template)
     {Ready();return _sale.TryGetValue(template,out uint price)?price:throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");}
     public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)

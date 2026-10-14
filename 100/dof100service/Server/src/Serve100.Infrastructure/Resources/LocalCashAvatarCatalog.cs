@@ -110,6 +110,14 @@ public sealed class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             if(inline.Trim().Length>0 || !uint.TryParse(caseId,NumberStyles.None,CultureInfo.InvariantCulture,out uint key)
                 || !cases.TryGetValue(key,out abilities!))throw new InvalidDataException("Cash avatar shared ability case is absent or ambiguous");
         }
+        else if(string.IsNullOrWhiteSpace(inline)
+            && !Regex.IsMatch(equipment,@"(?im)^\[(?:avatar select ability|ability case index)\][ \t]*\r?$",
+                RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+        {
+            // Native C2S64 for weapon avatar619004 has ability0 and no selectable ability section.
+            // No-option templates use the neutral core value; an empty/malformed declared table is still rejected.
+            abilities=ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue);
+        }
         else abilities=ParseAbilities(inline);
         return new(template,cera,abilities);
     }
