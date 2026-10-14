@@ -119,6 +119,10 @@ internal sealed class LocalMainlineDungeonCatalog
                     var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic)
                         ??throw new InvalidDataException("Mainline maze is missing");
                     RequireReachable(definition);
+                    if(definition.Difficulty>4)throw new InvalidDataException("Mainline dungeon difficulty exceeds the native range");
+                    // The ordinary reward pools are prepared only for normal difficulty.
+                    // Keep the actual designated difficulty and the independent quest clear.
+                    if(definition.Difficulty!=0)definition=definition with {UsesOrdinaryRewards=false};
                     if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
                         throw new InvalidDataException("Mainline monster level is outside prepared rewards");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");

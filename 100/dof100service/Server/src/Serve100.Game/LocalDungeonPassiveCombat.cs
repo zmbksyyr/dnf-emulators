@@ -107,7 +107,7 @@ internal static class LocalDungeonPassiveCombat
         if(run.DungeonCleared||run.DeadPassiveObjects.Contains((room.X,room.Y,report.ActorKey)))
             return Reject("The passive event is already consumed or the run is complete");
         var character=account.Selected!;
-        bool qualifying=LocalQuestDrops.HasSource(character,quests,run.Definition.Id,report.ActorKey,3);
+        bool qualifying=LocalQuestDrops.HasSource(character,quests,run.Definition.Id,report.ActorKey,3,run.Definition.Difficulty);
         foreach(ushort id in character.Gameplay.Quests.Active.Keys)
         {
             var quest=quests.Get(id);
@@ -122,7 +122,7 @@ internal static class LocalDungeonPassiveCombat
                 LocalQuestsRules.Remaining(character,assets,quest,quests);
                 var active=character.Gameplay.Quests.Active[id];
                 for(int i=0;i<quest.Data.Length/5;i++)
-                    if(quest.Data[5*i]==run.Definition.Id&&quest.Data[5*i+1]==-1
+                    if(quest.Data[5*i]==run.Definition.Id&&(quest.Data[5*i+1]==-1||quest.Data[5*i+1]==run.Definition.Difficulty)
                         &&quest.Data[5*i+2]==report.ActorKey&&quest.Data[5*i+3]==3&&active.Remaining[i]>0)
                         qualifying=true;
             }
@@ -130,7 +130,7 @@ internal static class LocalDungeonPassiveCombat
         }
         if(!qualifying)return Reject("The current task maze has no active matching passive objective");
         var nextCharacter=LocalQuestsRules.AdvanceDungeon(character,assets,new(key,checked((int)run.Definition.Id),
-            LocalQuestDungeonEventKind.MonsterKilled,checked((int)report.ActorKey),3,room.MapId),quests);
+            LocalQuestDungeonEventKind.MonsterKilled,checked((int)report.ActorKey),3,room.MapId,run.Definition.Difficulty),quests);
         LocalQuestDropPlan questDrop;LocalAssetsSnapshot nextAssets;
         try
         {

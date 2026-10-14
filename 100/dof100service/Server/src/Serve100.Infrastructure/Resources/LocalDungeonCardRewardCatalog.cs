@@ -83,10 +83,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
     {
         var snapshot=Current;
-        // LocalDungeonEnterCommand already rejects unconfirmed/non-normal options.
-        // This snapshot provides only that admitted normal-difficulty multiplier.
+        // Designated quest runs may use other difficulties, but this reward
+        // snapshot owns only the confirmed normal-difficulty multiplier.
         if(run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || !run.DungeonCleared
-            || run.Definition is null || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
+            || run.Definition is null || run.Definition.Difficulty!=0 || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
             throw new InvalidDataException("Card gold requires a cleared normal run, supported reward level and committed kill weight");
         try
         {

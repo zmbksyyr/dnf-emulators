@@ -73,6 +73,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         foreach(var invalid in new[]{LocalDungeonState.Empty,run with {RunId=Guid.Empty},run with {Definition=null},
             run with {Phase=LocalDungeonPhase.Loading},run with {DungeonCleared=false},run with {RewardLevel=0},run with {RewardLevel=2},run with {RewardLevel=201}})
             Check.Throws<InvalidDataException>(()=>catalog.Plan(invalid,12));
+        Check.Throws<InvalidDataException>(()=>catalog.Plan(run with {Definition=run.Definition! with {Difficulty=2}},12));
         Check.Throws<InvalidDataException>(()=>catalog.Plan(run,0));
         Check.Throws<InvalidDataException>(()=>catalog.Plan(run,uint.MaxValue));
         Check.Throws<InvalidDataException>(()=>Catalog(Common.Replace("5 200 13","5 1 0")).Plan(run,1));

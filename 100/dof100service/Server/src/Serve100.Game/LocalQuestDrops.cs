@@ -16,18 +16,19 @@ public static class LocalQuestDrops
 {
     public const string Version="MainlineQuestDrops/v1";
     private const int MaximumRows=128,MaximumTrials=4096;
-    public static bool Matches(LocalQuestDropRule row,uint dungeon,uint code,byte kind)=>
-        row.Code==code&&row.EnemyKind==kind&&(row.Dungeon==-1||row.Dungeon==dungeon)&&row.Difficulty is -1 or 0;
+    public static bool Matches(LocalQuestDropRule row,uint dungeon,uint code,byte kind,int difficulty)=>
+        difficulty is >=0 and <=4 && row.Code==code&&row.EnemyKind==kind&&(row.Dungeon==-1||row.Dungeon==dungeon)
+        &&(row.Difficulty is -1 or 0)&&(row.Difficulty==-1||row.Difficulty==difficulty);
     public static bool Qualifies(LocalCharacter character,LocalQuestDefinition quest,ILocalQuestCatalog quests)=>
         quest.UnsupportedReason is null&&quest.Kind==LocalQuestKind.Seeking&&quest.Grade=="epic"&&!quest.DropRules.IsDefaultOrEmpty
         &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests);
-    public static bool HasSource(LocalCharacter character,ILocalQuestCatalog quests,uint dungeon,uint code,byte kind)=>
+    public static bool HasSource(LocalCharacter character,ILocalQuestCatalog quests,uint dungeon,uint code,byte kind,int difficulty)=>
         character.Gameplay.Quests.Active.Keys.Select(quests.Get).Any(q=>q is not null&&Qualifies(character,q,quests)
-            &&q.DropRules.Any(row=>Matches(row,dungeon,code,kind)));
+            &&q.DropRules.Any(row=>Matches(row,dungeon,code,kind,difficulty)));
     public static LocalQuestDropPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
         string eventKey,uint code,byte kind,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?>? items,bool repeatedPassive=false)
     {
-        if(!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty||run.Definition is null||kind is not (1 or 2 or 3))
+        if(!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty||run.Definition is null||run.Definition.Difficulty>4||kind is not (1 or 2 or 3))
             throw new InvalidDataException("Quest drop has no current dungeon owner or source");
         if(run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards)return new([],null);
         var held=LocalItemRules.All(assets).Where(item=>item.Location==0).GroupBy(item=>item.Template.TemplateId)
@@ -38,7 +39,7 @@ public static class LocalQuestDrops
             if(quests.Get(id) is not {} quest||!Qualifies(account.Selected,quest,quests)||repeatedPassive&&id is not (3545 or 3735))continue;
             for(int ordinal=0;ordinal<quest.DropRules.Length;ordinal++)
             {
-                var row=quest.DropRules[ordinal];if(!Matches(row,run.Definition.Id,code,kind))continue;
+                var row=quest.DropRules[ordinal];if(!Matches(row,run.Definition.Id,code,kind,run.Definition.Difficulty))continue;
                 ValidateRule(row);
                 if(rolls.Count>=MaximumRows||checked(trials+(int)row.Count)>MaximumTrials)
                     throw new InvalidDataException("Quest drop planning exceeds its per-death capacity");
@@ -85,6 +86,7 @@ public static class LocalQuestDrops
     public static void ValidateReceipt(LocalQuestDropReceipt? drops,LocalRewardReceipt receipt,LocalDungeonState run,
         string key,uint code,byte kind)
     {
+        if(run.Definition is null||run.Definition.Difficulty>4)throw new InvalidDataException("Quest drop difficulty is outside the native range");
         if(drops is null){if(!receipt.Grants.IsDefaultOrEmpty)throw new InvalidDataException("Death contains grants without a quest-drop rule");return;}
         if(run.Definition is null||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards)
             throw new InvalidDataException("This dungeon cannot contain quest item rewards");
@@ -95,7 +97,7 @@ public static class LocalQuestDrops
         {
             ValidateRule(row.Rule);
             if(row.Quest is 0 or >=30000||row.Row<0||!identities.Add((row.Quest,row.Row))||row.ObjectiveHash is not {Length:64}
-                ||!row.ObjectiveHash.All(Uri.IsHexDigit)||!Matches(row.Rule,run.Definition!.Id,code,kind)
+                ||!row.ObjectiveHash.All(Uri.IsHexDigit)||!Matches(row.Rule,run.Definition!.Id,code,kind,run.Definition.Difficulty)
                 ||row.Rule.MaximumHeld>=0&&row.Limit>row.Rule.MaximumHeld||row.Rolled>row.Rule.Count
                 ||held.TryGetValue(row.Rule.Template,out ulong previous)&&previous!=row.HeldBefore)
                 throw new InvalidDataException("Quest drop frozen source, objective or cap is inconsistent");

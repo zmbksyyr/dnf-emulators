@@ -9,7 +9,7 @@ namespace Serve100.Game;
 
 public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
-public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0);
+public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
@@ -541,7 +541,7 @@ public static class LocalQuestsRules
     }
     public static LocalCharacter AdvanceDungeon(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDungeonEvent evidence,ILocalQuestCatalog catalog)
     {
-        if(string.IsNullOrWhiteSpace(evidence.Key)||evidence.Key.Length>256 || evidence.Dungeon<=0 || !Enum.IsDefined(evidence.Kind))throw new InvalidDataException("Dungeon quest evidence has no stable identity");
+        if(string.IsNullOrWhiteSpace(evidence.Key)||evidence.Key.Length>256 || evidence.Dungeon<=0 || evidence.Difficulty is <0 or >4 || !Enum.IsDefined(evidence.Kind))throw new InvalidDataException("Dungeon quest evidence has no stable identity");
         foreach(var pair in c.Gameplay.Quests.Active)
         {
             var q=catalog.Get(pair.Key)??throw new InvalidDataException("Active quest definition disappeared");var active=pair.Value;ValidateActive(q,active);
@@ -553,14 +553,14 @@ public static class LocalQuestsRules
                 for(int i=0;i<next.Length;i++)
                 {
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
-                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
+                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(row[1]==-1||row[1]==evidence.Difficulty)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
                 }
             }
             // [clear map] names a room map, whereas hunt/clear-condition rows
             // name a dungeon. Only a server-confirmed cleared room owns it.
             else if(q.Kind==LocalQuestKind.ClearMap&&evidence.Kind==LocalQuestDungeonEventKind.RoomCleared&&q.Data[0]==evidence.MapId
                 &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(evidence.Dungeon))&&next[0]>0){next[0]=0;changed=true;}
-            else if(q.Kind==LocalQuestKind.ClearCondition&&q.Data[0]==evidence.Dungeon&&next[0]>0
+            else if(q.Kind==LocalQuestKind.ClearCondition&&q.Data[0]==evidence.Dungeon&&(q.Data[1]==-1||q.Data[1]==evidence.Difficulty)&&next[0]>0
                 &&(q.Subtype==11&&q.Data[2]>1?evidence.Kind==LocalQuestDungeonEventKind.RoomCleared:evidence.Kind==LocalQuestDungeonEventKind.DungeonCleared))
             {next[0]--;changed=true;}
             if(changed)c=Set(c,q.Id,active with {Remaining=next.ToImmutableArray(),Receipts=active.Receipts.Add(evidence.Key)});

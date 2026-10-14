@@ -46,6 +46,7 @@ internal static class MainlineDungeonResourceTests
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
+        yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -121,6 +122,25 @@ internal static class MainlineDungeonResourceTests
         Check.True(!LocalDungeonCombatRules.PassiveBodyMatches(new(0,ushort.MaxValue,zeroBody.ToImmutableArray())));
         return Task.CompletedTask;
     }
+    private static Task Difficulty()
+    {
+        var quests=new Quests();var c=Character(quests);
+        foreach(int difficulty in new[]{1,2,3,4})
+        {
+            var catalog=Catalog(quests,"[designate dungeon difficulty]\n"+difficulty+"\n"+Dungeon);
+            Check.True(catalog.Definitions.Length>0&&catalog.Definitions.All(d=>d.Difficulty==difficulty&&!d.UsesOrdinaryRewards));
+            var definition=catalog.Get(20,14,c,101,[101])!;
+            Check.True(!definition.DisableExperience&&!definition.DisableDrops&&!definition.DisableClearReward,
+                "Reward-pool eligibility does not rewrite native flags or the local monster EXP policy");
+            var room=definition.Rooms.Single(r=>r.MapId==201);
+            var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,20,[14],definition){Room=room};
+            var changed=LocalDungeonCombatRules.AdvanceRoom(c,new(run.Owner,1,c.Id,0,[]),run,room,quests);
+            Check.Equal(0U,changed.Gameplay.Quests.Active[101].Remaining[0]);
+        }
+        Check.True(Catalog(quests,"[designate dungeon difficulty]\n5\n"+Dungeon).Definitions.IsEmpty);
+        return Task.CompletedTask;
+    }
+
     private static Task Actual()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
@@ -132,6 +152,21 @@ internal static class MainlineDungeonResourceTests
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
         var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
+        Check.True(ordinary.All(d=>d.Difficulty==0));
+        var anton=definitions.Single(d=>d.Id==233&&d.QuestConnections.Contains(3778));
+        Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
+        var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
+        var actor=TownRouteCatalogTests.Character(84,3777);
+        actor=actor with {Gameplay=actor.Gameplay with {Initialized=true,Quests=actor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3778,new(antonQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var target=anton.Rooms.Single(room=>LocalDungeonCombatRules.RoomMaps(room).Contains(310065U));
+        var owner=Guid.NewGuid();var account=new LocalAccountSnapshot("local",owner,1,LocalEntryPhase.TownReady,[actor],actor);
+        var assets=new LocalAssetsSnapshot(owner,1,actor.Id,actor.Revision,[]);
+        var antonRun=new LocalDungeonState(owner,1,actor.Id,LocalDungeonPhase.Ready,20,[233],anton){Room=target,RunId=Guid.NewGuid()};
+        Check.Equal(0U,LocalDungeonCombatRules.AdvanceRoom(actor,assets,antonRun,target,quests).Gameplay.Quests.Active[3778].Remaining[0]);
+        var noItems=LocalQuestDrops.Plan(account,assets,antonRun,"difficulty2",target.Monsters[0].Code,1,quests,null);
+        Check.True(noItems.Grants.IsEmpty&&noItems.Receipt is null);
+
         Check.Equal(ordinary.Length,ordinary.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
         foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Where(g=>g.Count()>1))
             Check.True(shared.All(d=>!d.UsesOrdinaryRewards)&&shared.Select(d=>d.ResourceHash).Distinct().Count()==1,

@@ -32,6 +32,7 @@ internal static class MainlineHuntSelectorTests
     {
         yield return ("Mainline hunt selector minus5 retains exact ordinary difficulty and rejects other special selectors", ResourceContract);
         yield return ("Mainline hunt selector minus5 advances only matching ordinary monster deaths with frozen objective identity", DeathMatching);
+        yield return ("Mainline events and quest drops distinguish actual difficulty from wildcard and normal-only rules", DifficultyMatching);
     }
 
     private sealed class Catalog(LocalQuestDefinition quest) : ILocalQuestCatalog
@@ -40,11 +41,11 @@ internal static class MainlineHuntSelectorTests
         public ImmutableArray<LocalQuestDefinition> All=>[quest];
         public uint ExperienceReward(LocalQuestDefinition definition,byte level)=>0;
     }
-    private static LocalCharacter Active(LocalQuestDefinition q)
+    private static LocalCharacter Active(LocalQuestDefinition q,uint remaining=53)
     {
         var c=TownRouteCatalogTests.Character(57,3461);
         return c with {Gameplay=c.Gameplay with {Initialized=true,Quests=c.Gameplay.Quests with
-            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(q.Id,new(q.Hash,[53],ImmutableHashSet<string>.Empty))}}};
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(q.Id,new(q.Hash,[remaining],ImmutableHashSet<string>.Empty))}}};
     }
     private static LocalQuestDungeonEvent Death(string key="death-one",int dungeon=159,int code=65314,int kind=1)=>
         new(key,dungeon,LocalQuestDungeonEventKind.MonsterKilled,code,kind);
@@ -89,6 +90,47 @@ internal static class MainlineHuntSelectorTests
         Check.True(ReferenceEquals(exactCharacter,Advance(exactCharacter,exact,Death(code:69022))));
         var absent=c with {Gameplay=c.Gameplay with {Quests=LocalQuestState.Empty}};
         Check.True(ReferenceEquals(absent,Advance(absent,q,Death())));
+        return Task.CompletedTask;
+    }
+
+    private static Task DifficultyMatching()
+    {
+        var basis=LocalQuestCatalog.Parse(3462,Text);
+        // Synthetic frozen definitions exercise the matching boundary without
+        // expanding the resource parser's currently accepted difficulty rows.
+        foreach(var kind in new[]{LocalQuestKind.HuntMonster,LocalQuestKind.HuntEnemy})
+        foreach(int requested in new[]{-1,0,2})
+        {
+            var q=basis with {Kind=kind,Data=kind==LocalQuestKind.HuntMonster?[159,requested,65314,53]:[159,requested,65314,1,53]};
+            var c=Active(q);
+            foreach(int actual in new[]{0,2,4})
+                Check.Equal(requested==-1||requested==actual?52U:53U,Remaining(Advance(c,q,Death() with {Difficulty=actual})));
+            foreach(int invalid in new[]{-1,5,255})Check.Throws<InvalidDataException>(()=>Advance(c,q,Death() with {Difficulty=invalid}));
+        }
+        foreach(int requested in new[]{-1,0,2})
+        {
+            var q=basis with {Kind=LocalQuestKind.ClearCondition,Subtype=6,Data=[159,requested]};
+            var c=Active(q,1);
+            foreach(int actual in new[]{0,2,4})
+                Check.Equal(requested==-1||requested==actual?0U:1U,Remaining(Advance(c,q,
+                    new("clear",159,LocalQuestDungeonEventKind.DungeonCleared,Difficulty:actual))));
+            var rooms=q with {Subtype=11,Data=[159,requested,2]};
+            foreach(int actual in new[]{0,2,4})
+                Check.Equal(requested==-1||requested==actual?1U:2U,Remaining(Advance(Active(rooms,2),rooms,
+                    new("room",159,LocalQuestDungeonEventKind.RoomCleared,Difficulty:actual))));
+        }
+        var wildcard=new LocalQuestDropRule(65314,1,159,-1,10164820,1,100,1);
+        foreach(int actual in new[]{0,2,4})
+        {
+            Check.True(LocalQuestDrops.Matches(wildcard,159,65314,1,actual));
+            Check.Equal(actual==0,LocalQuestDrops.Matches(wildcard with {Difficulty=0},159,65314,1,actual));
+            Check.True(!LocalQuestDrops.Matches(wildcard with {Difficulty=2},159,65314,1,actual),"Unprepared resource difficulty rows stay unsupported");
+        }
+        foreach(int invalid in new[]{-1,5,255})Check.True(!LocalQuestDrops.Matches(wildcard,159,65314,1,invalid));
+        var seeking=basis with {Kind=LocalQuestKind.Seeking,Required=[],Data=[10164820,1],DropRules=[wildcard with {Difficulty=0}]};
+        var collector=Active(seeking,1);var catalog=new Catalog(seeking);
+        Check.True(LocalQuestDrops.HasSource(collector,catalog,159,65314,1,0));
+        foreach(int actual in new[]{-1,2,4,5})Check.True(!LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
         return Task.CompletedTask;
     }
 
