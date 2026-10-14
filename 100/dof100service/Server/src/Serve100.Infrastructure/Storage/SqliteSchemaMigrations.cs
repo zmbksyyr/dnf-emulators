@@ -96,7 +96,7 @@ internal static partial class SqliteSchemaMigrations
                     counter_id INTEGER PRIMARY KEY REFERENCES test_counter_state(id),total_applied INTEGER NOT NULL,
                     operations INTEGER NOT NULL,last_value INTEGER NOT NULL,last_revision INTEGER NOT NULL);
                 """)]),
-        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences"],
+        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets"],
             [Sql(1, "创建本地账号和角色", LocalBaseSql),
              Sql(2, "增加完整房间返回点", string.Join('\n', ReturnFields.Select(field =>
                  $"ALTER TABLE local_entry_characters ADD COLUMN {field} INTEGER NULL CHECK({field} BETWEEN 0 AND {(field == "return_direction" ? 7 : 65535)});"))),
@@ -110,7 +110,8 @@ internal static partial class SqliteSchemaMigrations
                 """),
              Sql(7, "保存主背包开放容量", """
                 ALTER TABLE local_entry_characters ADD COLUMN bag_expansion INTEGER NOT NULL DEFAULT 24 CHECK(bag_expansion IN (0,8,16,24));
-                """)])
+                """),
+             Sql(8, "保存账号共享晶体与灵魂完整资产", SharedMaterialAssetsSql)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

@@ -7,6 +7,7 @@ public static partial class LocalAssetsRules
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next)
     {
         var previous=account.Selected!;
+        LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
         if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
             || character.State!=previous.State && character.State!=0
@@ -113,7 +114,8 @@ public static partial class LocalAssetsRules
                 var old=oldInventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
-                if(target.Count==0 || row is null || row.Location!=0 || row.Slot!=target.Slot || !Frozen(receipt.Source,row)
+                if(target.Count==0 || row is null || row.Location!=0 || row.Slot!=target.Slot
+                    ||!(LocalSharedMaterialRules.IsShared(row)?LocalSharedMaterialRules.Stack(receipt.Source,row):Frozen(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
                     throw new InvalidDataException("Mail transfer target is not an exact existing stack or the retained source identity");
@@ -154,7 +156,7 @@ public static partial class LocalAssetsRules
             && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
                 pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
                 && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(grants)));
-        static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>x.Location==12)
+        static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>x.Location==12||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
     }
     private static bool Frozen(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template && a.Attributes==b.Attributes

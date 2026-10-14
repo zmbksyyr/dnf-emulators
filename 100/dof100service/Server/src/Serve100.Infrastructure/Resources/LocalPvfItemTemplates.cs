@@ -30,6 +30,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
         uint minimum=Integer(CommerceResourceTexts.Section(definition,"minimum level"),1,255,fallback:1);
         ushort jobs=Jobs(CommerceResourceTexts.Section(definition,"usable job"));
+        int sharedSubtype=id switch {3033 or 3034 or 3035 or 3036=>4,3037=>2,3262=>8,
+            10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
+        bool sharedMaterial=sharedSubtype>=0;
+        if(sharedMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(sharedSubtype==0?"`[account]`":"`[free]`")
+            || sharedSubtype!=0 && CommerceResourceTexts.Section(definition,"item group name").Trim()!="`cube stuff`"))
+            throw new InvalidDataException("Shared material requires its exact pinned permission and classification shape");
         ushort first,last,worn=ushort.MaxValue,durability=0;uint limit;LocalItemKind kind;
         if(equipment)
         {
@@ -46,12 +55,13 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         else
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|2|4)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="2" && (id!=3037 || !match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
-                || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`"
-                || CommerceResourceTexts.Section(definition,"item group name").Trim()!="`cube stuff`"))
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|2|4|8)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
+                || match.Groups[2].Value!=sharedSubtype.ToString(CultureInfo.InvariantCulture)))
+                throw new InvalidDataException("Shared material type differs from its exact pinned template");
+            if(!sharedMaterial && (match.Groups[2].Value is "2" or "8"))
                 throw new InvalidDataException("Stackable subtype requires an unsupported material/detail owner");
-            if(match.Groups[2].Value=="4" &&
+            if(!sharedMaterial && match.Groups[2].Value=="4" &&
                 (!match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase) || !BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires an unsupported use/detail owner");
             (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch

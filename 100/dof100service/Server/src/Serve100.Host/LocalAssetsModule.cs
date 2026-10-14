@@ -31,10 +31,10 @@ public static class LocalAssetsModule
             // TownLoading, so compare the run's owner identity explicitly.
             if(run is not null && run.Owner==account.OwnerGuid && run.Epoch==account.Epoch && run.CharacterId==selected.Id
                 && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)return result;
-            var projection=await context.Session.SubmitAsync(new LocalAssetsReadCommand(),token);
-            if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets})
+            var projection=await context.Session.SubmitAsync(new LocalSharedMaterialImportCommand(),token);
+            if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets} outcome)
                 throw new ProtocolException("Asset projection could not prove the current character lease");
-            await ProjectGameplayAsync(context,packet.Sequence,account,assets,token);
+            await ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
             return result;
         }
     }

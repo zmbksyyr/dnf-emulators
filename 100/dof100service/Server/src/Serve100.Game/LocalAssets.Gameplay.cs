@@ -51,7 +51,7 @@ public static partial class LocalAssetsRules
             if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
                 throw new InvalidDataException("Automatic container destination is invalid");
             int first=request.DestinationList==0?source.Template.FirstBagSlot:0;
-            int last=request.DestinationList==0?LocalItemRules.BagLastSlot(source,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
+            int last=request.DestinationList==0?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
             if(last<first)throw new InvalidDataException("Destination container has no capacity");
             int free=Enumerable.Range(first,last-first+1).FirstOrDefault(n=>rows.All(x=>x.Location!=request.DestinationList||x.Slot!=n),-1);
             if(free<0)throw new InvalidDataException("Destination container is full");destination=checked((ushort)free);
@@ -66,7 +66,7 @@ public static partial class LocalAssetsRules
         void Position(LocalItemAsset row,byte list,ushort slot)
         {
             var moved=row with {Location=list,Slot=slot};
-            if(!LocalItemRules.Position(moved,before) || list==0 && slot>LocalItemRules.BagLastSlot(row,before)
+            if(!LocalItemRules.Position(moved,before) || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
                 || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
                 || (row.Template.UsableJobs&(1<<account.Selected.Job))==0))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }

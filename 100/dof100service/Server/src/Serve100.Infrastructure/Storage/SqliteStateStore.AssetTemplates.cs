@@ -12,7 +12,7 @@ public sealed partial class SqliteStateStore
         using var db=await OpenLocal(token);using var tx=db.BeginTransaction(deferred:true);var ids=new HashSet<uint>();
         using(var command=db.CreateCommand())
         {
-            command.Transaction=tx;command.CommandText="SELECT template_id FROM local_weapon_assets WHERE account='local' UNION ALL SELECT json_extract(template_json,'$.TemplateId') FROM local_item_assets WHERE account='local'";
+            command.Transaction=tx;command.CommandText="SELECT template_id FROM local_weapon_assets WHERE account='local' UNION ALL SELECT json_extract(template_json,'$.TemplateId') FROM local_item_assets WHERE account='local' UNION ALL SELECT json_extract(template_json,'$.TemplateId') FROM local_shared_material_assets WHERE account='local'";
             using var reader=await command.ExecuteReaderAsync(token);while(await reader.ReadAsync(token))Add(checked((uint)reader.GetInt64(0)));
         }
         using(var command=db.CreateCommand())

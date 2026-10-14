@@ -54,7 +54,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT instance_id,template_json,count,location,slot,attributes_json,raw119,detail FROM local_item_assets
-                WHERE account='local' AND (character_id=$id OR location=12) ORDER BY location,slot;
+                WHERE account='local' AND (character_id=$id OR location=12)
+                UNION ALL
+                SELECT instance_id,template_json,count,0,slot,attributes_json,raw119,detail FROM local_shared_material_assets
+                WHERE account='local' ORDER BY location,slot;
                 """;
             command.Parameters.AddWithValue("$id",account.Selected!.Id);using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))items.Add(new(Guid.ParseExact(reader.GetString(0),"N"),
@@ -204,7 +207,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     }
     private static bool SameCargo(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
-        var a=LocalItemRules.All(before).Where(x=>x.Location==12).ToArray();var b=LocalItemRules.All(next).Where(x=>x.Location==12).ToArray();
+        var a=LocalItemRules.All(before).Where(x=>x.Location==12 || LocalSharedMaterialRules.IsShared(x)).ToArray();
+        var b=LocalItemRules.All(next).Where(x=>x.Location==12 || LocalSharedMaterialRules.IsShared(x)).ToArray();
         return a.Length==b.Length&&a.All(x=>b.Any(y=>LocalItemRules.Same(x,y)));
     }
     private sealed class AssetsWrite(SqliteConnection db,SqliteTransaction transaction,

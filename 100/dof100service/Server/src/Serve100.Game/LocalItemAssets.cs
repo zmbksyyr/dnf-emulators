@@ -31,7 +31,7 @@ public static class LocalItemRules
 {
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
         =>checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
-    public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>BagLastSlot(row.Template,assets);
+    public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
         item.Template.Kind==LocalItemKind.Equipment && item.Template.WornSlotIsNative && item.Slot==item.Template.WornSlot
@@ -43,7 +43,7 @@ public static class LocalItemRules
             : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Location switch
     {
-        0=>item.Slot>=item.Template.FirstBagSlot && item.Slot<=item.Template.LastBagSlot,
+        0=>LocalSharedMaterialRules.IsShared(item)?item.Template.Kind==LocalItemKind.Stackable:item.Slot>=item.Template.FirstBagSlot && item.Slot<=item.Template.LastBagSlot,
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
@@ -54,7 +54,7 @@ public static class LocalItemRules
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template
         && a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
-        && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
+        && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b):Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail));
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
     {
@@ -112,9 +112,11 @@ public static class LocalAssetMutations
             throw new InvalidDataException("Mail transfer requires an exact unlocked, unexpired committed escrow instance");
         var rows=LocalItemRules.All(before).ToList();
         if(rows.Any(a=>a.InstanceId==source.InstanceId))throw new InvalidDataException("Mail source is already present in inventory");
+        bool shared=LocalSharedMaterialRules.TrySlot(source.Template.TemplateId,out ushort sharedSlot);
+        if(shared&&!LocalSharedMaterialRules.Plain(source))throw new InvalidDataException("Shared mail material requires a plain frozen instance");
         var targets=ImmutableArray.CreateBuilder<LocalMailTransferTarget>();uint left=source.Count;
         if(source.Template.Kind==LocalItemKind.Stackable)
-            foreach(var row in rows.Where(a=>a.Location==0 && a.Slot<=LocalItemRules.BagLastSlot(a,before) && LocalItemRules.Stack(a,source) && a.Count<a.Template.StackLimit).OrderBy(a=>a.Slot).ToArray())
+            foreach(var row in rows.Where(a=>a.Location==0 && (shared?LocalSharedMaterialRules.IsShared(a):a.Slot<=LocalItemRules.BagLastSlot(a,before)) && LocalItemRules.Stack(a,source) && a.Count<a.Template.StackLimit).OrderBy(a=>a.Slot).ToArray())
             {
                 uint take=Math.Min(left,row.Template.StackLimit-row.Count);
                 rows[rows.IndexOf(row)]=row with {Count=checked(row.Count+take)};
@@ -122,7 +124,7 @@ public static class LocalAssetMutations
             }
         if(left>0)
         {
-            int slot=Enumerable.Range(source.Template.FirstBagSlot,LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
+            int slot=Enumerable.Range(shared?sharedSlot:source.Template.FirstBagSlot,shared?1:LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
                 .FirstOrDefault(n=>rows.All(a=>a.Location!=0 || a.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException("Asset destination category is full");
             rows.Add(source with {Location=0,Slot=checked((ushort)slot),Count=left});
@@ -155,6 +157,8 @@ public static class LocalAssetMutations
         {
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,0,grant.Template.FirstBagSlot,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);
+            bool shared=LocalSharedMaterialRules.TrySlot(grant.Template.TemplateId,out ushort sharedSlot);
+            if(shared){if(!LocalSharedMaterialRules.Plain(sample))throw new InvalidDataException("Shared material requires an ordinary frozen core");sample=sample with {Slot=sharedSlot};}
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0
                 || grant.PreserveIdentity==Guid.Empty && !LocalItemRules.OrdinaryNew(sample))
                 throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
@@ -166,11 +170,11 @@ public static class LocalAssetMutations
             }
             LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
             if(grant.Template.Kind==LocalItemKind.Stackable && grant.PreserveIdentity==Guid.Empty)
-                foreach(var row in items.Where(x=>x.Location==0 && x.Slot<=LocalItemRules.BagLastSlot(x,before) && LocalItemRules.Stack(x,sample) && x.Count<x.Template.StackLimit).OrderBy(x=>x.Slot).ToArray())
+                foreach(var row in items.Where(x=>x.Location==0 && (shared?LocalSharedMaterialRules.IsShared(x):x.Slot<=LocalItemRules.BagLastSlot(x,before)) && LocalItemRules.Stack(x,sample) && x.Count<x.Template.StackLimit).OrderBy(x=>x.Slot).ToArray())
                 {uint take=Math.Min(left,row.Template.StackLimit-row.Count);items[items.IndexOf(row)]=row with {Count=row.Count+take};left-=take;if(left==0)break;}
             while(left>0)
             {
-                int slot=Enumerable.Range(grant.Template.FirstBagSlot,LocalItemRules.BagLastSlot(grant.Template,before)-grant.Template.FirstBagSlot+1)
+                int slot=Enumerable.Range(shared?sharedSlot:grant.Template.FirstBagSlot,shared?1:LocalItemRules.BagLastSlot(grant.Template,before)-grant.Template.FirstBagSlot+1)
                     .FirstOrDefault(n=>items.All(x=>x.Location!=0 || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException("Asset destination category is full");
                 uint take=Math.Min(left,grant.Template.StackLimit);

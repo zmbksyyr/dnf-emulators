@@ -41,7 +41,7 @@ public static class LocalAssetCarryingRules
         =>assets.CarryLimits is {} limits?Weight(Bag(assets),limits.Policy):0;
 
     private static ImmutableDictionary<uint,long> Bag(LocalAssetsSnapshot assets)
-        =>LocalItemRules.All(assets).Where(row=>row.Location==0).GroupBy(row=>row.Template.TemplateId)
+        =>LocalItemRules.All(assets).Where(row=>row.Location==0&&!LocalSharedMaterialRules.IsShared(row)).GroupBy(row=>row.Template.TemplateId)
             .ToImmutableDictionary(group=>group.Key,group=>group.Aggregate(0L,(total,row)=>checked(total+row.Count)));
     private static long Weight(IReadOnlyDictionary<uint,long> quantities,ILocalAssetCarryPolicy policy)
     {

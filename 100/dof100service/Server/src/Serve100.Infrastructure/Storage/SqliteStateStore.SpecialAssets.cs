@@ -12,7 +12,7 @@ public sealed partial class SqliteStateStore
         var identities=new HashSet<Guid>();var serials=new HashSet<uint>();
         using(var command=db.CreateCommand())
         {
-            command.Transaction=tx;command.CommandText="SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets";
+            command.Transaction=tx;command.CommandText="SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets UNION ALL SELECT instance_id FROM local_shared_material_assets";
             using var reader=await command.ExecuteReaderAsync(token);
             while(await reader.ReadAsync(token))Identity(Guid.ParseExact(reader.GetString(0),"N"));
         }
@@ -31,6 +31,9 @@ public sealed partial class SqliteStateStore
         foreach(var receipt in account.Characters.SelectMany(c=>c.Gameplay.Mailbox.ClaimTransfers.Values)
             .Where(r=>r.Targets.All(t=>t.InstanceId!=r.Source.InstanceId)))
             Identity(receipt.Source.InstanceId);
+        foreach(var import in account.Characters.SelectMany(c=>c.Gameplay.SharedMaterialImports.Values)
+            .Where(r=>r.Source.InstanceId!=r.Target))
+            Identity(import.Source.InstanceId);
         return(identities,serials);
         void Identity(Guid id)
         {if(id==Guid.Empty || !identities.Add(id))throw new InvalidDataException("Asset or detail identity is empty or duplicated across owners");}

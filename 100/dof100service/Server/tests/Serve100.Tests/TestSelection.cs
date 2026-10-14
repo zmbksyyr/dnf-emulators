@@ -65,7 +65,7 @@ internal static class TestSelection
         ["town"]=["TownTransitionTests","TownProtocolTests","LocalTownResourceTests"],
         ["quests"]=["QuestDungeonCompletionTests","QuestCallbackReplayTests","QuestCinematicTests","LocalGameplayRulesTests"],
         ["dungeon"]=["GranForestTests","DungeonCombatTests","LocalDungeonSettlementTests","LocalDungeonSelectionReturnTests","DungeonDropProtocolTests","DungeonDropTests","DungeonDropResourceTests","DungeonDropIntegrationTests","LocalDungeonCardRewardCatalogTests","DungeonPassiveCombatTests","RevivalMigrationTests"],
-        ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","AssetCarryingTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
+        ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","SharedMaterialStorageTests","SharedMaterialRulesTests","SharedMaterialResourceTests","AssetCarryingTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
         ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests"],
         ["mail"]=["PlayerMailTests","MailboxManagementTests"],
         ["storage"]=["DatabaseMigrationTests","SqlitePathBoundaryTests","CommitDiagnosticTests","SharedBoundaryTests","RevivalMigrationTests"],

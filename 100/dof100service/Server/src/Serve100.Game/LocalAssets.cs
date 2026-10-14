@@ -133,7 +133,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalSharedMaterialImportCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -147,6 +147,15 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+            if(command is LocalSharedMaterialImportCommand)
+            {
+                if(account.Phase!=LocalEntryPhase.TownLoading)return Result(LocalAssetsStatus.Rejected,"Shared material import belongs to initial town projection");
+                var imported=LocalSharedMaterialRules.Import(account,before);
+                if(ReferenceEquals(imported.Assets,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+                var migration=await store.PrepareGameplayChangeAsync(account,before,imported.Character,imported.Assets,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(migration,account,before,imported.Character,imported.Assets));}
+                catch{migration.Dispose();throw;}
+            }
             if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
                 return Result(LocalAssetsStatus.Rejected,"Weapon moves require a ready town scene");
             var request=((LocalAssetsMoveCommand)command).Move;
@@ -162,6 +171,22 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
         catch(LocalEntryLeaseException){return Result(LocalAssetsStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Result(LocalAssetsStatus.PersistenceFailure,ex.Phase);}
         catch(InvalidDataException ex){return Result(LocalAssetsStatus.Rejected,ex.Message);}
+    }
+    private sealed class ImportPrepared : IPreparedCommandEffect
+    {
+        private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
+        public CommandEffect Success {get;}
+        public ImportPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot planned)
+        {
+            _write=write;var assets=write.ProposedAssets;var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,assets);
+            if(!LocalAssetsRules.MatchesMaterialization(before,planned,assets)||!LocalAssetsRules.SameAccountFacts(expected,write.ProposedAccount))
+                throw new InvalidDataException("Prepared shared material import differs from its complete source facts");
+            LocalAssetsRules.Validate(assets,write.ProposedAccount);
+            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,write.ProposedAccount,assets,Apply:true,ApplyAccount:true));
+            _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"ImportCommit"));
+        }
+        public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+        public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
     }
     private sealed class Prepared : IPreparedCommandEffect
     {
