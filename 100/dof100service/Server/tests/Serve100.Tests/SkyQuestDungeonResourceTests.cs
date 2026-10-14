@@ -4,7 +4,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class SkyQuestDungeonResourceTests
+internal static partial class SkyQuestDungeonResourceTests
 {
     // Asset-free grammar fixtures retain independently established IDs and room counts.
     private const string World = "[dungeon]\n291100433 [in progress] 12155 10 3167 12 3167 13 3167 14 3167 15 3167 17 3167 11 [in progress] 3163 11 [in progress] 3164\n[/dungeon]\n"
@@ -58,10 +58,12 @@ internal static class SkyQuestDungeonResourceTests
         yield return ("Sky gate185 freezes only complete3163 and3164 quest mazes and retains ordinary Gran selection", FrozenMazes);
         yield return ("Sky gate185 active hashes prerequisites levels remaining shape and hints never grant an unqualified maze", Qualifications);
         yield return ("Sky task companions freeze only explicit normal AIC65006 row0 and never become blocking monsters", Companions);
+        yield return ("Puppet gate185 requires completed pass and selects only qualified3168 or3169 complete mazes", PuppetQualifications);
+        yield return ("Puppet frozen resource metadata refuses missing rooms changed prerequisites and malformed companion", PuppetResourceFailures);
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
-        yield return ("Actual readonly Sky gate185 worldmap and accepted3163 or3164 select complete dragon tower quest rooms", ActualResources);
+        yield return ("Actual readonly Sky and Puppet gate185 qualified mazes retain complete rooms and level21 drops", ActualResources);
     }
     private static Task SelectorGrammar()
     {
@@ -188,7 +190,7 @@ internal static class SkyQuestDungeonResourceTests
     {
         using var provider = new PvfResourceProvider(Path.Combine(Program.Root, "Data", "Pvf", "Script.pvf"),
             Path.Combine(Program.Root, "Data", "Pvf", "Client100Profile.json"));
-        var quests = new LocalQuestCatalog(provider); Check.Equal(4, quests.Prepare([3161, 3162, 3163, 3164]));
+        var quests = new LocalQuestCatalog(provider); Check.Equal(7, quests.Prepare([3161, 3162, 3163, 3164, 3167, 3168, 3169]));
         var routes = new LocalTownRoutes(provider); routes.Prepare(); Check.Equal((int?)185, routes.DungeonGate(40, 7));
         var catalog = new LocalDungeonCatalog(provider, quests);
         Check.True(catalog.Available(185, 23).IsEmpty && catalog.Get(185, 11, 23) is null);
@@ -212,6 +214,8 @@ internal static class SkyQuestDungeonResourceTests
             Check.True(definition.Rooms.SelectMany(room => room.Monsters).All(monster => monster.Code != 65006));
         }
         Check.Equal(2, catalog.PreparedDefinitions().Count(definition => definition.Id == 11));
+        PuppetActualResources(catalog, quests);
+        DungeonDropResourceTests.ActualResources(provider, new LocalPvfItemTemplates(provider), catalog);
         return Task.CompletedTask;
     }
 }

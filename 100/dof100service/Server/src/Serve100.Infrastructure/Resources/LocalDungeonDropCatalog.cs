@@ -20,7 +20,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 {
     public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
-    public const byte MinimumPoolLevel=3,MaximumPoolLevel=20;
+    public const byte MinimumPoolLevel=3,MaximumPoolLevel=21;
     private const int Budget=1024*1024,MaximumCandidates=1024;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;
@@ -52,10 +52,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
             var index=_resources.ReadCommerceIndex("equipment").Entries;
-            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length);
+            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length+Level21EquipmentIds.Count);
             // Small batches reuse the provider's bounded text cache between
             // centralized template preparation and metadata/hash verification.
-            foreach(uint[] batch in CompatibilityEquipmentIds.Chunk(32))
+            foreach(uint[] batch in CompatibilityEquipmentIds.Concat(Level21EquipmentIds).Chunk(32))
             {
                 _items.Prepare(batch);
                 foreach(uint id in batch)
@@ -189,7 +189,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
             for(int r=0;r<8;r++)
                 pools[(level,r)]=rows.Where(row=>row.CreationWeight>0 && row.Rarity==r
                     && row.Grade>=Math.Max(1,level-window.Down) && row.Grade<level+window.Up
-                    && row.MinimumLevel<=level+2).ToImmutableArray();
+                    && row.MinimumLevel<=level+2
+                    && (level==21 || !Level21EquipmentIds.Contains(row.Id))).ToImmutableArray();
         }
         var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -305,6 +306,23 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         return values.Length==1?values[0]:throw new InvalidDataException("Drop scalar has extra values: "+tag);
     }
 
+    // Level 21 uses the complete ground window grade14..<24, minimum<=23.
+    // These 65 additional source IDs retain their original unsupported-instance weights.
+    // They are intentionally restricted to level 21: the inherited level3..20
+    // compatibility pool keeps its original candidates and probability distribution.
+    // Matching list/equipment.lst SHA256: 2FABE43CCE9DB87902C877F1502051D6B5178847E25033BC64F6A3D6BF723BA6.
+    private static readonly ImmutableHashSet<uint> Level21EquipmentIds=
+    [
+        100050231,100060158,100070184,100080167,100090100,100100162,100110147,100120178,
+        100130160,100140096,100150151,100160111,100170168,100180148,100190081,100200130,
+        100210133,100220161,100230149,100240084,100250136,100260139,100270160,100280134,
+        100290091,100310582,100310841,100320650,101000245,101010374,101020304,101030260,
+        101040192,102000212,102010267,102020199,102030224,102040174,104000205,104010185,
+        104020188,104030190,104040202,106000139,106010173,106020136,106030175,106040147,
+        108000149,108010136,108020132,108030130,108040151,109000152,109010142,109030044,
+        109040034,114000043,114010028,114020033,114030033,116000045,116010035,116020035,
+        116030064,
+    ];
     // Explicit local finite compatibility pool, selected from matching source
     // metadata and revalidated against every current candidate definition.
     // C54B5AE9...8348 resource export: grade1..<21, minimum<=20, rarity0..3,
