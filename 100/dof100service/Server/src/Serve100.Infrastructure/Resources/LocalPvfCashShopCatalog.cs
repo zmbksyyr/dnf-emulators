@@ -43,9 +43,9 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
         var rows=RecoveryRows(script);
         return rows.TryGetValue(commodity,out var row)?Ordinary(row):throw new InvalidDataException("Cash commodity is not an ordinary recovery product");
     }
-    private static ImmutableDictionary<uint,RecoveryRow> RecoveryRows(string script)
+    private static ImmutableDictionary<uint,RecoveryRow> RecoveryRows(string script,string section="recoveryitem")
     {
-        string block = CommerceResourceTexts.Block(script.Replace("\r", ""), "recoveryitem");
+        string block = CommerceResourceTexts.Block(script.Replace("\r", ""), section);
         var rows = Regex.Matches(block, @"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+`[^`]*`\s+(\d+)\s+(\d+)",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         int consumed = rows.Count == 0 ? 0 : rows[^1].Index + rows[^1].Length;
         if (rows.Count is <1 or >4096 || !string.IsNullOrWhiteSpace(block[consumed..]))
@@ -59,6 +59,51 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
         }
         return result.ToImmutable();
     }
+    public IEnumerable<LocalCashOffer> Coins()
+    {
+        string script=resources.Text("etc/(r)cerashop.etc");
+        if(string.IsNullOrWhiteSpace(CommerceResourceTexts.Block(script,"coin")))yield break;
+        string definition=resources.Text(resources.Resolve("stackable",1));
+        if(CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[etc]` 0"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[trade delete]`")
+            throw new InvalidDataException("Revival coin resource is not the native currency");
+        foreach(var row in RecoveryRows(script,"coin").Values)
+        {
+            LocalCashOffer offer;
+            try
+            {
+                var parsed=Ordinary(row);RejectSpecialRules(script,row.Commodity,parsed.Item,parsed.Cera);
+                if(parsed.Item!=1 || CommerceResourceTexts.Numbers(resources.Text("etc/chn_cerashop_multibonus.etc")).Contains(row.Commodity))continue;
+                offer=new(row.Commodity,1,(uint)parsed.Count,(uint)parsed.Cera){RevivalCoins=true};
+            }
+            catch(InvalidDataException){continue;}
+            yield return offer;
+        }
+    }
+    public IEnumerable<LocalCashOffer> PetEggs()
+    {
+        string script=resources.Text("etc/(r)cerashop.etc");
+        if(string.IsNullOrWhiteSpace(CommerceResourceTexts.Block(script,"creature")))yield break;
+        foreach(var row in RecoveryRows(script,"creature").Values)
+        {
+            LocalCashOffer offer;
+            try
+            {
+                var parsed=Ordinary(row);RejectSpecialRules(script,row.Commodity,parsed.Item);
+                if(parsed.Count!=1 || CommerceResourceTexts.Numbers(resources.Text("etc/chn_cerashop_multibonus.etc")).Contains(row.Commodity))continue;
+                string? path=resources.TryResolve("equipment",parsed.Item);if(path is null)continue;
+                string definition=resources.Text(path);
+                if(CommerceResourceTexts.Section(definition,"equipment type").Trim()!="`[creature]` 0"
+                    || CommerceResourceTexts.Section(definition,"sub type").Trim()!="1"
+                    || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[sealing trade]`")continue;
+                var template=LocalPvfSpecialTemplates.Parse((uint)parsed.Item,definition,resources.Hash(path));
+                offer=new(row.Commodity,template.TemplateId,1,(uint)parsed.Cera){PetTemplate=template};
+            }
+            catch(InvalidDataException){continue;}
+            yield return offer;
+        }
+    }
     private static Offer Ordinary(RecoveryRow row)
     {
         long item = row.Item, count = row.Count, cera = row.Cera;
@@ -71,7 +116,7 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
     private static long Integer(Match row, int group)
         => long.TryParse(row.Groups[group].Value,NumberStyles.None,CultureInfo.InvariantCulture,out long value)?value:throw new InvalidDataException("Cash recovery integer exceeds its supported range");
 
-    private static void RejectSpecialRules(string script, uint commodity, long item)
+    private static void RejectSpecialRules(string script, uint commodity, long item,long? coinPrice=null)
     {
         var restricted = CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "buy restrict item"));
         if (restricted.Length % 5 != 0) throw new InvalidDataException("Cash purchase restriction grammar is unsupported");
@@ -79,7 +124,9 @@ internal sealed class LocalPvfCashShopCatalog(CommerceResourceTexts resources)
             || CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "buy only cera point")).Contains(item))
             throw new InvalidDataException("Cash commodity requires unsupported limits or point payment");
         var discounts = CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(script, "discount list"));
-        if (discounts.Length % 2 != 0 || Enumerable.Range(0, discounts.Length / 2).Any(i => discounts[i * 2] == commodity))
+        var matched=Enumerable.Range(0,discounts.Length/2).Where(i=>discounts[i*2]==commodity).ToArray();
+        if (discounts.Length % 2 != 0 || matched.Length>1
+            || matched.Any(i=>coinPrice is null || discounts[i*2+1]<coinPrice || discounts[i*2+1]>int.MaxValue))
             throw new InvalidDataException("Cash commodity discount rules are unsupported");
     }
 }

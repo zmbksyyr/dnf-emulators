@@ -18,7 +18,7 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
 
-LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
+LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表、v9商城账号限购周期记录；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
 
 v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归属，不修改角色revision；旧穿戴实例复制到location=3/slot=12。旧表没有119字节记录，迁移只把已有证据的slot、template、quality、durability写入相应位置，其余字节置零，不能称为恢复了历史未知字段。统一表保护实例唯一、角色位置唯一、有效包格9..64/穿戴格12、外键和BLOB类型/119字节长度。兼容视图的INSERT/UPDATE/DELETE触发器延续原九字段离线维护与测试；UPDATE保留119字节记录，独立列是已保存事实，协议输出覆写已证实字段。迁移精确验收视图与三个兼容触发器；旧武器表若挂有额外自定义索引或触发器，明确拒绝并回滚，因为表改为视图后无法原样保留它们。其他受保护表上的辅助对象不受此限制。
 
@@ -61,3 +61,6 @@ WAL模式下主库、`-wal`、`-shm`属于同一数据库；不能把在线主�
 按改动风险选择文件库竞争、外部writer及跨owner组合，见[并发规范](../ConcurrencyAndLatency.md#按风险验证与生命周期)。
 
 账号共享晶体/灵魂v8仅新增按账号及本版363～374槽唯一的完整实例表，严格核对十二模板、数量范围和119字节BLOB，旧实例、邮件和receipt原样保留。共享行参与同一资产读写、账号版本CAS、写后全事实回读、全局UID唯一及启动模板预热。角色向共享表转换在一个prepared事务保留UID跨表转移；合并退休来源由显式导入历史冻结并加入全局身份索引，不能以新共享表绕开原有事务或重复分配历史身份。
+
+
+v9 新增 local_cash_purchases，以账号、限制ID、周期开始秒为主键保存次数，既有角色、钱包、UID、共享材料及历史收据不变。购买次数、CERA和完整商品在既有prepared事务中共同提交；读取快照采用每个限制的最新周期，旧周期记录继续保留。角色切换或删除不清除账号记录。周周期与851投影合同见[商城](Commerce.md)。

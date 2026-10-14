@@ -87,6 +87,7 @@ public static class LocalAssetsModule
     public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets)
     {
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
+        if(assets.CashPurchases.Count!=0)packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));return packets.ToArray();
     }

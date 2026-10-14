@@ -48,7 +48,8 @@ public static class LocalSpecialAssetsRules
         {
             var bag=Bag(row.Template.Kind);bool creating=pending && row.InstanceId==Guid.Empty;
             if(!ValidTemplate(row.Template) || (!creating && (!identities.Add(row.InstanceId) || row.InstanceId==Guid.Empty))
-                || row.Core153.IsDefault || row.Core153.Length!=153 || row.Attributes.Durability>row.Template.MaximumDurability
+                || row.Core153.IsDefault || row.Core153.Length!=153
+                || (row.Template.Kind==LocalSpecialItemKind.Avatar?row.Attributes.Durability>254:row.Attributes.Durability>row.Template.MaximumDurability)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && (row.Core153[0x27]>2 || row.Core153[0x3c]>2 || row.Core153[0x47]>3)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && row.Attributes.QualitySeed is 0 or >=999999999
                 || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3 && row.Slot==row.Template.WornSlot)

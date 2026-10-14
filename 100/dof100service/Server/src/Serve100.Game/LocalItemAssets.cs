@@ -11,6 +11,9 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
 {
     // Existing first-wave Equipment rows used unverified internal slots. Never reinterpret them on load.
     public bool WornSlotIsNative { get; init; }
+    // Acquisition of an intact PVF account-bound cash box; opening is a separate operation.
+    public bool CashPackage { get; init; }
+    public long? ResourceExpiration { get; init; }
 }
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false);
@@ -39,6 +42,8 @@ public static class LocalItemRules
     public static bool ValidTemplate(LocalItemTemplate t)=>t.TemplateId is >0 and <uint.MaxValue
         && Enum.IsDefined(t.Kind) && t.FirstBagSlot<=t.LastBagSlot && t.FirstBagSlot>=3 && (t.LastBagSlot<=344||LocalEmblemRules.IsEmblem(t))
         && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit)
+        && (!t.CashPackage || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
+        && (t.CashPackage || t.ResourceExpiration is null)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
             : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Location switch
@@ -80,10 +85,13 @@ public static class LocalItemRules
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
+        && SameCashPurchases(a,b)
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
         && a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r))
         && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
+    public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
+        && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>a.Key==b.Key && a.Input==b.Input
         && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
@@ -96,8 +104,13 @@ public static class LocalItemRules
     }
     public static bool OrdinaryNew(LocalItemAsset row)=>row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && row.Attributes.ExpiresAt is null && !row.Attributes.Locked
-        && row.Raw119.Length==119 && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0);
+        && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && !row.Attributes.Locked
+        && row.Raw119.Length==119
+        && (row.Template.CashPackage
+            ? row.Attributes.ExpiresAt==row.Template.ResourceExpiration && row.Template.ResourceExpiration is >0 and <=int.MaxValue
+                && BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==row.Attributes.ExpiresAt
+                && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12) and not (>=56 and <=59)).All(value=>value==0)
+            : row.Attributes.ExpiresAt is null && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0));
 }
 
 public static class LocalAssetMutations

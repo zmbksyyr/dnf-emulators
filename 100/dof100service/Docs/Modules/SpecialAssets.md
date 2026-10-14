@@ -8,7 +8,7 @@
 
 宠物 GUID、detail GUID与客户端 native serial 是三种不同身份。schema6 的 `local_asset_sequences` 在同一外层 SQLite 事务内维护 `pet_serial`；只有新 pending pet 的serial0会分配，既有 serial 永远保留，不用 hashGuid 代替永久身份。所有实例/detail GUID也在该事务内分配；失败连同序列、钱包、完整档案与普通库存一起回滚。存储统一核对各角色及普通资产表的身份，拒绝重复 GUID、detail GUID和宠物 serial。
 
-`LocalAssetMutations.PlanSpecialGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建只采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。它不提供网络GM、商城购买或特殊邮件获取的新路线；已证实的业务来源接入时仍须把费用、资格及业务receipt放入同一事务。新建的未知raw、借用外观、期限、锁、强化、锻造、增幅或独立附魔拒绝，不能仅凭itemId构造特殊实例。
+`LocalAssetMutations.PlanSpecialGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建只采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。商城永久装扮和宠物蛋购买复用此规划与共同事务，具体资格及协议见[商城](Commerce.md)；它不提供网络GM或特殊邮件获取的新路线。业务来源接入时仍须把费用、资格及业务receipt放入同一事务。新建的未知raw、借用外观、期限、锁、强化、锻造、增幅或独立附魔拒绝，不能仅凭itemId构造特殊实例。
 
 移动只修改 `Location/Slot`，原实例 GUID、detail GUID、属性、完整 core153 和全部 detail 守恒。读库与预提交都核对 owner、epoch、selected character、revision、完整旧档案和普通钱包/库存。COMMIT成功后一次发布 actual account/assets，已知回滚返回失败；未知提交保持原异常并结束原 owner，由重连恢复真实事实。零变化不申请写事务。同连接 ImmediateReplay 仅识别完全相同请求及未变化的角色/账号 post-commit revision；重连和新序号不被当作永久去重身份。
 
@@ -36,4 +36,4 @@
 
 当前独立Release harness包含原Commerce8项和Special6项，实际14/14通过；受影响Host及依赖项目0warning/0error。完整真实PVF、统一候选BuildId与主任务恢复链验收由root串行执行，不把本检出结果冒充最终候选。原生/UI实际点击、动画、提示和外观显示为 **NOT_OBSERVED**；本模块未运行整库PVF或在线游戏验证。
 
-未迁移宠物喂养、改名、进化、计时消耗、专用改造、avatar借用/clone外观、特殊商城商品、特殊邮件附件及跨角色转移。不存在可靠来源/消费者/完整detail的操作继续拒绝，普通移动成功不表示这些功能或官方特殊属性效果已经实现。
+未迁移宠物喂养、改名、进化、计时消耗、专用改造、avatar借用/clone外观、商城未接入的其他特殊商品、宠物蛋孵化使用、特殊邮件附件及跨角色转移。不存在可靠来源/消费者/完整detail的操作继续拒绝，普通移动成功不表示这些功能或官方特殊属性效果已经实现。

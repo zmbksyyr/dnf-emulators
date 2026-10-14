@@ -10,6 +10,7 @@ public sealed record LocalAssetMove(ushort Sequence, byte SourceList, ushort Sou
     uint ActorIndex, byte State0, byte State1);
 public sealed record LocalAssetMoveResult(byte SourceList, ushort SourceSlot, uint Count, byte DestinationList, ushort DestinationSlot);
 public sealed record LocalAssetMoveReceipt(LocalAssetMove Request, LocalAssetMoveResult Result, long Revision);
+public sealed record LocalCashPurchaseCount(long PeriodStart,uint Count);
 public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort CharacterId, long Revision,
     ImmutableArray<LocalWeaponAsset> Weapons, LocalAssetMoveReceipt? LastMove=null) : IModuleState
 {
@@ -18,6 +19,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Coin { get; init; }
     public long Cera { get; init; }
     public long AccountRevision { get; init; }
+    public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
     public ushort BagExpansion { get; init; } = 24;

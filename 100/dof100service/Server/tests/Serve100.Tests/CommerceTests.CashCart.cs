@@ -8,6 +8,7 @@ internal static partial class CommerceTests
 {
     private static void CashCartWire()
     {
+        Check.Bytes(Convert.FromHexString("0100000036010000609D9E7200000000"),LocalCommercePackets.CashPurchaseLimits([(310,1922997600,0)]));
         // Synthetic vectors from native4CFB700/339BFC0, cash-purchase-20261014/FINDINGS.md;
         // these are independent plaintext, not captured client traffic or observed UI.
         byte[] two=Convert.FromHexString("0000020000FF00C3860100000000000000000000FF00C48601000000000000000000");

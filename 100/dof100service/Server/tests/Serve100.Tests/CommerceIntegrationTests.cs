@@ -22,7 +22,8 @@ internal static partial class CommerceIntegrationTests
     internal sealed class Items : ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>id switch {10=>new(10,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash),
-            20=>new(20,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash),_=>null};
+            20=>new(20,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash),
+            490709749=>LocalPvfItemTemplates.Parse(490709749,false,CommerceTests.CashPackageDefinition,Hash),_=>null};
     }
     internal sealed class Characters : ILocalCharacterTemplates
     {
@@ -41,6 +42,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",Disassembly);
         foreach(var test in CashCartCases())yield return test;
         foreach(var test in CashAvatarCases())yield return test;
+        foreach(var test in CashProductCases())yield return test;
     }
     private static SqliteConnection Open(string database)
     {
@@ -254,13 +256,14 @@ internal static partial class CommerceIntegrationTests
     {var p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<40;i++){var p=await Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Commerce expected projection is absent");}
-    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false)
+    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false)
     {
         await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[index,0],10);await Until(socket,0,1378);
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var bag=await Until(socket,0,13);
         Check.Equal((byte)0,bag.Body[0]);
         var worn=await Expected(socket,0,14,11);Check.Equal((byte)3,worn.Body[0]);
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
+        if(cashLimits)AssertCashLimitSnapshot((await Expected(socket,0,851,11)).Body);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
         if(quests){await ReadQuestProjection(socket,11,null);await Expected(socket,0,19,11);}
         if(townMail)

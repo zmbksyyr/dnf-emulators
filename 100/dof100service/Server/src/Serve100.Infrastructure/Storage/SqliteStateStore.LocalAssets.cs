@@ -67,6 +67,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 ImmutableArray.CreateRange((byte[])reader.GetValue(6)),ImmutableArray.CreateRange((byte[])reader.GetValue(7))));
         }
         var selected=account.Selected!;
+        var cashPurchases=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchaseCount>();
+        using(var history=db.CreateCommand())
+        {
+            history.Transaction=transaction;history.CommandText="SELECT restriction_id,period_start,count FROM local_cash_purchases WHERE account='local' ORDER BY period_start";
+            using var historyReader=await history.ExecuteReaderAsync(token);
+            while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
+        }
         using var wallet=db.CreateCommand();wallet.Transaction=transaction;
         wallet.CommandText="SELECT gold,coin,personal_capacity,receipts_json,(SELECT cargo_capacity FROM local_entry_accounts WHERE account='local'),bag_expansion FROM local_entry_characters WHERE id=$id";
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
@@ -76,13 +83,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             Items=items.ToImmutable(),Gold=values.GetInt64(0),Coin=values.GetInt64(1),PersonalCargoCapacity=checked((ushort)values.GetInt32(2)),
             Receipts=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(values.GetString(3))??throw new InvalidDataException("Saved reward receipts are absent"),
             AccountCargoCapacity=checked((ushort)values.GetInt32(4)),Cera=account.Cera,AccountRevision=account.AssetRevision,
-            BagExpansion=checked((ushort)values.GetInt32(5))
+            BagExpansion=checked((ushort)values.GetInt32(5)),CashPurchases=cashPurchases.ToImmutable()
         });
     }
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
     {
-        if(next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Receipts!=before.Receipts)
+        if(next.Gold!=before.Gold||next.Coin!=before.Coin||next.Cera!=before.Cera||next.Receipts!=before.Receipts||!LocalItemRules.SameCashPurchases(before,next))
             throw new InvalidDataException("Inventory move cannot change a wallet or receipt");
         if(next.PersonalCargoCapacity!=before.PersonalCargoCapacity || next.AccountCargoCapacity!=before.AccountCargoCapacity || next.BagExpansion!=before.BagExpansion
             || !LocalItemRules.SameQuantities(before,next))throw new InvalidDataException("Inventory move must conserve every frozen asset quantity and container capacity");
@@ -134,7 +141,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             }
             var materialized=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(x=>x.InstanceId==Guid.Empty?x with {InstanceId=Allocate()}:x));
             long revision=checked(before.Revision+1);
-            bool shared=next.Cera!=before.Cera||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next);
+            bool shared=next.Cera!=before.Cera||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next);
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
                 Receipts=materialized.Receipts.ToImmutableDictionary(p=>p.Key,p=>before.Receipts.ContainsKey(p.Key)?p.Value:
@@ -189,6 +196,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 wallet.Parameters.AddWithValue("$capacity",materialized.AccountCargoCapacity);wallet.Parameters.AddWithValue("$old",before.AccountRevision);
                 wallet.Parameters.AddWithValue("$before",before.Cera);wallet.Parameters.AddWithValue("$owner",expected.OwnerGuid.ToString("N"));wallet.Parameters.AddWithValue("$epoch",expected.Epoch);
                 if(await wallet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+            foreach(var purchase in materialized.CashPurchases.Where(p=>before.CashPurchases.GetValueOrDefault(p.Key)!=p.Value))
+            {
+                using var history=db.CreateCommand();history.Transaction=transaction;
+                history.CommandText="INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES('local',$id,$period,$count) ON CONFLICT(account,restriction_id,period_start) DO UPDATE SET count=excluded.count";
+                history.Parameters.AddWithValue("$id",(long)purchase.Key);history.Parameters.AddWithValue("$period",purchase.Value.PeriodStart);history.Parameters.AddWithValue("$count",(long)purchase.Value.Count);
+                await history.ExecuteNonQueryAsync(token);
             }
             await SaveAssetRows(db,transaction,before,materialized,token);
             var saved=await ReadLocalSnapshot(db,transaction,token);var savedAssets=await ReadAssets(db,transaction,saved,token);

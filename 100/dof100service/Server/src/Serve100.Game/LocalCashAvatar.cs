@@ -12,23 +12,16 @@ public interface ILocalCashAvatarCatalog
     LocalCashAvatarOffer Resolve(LocalCharacter character,uint commodity,byte avatarFlag,byte abilityId,byte purchaseModel);
 }
 
-/// <summary>The observed permanent coat purchase. The native avatar reuses core durability for its selected ability.</summary>
+/// <summary>Permanent, socket-free avatars. The native core durability field stores the selected ability ID.</summary>
 public static class LocalCashAvatarRules
 {
-    public const uint Commodity=140743;
-    public const uint TemplateId=401500095;
-    public const byte AbilityId=9;
     public const byte PermanentModel=3;
-    public const uint Cera=2970;
-    public const string TemplateResourceHash="6B66A22F7A640B8CA60B2BA4EAD04320929F2B720E16F5BD0F3A4C759254CE39";
 
     public static void RequireOffer(LocalCashAvatarOffer offer)
     {
-        if(offer.Commodity!=Commodity || offer.AvatarFlag!=0 || offer.AbilityId!=AbilityId
-            || offer.PurchaseModel!=PermanentModel || offer.Cera!=Cera || offer.Template is not
-                {TemplateId:TemplateId,Kind:LocalSpecialItemKind.Avatar,WornSlot:3,MinimumLevel:1,MaximumDurability:45}
-            || offer.Template.UsableJobs!=((1<<0)|(1<<9))
-            || !string.Equals(offer.Template.ResourceHash,TemplateResourceHash,StringComparison.OrdinalIgnoreCase))
+        if(offer.Commodity is 0 or uint.MaxValue || offer.AvatarFlag!=0 || offer.AbilityId==byte.MaxValue
+            || offer.PurchaseModel!=PermanentModel || offer.Cera is 0 or >int.MaxValue
+            || offer.Template.Kind!=LocalSpecialItemKind.Avatar || !LocalSpecialAssetsRules.ValidTemplate(offer.Template))
             throw new InvalidDataException("Cash avatar product, model, ability or complete resource proof is unavailable");
     }
 

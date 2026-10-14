@@ -8,6 +8,10 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
     public ushort TargetBagExpansion { get; init; }
+    public bool RevivalCoins { get; init; }
+    public LocalSpecialTemplate? PetTemplate { get; init; }
+    public uint AccountRestriction { get; init; }
+    public uint AccountLimit { get; init; }
 }
 public interface ILocalCommerceCatalog
 {

@@ -50,6 +50,13 @@ public static class LocalCommerceModule
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();
                     if(cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
                         outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                    if(outcome.RefreshPets)
+                    {
+                        var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
+                        await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                        await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                    }
+                    if(assets.CashPurchases.Count!=0)await Notice(851,CashLimitsPacket(assets));
                     break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
@@ -89,6 +96,13 @@ public static class LocalCommerceModule
     }
     private static LocalBagItemView View(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,
         row.Attributes.Durability,row.Raw119.ToArray(),row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
+    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets)
+    {
+        long start=LocalCashPurchaseLimits.WeekStart(DateTimeOffset.UtcNow);
+        var purchase=assets.CashPurchases.GetValueOrDefault(310u);
+        uint remaining=purchase is not null && purchase.PeriodStart>=start?0u:1u;
+        return LocalCommercePackets.CashPurchaseLimits([(310,checked((uint)(start+7*24*60*60)),remaining)]);
+    }
     public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account)
     {
         var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);

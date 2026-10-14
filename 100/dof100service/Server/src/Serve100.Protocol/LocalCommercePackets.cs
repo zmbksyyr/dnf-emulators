@@ -106,6 +106,16 @@ public static class LocalCommercePackets
         if(error is not (4 or 11 or 20 or 21))throw new ProtocolException("Unsupported cash error");
         return new PacketWriter(24).U8(0).U16(error).U8(0).I32(-1).U32(commodity).U32(0).U32(0).U32(0).Bytes();
     }
+    // Native33F2C50 (NOTI851) replaces the purchase-limit snapshot; rows use PVF restriction IDs.
+    public static byte[] CashPurchaseLimits(IReadOnlyList<(uint Restriction,uint Reset,uint Remaining)> rows)
+    {
+        if(rows.Count>4096 || rows.Select(row=>row.Restriction).Distinct().Count()!=rows.Count
+            || rows.Any(row=>row.Restriction is 0 or >int.MaxValue || row.Reset is 0 or >int.MaxValue || row.Remaining>255))
+            throw new ProtocolException("Cash purchase limit snapshot is invalid");
+        var writer=new PacketWriter().U32((uint)rows.Count);
+        foreach(var row in rows)writer.U32(row.Restriction).U32(row.Reset).U32(row.Remaining);
+        return writer.Bytes();
+    }
     public static byte[] Claimed(IReadOnlyList<(long Mail,long Claim)> claims)
     {
         if(claims.Count is <1 or >100)throw new ProtocolException("Mail reply count invalid");

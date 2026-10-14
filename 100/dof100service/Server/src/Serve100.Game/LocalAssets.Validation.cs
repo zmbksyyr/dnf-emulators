@@ -24,6 +24,11 @@ public static partial class LocalAssetsRules
         foreach(var pair in before.Receipts)
             if(!next.Receipts.TryGetValue(pair.Key,out var receipt)||!LocalItemRules.SameReceipt(pair.Value,receipt))
                 throw new InvalidDataException("A permanent reward receipt cannot be removed or overwritten");
+        if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
+                || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
+            || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera)
+            throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
             if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536
                 || pair.Value.Result.Length>65536 || pair.Value.Revision!=0 || !pair.Value.Grants.IsEmpty)
@@ -146,9 +151,10 @@ public static partial class LocalAssetsRules
         if(candidates.Count!=0 || actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
             || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
-            || actual.BagExpansion!=planned.BagExpansion
+            || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove)return false;
         bool shared=before.Cera!=planned.Cera || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+            || !LocalItemRules.SameCashPurchases(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
         var grants=LocalAssetMutations.Granted(before,actual);

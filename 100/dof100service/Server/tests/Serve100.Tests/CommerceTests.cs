@@ -8,6 +8,7 @@ namespace Serve100.Tests;
 
 internal static partial class CommerceTests
 {
+    internal const string CashPackageDefinition="[stackable type]\n`[usable cera package]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[expiration date]\n`2030-10-14 06:00:00`\n[package data]\n490709750 1 490709751 2 490709752 1\n[/package data]\n";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
@@ -41,7 +42,7 @@ internal static partial class CommerceTests
         var mail=LocalCommercePackets.ReadMail(Convert.FromHexString("0100000001000000010000000200"),true);Check.Equal(4294967297L,mail.Ids[0]);Check.Equal((ushort)2,mail.State);
         Check.Equal(25,LocalCommercePackets.Claimed([(mail.Ids[0],2)]).Length);Check.Equal(15,LocalCommercePackets.MailChanged(mail.Ids,2).Length);
     }
-    internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null)
+    internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null,bool cashServices=false)
     {
         var texts=new Dictionary<string,string>
         {
@@ -58,6 +59,18 @@ internal static partial class CommerceTests
         var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
         { ["town"]=new Dictionary<long,string>{{38,"town/local.twn"}},["npc"]=new Dictionary<long,string>{{1,"npc/local.npc"}},
           ["itemshop"]=new Dictionary<long,string>{{2,"itemshop/local.shp"}},["equipment"]=new Dictionary<long,string>(),["stackable"]=new Dictionary<long,string>{{10,"stackable/local.stk"}} };
+        if(cashServices)
+        {
+            texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
+            texts["stackable/coin.stk"]="[stackable type]\n`[etc]` 0\n[attach type]\n`[trade delete]`\n[usable job]\n`[all]`\n";
+            ((Dictionary<long,string>)indices["stackable"])[1]="stackable/coin.stk";
+            texts["equipment/egg.equ"]="[equipment type]\n`[creature]` 0\n[sub type]\n1\n[attach type]\n`[sealing trade]`\n[minimum level]\n1\n[usable job]\n`[all]`\n";
+            ((Dictionary<long,string>)indices["equipment"])[63022]="equipment/egg.equ";
+            texts["etc/(r)cerashop.etc"]+="[package]\n106036 490709749 0 0 666 `` 2 0 -1 -1 255\n108750 490709749 0 0 100 `` 2 0 -1 -1 255\n[/package]\n[buy restrict item]\n310 106036 101 1 1\n[/buy restrict item]\n";
+            texts["etc/chn_coupon.etc"]="[coupon]\n80 106036 108750\n[/coupon]\n";
+            texts["stackable/package.stk"]=CashPackageDefinition;
+            ((Dictionary<long,string>)indices["stackable"])[490709749]="stackable/package.stk";
+        }
         if(equipment)
         {
             texts["itemshop/local.shp"]=texts["itemshop/local.shp"].Replace("10\n[/item list]","10 20\n[/item list]");

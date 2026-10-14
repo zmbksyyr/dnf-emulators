@@ -77,6 +77,7 @@ internal static class DatabaseMigrationTests
         yield return ("Next schema v5 full DDL fault rolls back the complete v4 image before retry", GameplayAssetsRollback);
         yield return ("Next schema v6 allocator DDL failure preserves v5 assets and leases before retry", SpecialAllocatorUpgrade);
         yield return ("Next schema v7 bag capacity preserves v6 wallet mailbox receipt UID and rolls back full DDL failure", BagCapacityUpgrade);
+        yield return ("Next schema v9 cash purchase limits preserve v8 player data roll back DDL failure and survive repeated initialization", CashPurchaseLimitsUpgrade);
         yield return ("Next schema enabled local entry restores only an empty missing account and preserves existing leases", EmptyLocalSeed);
     }
 
@@ -493,5 +494,50 @@ internal static class DatabaseMigrationTests
         Check.True(!restored.Selected.Gameplay.Initialized);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);Check.Equal((ushort)24,assets.BagExpansion);
         string upgraded=Image(path);await new SqliteStateStore(path).InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
         foreach(int invalid in new[]{-1,1,7,25})Check.Throws<SqliteException>(()=>Sql(path,"UPDATE local_entry_characters SET bag_expansion="+invalid));
+    }
+
+    private static async Task CashPurchaseLimitsUpgrade()
+    {
+        string path=await PublishedV4();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+        using(var db=Open(path))using(var tx=db.BeginTransaction())
+        {
+            for(int index=4;index<8;index++)await steps[index].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=8 WHERE module='local-entry';"
+                +"UPDATE local_entry_characters SET gold=123456,coin=78,bag_expansion=16;"
+                +"UPDATE local_entry_accounts SET asset_revision=3,cargo_capacity=9;"
+                +"UPDATE local_asset_sequences SET next=73 WHERE name='pet_serial'",tx);tx.Commit();
+        }
+        Check.Equal(8L,ModuleVersion(path,"local-entry"));
+        string[] tables=["local_entry_accounts","local_entry_characters","local_weapon_assets","local_item_assets","local_asset_sequences","local_shared_material_assets"];
+        var facts=tables.ToDictionary(table=>table,table=>Values(path,"SELECT * FROM "+table));
+        string original=Image(path);var published=steps[8];
+        steps[8]=published with {Apply=async(db,tx,token)=>
+        {
+            await published.Apply(db,tx,token);
+            Sql(db,"INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES('local',106034,0,1);"
+                +"UPDATE local_entry_accounts SET cera=0,asset_revision=99;"
+                +"UPDATE local_entry_characters SET revision=99,gold=0",tx);
+            throw new InvalidOperationException("cash purchase DDL fault");
+        }};
+        using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
+        Check.Equal(original,Image(path));Check.Equal(8L,ModuleVersion(path,"local-entry"));
+        Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM sqlite_schema WHERE name='local_cash_purchases'"));
+
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));
+        foreach(string table in tables)Check.Equal(facts[table],Values(path,"SELECT * FROM "+table));
+        Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
+        var account=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(account,default);
+        Check.Equal(0,assets.CashPurchases.Count);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);
+        Check.Equal(500L,assets.Cera);Check.Equal((ushort)16,assets.BagExpansion);
+
+        Sql(path,"INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES('local',106034,0,1),('local',106034,100,2),('local',4294967295,0,4294967295)");
+        foreach(string invalid in new[]{"('local',106034,0,2)","('missing',1,0,1)","('local',0,0,1)","('local',1,-1,1)","('local',1,0,0)","('local',4294967296,0,1)","('local',1,0,4294967296)"})
+            Check.Throws<SqliteException>(()=>Sql(path,"INSERT INTO local_cash_purchases(account,restriction_id,period_start,count) VALUES"+invalid));
+        string upgraded=Image(path);await new SqliteStateStore(path).InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
+        var reopened=new SqliteStateStore(path);account=await reopened.ReadLocalEntryAsync(Owner,7,default);assets=await reopened.ReadAssetsAsync(account,default);
+        Check.Equal(3L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
+        Check.Equal(2,assets.CashPurchases.Count);Check.Equal(new LocalCashPurchaseCount(100,2),assets.CashPurchases[106034]);
+        Check.Equal(uint.MaxValue,assets.CashPurchases[uint.MaxValue].Count);
     }
 }
