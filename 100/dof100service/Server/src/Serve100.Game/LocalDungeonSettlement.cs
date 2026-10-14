@@ -14,6 +14,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public uint ExitDungeon { get; init; }
     public int ExitGate { get; init; }
     public bool PaidCardRevealed { get; init; }
+    public bool TournamentExit {get;init;}
     public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
@@ -331,6 +332,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         CommandEffect Fail(LocalDungeonSettlementStatus status,string reason)=>new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,account,run,old,Reason:reason));
         try
         {
+            if(run.Definition?.Tournament is not null)
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Tournament uses its dedicated four-round reward owner");
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
             if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();

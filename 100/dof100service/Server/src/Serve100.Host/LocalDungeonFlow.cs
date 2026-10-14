@@ -41,8 +41,16 @@ internal static class LocalDungeonFlow
                 await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
                 await Notice(2,LocalEntryPackets.Mode0(actor));
                 await Notice(2,LocalEntryPackets.Mode1(actor));
-                await Notice(28,LocalDungeonPackets.Info(run));
-                await Notice(29,LocalDungeonPackets.Start(run));
+                if(definition.Tournament is not null)
+                {
+                    await Notice(372,LocalTournamentModule.Information(outcome.Run));
+                    await Notice(373,LocalTournamentPackets.Map(definition.Tournament.ArenaMapId,outcome.Run.Seed));
+                }
+                else
+                {
+                    await Notice(28,LocalDungeonPackets.Info(run));
+                    await Notice(29,LocalDungeonPackets.Start(run));
+                }
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
                 await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));

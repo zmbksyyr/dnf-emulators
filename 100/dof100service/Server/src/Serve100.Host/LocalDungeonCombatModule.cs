@@ -70,6 +70,8 @@ public static class LocalDungeonCombatModule
                     // refresh. Keep the matched in-room upgrade delta-only;
                     // full actor/skill projection belongs to town/bootstrap.
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests));
+                    if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
+                        bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
                 }
                 if(outcome.QuestItemsChanged)
                 {

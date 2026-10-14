@@ -30,6 +30,8 @@ public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,
     public byte? AiScriptIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalScriptTerminalProof? ScriptTerminal {get;init;}
 }
 public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint ExperienceAward,bool RoomCleared,bool DungeonCleared,
     ImmutableArray<uint> Maps,uint ClearElapsedMilliseconds,ImmutableArray<uint> Totals)
@@ -65,6 +67,9 @@ public static partial class LocalDungeonCombatRules
 {
     public static void RequireActorRewardShape(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
+        if(input.ScriptTerminal is not null&&(input.ExperienceAward!=0||result.ExperienceAward!=0
+            ||result.Drops.IsDefault||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null))
+            throw new InvalidDataException("Script terminal cannot generate combat rewards");
         if(input.AiScriptIndex is {} script&&(script>=64||input.Dummy||input.ExperienceAward!=0||result.ExperienceAward!=0
             ||result.Drops.IsDefault||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
             throw new InvalidDataException("Hostile APC death has invalid identity or forbidden monster rewards");
@@ -74,9 +79,10 @@ public static partial class LocalDungeonCombatRules
     public const string BossCleanupVersion="TrustedLocalClientBossCleanup/v1";
     public const string CompanionVersion="TrustedLocalClientCompanionCombat/v1";
     public static bool SupportedDeathSource(LocalDungeonDeathReceiptInput input)=>input.Source==GmSource
-        ?input.Version==GmVersion&&input.CleanupBossActor==0&&input.CompanionActor==0&&input.Class==0&&input.Opcode==0
+        ?input.ScriptTerminal is null&&input.Version==GmVersion&&input.CleanupBossActor==0&&input.CompanionActor==0&&input.Class==0&&input.Opcode==0
         :input.Source==Source&&input.Class==1&&input.Opcode==39
-            &&(input.CompanionActor==0?input.Version==(input.CleanupBossActor==0?Version:BossCleanupVersion)
+            &&(input.ScriptTerminal is not null?input.Version==LocalDungeonScriptTerminal.Version&&input.CleanupBossActor==0&&input.CompanionActor==0
+                :input.CompanionActor==0?input.Version==(input.CleanupBossActor==0?Version:BossCleanupVersion)
                 :input.CompanionActor is >=402 and <ushort.MaxValue&&input.CleanupBossActor==0&&input.Version==CompanionVersion);
     public static bool RoomCleared(LocalDungeonState run,LocalDungeonRoom room)
     {
@@ -102,13 +108,13 @@ public static partial class LocalDungeonCombatRules
     }
     public static string Input(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
         ushort actor,LocalDungeonMonster monster,LocalDungeonDeathCommand report,string experienceHash,uint award,
-        ushort cleanupBossActor=0)=>JsonSerializer.Serialize(
-            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
+        ushort cleanupBossActor=0,LocalScriptTerminalProof? scriptTerminal=null)=>JsonSerializer.Serialize(
+            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,scriptTerminal is not null?LocalDungeonScriptTerminal.Version:ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
                 run.RunId,run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,RoomMaps(room),actor,
                 monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
                 run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,report.GmAuthorized?(byte)0:(byte)1,report.GmAuthorized?(ushort)0:(ushort)39,
                 Convert.ToBase64String(report.CompleteBody.AsSpan())){CleanupBossActor=cleanupBossActor,
-                    CompanionActor=report.GmAuthorized||cleanupBossActor!=0?(ushort)0:ReportedCompanion(run,report),AiScriptIndex=monster.AiScriptIndex,Dummy=monster.Dummy});
+                    CompanionActor=report.GmAuthorized||cleanupBossActor!=0||scriptTerminal is not null?(ushort)0:ReportedCompanion(run,report),AiScriptIndex=monster.AiScriptIndex,Dummy=monster.Dummy,ScriptTerminal=scriptTerminal});
     private static string ReportVersion(LocalDungeonState run,LocalDungeonDeathCommand report,ushort cleanupBossActor)=>
         report.GmAuthorized?GmVersion:cleanupBossActor!=0?BossCleanupVersion:ReportedCompanion(run,report)!=0?CompanionVersion:Version;
     // The native statistics identify a participant, not necessarily the final killer.
@@ -169,7 +175,7 @@ public static partial class LocalDungeonCombatRules
         return dependency;
     }
     public static LocalDungeonDeathReceiptResult ReadCommittedDeath(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
-        LocalDungeonState run,LocalDungeonRoom room,ushort actor)
+        LocalDungeonState run,LocalDungeonRoom room,ushort actor,bool allowScriptTerminal=true)
     {
         ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});int index=actor-first;
         string key=DeathKey(run,room,actor);
@@ -186,7 +192,20 @@ public static partial class LocalDungeonCombatRules
             bool gm=input.Source==GmSource&&input.Version==GmVersion;
             var report=new LocalDungeonDeathCommand(actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body){GmAuthorized=gm};
             if(gm&&(input.CleanupBossActor!=0||body.Length!=74||body[30]!=0))throw new InvalidDataException("Committed GM death source is invalid");
-            if(input.CompanionActor!=0)
+            if(input.ScriptTerminal is not null)
+            {
+                if(!allowScriptTerminal||index!=0||!LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index]))
+                    throw new InvalidDataException("Script terminal is not a valid dependency or room target");
+                LocalDungeonScriptTerminal.ValidateCommitted(input,result,receipt,dependency=>
+                {
+                    var dependencyResult=ReadCommittedDeath(account,assets,run,room,dependency,false);
+                    var dependencyReceipt=assets.Receipts[DeathKey(run,room,dependency)];
+                    var dependencyInput=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(dependencyReceipt.Input)
+                        ??throw new InvalidDataException("Script terminal dependency input is absent");
+                    return(dependencyInput,dependencyResult,dependencyReceipt);
+                });
+            }
+            else if(input.CompanionActor!=0)
             {
                 if(ReportedCompanion(run,report)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
@@ -204,7 +223,7 @@ public static partial class LocalDungeonCombatRules
                 if(CommittedCleanupBoss(account,assets,run,room,receipt.Revision)!=input.CleanupBossActor)
                     throw new InvalidDataException("Cleanup differs from its committed boss dependency");
             }
-            if(!BodyMatches(report)||Input(account,run,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor)!=receipt.Input
+            if(!BodyMatches(report)||Input(account,run,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal)!=receipt.Input
                 ||result.Actor!=actor||result.ExperienceAward>input.ExperienceAward||result.Totals.IsDefault||result.Totals.Length!=4
                 ||result.Maps.IsDefault||!result.Maps.SequenceEqual(RoomMaps(room))||result.DungeonCleared&&!result.RoomCleared)
                 throw new InvalidDataException("Committed death input/result differs from the frozen spawn qualification");
@@ -215,8 +234,13 @@ public static partial class LocalDungeonCombatRules
                 || !result.Drops.IsEmpty && result.DropRuleHash.Length!=64)
                 throw new InvalidDataException("Committed ground rewards lack complete rule provenance");
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
-                ||(run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards||room.Monsters[index].AiScriptIndex is not null)&&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
+                ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
+            if(!run.Definition.UsesOrdinaryRewards&&(result.Drops.Any(drop=>!LocalAwakeningMaterialDropRules.IsSealReward(drop.Reward)
+                    ||drop.Reward.Template!.TemplateId!=LocalAwakeningMaterialDropRules.ItemForLevel(room.Monsters[index].Level))
+                ||result.DropRuleHash.Length!=0&&(input.Source!=Source||input.Version!=Version
+                    ||!LocalAwakeningMaterialDropRules.Eligible(run,room.Monsters[index]))))
+                throw new InvalidDataException("Restricted dungeon death contains an unqualified material reward");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
@@ -233,7 +257,8 @@ public static partial class LocalDungeonCombatRules
 /// permanent full-input receipts, progression and clear facts together.</summary>
 public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,
     ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
-    bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null) : ICommandExecutor
+    bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
+    ILocalAwakeningMaterialDropCatalog? materialDrops=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -260,9 +285,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
-        bool cleanup=LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
-        ushort companion=LocalDungeonCombatRules.ReportedCompanion(run,report);
-        if(!cleanup&&companion==0&&(report.ReportedOwnerKey!=character.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue))
+        bool terminal=LocalDungeonScriptTerminal.IsTarget(run,room,monster);
+        if(terminal&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");
+        bool cleanup=!terminal&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
+        ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
+        if(!terminal&&!cleanup&&companion==0&&(report.ReportedOwnerKey!=character.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Report attribution does not match the current player");
         if(run.Definition!.ResourceHash.Length!=64||experience.Hash.Length!=64||run.MonsterExperienceTotals.Length!=4)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Frozen resource provenance is unavailable");
@@ -271,16 +299,29 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // transaction. Replays and uncredited cleanup read their durable
         // dependency facts before responding or planning another death.
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
-        if(cleanup || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
+        if(terminal || cleanup || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
             assets=await store.ReadAssetsAsync(account,token);
+        LocalScriptTerminalProof? scriptProof=null;
+        if(terminal)
+        {
+            try
+            {
+                scriptProof=assets.Receipts.TryGetValue(key,out var recorded)
+                    ?JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(recorded.Input)?.ScriptTerminal
+                        ??throw new InvalidDataException("Script terminal replay lacks its committed qualification")
+                    :LocalDungeonScriptTerminal.Prepare(account,assets,run,room,actor,monster,report,quests);
+            }
+            catch(Exception error) when(error is InvalidDataException or JsonException)
+            {return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
         ushort cleanupBoss=0;
         if(cleanup)
         {
             try{cleanupBoss=LocalDungeonCombatRules.CommittedCleanupBoss(account,assets,run,room);}
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
-        uint award=cleanup||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
-        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss);
+        uint award=terminal||cleanup||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
+        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
@@ -290,7 +331,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 // NOTI38 may make the native client report its own complete C39
                 // after this spawn's GM death was already committed. It cannot
                 // create another event, reward, drop projection or audit input.
-                if(!report.GmAuthorized&&!cleanup)
+                if(!report.GmAuthorized&&!cleanup&&!terminal)
                 {
                     LocalDungeonDeathReceiptInput? original;
                     try{original=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(prior.Input);}
@@ -312,30 +353,48 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var remaining=committed.Drops.Where(d=>run.GroundDrops.ContainsKey(d.ObjectKey)).ToImmutableArray();
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Replay,
                 account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash,QuestItemsChanged=!prior.Grants.IsDefaultOrEmpty,
-                    ProvenanceVersion=report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
+        if(run.Definition.Tournament is not null)
+        {
+            try{LocalTournamentRules.RequireNextDeath(run,actor);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
         LocalQuestDropPlan questDrop;
-        try{questDrop=cleanup?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
+        try{questDrop=terminal||cleanup?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
-        bool noDrops=cleanup||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards||monster.AiScriptIndex is not null;
+        bool noDrops=terminal||cleanup||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards||monster.AiScriptIndex is not null;
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
-        var rewards=noDrops?[]:drops?.Roll(run,actor,monster)??[];
+        bool materialEligible=!terminal&&!cleanup&&!report.GmAuthorized&&companion==0&&report.ReportedOwnerKey==character.Id
+            &&materialDrops is not null&&LocalAwakeningMaterialDropRules.Eligible(run,monster);
+        if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared awakening material provenance is unavailable");
+        ImmutableArray<LocalDungeonDropReward> rewards=noDrops?[]:drops?.Roll(run,actor,monster)??[];
+        if(materialEligible)
+        {
+            var seals=materialDrops!.Roll(run,actor,monster);
+            if(seals.IsDefault||seals.Length>1||seals.Any(reward=>!LocalAwakeningMaterialDropRules.IsSealReward(reward)
+                ||reward.Template!.TemplateId!=LocalAwakeningMaterialDropRules.ItemForLevel(monster.Level)))
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Awakening material selection differs from its fixed level policy");
+            rewards=rewards.AddRange(seals);dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,materialDrops.Hash);
+        }
         if(!cleanup&&(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"The run has exhausted its ground scene slots");
-        var ground=cleanup?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
+        var ground=terminal||cleanup?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
         var nextRun=run with {DeadActors=run.DeadActors.Add(actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
         bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y));
         if(clear)nextRun=nextRun with {ClearedRooms=nextRun.ClearedRooms.Add((room.X,room.Y))};
         bool dungeonClear=!run.DungeonCleared&&clear&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
-            &&room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&nextRun.DeadActors.Contains(checked((ushort)(first+row.i))));
+            &&(run.Definition.Tournament is not null?LocalTournamentRules.Completed(nextRun)
+                :room.Monsters.Select((m,i)=>(m,i)).Any(row=>row.m.Type==3&&nextRun.DeadActors.Contains(checked((ushort)(first+row.i)))));
         if(dungeonClear)nextRun=nextRun with {DungeonCleared=true,ClearElapsedMilliseconds=Elapsed(run.StartedAtTimestamp)};
-        var change=cleanup?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
+        var change=terminal||cleanup?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
         uint actual=checked((uint)(change.Progression.Experience-character.Gameplay.Progression.Experience));
         var totals=nextRun.MonsterExperienceTotals.ToArray();
@@ -345,7 +404,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(change.Level!=character.Level&&(change.Progression.GrowType&15)!=0&&skills is not null)
             nextCharacter=nextCharacter with {Gameplay=LocalSkillsRules.Advance(character.Job,change.Level,
                 nextCharacter.Gameplay,change.Progression.GrowType,skills)};
-        if(!cleanup)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
+        if(!terminal&&!cleanup)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
             new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId),quests);
         if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
         if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
@@ -366,7 +425,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,
-                    ProvenanceVersion=report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }

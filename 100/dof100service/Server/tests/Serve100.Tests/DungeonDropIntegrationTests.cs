@@ -24,6 +24,9 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
+        yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
+        yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);
+        yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
     }
     private static readonly string Hash=new('A',64);
     private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
@@ -239,20 +242,20 @@ internal static partial class DungeonDropIntegrationTests
     {using var db=Database(path);using var sql=db.CreateCommand();sql.CommandText=text;return Convert.ToInt64(sql.ExecuteScalar());}
     private static SqliteConnection Database(string path)
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();return db;}
-    private sealed class FixedDrops : ILocalDungeonDropCatalog
+    private sealed class FixedDrops(bool enabled=true) : ILocalDungeonDropCatalog
     {
         public string Hash=>new('D',64);public int Calls {get;private set;}
         public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
-        {Calls++;return monster.Code==101?[ItemReward]:monster.Code==102?[GoldReward]:[];}
+        {Calls++;return !enabled?[]:monster.Code==101?[ItemReward]:monster.Code==102?[GoldReward]:[];}
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {public string Hash=>new('E',64);public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>10;}
-    private sealed class DungeonCatalog(int monsters=2) : ILocalDungeonCatalog
+    private sealed class DungeonCatalog(int monsters=2,LocalDungeonDefinition? definition=null) : ILocalDungeonCatalog
     {
         private static readonly LocalDungeonDefinition Definition=new(3,1,0,1,0,new(0,0,100,[new(101,5,0),new(102,5,0)]))
             {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=DungeonDropIntegrationTests.Hash};
         public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[3U]:[];
-        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3&&Available(gate,level).Contains(id)?Definition with {Start=Definition.Start with {Monsters=Enumerable.Range(0,monsters).Select(i=>new LocalDungeonMonster((uint)(101+i),5,0)).ToImmutableArray()}}:null;
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3&&Available(gate,level).Contains(id)?definition??(Definition with {Start=Definition.Start with {Monsters=Enumerable.Range(0,monsters).Select(i=>new LocalDungeonMonster((uint)(101+i),5,0)).ToImmutableArray()}}):null;
     }
     private sealed class CommitFaultStore(SqliteStateStore actual) : ILocalAssetsStore
     {
@@ -293,11 +296,12 @@ internal static partial class DungeonDropIntegrationTests
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;public LocalCharacter Character=>Account.Selected!;
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>_deadline.Token;
-        public static async Task<Fixture> Create(int monsters=2)
+        public static async Task<Fixture> Create(int monsters=2,ILocalAwakeningMaterialDropCatalog? materials=null,
+            LocalDungeonDefinition? definition=null,bool ordinaryDrops=true)
         {
             string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
-            var sink=new DiagnosticTap(Path.Combine(folder,"frames.jsonl"));var drops=new FixedDrops();var faults=new CommitFaultStore(store);
+            var sink=new DiagnosticTap(Path.Combine(folder,"frames.jsonl"));var drops=new FixedDrops(ordinaryDrops);var faults=new CommitFaultStore(store);
             var quests=new LocalGameplayRulesTests.QuestCatalog();var skills=new LocalGameplayRulesTests.SkillsCatalog();var progress=new LocalGameplayRulesTests.ProgressionCatalog();
             var templates=new LocalGameplayCharacterTemplates(new LocalEntryTests.SyntheticTemplates(),skills,progress);
             var towns=LocalTownRoutes.Parse("[area]\n0 `synthetic/outdoor.map`\n[need level]\n1\n`[normal]`\n[/area]\n[area]\n1 `synthetic/seria_room.map`\n[need level]\n1\n`[gate]` 450 234\n[/area]\n[area]\n2 `synthetic/entrance.map`\n[need level]\n1\n`[dungeon gate]` 2\n[/area]",
@@ -312,8 +316,8 @@ internal static partial class DungeonDropIntegrationTests
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
-                    executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters),executor,store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,drops);
+                    executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters,definition),executor,store,quests,clientDelegatedCombat:true);
+                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,drops,materialDrops:materials);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);
                     executor=new LocalRevivalExecutor(store,executor);

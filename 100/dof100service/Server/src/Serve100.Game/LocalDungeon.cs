@@ -40,6 +40,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // Local reward-owner scope, independent of the PVF disable flags. The
     // ordinary finite equipment pools do not qualify high-level quest runs.
     public bool UsesOrdinaryRewards { get; init; }=true;
+    public LocalTournamentDefinition? Tournament {get;init;}
 }
 public interface ILocalDungeonCatalog
 {
@@ -241,6 +242,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
+                uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
+                if(definition.Tournament is not null)
+                {
+                    try{definition=LocalTournamentRules.Freeze(definition,seed);}
+                    catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
+                }
                 (ushort First,LocalDungeonActorSpace Next) allocation;
                 try{allocation=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,definition);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
@@ -251,12 +258,12 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
-                    Seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4))};
+                    Seed=seed};
                 if(assetsStore is not null)
                 {
                     if(!character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0)return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
                     LocalProgressionState progress;
-                    try{progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,true);}
+                    try{progress=definition.Tournament is null?LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,true):character.Gameplay.Progression;}
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
@@ -267,6 +274,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
             case LocalDungeonMoveCommand move:
                 if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
+                if(run.Definition?.Tournament is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"Tournament rounds share one arena and do not use room movement");
                 var room=run.Room??run.Definition!.Start;
                 if(move.X==room.X&&move.Y==room.Y)return Result(LocalDungeonStatus.RoomReplay,run);
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");

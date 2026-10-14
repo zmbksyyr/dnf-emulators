@@ -50,6 +50,12 @@ public static class LocalDungeonDropRules
             return;
         }
         var template=reward.Template;
+        if(template.Kind==LocalItemKind.Stackable&&template.TemplateId is 3051 or 3052)
+        {
+            if(!LocalAwakeningMaterialDropRules.IsSealReward(reward))
+                throw new InvalidDataException("Awakening seal ground row must contain one ordinary material");
+            return;
+        }
         if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)
             || template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
             || reward.Durability>template.MaximumDurability

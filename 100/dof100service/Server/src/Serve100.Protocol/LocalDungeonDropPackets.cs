@@ -2,9 +2,12 @@ using System.Collections.Immutable;
 
 namespace Serve100.Protocol;
 
-/// <summary>A plain equipment or gold ground row. It carries no business owner or reward authority.</summary>
+/// <summary>A plain item or gold ground row. It carries no business owner or reward authority.</summary>
 public sealed record LocalDungeonWireDrop(uint ObjectKey,ushort SceneSlot,uint ItemId,uint Amount,bool IsGold,
-    uint QualitySeed=0,ushort Durability=0);
+    uint QualitySeed=0,ushort Durability=0)
+{
+    public bool IsStackable {get;init;}
+}
 
 /// <summary>Native pickup input. Coordinates and opaque fields are reported data, not pickup qualification.</summary>
 public sealed record LocalDungeonPickupRequest(uint ObjectKey,byte Field5,ushort ReportedPlayerX,ushort ReportedPlayerY,
@@ -45,7 +48,7 @@ public static class LocalDungeonDropPackets
             if(!objectKeys.Add(drop.ObjectKey) || !slots.Add(drop.SceneSlot))
                 throw new ProtocolException("Ground drop rows contain duplicate object keys or slots");
             w.U32(drop.ObjectKey).U16(drop.SceneSlot).U32(drop.ItemId)
-                .U32(drop.IsGold?drop.Amount:drop.QualitySeed).U8(0).U16(drop.Durability).U8(0)
+                .U32(drop.IsGold||drop.IsStackable?drop.Amount:drop.QualitySeed).U8(0).U16(drop.Durability).U8(0)
                 .Raw(new byte[105]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
         return w.Raw([0,0,255,0]).Bytes();
@@ -85,8 +88,13 @@ public static class LocalDungeonDropPackets
             throw new ProtocolException("Ground row requires a nonzero object and ordinary scene slot");
         if(drop.IsGold)
         {
-            if(drop.ItemId!=0 || drop.Amount==0 || drop.QualitySeed!=0 || drop.Durability!=0)
+            if(drop.ItemId!=0 || drop.Amount==0 || drop.QualitySeed!=0 || drop.Durability!=0||drop.IsStackable)
                 throw new ProtocolException("Gold ground row must carry only its positive amount");
+        }
+        else if(drop.IsStackable)
+        {
+            if(drop.ItemId is 0 or 1199||drop.Amount!=1||drop.QualitySeed!=0||drop.Durability!=0)
+                throw new ProtocolException("Ordinary stackable ground row requires one item without equipment attributes");
         }
         else if(drop.ItemId is 0 or 1199 || drop.Amount!=1 || drop.QualitySeed is 0 or >999_999_998)
             throw new ProtocolException("Ordinary equipment ground row requires one item and a valid frozen quality seed");
