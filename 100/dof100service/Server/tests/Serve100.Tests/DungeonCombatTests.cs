@@ -21,6 +21,8 @@ internal static class DungeonCombatTests
         yield return("Dungeon companion attribution binds only positive AIC statistics to loaded run actors and never blocks a room",CompanionAttribution);
         yield return("Dungeon cross-room companion ordinary death commits EXP quest drops once with SQLite rollback and complete receipts",()=>DeathTransaction(1,true,false));
         yield return("Dungeon cross-room companion boss death commits clear rewards once with SQLite rollback and complete receipts",()=>DeathTransaction(1,true));
+        yield return("Dungeon Golem AIC2012 ordinary death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,false,new(2012,23,5,1)));
+        yield return("Dungeon Golem AIC6114 boss death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,true,new(6114,23,5,0)));
     }
     private const string Dungeon="""
         [basis level]
@@ -112,10 +114,16 @@ internal static class DungeonCombatTests
     }
     private static Task CompanionAttribution()
     {
+        foreach(var companion in new LocalDungeonCompanion[]{new(65006,20,5,0),new(2012,23,5,0),new(2012,23,5,1),new(6114,23,5,0)})
+            CompanionAttribution(companion);
+        return Task.CompletedTask;
+    }
+    private static void CompanionAttribution(LocalDungeonCompanion companion)
+    {
         var origin=new LocalDungeonRoom(0,0,100,[new(1,20,0),new(1,20,0),new(1,20,0)])
-            {Companions=[new(65006,20,5,0)]};
+            {Companions=[companion]};
         var current=new LocalDungeonRoom(1,0,101,[new(70,20,0)]);
-        var future=new LocalDungeonRoom(2,0,102,[new(71,20,3)]){Companions=[new(65006,20,5,0)]};
+        var future=new LocalDungeonRoom(2,0,102,[new(71,20,3)]){Companions=[companion]};
         var definition=new LocalDungeonDefinition(3,1,0,2,0,origin){Rooms=[origin,current,future]};
         var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,2,[3U],definition)
             {RunId=Guid.NewGuid(),Room=current,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0),((byte)1,(byte)0))};
@@ -127,11 +135,14 @@ internal static class DungeonCombatTests
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(run with {InitializedRooms=run.InitializedRooms.Remove((0,0))},Report(body)));
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(run with {RunId=Guid.NewGuid(),ActorFirst=600},Report(body)));
         Check.Equal((ushort)408,LocalDungeonCombatRules.ReportedCompanion(run with {InitializedRooms=run.InitializedRooms.Add((2,0))},Report(CompanionBody(companion:408))));
-        foreach(var unsupported in new[]{origin.Companions[0] with {Code=65007},origin.Companions[0] with {ScriptIndex=1}})
+        foreach(var unsupported in new[]{companion with {Code=65007},companion with {Type=0},companion with {Level=0},
+            companion with {ScriptIndex=companion.Code==2012?(byte)2:(byte)1}})
         {
             var changed=origin with {Companions=[unsupported]};
-            Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(run with
-                {Definition=definition with {Start=changed,Rooms=[changed,current,future]}},Report(body)));
+            var invalidRun=run with {Definition=definition with {Start=changed,Rooms=[changed,current,future]}};
+            if(unsupported.Type!=5||unsupported.Level==0)
+                Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReportedCompanion(invalidRun,Report(body)));
+            else Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(invalidRun,Report(body)));
         }
         foreach(var invalid in new[]{CompanionBody(owner:1),CompanionBody(owner:405),CompanionBody(companion:404),
             CompanionBody(companion:408),CompanionBody(companion:999)})
@@ -153,9 +164,8 @@ internal static class DungeonCombatTests
         Check.True(LocalDungeonCombatRules.RoomCleared(clearedOrigin,origin));Check.True(!clearedOrigin.DeadActors.Contains(405));
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(clearedOrigin,1,0));
         Check.Equal(current,LocalDungeonNavigation.Destination(clearedOrigin with {ClearedRooms=clearedOrigin.ClearedRooms.Add((0,0))},1,0));
-        return Task.CompletedTask;
     }
-    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true)
+    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null)
     {
         string file=Path.Combine(Program.Work,"DELEGATED-COMBAT-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -176,7 +186,7 @@ internal static class DungeonCombatTests
         byte roomX=companion?(byte)1:(byte)0,type=boss?(byte)3:(byte)0;
         var room=new LocalDungeonRoom(roomX,0,76126,[new(1,5,type),new(2,3,0,false)]);
         var origin=companion?new LocalDungeonRoom(0,0,100,[new(1,20,0),new(1,20,0),new(1,20,0)])
-            {Companions=[new(65006,20,5,0)]}:room;
+            {Companions=[companionTemplate??new(65006,20,5,0)]}:room;
         var destination=new LocalDungeonRoom(2,0,76127,[new(3,5,3)]);
         var definition=new LocalDungeonDefinition(3,1,1,boss?roomX:(byte)2,0,origin)
             {Rooms=companion?[origin,room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145)};

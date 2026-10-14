@@ -17,7 +17,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
     private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
         ImmutableDictionary<ushort,SkyBranch> Sky)
     {
-        public LocalDungeonDefinition? PuppetOrdinary {get;init;}
+        public ImmutableDictionary<uint,LocalDungeonDefinition> PassOrdinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -26,7 +26,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
     {
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
-            .Concat(snapshot.PuppetOrdinary is {} puppet?new[]{puppet}:[]).ToImmutableArray();
+            .Concat(snapshot.PassOrdinary.Values).ToImmutableArray();
     }
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
@@ -39,22 +39,22 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         var snapshot=Current();
         var ids=ImmutableArray.CreateBuilder<uint>();
         if(snapshot.Sky.Any(row=>row.Value.Dungeon.Id==11&&QualifiedSky(snapshot,row.Key,character)))ids.Add(11);
-        if(PuppetAllowed(snapshot,character))ids.Add(12);
+        foreach(uint id in snapshot.PassOrdinary.Keys.Order())if(PassAllowed(snapshot,id,character))ids.Add(id);
         return ids.ToImmutable();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
     {
         if(gate==185)
         {
-            if(id is not (11 or 12))return null;
+            if(id is not (11 or 12 or 13))return null;
             var snapshot=Current();
-            if(id==12&&!PuppetAllowed(snapshot,character))return null;
+            if(id!=11&&!PassAllowed(snapshot,id,character))return null;
             if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
                 throw new InvalidDataException("Sky quest hint is not in the current server-qualified selection");
             var skyCandidates=questHint==0?eligibleQuests.Distinct().Order():Enumerable.Repeat((ushort)questHint,1);
             foreach(ushort quest in skyCandidates)
                 if(snapshot.Sky.TryGetValue(quest,out var branch)&&branch.Dungeon.Id==id&&QualifiedSky(snapshot,quest,character))return branch.Dungeon;
-            return id==12?snapshot.PuppetOrdinary:null;
+            return snapshot.PassOrdinary.GetValueOrDefault(id);
         }
         if(gate!=2||!Current().Gran.TryGetValue(id,out var rows))return null;
         if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
@@ -66,7 +66,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
         return Get(gate,id,character.Level);
     }
-    private static bool PuppetAllowed(Snapshot snapshot,LocalCharacter character)=>snapshot.PuppetOrdinary is {} ordinary
+    private static bool PassAllowed(Snapshot snapshot,uint id,LocalCharacter character)=>snapshot.PassOrdinary.TryGetValue(id,out var ordinary)
         &&character.Gameplay.Initialized&&character.Level>=ordinary.MinimumLevel&&character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)3167)!=0;
     private bool QualifiedSky(Snapshot snapshot,ushort id,LocalCharacter character)
     {
@@ -111,7 +111,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
                 if(ordinaryAdded)result.Add(id,branches.ToImmutable());
             }
             var sky=ImmutableDictionary<ushort,SkyBranch>.Empty;
-            LocalDungeonDefinition? puppet=null;
+            var ordinary=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
             if(quests is not null)
             {
                 if(!worlds.Entries.TryGetValue(185,out var skyWorld)||!dungeons.Entries.TryGetValue(11,out var skyDungeon))
@@ -119,13 +119,16 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
                 sky=BuildSky(resources.ReadText(skyWorld,Budget),resources.ReadText(skyDungeon,Budget),
                     map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
                         :throw new InvalidDataException("Sky quest room resource is missing"),code=>monsters.Entries.ContainsKey(code),quests);
-                if(!dungeons.Entries.TryGetValue(12,out var puppetPath))throw new InvalidDataException("Puppet dungeon12 is missing");
-                var prepared=BuildPuppet(resources.ReadText(skyWorld,Budget),resources.ReadText(puppetPath,Budget),
-                    map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
-                        :throw new InvalidDataException("Puppet room resource is missing"),code=>monsters.Entries.ContainsKey(code),quests);
-                puppet=prepared.Ordinary;sky=sky.AddRange(prepared.Quests);
+                foreach(uint id in new uint[]{12,13})
+                {
+                    if(!dungeons.Entries.TryGetValue(id,out var path))throw new InvalidDataException("Pass-qualified Sky dungeon is missing");
+                    var prepared=BuildPassDungeon(id,resources.ReadText(skyWorld,Budget),resources.ReadText(path,Budget),
+                        map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
+                            :throw new InvalidDataException("Pass-qualified Sky room resource is missing"),code=>monsters.Entries.ContainsKey(code),quests);
+                    ordinary.Add(id,prepared.Ordinary);sky=sky.AddRange(prepared.Quests);
+                }
             }
-            _snapshot=new(result.ToImmutable(),sky){PuppetOrdinary=puppet};return _snapshot;
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable()};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
@@ -191,41 +194,52 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             BuildSky(world,dungeon,readMap,knownMonster,quests));
         return catalog;
     }
-    private static (LocalDungeonDefinition Ordinary,ImmutableDictionary<ushort,SkyBranch> Quests) BuildPuppet(
-        string world,string dungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,ILocalQuestCatalog quests)
+    private static (LocalDungeonDefinition Ordinary,ImmutableDictionary<ushort,SkyBranch> Quests) BuildPassDungeon(
+        uint dungeonId,string world,string dungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,ILocalQuestCatalog quests)
     {
-        if(ParseSkySelector(world).Count(row=>row.Dungeon==12&&!row.InProgress&&row.Quest==3167)!=1)
-            throw new InvalidDataException("Puppet entrance requires the completed quest3167 selector row");
+        if(ParseSkySelector(world).Count(row=>row.Dungeon==dungeonId&&!row.InProgress&&row.Quest==3167)!=1)
+            throw new InvalidDataException("Sky entrance requires the completed quest3167 selector row");
+        byte minimum=dungeonId==12?(byte)19:(byte)20;
+        (ushort Id,int Maze,uint Start,uint Boss,int Count)[] expected=dungeonId switch
+        {
+            12=>[(0,0,58606,58613,8),(3168,3,57895,57901,7),(3169,4,57903,57911,9)],
+            13=>[(0,0,58614,58630,9),(3170,2,57912,57918,7),(3171,3,57919,57926,8)],
+            _=>throw new InvalidDataException("Unsupported pass-qualified Sky dungeon")
+        };
         var branches=ImmutableDictionary.CreateBuilder<ushort,SkyBranch>();
         LocalDungeonDefinition? ordinary=null;
-        foreach(var (id,maze,start,boss,count) in new (ushort,int,uint,uint,int)[]
-            {(0,0,58606,58613,8),(3168,3,57895,57901,7),(3169,4,57903,57911,9)})
+        foreach(var (id,maze,start,boss,count) in expected)
         {
-            var definition=ParseDefinition(12,dungeon,readMap,knownMonster,maze)
-                ??throw new InvalidDataException("Puppet maze is missing");
-            if(definition.MinimumLevel!=19||definition.Start.MapId!=start||definition.Rooms.Length!=count
+            var definition=ParseDefinition(dungeonId,dungeon,readMap,knownMonster,maze)
+                ??throw new InvalidDataException("Pass-qualified Sky maze is missing");
+            var expectedMaps=dungeonId==13&&id==0?Enumerable.Range(58614,8).Select(map=>(uint)map).Append(58630U)
+                :Enumerable.Range((int)start,count).Select(map=>(uint)map);
+            if(definition.MinimumLevel!=minimum||definition.Start.MapId!=start||definition.Rooms.Length!=count
                 ||!definition.QuestConnections.SetEquals(id==0?Array.Empty<ushort>():new[]{id})
                 ||definition.Rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY).MapId!=boss
-                ||!definition.Rooms.Select(room=>room.MapId).Order().SequenceEqual(Enumerable.Range((int)start,count).Select(map=>(uint)map)))
-                throw new InvalidDataException("Puppet maze differs from its complete confirmed room graph");
+                ||!definition.Rooms.Select(room=>room.MapId).Order().SequenceEqual(expectedMaps))
+                throw new InvalidDataException("Pass-qualified Sky maze differs from its complete confirmed room graph");
             if(id==0){ordinary=definition;continue;}
-            var quest=quests.Get(id)??throw new InvalidDataException("Puppet task has no prepared definition");
+            var quest=quests.Get(id)??throw new InvalidDataException("Sky task has no prepared definition");
             if(quest.UnsupportedReason is not null||quest.Kind!=LocalQuestKind.ClearMap||quest.Subtype!=-1||quest.Grade!="epic"
-                ||quest.MinimumLevel!=19||quest.Data.IsDefault||!quest.Data.SequenceEqual(new[]{checked((int)boss)})
-                ||quest.DestinationDungeons.IsDefault||!quest.DestinationDungeons.SequenceEqual(new[]{12})
+                ||quest.MinimumLevel!=minimum||quest.Data.IsDefault||!quest.Data.SequenceEqual(new[]{checked((int)boss)})
+                ||quest.DestinationDungeons.IsDefault||!quest.DestinationDungeons.SequenceEqual(new[]{(int)dungeonId})
                 ||quest.Required.IsDefault||quest.Required.Length!=1||quest.Required[0].IsDefault||!quest.Required[0].SequenceEqual(new[]{(ushort)(id-1)})
                 ||quest.Hash is not {Length:64}||!quest.Hash.All(Uri.IsHexDigit))
-                throw new InvalidDataException("Puppet task metadata differs from its confirmed maze");
+                throw new InvalidDataException("Sky task metadata differs from its confirmed maze");
             branches.Add(id,new(quest,definition));
         }
         return (ordinary!,branches.ToImmutable());
     }
     internal static LocalDungeonCatalog ParsePuppetResources(string world,string dungeon,Func<uint,string> readMap,
         Func<uint,bool> knownMonster,ILocalQuestCatalog quests)
+        =>ParsePassResources(12,world,dungeon,readMap,knownMonster,quests);
+    internal static LocalDungeonCatalog ParsePassResources(uint id,string world,string dungeon,Func<uint,string> readMap,
+        Func<uint,bool> knownMonster,ILocalQuestCatalog quests)
     {
-        var prepared=BuildPuppet(world,dungeon,readMap,knownMonster,quests);
+        var prepared=BuildPassDungeon(id,world,dungeon,readMap,knownMonster,quests);
         return new(null!,quests){_snapshot=new(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>.Empty,prepared.Quests)
-            {PuppetOrdinary=prepared.Ordinary}};
+            {PassOrdinary=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty.Add(id,prepared.Ordinary)}};
     }
     // Pure parser shares the production grammar with independent synthetic tests.
     public static LocalDungeonDefinition? ParseDefinition(uint id,string text,Func<uint,string> readMap,Func<uint,bool> knownMonster,int? mazeIndex=null)
@@ -296,22 +310,29 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
     {var m=Match(value,@"^\["+Regex.Escape(tag)+@"\]\s*(-?\d+(?:\.\d+)?)");return m.Success?decimal.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture):fallback;}
     private static ImmutableArray<LocalDungeonCompanion> SkyCompanions(uint dungeon,int maze,uint map,string text,int basis)
     {
-        uint code=(dungeon,maze,map) switch {(11,2,57879) or (11,3,57894)=>65006,(12,4,57911)=>55417,_=>0};
-        if(code==0)return [];
-        RequireSkyCompanion(text,code);
+        ImmutableArray<uint> codes=(dungeon,maze,map) switch
+        {
+            (11,2,57879) or (11,3,57894)=>[65006],(12,4,57911)=>[55417],
+            (13,2,57912) or (13,2,57918)=>[2012],(13,3,57926)=>[6114,2012],_=>[]
+        };
+        if(codes.IsEmpty)return [];
+        RequireSkyCompanions(text,codes);
         if(basis is <1 or >byte.MaxValue)throw new InvalidDataException("Sky companion basis level exceeds its positive native width");
         // LocalDungeonBasisLevel/v1: this server generates the appearance level
         // from the frozen dungeon basis. This is not the native APC level algorithm.
-        return [new(code,(byte)basis,5,0)];
+        return codes.Select((code,index)=>new LocalDungeonCompanion(code,(byte)basis,5,checked((byte)index))).ToImmutableArray();
     }
-    private static void RequireSkyCompanion(string map,uint code)
+    private static void RequireSkyCompanions(string map,ImmutableArray<uint> codes)
     {
         var blocks=Matches(map,@"^\[ai character\]\s*(.*?)^\[/ai character\]").ToArray();
         if(blocks.Length!=1||Matches(map,@"^\[ai character\]").Count()!=1||Matches(map,@"^\[/ai character\]").Count()!=1)
             throw new InvalidDataException("Sky companion requires one complete explicit AIC placement block");
-        var row=Match(blocks[0].Groups[1].Value,@"\A\s*"+code+@"\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`\[character\]`\s+`\[normal\]`\s+0\s+0\s*\z");
-        if(!row.Success||Enumerable.Range(1,3).Any(index=>!int.TryParse(row.Groups[index].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)))
-            throw new InvalidDataException("Only the confirmed unique unconditional normal Sky AIC row0 is supported");
+        string body=blocks[0].Groups[1].Value;
+        var rows=Matches(body,@"\G\s*(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`\[character\]`\s+`\[normal\]`\s+0\s+0\s*").ToArray();
+        if(rows.Length!=codes.Length||rows[^1].Index+rows[^1].Length!=body.Length
+            ||rows.Where((row,index)=>row.Groups[1].Value!=codes[index].ToString(CultureInfo.InvariantCulture)
+                ||Enumerable.Range(2,3).Any(group=>!int.TryParse(row.Groups[group].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))).Any())
+            throw new InvalidDataException("Sky AIC rows must match the confirmed unconditional normal templates and script order");
     }
     private static ImmutableHashSet<ushort> QuestConnections(string maze)
     {

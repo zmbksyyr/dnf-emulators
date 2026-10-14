@@ -20,7 +20,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 {
     public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
-    public const byte MinimumPoolLevel=3,MaximumPoolLevel=21;
+    public const byte MinimumPoolLevel=3,MaximumPoolLevel=22;
     private const int Budget=1024*1024,MaximumCandidates=1024;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;
@@ -52,10 +52,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
             var index=_resources.ReadCommerceIndex("equipment").Entries;
-            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length+Level21EquipmentIds.Count);
+            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length+Level21EquipmentIds.Count+Level22EquipmentIds.Count);
             // Small batches reuse the provider's bounded text cache between
             // centralized template preparation and metadata/hash verification.
-            foreach(uint[] batch in CompatibilityEquipmentIds.Concat(Level21EquipmentIds).Chunk(32))
+            foreach(uint[] batch in CompatibilityEquipmentIds.Concat(Level21EquipmentIds).Concat(Level22EquipmentIds).Chunk(32))
             {
                 _items.Prepare(batch);
                 foreach(uint id in batch)
@@ -190,7 +190,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                 pools[(level,r)]=rows.Where(row=>row.CreationWeight>0 && row.Rarity==r
                     && row.Grade>=Math.Max(1,level-window.Down) && row.Grade<level+window.Up
                     && row.MinimumLevel<=level+2
-                    && (level==21 || !Level21EquipmentIds.Contains(row.Id))).ToImmutableArray();
+                    && (level>=21 || !Level21EquipmentIds.Contains(row.Id))
+                    && (level>=22 || !Level22EquipmentIds.Contains(row.Id))).ToImmutableArray();
         }
         var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -306,9 +307,27 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         return values.Length==1?values[0]:throw new InvalidDataException("Drop scalar has extra values: "+tag);
     }
 
+    // Level 22 uses grade15..<25, minimum<=24. These 90 grade24 candidates
+    // complete that window and retain unsupported-instance weights. Earlier
+    // levels keep their existing candidates; all IDs are revalidated at startup.
+    private static readonly ImmutableHashSet<uint> Level22EquipmentIds=
+    [
+        10061,12060,14060,16052,18053,20064,22062,24064,
+        27052,27510,27651,27951,28228,29054,29651,29952,
+        30227,31053,31351,31650,31951,32250,33027,33327,
+        33627,33928,34255,37038,37336,37636,39353,100050626,
+        100060505,100070472,100080442,100090316,100100538,100110492,100120465,100130434,
+        100140311,100300544,100312238,100322107,101000599,101010756,101020568,101030637,
+        101040425,102000454,102010518,102020424,102030428,102040489,104000490,104010476,
+        104020474,104030478,104040494,106000381,106010410,106020472,106030505,106040385,
+        108000407,108010377,108020359,108030411,108040365,109000414,109010381,109030273,
+        109040094,109040252,114000061,114000077,114010047,114010063,114020051,114020081,
+        114030049,114030081,116000061,116000086,116010051,116010081,116020051,116020081,
+        116030080,116030110,
+    ];
     // Level 21 uses the complete ground window grade14..<24, minimum<=23.
     // These 65 additional source IDs retain their original unsupported-instance weights.
-    // They are intentionally restricted to level 21: the inherited level3..20
+    // They enter only level21 and higher: the inherited level3..20
     // compatibility pool keeps its original candidates and probability distribution.
     // Matching list/equipment.lst SHA256: 2FABE43CCE9DB87902C877F1502051D6B5178847E25033BC64F6A3D6BF723BA6.
     private static readonly ImmutableHashSet<uint> Level21EquipmentIds=

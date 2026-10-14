@@ -100,7 +100,7 @@ public static partial class LocalDungeonCombatRules
         report.GmAuthorized?GmVersion:cleanupBossActor!=0?BossCleanupVersion:ReportedCompanion(run,report)!=0?CompanionVersion:Version;
     // The native statistics identify a participant, not necessarily the final killer.
     // This explicit local policy credits an otherwise unowned death only when the
-    // report names a Leno actor actually generated in this run's loaded rooms.
+    // report names an explicitly supported actor generated in this run's loaded rooms.
     public static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor)
     {
         if(report.GmAuthorized||actor is <402 or ushort.MaxValue||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return false;
@@ -122,7 +122,8 @@ public static partial class LocalDungeonCombatRules
             ushort first=LocalDungeonNavigation.ActorBase(run with {Room=origin});
             for(int i=0;i<origin.Companions.Length;i++)
             {
-                if(origin.Companions[i] is not {Code:65006,Type:5,ScriptIndex:0,Level:>0})continue;
+                if(origin.Companions[i] is not {Type:5,Level:>0} companion
+                    ||(companion.Code,companion.ScriptIndex) is not ((65006,0) or (2012,0 or 1) or (6114,0)))continue;
                 ushort actor=checked((ushort)(first+origin.Monsters.Length+i));
                 if(HasCompanionParticipation(report,actor))return actor;
             }

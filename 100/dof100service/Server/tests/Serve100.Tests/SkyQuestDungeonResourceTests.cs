@@ -60,10 +60,12 @@ internal static partial class SkyQuestDungeonResourceTests
         yield return ("Sky task companions freeze only explicit normal AIC65006 row0 and never become blocking monsters", Companions);
         yield return ("Puppet gate185 requires completed pass and selects only qualified3168 or3169 complete mazes", PuppetQualifications);
         yield return ("Puppet frozen resource metadata refuses missing rooms changed prerequisites and malformed companion", PuppetResourceFailures);
+        yield return ("Golem gate185 freezes complete3170 and3171 mazes with ordered AIC rows and pass qualification", GolemResources);
+        yield return ("Golem invalid selector task graph and reordered or conditional AIC rows are rejected", GolemResourceFailures);
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
-        yield return ("Actual readonly Sky and Puppet gate185 qualified mazes retain complete rooms and level21 drops", ActualResources);
+        yield return ("Actual readonly Sky Puppet and Golem gate185 qualified mazes retain complete rooms and level22 drops", ActualResources);
     }
     private static Task SelectorGrammar()
     {
@@ -190,7 +192,7 @@ internal static partial class SkyQuestDungeonResourceTests
     {
         using var provider = new PvfResourceProvider(Path.Combine(Program.Root, "Data", "Pvf", "Script.pvf"),
             Path.Combine(Program.Root, "Data", "Pvf", "Client100Profile.json"));
-        var quests = new LocalQuestCatalog(provider); Check.Equal(7, quests.Prepare([3161, 3162, 3163, 3164, 3167, 3168, 3169]));
+        var quests = new LocalQuestCatalog(provider); Check.Equal(9, quests.Prepare([3161, 3162, 3163, 3164, 3167, 3168, 3169, 3170, 3171]));
         var routes = new LocalTownRoutes(provider); routes.Prepare(); Check.Equal((int?)185, routes.DungeonGate(40, 7));
         var catalog = new LocalDungeonCatalog(provider, quests);
         Check.True(catalog.Available(185, 23).IsEmpty && catalog.Get(185, 11, 23) is null);
@@ -215,6 +217,7 @@ internal static partial class SkyQuestDungeonResourceTests
         }
         Check.Equal(2, catalog.PreparedDefinitions().Count(definition => definition.Id == 11));
         PuppetActualResources(catalog, quests);
+        GolemActualResources(catalog, quests);
         DungeonDropResourceTests.ActualResources(provider, new LocalPvfItemTemplates(provider), catalog);
         return Task.CompletedTask;
     }

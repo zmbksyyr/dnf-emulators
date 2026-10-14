@@ -24,9 +24,9 @@ internal static partial class SkyQuestDungeonResourceTests
     private static LocalCharacter PuppetCharacter(ILocalQuestCatalog quests,ushort id=3168)=>
         TownRouteCatalogTests.Character(23,3161) with {Town=40,Area=7,Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Quests=PuppetState(quests,id)}};
     // Independently recorded PVF room coordinates; synthetic monsters and open gates.
-    private static string PuppetMaze(ushort quest,(int X,int Y,uint Map)[] rooms)=>
+    private static string PuppetMaze(ushort quest,(int X,int Y,uint Map)[] rooms,int height=3)=>
         "[maze info]\n"+(quest==0?"":"[quest connection]\n0 "+quest+" -1\n")
-        +"[size]\n5 3\n[greed]\n`PPPPPPPPPPPPPPPPPPPPPPPPPPPPPP`\n[map specification]\n"
+        +"[size]\n5 "+height+"\n[greed]\n`"+new string('P',10*height)+"`\n[map specification]\n"
         +string.Join(' ',rooms.Select((r,i)=>$"`{(i==rooms.Length-1?"boss":"map")}` {r.X} {r.Y} {r.Map}"))
         +$"\n[/map specification]\n[start map]\n{rooms[0].X} {rooms[0].Y}\n[/start map]\n[boss map]\n{rooms[^1].X} {rooms[^1].Y}\n[/boss map]\n";
     private static string PuppetDungeon=>"[minimum required level]\n19\n[basis level]\n21\n"
@@ -92,55 +92,70 @@ internal static partial class SkyQuestDungeonResourceTests
         Check.Equal(3,catalog.PreparedDefinitions().Count(d=>d.Id==12));
         foreach(var (id,maze,start,boss,count) in new (ushort,byte,uint,uint,int)[]{(0,0,58606,58613,8),(3168,3,57895,57901,7),(3169,4,57903,57911,9)})
         {
-            var c=PuppetCharacter(quests,id);Check.True(catalog.AvailableForCharacter(185,c).SequenceEqual(new uint[]{12}));
+            var c=PuppetCharacter(quests,id);Check.True(catalog.AvailableForCharacter(185,c).SequenceEqual(new uint[]{12,13}));
             var d=catalog.GetForCharacter(185,12,c,id,id==0?[]:[id])!;
             Check.Equal(maze,d.MazeIndex);Check.Equal(start,d.Start.MapId);Check.Equal(count,d.Rooms.Length);
             Check.Equal(boss,d.Rooms.Single(r=>r.X==d.BossX&&r.Y==d.BossY).MapId);
             Check.True(d.Rooms.SelectMany(r=>r.Monsters).Select(m=>m.Level).Distinct().SequenceEqual(new byte[]{21}));
             Check.True(d.Rooms.Single(r=>r.MapId==boss).Monsters.Any(m=>m.Type==3));
-            // Every actual room must be reachable through reciprocal PVF doors.
-            var reached=new HashSet<(byte,byte)>{(d.Start.X,d.Start.Y)};
-            for(int n=0;n<d.Rooms.Length;n++)foreach(var r in d.Rooms.Where(r=>reached.Contains((r.X,r.Y))).ToArray())
-                foreach(var next in d.Rooms.Where(t=>!reached.Contains((t.X,t.Y))))
-                {
-                    var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,185,[12]){Definition=d,Room=r,ClearedRooms=[(r.X,r.Y)]};
-                    try{LocalDungeonNavigation.Destination(run,next.X,next.Y);reached.Add((next.X,next.Y));}catch(InvalidDataException){}
-                }
-            Check.Equal(count,reached.Count);
+            AssertReachable(d);
         }
+    }
+    private static void AssertReachable(LocalDungeonDefinition d)
+    {
+        // Every actual room must be reachable through reciprocal PVF doors.
+        var reached=new HashSet<(byte,byte)>{(d.Start.X,d.Start.Y)};
+        for(int n=0;n<d.Rooms.Length;n++)foreach(var r in d.Rooms.Where(r=>reached.Contains((r.X,r.Y))).ToArray())
+            foreach(var next in d.Rooms.Where(t=>!reached.Contains((t.X,t.Y))))
+            {
+                var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,185,[d.Id]){Definition=d,Room=r,ClearedRooms=[(r.X,r.Y)]};
+                try{LocalDungeonNavigation.Destination(run,next.X,next.Y);reached.Add((next.X,next.Y));}catch(InvalidDataException){}
+            }
+        Check.Equal(d.Rooms.Length,reached.Count);
     }
 }
 
 internal static partial class GranForestTests
 {
-    private static async Task PuppetQuestTcp()
+    private static Task PuppetQuestTcp()=>PassQuestTcp(12);
+    private static Task GolemQuestTcp()=>PassQuestTcp(13);
+    private static async Task PassQuestTcp(uint dungeon)
     {
-        var quests=SkyQuestDungeonResourceTests.PuppetQuests();var catalog=SkyQuestDungeonResourceTests.PuppetCatalog(quests);
+        bool golem=dungeon==13;
+        var quests=golem?SkyQuestDungeonResourceTests.GolemQuests():SkyQuestDungeonResourceTests.PuppetQuests();
+        var catalog=golem?SkyQuestDungeonResourceTests.GolemCatalog(quests):SkyQuestDungeonResourceTests.PuppetCatalog(quests);
+        var state=golem?SkyQuestDungeonResourceTests.GolemState(quests):SkyQuestDungeonResourceTests.PuppetState(quests);
+        byte maze=golem?(byte)2:(byte)3;
         await using var f=await Fixture.Create(new SkyTowns(),catalog,assetsFactory:s=>s,quests:quests);
-        var account=await SeedSky(f.Store,SkyQuestDungeonResourceTests.PuppetState(quests));ushort id=account.Selected!.Id;
+        var account=await SeedSky(f.Store,state);ushort id=account.Selected!.Id;
         await f.Store.ReleaseOwnerAsync(account.OwnerGuid,default);
         using var socket=await f.Open();await LocalEntryTests.List(socket);await Ready(socket,3);
         await LocalEntryTests.Send(socket,15,new byte[4],80);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,80)).Body);await LocalEntryTests.ReadExpected(socket,0,36,80);
-        Check.Bytes([1,0,12,0,0,0,1],(await LocalEntryTests.ReadExpected(socket,0,5,80)).Body);await LocalEntryTests.ReadExpected(socket,0,27,80);
-        await LocalEntryTests.Send(socket,15,[12,0,0,0],81);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,81)).Body);
+        Check.Bytes([1,0,(byte)dungeon,0,0,0,1],(await LocalEntryTests.ReadExpected(socket,0,5,80)).Body);await LocalEntryTests.ReadExpected(socket,0,27,80);
+        await LocalEntryTests.Send(socket,15,[(byte)dungeon,0,0,0],81);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,81)).Body);
         // Native body observed for the reported click; expectations below are independent constants.
-        byte[] body=Convert.FromHexString("0C0000000000000000FFFF0000000000600C000000");
+        byte[] body=Convert.FromHexString(golem?"0D0000000000000000FFFF0000000000620C000000":"0C0000000000000000FFFF0000000000600C000000");
         ushort fatigue=f.Account.Selected!.Gameplay.Progression.Fatigue;long revision=f.Account.Selected.Revision;
         await LocalEntryTests.Send(socket,16,body,82);
         foreach(var pair in new (byte Class,ushort Op)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
         {
             var p=await LocalEntryTests.ReadExpected(socket,pair.Class,pair.Op,82);
             if(pair.Class==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);
-            if(pair.Op==28){Check.Equal(12U,BinaryPrimitives.ReadUInt32LittleEndian(p.Body));Check.Equal((byte)3,p.Body[7]);Check.Equal((byte)4,p.Body[8]);Check.Equal((byte)0,p.Body[9]);}
-            if(pair.Op==29){Check.Equal((byte)0,p.Body[0]);Check.Equal((byte)2,p.Body[1]);Check.Equal(57895U,BinaryPrimitives.ReadUInt32LittleEndian(p.Body.AsSpan(14)));}
+            if(pair.Op==28){Check.Equal(dungeon,BinaryPrimitives.ReadUInt32LittleEndian(p.Body));Check.Equal(maze,p.Body[7]);Check.Equal(golem?(byte)2:(byte)4,p.Body[8]);Check.Equal((byte)0,p.Body[9]);}
+            if(pair.Op==29)
+            {
+                Check.Equal(golem?(byte)3:(byte)0,p.Body[0]);Check.Equal(golem?(byte)1:(byte)2,p.Body[1]);
+                Check.Equal(golem?57912U:57895U,BinaryPrimitives.ReadUInt32LittleEndian(p.Body.AsSpan(14)));
+                if(golem)Check.Bytes([0,0,0,0,0,0,0x93,1,0xDC,7,0,0,22,5,0,0,0,0,0,0,0],p.Body.AsSpan(40,21).ToArray());
+            }
         }
-        var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;Check.Equal((byte)3,run.Definition!.MazeIndex);
+        var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;Check.Equal(maze,run.Definition!.MazeIndex);
         await LocalEntryTests.Send(socket,16,body,83);Check.Bytes([1,3,(byte)id,(byte)(id>>8)],(await LocalEntryTests.ReadExpected(socket,1,16,83)).Body);
         await LocalEntryTests.Send(socket,120,[],84);await LocalEntryTests.ReadExpected(socket,1,120,84);
         Check.Equal(run.RunId,f.Owner.Snapshot.Get<LocalDungeonState>()!.RunId);
         var saved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         Check.Equal(revision+1,saved.Selected!.Revision);Check.Equal((ushort)(fatigue-1),saved.Selected.Gameplay.Progression.Fatigue);
-        Check.True(saved.Selected.Gameplay.Quests.Active.ContainsKey(3168));Check.Equal((ushort)40,saved.Selected.Town);Check.Equal((ushort)7,saved.Selected.Area);
+        Check.True(saved.Selected.Gameplay.Quests.Active.ContainsKey(golem?(ushort)3170:(ushort)3168));Check.Equal((ushort)40,saved.Selected.Town);Check.Equal((ushort)7,saved.Selected.Area);
     }
 }

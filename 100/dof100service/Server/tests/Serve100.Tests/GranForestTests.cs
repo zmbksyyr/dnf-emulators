@@ -59,6 +59,7 @@ internal static partial class GranForestTests
         yield return("Sky quest gate185 selector entry revalidates accepted frozen quest and current scene owner",SkyQuestQualification);
         yield return("Sky quest gate185 real TCP qualified3163 enters maze2 and selector entry replay keeps one fatigue charge",SkyQuestTcp);
         yield return("Puppet real TCP captured3168 entry enters maze3 and replay preserves fatigue and quest",PuppetQuestTcp);
+        yield return("Golem real TCP captured3170 entry enters maze2 with Barn and replay preserves fatigue and quest",GolemQuestTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Gran actual PVF worldmap2 and real TCP entry use the actual initial map and monster rows",ActualResources);}
