@@ -15,6 +15,7 @@ public interface ILocalTownRoutes
         AllowsTransition(from, to, character.Level);
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
+    LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);
     int? DungeonGate(ushort town, ushort area) => null;
 }
 

@@ -73,7 +73,7 @@ public static class InputPreflight
                 byte[] channel=LocalEntryModule.ReadChannelScript(script.Path!);
                 using var provider=new PvfResourceProvider(pvf.Path!,profile.Path!);
                 _ = provider.Probe(effective.PvfProbe);
-                if(new LocalCharacterTemplates(provider).Prepare()==0 || new LocalTownRoutes(provider).Prepare()!=5 || channel.Length==0)
+                if(new LocalCharacterTemplates(provider).Prepare()==0 || new LocalTownRoutes(provider).Prepare()!=9 || channel.Length==0)
                     throw new InvalidDataException("Accepted resource preparation did not produce character templates and the five supported town areas");
                 checks.Add(new("ReadonlyResourcePreparation","Passed",null));
             }

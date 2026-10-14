@@ -93,8 +93,103 @@ internal static class LocalTownResourceTests
         210 100 240 60 38 3
         [/town movable area]
         """;
+    private const string HendonLocalAreas = """
+
+        [area]
+        1 `synthetic/hendon_city.map`
+        [permission]
+        [need level]
+        17
+        [need quest]
+        3156
+        [/need quest]
+        [/permission]
+        `[normal]`
+        [/area]
+        [area]
+        2 `synthetic/backstreet_1.map`
+        [permission]
+        [need level]
+        17
+        [need quest]
+        3156
+        [/need quest]
+        [/permission]
+        `[normal]`
+        [/area]
+        [area]
+        3 `synthetic/backstreet_2.map`
+        [permission]
+        [need level]
+        17
+        [need quest]
+        3156
+        [/need quest]
+        [/permission]
+        `[normal]`
+        [/area]
+        [area]
+        4 `synthetic/moonlight_bar.map`
+        [permission]
+        [need level]
+        17
+        [need quest]
+        3156
+        [/need quest]
+        [/permission]
+        `[normal]`
+        [/area]
+        """;
+    private const string HendonLocalMap = """
+        [town movable area]
+        1259 134 130 30 39 1
+        [quest condition]
+        3186
+        [/quest condition]
+        1223 483 100 19 41 3
+        [quest condition]
+        3223
+        [/quest condition]
+        10 50 90 440 39 3 210 100 240 60 38 3 3502 50 90 440 40 0 2355 131 130 30 89 0
+        [/town movable area]
+        [town movable area with animation]
+        [movable area]
+        [area]
+        546 129 100 30
+        [move town]
+        38 1
+        [basic animation]
+        `synthetic/seria_basic.ani`
+        [draw layer]
+        `[bottom]`
+        [/movable area]
+        [/town movable area with animation]
+        [virtual movable area]
+        1732 147 145 60
+        [quest condition]
+        10100
+        [/quest condition]
+        [/virtual movable area]
+        [popup window areas]
+        [window area]
+        [area]
+        1758 125 100 30
+        [popup window]
+        `enter training room`
+        [/window area]
+        [/popup window areas]
+        """;
+    private static readonly IReadOnlyDictionary<ushort, string> HendonMaps = new Dictionary<ushort, string>
+    {
+        [1] = "[town movable area]\n380 336 157 31 39 0\n[/town movable area]",
+        [2] = "[town movable area]\n170 338 157 31 39 3 589 180 100 31 39 4 157 163 80 30 46 0\n[quest condition]\n3428\n[/quest condition]\n[/town movable area]",
+        [3] = "[town movable area]\n10 180 90 150 39 5 542 146 130 60 39 2 1263 180 90 150 39 0\n[/town movable area]",
+        [4] = "[town movable area]\n383 352 110 40 39 2\n[/town movable area]"
+    };
     internal static LocalTownRoutes ConnectionRoutes()=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,
         bridgeMap:Bridge,hendonTownDefinition:HendonTown,hendonMap:Hendon);
+    internal static LocalTownRoutes HendonRoutes()=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,
+        bridgeMap:Bridge,hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap,hendonAreaMaps:HendonMaps);
     internal static LocalCharacter ConnectionCharacter(byte level,params ushort[] cleared)
     {
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
@@ -109,6 +204,9 @@ internal static class LocalTownResourceTests
         yield return ("Synthetic town PVF startup bounded reads immutable cache hashes and no missing-resource fallback", ProviderStartup);
         yield return ("Town bridge and Hendon routes require completed PVF area and gate quests without inferred collision", ConnectionQualifications);
         yield return ("Town connection resources reject missing ambiguous and alternative quest gates", InvalidConnectionDefinitions);
+        yield return ("Town Hendon local directed routes and animated shared room preserve level and completed quest permissions", HendonQualifications);
+        yield return ("Town Hendon resource preparation rejects missing maps ambiguous routes and malformed animated room entries", InvalidHendonDefinitions);
+        yield return ("Town Hendon PVF startup probes every used map and retains immutable routes after provider disposal", HendonProviderStartup);
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
@@ -178,7 +276,7 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
-    private static void AssertConnection(LocalTownRoutes routes)
+    private static void AssertConnection(LocalTownRoutes routes, bool sharedRoom = false)
     {
         var character=ConnectionCharacter(20,3155,3156);
         var outdoor=Point(0,1605,337);var bridge=Point(3,176,154);var hendon=new LocalTownPoint(39,0,300,130,5);
@@ -187,7 +285,8 @@ internal static class LocalTownResourceTests
             Check.True(routes.AllowsTransition(character,from,to));
             Check.True(!routes.AllowsTransition(from,to,20),"Level alone cannot establish quest qualification");
         }
-        Check.True(!routes.IsRoom(39,0) && !routes.IsRoom(39,1));Check.True(routes.RoomEntry(39,20) is null);
+        Check.True(!routes.IsRoom(39,0) && !routes.IsRoom(39,1));
+        Check.Equal(sharedRoom ? Point(1,450,234) : null,routes.RoomEntry(39,20));
         Check.True(routes.DungeonGate(39,0) is null);Check.True(!routes.AllowsPosition(39,0,20,300,130));
         Check.True(!routes.AllowsTransition(character,outdoor,hendon));
         Check.True(!routes.AllowsTransition(character,hendon,new(39,1,300,130,5)));
@@ -229,6 +328,100 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
+    private static void AssertHendon(LocalTownRoutes routes)
+    {
+        var qualified = ConnectionCharacter(22,3156,3186);
+        LocalTownPoint HendonPoint(ushort area) => new(39,area,300,250,5);
+        foreach (ushort area in new ushort[] { 0,1,2,3,4 })
+        {
+            var point = HendonPoint(area);
+            Check.True(!routes.IsRoom(39,area));
+            Check.True(routes.AllowsPosition(qualified,point));
+            Check.True(routes.AllowsPosition(ConnectionCharacter(17,3156),point));
+            Check.True(!routes.AllowsPosition(ConnectionCharacter(16,3156),point));
+            Check.True(!routes.AllowsPosition(ConnectionCharacter(22),point));
+            Check.True(!routes.AllowsPosition(39,area,22,point.X,point.Y));
+            var uncleared = qualified with { Gameplay=qualified.Gameplay with { Quests=qualified.Gameplay.Quests with
+                {Cleared=qualified.Gameplay.Quests.Cleared.SetItem(3156,0),
+                    Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3156,new("synthetic",[0],ImmutableHashSet<string>.Empty))} } };
+            Check.True(!routes.AllowsPosition(uncleared,point),"Active Remaining=0 and a zero clear flag do not grant area entry");
+        }
+        foreach (var (from,to) in new (ushort,ushort)[] { (0,1),(1,0),(0,3),(3,0),(3,2),(2,3),(2,4),(4,2) })
+            Check.True(routes.AllowsTransition(qualified,HendonPoint(from),HendonPoint(to)));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(22,3156),HendonPoint(0),HendonPoint(1)));
+        Check.True(routes.AllowsTransition(ConnectionCharacter(22,3156),HendonPoint(1),HendonPoint(0)),"City exit does not inherit the incoming3186 condition");
+        var nonzero = qualified with { Gameplay=qualified.Gameplay with { Quests=qualified.Gameplay.Quests with
+            {Cleared=qualified.Gameplay.Quests.Cleared.SetItem(3156,2).SetItem(3186,2)} } };
+        Check.True(routes.AllowsTransition(nonzero,HendonPoint(0),HendonPoint(1)));
+        var invitationOnly=ConnectionCharacter(22,3156,10100);
+        Check.True(!routes.AllowsTransition(invitationOnly,HendonPoint(0),HendonPoint(1)),"Training-room invitation is not a city permission");
+        var activeCity=ConnectionCharacter(22,3156);
+        activeCity=activeCity with {Gameplay=activeCity.Gameplay with {Quests=activeCity.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3186,new("synthetic",[0],ImmutableHashSet<string>.Empty))}}};
+        Check.True(!routes.AllowsTransition(activeCity,HendonPoint(0),HendonPoint(1)));
+        foreach (var (from,to) in new (ushort,ushort)[] { (0,0),(0,2),(0,4),(1,2),(2,0),(4,0) })
+            Check.True(!routes.AllowsTransition(qualified,HendonPoint(from),HendonPoint(to)),"Only a declared directed route can pass");
+        foreach (ushort town in new ushort[] {40,41,89,5000})
+            Check.True(!routes.AllowsTransition(qualified,HendonPoint(0),new(town,0,450,234,5)));
+        Check.True(!routes.AllowsPosition(ConnectionCharacter(100,3156,3332),new(39,5,300,250,5)));
+        Check.True(routes.DungeonGate(39,0) is null);
+        Check.Equal(Point(1,450,234),routes.RoomEntry(39,17));
+        Check.Equal(Point(1,450,234),routes.RoomEntry(39,0,17));
+        foreach (ushort area in new ushort[] {1,2,3,4,5}) Check.True(routes.RoomEntry(39,area,22) is null);
+        Check.True(routes.RoomEntry(39,16) is null);
+        var room=Point(1,873,253);
+        Check.True(routes.AllowsTransition(qualified,HendonPoint(0),room));
+        Check.True(routes.AllowsTransition(qualified,room,HendonPoint(0)));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(22),HendonPoint(0),room));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(16,3156),room,HendonPoint(0)));
+        Check.True(!routes.AllowsTransition(qualified,HendonPoint(1),room));
+        Check.True(!routes.AllowsTransition(qualified,room,HendonPoint(1)));
+    }
+
+    private static Task HendonQualifications()
+    {
+        var routes=HendonRoutes();Check.Equal(8,routes.Prepare());AssertHendon(routes);
+        var directed=new Dictionary<ushort,string>(HendonMaps) {[3]=HendonMaps[3].Replace("542 146 130 60 39 2","542 146 130 60 40 0",StringComparison.Ordinal)};
+        var oneWay=LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,bridgeMap:Bridge,
+            hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap,hendonAreaMaps:directed);
+        var character=ConnectionCharacter(22,3156);
+        Check.True(!oneWay.AllowsTransition(character,new(39,3,300,250,5),new(39,2,300,250,5)));
+        Check.True(oneWay.AllowsTransition(character,new(39,2,300,250,5),new(39,3,300,250,5)));
+        string conditional=HendonLocalMap.Replace("38 1\n[basic animation]","38 1\n[quest condition]\n3186\n[/quest condition]\n[basic animation]",StringComparison.Ordinal);
+        var conditionalRoom=LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,bridgeMap:Bridge,
+            hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:conditional,hendonAreaMaps:HendonMaps);
+        Check.True(!conditionalRoom.AllowsTransition(character,new(39,0,578,166,7),Point(1,873,253)));
+        Check.True(conditionalRoom.AllowsTransition(ConnectionCharacter(22,3156,3186),new(39,0,578,166,7),Point(1,873,253)));
+        Check.True(conditionalRoom.RoomEntry(39,22) is null,"A level-only login gate cannot establish an extra completed quest");
+        return Task.CompletedTask;
+    }
+
+    private static Task InvalidHendonDefinitions()
+    {
+        LocalTownRoutes Parse(string map, string room=Room, IReadOnlyDictionary<ushort,string>? maps=null) =>
+            LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,room,bridgeMap:Bridge,
+                hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:map,hendonAreaMaps:maps??HendonMaps);
+        foreach (string map in new[]
+        {
+            HendonLocalMap.Replace("38 1\n[basic animation]","38 1 9\n[basic animation]",StringComparison.Ordinal),
+            HendonLocalMap.Replace("546 129 100 30","546 129 100",StringComparison.Ordinal),
+            HendonLocalMap.Replace("546 129 100 30","546 129 100 65535",StringComparison.Ordinal),
+            HendonLocalMap.Replace("[move town]","[move town]\n38 1\n[move town]",StringComparison.Ordinal),
+            HendonLocalMap.Replace("[/movable area]","",StringComparison.Ordinal),
+            HendonLocalMap.Replace("[/town movable area with animation]","",StringComparison.Ordinal),
+            HendonLocalMap.Replace("[/town movable area]","1259 134 130 30 39 1\n[/town movable area]",StringComparison.Ordinal)
+        }) Check.Throws<InvalidDataException>(()=>Parse(map));
+        Check.Throws<InvalidDataException>(()=>Parse(HendonLocalMap,Room.Replace("39 0 433 311 0 0","40 0 433 311 0 0",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>Parse(HendonLocalMap,Room.Replace("39 0 433 311 0 0","39 0 433 311 0 0 39 0 401 299 0 0",StringComparison.Ordinal)));
+        var missing=new Dictionary<ushort,string>(HendonMaps);missing.Remove(1);
+        Check.Throws<InvalidDataException>(()=>Parse(HendonLocalMap,maps:missing));
+        var extra=new Dictionary<ushort,string>(HendonMaps) {[5]="[town movable area]\n10 20 30 40 39 0\n[/town movable area]"};
+        Check.Throws<InvalidDataException>(()=>Parse(HendonLocalMap,maps:extra));
+        Check.Throws<InvalidDataException>(()=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,bridgeMap:Bridge,
+            hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap));
+        return Task.CompletedTask;
+    }
+
     private static Task ProviderStartup()
     {
         string directory = Path.Combine(Program.Work, "synthetic town resources with spaces"); Directory.CreateDirectory(directory);
@@ -264,11 +457,43 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
+    private static Task HendonProviderStartup()
+    {
+        string directory=Path.Combine(Program.Work,"synthetic Hendon resources");Directory.CreateDirectory(directory);
+        var rows=new Dictionary<string,string>
+        {
+            ["list/town.lst"]="38 `Town/synthetic.twn` 39 `Town/hendon.twn`",
+            ["Town/synthetic.twn"]=Town+BridgeArea,["Town/hendon.twn"]=HendonTown+HendonLocalAreas,
+            ["map/synthetic/outdoor.map"]=Outdoor,["map/synthetic/seria_room.map"]=Room,
+            ["map/synthetic/bridge.map"]=Bridge,["map/synthetic/hendon.map"]=HendonLocalMap,
+            ["map/synthetic/hendon_city.map"]=HendonMaps[1],["map/synthetic/backstreet_1.map"]=HendonMaps[2],
+            ["map/synthetic/backstreet_2.map"]=HendonMaps[3],["map/synthetic/moonlight_bar.map"]=HendonMaps[4]
+        };
+        string path=Path.Combine(directory,"hendon.pvf");byte[] bytes=Archive(rows);File.WriteAllBytes(path,bytes);
+        using(var provider=new PvfResourceProvider(path))
+        {
+            var routes=new LocalTownRoutes(provider);Check.Equal(8,routes.Prepare());
+            Check.Equal(11,routes.ResourceProbes.Length);
+            Check.True(rows.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(routes.ResourceProbes.Select(probe=>probe.Path)));
+            foreach(var probe in routes.ResourceProbes)
+            {
+                byte[] expected=Encoding.UTF8.GetBytes(rows[probe.Path]);Check.Equal(expected.Length,probe.Bytes);
+                Check.Equal(Convert.ToHexString(SHA256.HashData(expected)),probe.Sha256);
+            }
+            provider.Dispose();AssertHendon(routes);Check.Equal(8,routes.Prepare());
+        }
+        Check.Bytes(bytes,File.ReadAllBytes(path));
+        rows.Remove("map/synthetic/hendon_city.map");string missing=Path.Combine(directory,"missing-city.pvf");File.WriteAllBytes(missing,Archive(rows));
+        using(var provider=new PvfResourceProvider(missing))
+            Check.Throws<FileNotFoundException>(()=>new LocalTownRoutes(provider).Prepare());
+        return Task.CompletedTask;
+    }
+
     private static Task ActualResources()
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(5, routes.Prepare());AssertConnection(routes);
+        var routes = new LocalTownRoutes(provider); Check.Equal(9, routes.Prepare());AssertConnection(routes,sharedRoom:true);AssertHendon(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
         var quest=quests.Get(3156)!;Check.Equal(LocalQuestKind.ReachRange,quest.Kind);Check.Equal(1,quest.Subtype);
         Check.True(quest.Data.SequenceEqual(new[]{38,3,445,115,400,300}));Check.True(quest.Materials.IsEmpty && quest.Rewards.IsEmpty);
@@ -288,7 +513,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(8, routes.ResourceProbes.Length);
+        Check.Equal(12, routes.ResourceProbes.Length);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));
         Check.Equal((int?)2, routes.DungeonGate(38, 2));
@@ -296,7 +521,8 @@ internal static class LocalTownResourceTests
             Check.Equal(probe.Sha256, Convert.ToHexString(SHA256.HashData(provider.Read(probe.Path, 1024 * 1024))));
         File.WriteAllText(Path.Combine(Program.Work, "actual-town-resource.json"), JsonSerializer.Serialize(new
         {
-            Mode = "ActualReadonlyTownResources", Build = Program.Build, routes.ResourceProbes, routes.RoomEntryPoint,
+            Mode = "ActualReadonlyTownResources", Build = Program.Build, PreparedAreas = routes.Prepare(),
+            routes.ResourceProbes, routes.RoomEntryPoint, SharedHendonRoomEntry = routes.RoomEntry(39,17),
             Fallback = routes.RoomExit(38, 1, 1), ClientUI = "NOT_OBSERVED", Collision = "PENDING", ImportResolution = "PENDING"
         }, new JsonSerializerOptions { WriteIndented = true }));
         return Task.CompletedTask;

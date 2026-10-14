@@ -112,7 +112,11 @@ internal static class LocalDungeonSelectionReturnTests
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         await using var session=new GameSession(8,new Executor(store));await Initialize(session);
         Sql(path,"UPDATE local_weapon_assets SET raw119=CAST(substr(raw119,1,117)||X'A57E' AS BLOB),detail=X'019AF7' WHERE template_id=100;");
-        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
+        string unopenedFacts=Facts(path);
+        var unopened=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
+        Check.Equal(LocalRevivalStatus.Returned,unopened.Result);Check.True(unopened.CancelledSelector);
+        Check.Equal(unopenedFacts,Facts(path));
+        Check.Equal("Restored",(await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Status);
         Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
         var account=session.Snapshot.Get<LocalAccountSnapshot>()!;var selector=session.Snapshot.Get<LocalDungeonState>()!;
         Check.True(selector.Current(account));Check.Equal(LocalDungeonPhase.Selecting,selector.Phase);Check.Equal(2,selector.Gate);
@@ -145,7 +149,9 @@ internal static class LocalDungeonSelectionReturnTests
         var replay=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
         Check.Equal(LocalRevivalStatus.Returned,replay.Result);Check.True(replay.StateChanges.IsEmpty);Check.Equal(before,Facts(path));
         Check.Equal("Restored",(await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Status);
-        Check.Equal("Rejected",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
+        Check.Equal("Returned",(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Status);
+        Check.Equal(before,Facts(path));
+        Check.Equal("Restored",(await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Status);
         Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
         Check.Equal(before,Facts(path));
     }
@@ -193,12 +199,35 @@ internal static class LocalDungeonSelectionReturnTests
             ()=>owner=new GameSession(8,new Executor(store)),new Lifecycle(store));
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
-        await OpenSelector(50);var session=owner??throw new InvalidOperationException("TCP owner was not created");
+        // The reported training popup sends 5000 in C15/C16 before C132.
+        // The unsupported entry must retain its rejection, but cancellation
+        // must tear down the native scene without closing the TCP owner.
+        await LocalEntryTests.Send(socket,15,Convert.FromHexString("88130000"),40);
+        Check.Bytes([0,4],(await LocalEntryTests.ReadExpected(socket,1,15,40)).Body);
+        await LocalEntryTests.Send(socket,16,Convert.FromHexString("881300000000000001FFFF00000000000000000000"),41);
+        Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,41)).Body);
+        var session=owner??throw new InvalidOperationException("TCP owner was not created");
+        string rejectedFacts=Facts(path);
+        byte[] area=Convert.FromHexString("010026000000025400F9000500"),town=Convert.FromHexString("2602010001005400F9000500");
+        foreach(ushort sequence in new ushort[]{42,43})
+        {
+            await LocalEntryTests.Send(socket,132,[],sequence);
+            Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,sequence)).Body);
+            Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,sequence)).Body);
+            Check.Equal(rejectedFacts,Facts(path));
+        }
+        await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),44);
+        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,99,19,561,21})
+            await LocalEntryTests.ReadExpected(socket,0,op,44);
+        Check.True((await LocalEntryTests.ReadExpected(socket,0,356,0)).Compressed);
+        await LocalEntryTests.ReadExpected(socket,0,120,44);
+        Check.True(!session.Snapshot.Get<LocalTownRecovery>()!.Current(session.Snapshot.Get<LocalAccountSnapshot>()!));
+        Check.Equal(37U,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Hp);
+        await OpenSelector(50); // Proves the same TCP owner can resume normal selection.
         Check.Equal(LocalDungeonPhase.Selecting,session.Snapshot.Get<LocalDungeonState>()!.Phase);
         string before=Facts(path);
         await LocalEntryTests.Send(socket,132,[],51);
         // Independent synthetic vectors: no C132 ACK, then the existing native 23/24 teardown.
-        byte[] area=Convert.FromHexString("010026000000025400F9000500"),town=Convert.FromHexString("2602010001005400F9000500");
         Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,51)).Body);
         Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,51)).Body);Check.Equal(before,Facts(path));
         await LocalEntryTests.Send(socket,132,[],52);

@@ -87,8 +87,12 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             // C132 cancels the native selector before entry. It has no run,
             // settlement or fatigue charge and must not apply the loaded-run
             // return's HP/MP recovery policy.
-            if(!LocalEntryRules.Owns(account,context.SessionId) || !run.Current(account)
-                || run.Phase!=LocalDungeonPhase.Selecting || run.Definition is not null || run.RunId!=Guid.Empty)
+            // The native client also cancels after a rejected C15/C16. No
+            // selector permission was published then, but its local scene
+            // still needs the same 23/24 teardown and real C35 barrier.
+            bool unopened=run==LocalDungeonState.Empty && account.Phase==LocalEntryPhase.TownReady;
+            if(!LocalEntryRules.Owns(account,context.SessionId) || !unopened && (!run.Current(account)
+                || run.Phase!=LocalDungeonPhase.Selecting || run.Definition is not null || run.RunId!=Guid.Empty))
                 return Result(LocalRevivalStatus.Rejected,"No current dungeon selector to cancel");
             assets=await store.ReadAssetsAsync(account,token);
             var selected=account.Selected!;
