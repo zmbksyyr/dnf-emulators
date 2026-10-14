@@ -47,7 +47,7 @@ public static class ClientLaunchPreparation
         {
             server=new {channelListen="127.0.0.1:7001",advertiseIp="127.0.0.1"},
             protocol=new {showBootstrapChannel=true,gameOuterToken="de509f65e9ccaae621cb7278fc2b8e6c",gameUpperHeader="server16",gameUpperBodyCodec="plaintext",gameUpperClientBodyCodec="plaintext"},
-            client=new {directory=client,initialGamePort=0}
+            client=new {directory=client,initialGamePort=0,localGmCommands=gameplay.GmAccounts.Contains(Serve100.Game.LocalAccountSnapshot.LocalAccount,StringComparer.Ordinal)}
         }),token);
         Console.WriteLine(JsonSerializer.Serialize(new {Outcome="ClientLaunchPrepared",Launcher=launcher,Project=bridge,Client=client,ProcessId=process.Id,ClientUI="NOT_OBSERVED"}));
     }

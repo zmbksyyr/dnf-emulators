@@ -9,6 +9,7 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
+ static bool LocalGmCommands;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -145,6 +146,7 @@ internal static partial class Program
      PollDamageObserver(target);
      PollChainObserver(target);
      if(target.SceneCompat&&!target.QuestNavigation)TryPatchQuestNavigation(target);
+     if(LocalGmCommands&&target.GameCodec&&target.SceneCompat&&!target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))TryPatchLocalGm(target);
      if(target.SceneCompat&&!target.DungeonVisibility)TryPatchDungeonVisibility(target);
      if(target.GameCodec && target.SceneCompat && !target.CompanionChecked){
       if(!CompanionEnabled){
@@ -164,7 +166,7 @@ internal static partial class Program
      // This exact client excludes 127.0.0.1 before checking channel eligibility.
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
-     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.QuestNavigation&&target.DungeonVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
       Log(ResourcePathsExternal
        ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
        : $"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
@@ -177,7 +179,7 @@ internal static partial class Program
     if(owned.Values.All(target=>target.Process.HasExited))throw new Exception("客户端在完成启动前退出，请查看启动日志。");
     Thread.Sleep(2);
    }
-   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&target.QuestNavigation&&target.DungeonVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.QuestNavigation&&target.DungeonVisibility&&(!UnwrappedPvf||target.PvfRaw)){
     complete=true;Log(ResourcePathsExternal
      ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
      : "CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
@@ -218,6 +220,7 @@ internal static partial class Program
   using var document=JsonDocument.Parse(File.ReadAllText(Path.Combine(Project,"runtime","config","instance.json")));
   var root=document.RootElement;var server=root.GetProperty("server");var protocol=root.GetProperty("protocol");var client=root.GetProperty("client");
   Client=Path.GetFullPath(client.GetProperty("directory").GetString()??"",Project);
+  LocalGmCommands=client.TryGetProperty("localGmCommands",out var gm)&&gm.ValueKind==JsonValueKind.True;
   if(!Directory.Exists(Client))throw new Exception("客户端目录不存在："+Client);
   // The validated native TCLS stubs have fixed field lengths for this local profile.
   if(server.GetProperty("channelListen").GetString()!="127.0.0.1:7001"||server.GetProperty("advertiseIp").GetString()!="127.0.0.1"||client.GetProperty("initialGamePort").GetInt32()!=0||protocol.GetProperty("gameOuterToken").GetString()!="de509f65e9ccaae621cb7278fc2b8e6c")throw new Exception("此启动器适用于已验证的本地配置：127.0.0.1:7001，initialGamePort=0。");

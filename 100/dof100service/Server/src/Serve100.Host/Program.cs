@@ -85,6 +85,7 @@ public static class Program
             builder.Services.AddSingleton<IStateStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
             if(gameplay.LocalAccountEnabled)
             {
+                builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -231,7 +232,8 @@ public static class Program
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
             .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes());
         if(delegatedCombat)routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)));
-        return LocalRevivalModule.Routes(routes,quests);
+        return LocalRevivalModule.Routes(routes,quests).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
+            quests,id=>services.GetRequiredService<LocalPvfItemTemplates>().Prepare([id])).Routes());
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
@@ -255,6 +257,8 @@ public static class Program
         executor=new LocalRevivalExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>());
+        executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<ILocalItemTemplates>().Get,
+            services.GetRequiredService<LocalGmPolicy>(),executor);
         return new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor));
     }
 }

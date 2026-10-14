@@ -9,8 +9,11 @@ public sealed class LocalEntryOptions
     public string ChannelScript { get; set; } = "";
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";
+    public string[] GmAccounts { get; set; } = [];
     public void Validate(bool testModulesEnabled,ServerOptions server)
     {
+        if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount))
+            throw new InvalidOperationException("Gameplay:GmAccounts must name only the supported local account");
         if(ExperienceMultiplier is <1 or >100)
             throw new InvalidOperationException("Gameplay:ExperienceMultiplier must be an integer from 1 to 100");
         if(ClientDelegatedCombatEnabled && !LocalAccountEnabled)

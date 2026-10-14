@@ -52,8 +52,12 @@ public static class LocalDungeonCombatModule
             if(outcome.Result==LocalDungeonCombatStatus.Rejected)
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,39,packet.Sequence,
                     LocalDungeonPackets.DeathRejected(report.ActorKey)),token);
-            else
-            {
+            else await ProjectDeathAsync(outcome,quests,context,packet.Sequence,token);
+            return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
+        }
+    }
+    public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token)
+    {
                 var bodies=new List<(ushort Opcode,byte[] Body)>{(38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
                     outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
                     outcome.Account.Selected!.Id))};
@@ -68,7 +72,7 @@ public static class LocalDungeonCombatModule
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests));
                 }
                 // Build every body before writing; replay never recalculates EXP.
-                var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,packet.Sequence,p.Body,compressed:p.Opcode==356)).ToArray();
+                var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
                 // Native117 can arrive before39. Re-enter the same serial owner
                 // after the death COMMIT; never wait inside117 for a future kill.
@@ -93,15 +97,12 @@ public static class LocalDungeonCombatModule
                         // Keep the already committed death and pending input so
                         // an exact39 replay can retry the entry. Unknown COMMIT
                         // faults SubmitAsync and retires the owner before here.
-                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,115,packet.Sequence,
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,115,sequence,
                             LocalDungeonSettlementPackets.ConfirmationRejected()),token);
                     else if(settlement.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay
                         or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure
                         or LocalDungeonSettlementStatus.Rejected)
-                        await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,packet.Sequence,token);
+                        await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
                 }
-            }
-            return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
-        }
     }
 }

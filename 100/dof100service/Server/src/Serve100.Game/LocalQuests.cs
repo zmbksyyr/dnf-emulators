@@ -75,11 +75,16 @@ public static class LocalQuestsRules
         if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing)){ValidateActive(q,existing);return c;}
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
-        ImmutableArray<uint> remaining=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
-            ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>(uint)r[^1]).ToImmutableArray()
-            :[(uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Subtype==11&&q.Data[2]>1?q.Data[2]:1)];
-        var active=new LocalActiveQuest(q.Hash,remaining,ImmutableHashSet<string>.Empty);
+        var active=InitialActive(q);
         return c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
+    }
+    internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
+    {
+        ImmutableArray<uint> remaining=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
+            ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>checked((uint)r[^1])).ToImmutableArray()
+            :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Subtype==11&&q.Data[2]>1?q.Data[2]:1))];
+        var active=new LocalActiveQuest(q.Hash,remaining,ImmutableHashSet<string>.Empty);
+        ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
     {
@@ -370,12 +375,11 @@ public static class LocalQuestsRules
         {
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input);
             var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result);
-            if(input is null||result is null||JsonSerializer.Serialize(input)!=receipt.Input||input.Source!=LocalDungeonCombatRules.Source
-                ||input.Version!=(input.CleanupBossActor==0?LocalDungeonCombatRules.Version:LocalDungeonCombatRules.BossCleanupVersion)
+            if(input is null||result is null||JsonSerializer.Serialize(input)!=receipt.Input||!LocalDungeonCombatRules.SupportedDeathSource(input)
                 ||!HistoricalSource(input.Account,input.OwnerGuid,input.Epoch,input.Character,input.RunId,input.Dungeon,input.MazeIndex,
                     input.RoomX,input.RoomY,input.MapId,input.Maps,input.ResourceHash,account,c,terminal,run,maze,x,y,map)
                 ||key!=$"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.Actor}"||input.Actor is <402 or >=ushort.MaxValue
-                ||input.Code==0||input.Level==0||input.Type>3||input.RewardLevel==0||input.ExperienceMultiplier<=0||input.Class!=1||input.Opcode!=39
+                ||input.Code==0||input.Level==0||input.Type>3||input.RewardLevel==0||input.ExperienceMultiplier<=0
                 ||input.ExperienceHash is not {Length:64}||!input.ExperienceHash.All(Uri.IsHexDigit)||result.Actor!=input.Actor
                 ||result.ExperienceAward>input.ExperienceAward||result.Maps.IsDefault||!result.Maps.SequenceEqual(input.Maps)
                 ||result.Totals.IsDefault||result.Totals.Length!=4||result.DungeonCleared&&!result.RoomCleared||result.Drops.IsDefault
@@ -384,6 +388,7 @@ public static class LocalQuestsRules
                 throw new InvalidDataException("Town terminal death differs from its complete frozen source");
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
             if(body.Length<74)throw new InvalidDataException("Town terminal death report is incomplete");
+            if(input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0))throw new InvalidDataException("Town terminal GM death source is invalid");
             var report=new LocalDungeonDeathCommand(input.Actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
             if(!LocalDungeonCombatRules.BodyMatches(report))throw new InvalidDataException("Town terminal death report differs from its actor");
             if(input.CleanupBossActor==0)
@@ -552,7 +557,7 @@ public static class LocalQuestsRules
     private static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
     private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static ImmutableDictionary<uint,ulong> Requirements(ImmutableArray<LocalQuestItemRequirement> rows)=>rows.GroupBy(r=>r.Template).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
-    private static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)
+    internal static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)
     {
         int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count

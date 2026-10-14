@@ -1,0 +1,212 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+// Independent ASCII bridge vectors over real loopback TCP. Client UI remains NOT_OBSERVED.
+internal static class LocalGmHostTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
+        yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
+        yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
+    }
+    private sealed record BootstrapSeed : SessionCommand;
+    private sealed record SeedOutcome(LocalGmGameTests.Fixture Fixture) : IModuleOutcome
+    {public string Status=>"SyntheticGmTcpSeed";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets];}
+    private sealed class DelegatingExecutor : ICommandExecutor
+    {
+        public LocalGmGameTests.Fixture Fixture=null!;public ICommandExecutor Inner=null!;
+        public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+            =>command is BootstrapSeed?ValueTask.FromResult(new CommandEffect("SyntheticGmTcpSeed",new SeedOutcome(Fixture))):Inner.ExecuteAsync(command,context,token);
+    }
+    private sealed class ObservedStore(ILocalAssetsStore inner) : ILocalAssetsStore
+    {
+        public int PreparedWrites;
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>inner.ReadAssetsAsync(expected,token);
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
+        {Interlocked.Increment(ref PreparedWrites);return inner.PrepareAssetsAsync(expected,before,next,token);}
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        {Interlocked.Increment(ref PreparedWrites);return inner.PrepareGameplayChangeAsync(expected,before,character,next,token);}
+    }
+    private sealed class Harness : IAsyncDisposable
+    {
+        public required LocalGmGameTests.Fixture Fixture;public required GameSession Owner;public required ObservedStore Store;
+        public required TcpServer Server;public required MemorySink Sink;public int ResourcePreparations;
+        public static async Task<Harness> New(string name,LocalGmPolicy policy,ILocalQuestCatalog? quests=null,
+            Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false)
+        {
+            var executor=new DelegatingExecutor();var owner=new GameSession(8,executor);
+            try
+            {
+                var fixture=existing is null?await LocalGmGameTests.New("host-"+name,owner.Id):await Restore(existing,owner.Id);
+                if(seed is not null)await seed(fixture);
+                var store=new ObservedStore(fixture.Store);quests??=new LocalGameplayRulesTests.QuestCatalog();
+                executor.Inner=fixture.Executor(quests,policy,store);executor.Fixture=fixture;
+                if(invalidOwner)fixture.Account=fixture.Account with {OwnerGuid=Guid.NewGuid()};
+                await owner.SubmitAsync(new BootstrapSeed());
+                var sink=new MemorySink();Harness? harness=null;
+                var gm=new LocalGmModule(policy,quests,id=>
+                {
+                    Interlocked.Increment(ref harness!.ResourcePreparations);
+                    if(id!=110)throw new InvalidDataException("Synthetic PVF has no requested item template");
+                });
+                var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes()),sink,NullLogger.Instance,()=>owner);
+                harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink};
+                try{await server.StartAsync();return harness;}catch{await server.DisposeAsync();throw;}
+            }
+            catch{await owner.DisposeAsync();throw;}
+        }
+        public async Task<Socket> Connect()
+        {
+            var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            try{await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort);await Check.Eventually(()=>Sink.Count("Connected")>0);return socket;}
+            catch{socket.Dispose();throw;}
+        }
+        public Task Dispatched(ushort sequence,string? outcome=null)=>Check.Eventually(()=>Sink.Traces.Any(t=>t.Opcode==176
+            &&t.Payload?.Sequence==sequence&&t.Outcome==(outcome??"DispatchCompleted")));
+        public async ValueTask DisposeAsync(){try{await Server.DisposeAsync();}finally{await Owner.DisposeAsync();}}
+    }
+    private static async Task<LocalGmGameTests.Fixture> Restore(string path,Guid owner)
+    {
+        var store=new SqliteStateStore(path);LocalAccountSnapshot account;
+        using(var write=await store.PrepareLoginAsync(owner,default)){write.Commit();account=write.Proposed;}
+        using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {write.Commit();account=write.Proposed;}
+        return new(){Path=path,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default)};
+    }
+    private static byte[] Body(string text)
+    {
+        // SourceDeclared local bridge v1, encoded independently of LocalGmPackets.Text.
+        byte[] value=Encoding.ASCII.GetBytes(text);byte[] body=new byte[4+value.Length];
+        BinaryPrimitives.WriteUInt32LittleEndian(body,checked((uint)value.Length));value.CopyTo(body,4);return body;
+    }
+    private static Task Send(Socket socket,string text,ushort sequence,byte packetClass=1)
+        =>CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,packetClass,176,sequence,Body(text)));
+    private static async Task NoReply(Socket socket)
+    {
+        using var deadline=new CancellationTokenSource(150);
+        await Check.ThrowsAsync<OperationCanceledException>(async()=>await socket.ReceiveAsync(new byte[1],SocketFlags.None,deadline.Token));
+    }
+    private static async Task AssertItemProjection(Socket socket,ushort sequence,uint count)
+    {
+        var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);
+        Check.Equal((byte)0,bag.Body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(1)));
+        Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(3)));Check.Equal(5+3*119,bag.Body.Length);
+        // Independent inventory119 offsets: two wallet rows followed by the item in slot65.
+        int row=5+2*119;Check.Equal((ushort)65,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(row)));
+        Check.Equal(110u,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+2)));Check.Equal(count,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+6)));
+        var worn=await LocalEntryTests.ReadExpected(socket,0,14,sequence);Check.Equal((byte)3,worn.Body[0]);
+        Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(worn.Body.AsSpan(1)));Check.Equal(3+14*119,worn.Body.Length);
+        var wallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Equal(13,wallet.Body.Length);
+        var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);
+        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(cargo.Body.AsSpan(3)));await NoReply(socket);
+    }
+    private static async Task Items()
+    {
+        await using var first=await Harness.New("items",new LocalGmPolicy(["local"]));using var socket=await first.Connect();
+        string path=first.Fixture.Path;await Send(socket,"//item 110 2",40);await AssertItemProjection(socket,40,2);await first.Dispatched(40);
+        Check.Equal(1,first.ResourcePreparations);Check.Equal(1,first.Store.PreparedWrites);Check.Equal(2L,Scalar(path,"SELECT SUM(count) FROM local_item_assets"));
+        string uid=Text(path,"SELECT instance_id FROM local_item_assets");Check.Equal(32,uid.Length);
+        Check.True(uid!=new string('0',32));Check.Equal(119L,Scalar(path,"SELECT length(raw119) FROM local_item_assets"));
+        string facts=Facts(path);
+        await Send(socket,"//unknown-command",41);await first.Dispatched(41,"LocalGmRejected");await NoReply(socket);
+        Check.Equal(facts,Facts(path));Check.Equal(1,first.ResourcePreparations);Check.Equal(1,first.Store.PreparedWrites);
+        await Send(socket,"//item 999",42);await first.Dispatched(42,"LocalGmResourceRejected");await NoReply(socket);
+        Check.Equal(facts,Facts(path));Check.Equal(2,first.ResourcePreparations);Check.Equal(1,first.Store.PreparedWrites);
+        await Send(socket,"//item 110",43,packetClass:0);await first.Dispatched(43,"UnsupportedOpcode");await NoReply(socket);
+        Check.Equal(facts,Facts(path));Check.Equal(2,first.ResourcePreparations);Check.Equal(1,first.Store.PreparedWrites);
+        // A succeeding second grant proves all three rejections left this TCP owner usable.
+        await Send(socket,"//item 110",44);await AssertItemProjection(socket,44,3);await first.Dispatched(44);
+        Check.Equal(3L,Scalar(path,"SELECT SUM(count) FROM local_item_assets"));Check.Equal(uid,Text(path,"SELECT instance_id FROM local_item_assets"));
+        Check.True(first.Sink.Traces.Where(t=>t.Outcome=="Sent").All(t=>t.Opcode!=176&&t.Class==0));
+        int channel=first.Server.ChannelPort,game=first.Server.GamePort;await first.Server.StopAsync();Check.Equal(0,first.Server.ActiveConnections);
+        await first.Owner.Completion;Check.True(!first.Owner.Snapshot.Active);Bind(channel);Bind(game);
+        var cold=new SqliteStateStore(path);var account=await cold.ReadLocalEntryAsync(first.Owner.Id,first.Fixture.Account.Epoch,default);
+        var assets=await cold.ReadAssetsAsync(account,default);Check.Equal(3u,assets.Items.Single().Count);Check.Equal(uid,assets.Items.Single().InstanceId.ToString("N"));
+        Check.Equal(2,assets.Receipts.Count);
+        await using var restored=await Harness.New("reconnect",new LocalGmPolicy(["local"]),existing:path);using var reconnect=await restored.Connect();
+        Check.Equal(3u,restored.Owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
+        await Send(reconnect,"//item 110",45);await AssertItemProjection(reconnect,45,4);await restored.Dispatched(45);
+        Check.Equal(uid,Text(path,"SELECT instance_id FROM local_item_assets"));Check.Equal(4L,Scalar(path,"SELECT SUM(count) FROM local_item_assets"));
+        Check.True(restored.Owner.Snapshot.Get<LocalAccountSnapshot>()!.Epoch>account.Epoch);
+    }
+    private static async Task Forbidden()
+    {
+        await using var disabled=await Harness.New("forbidden",new LocalGmPolicy([]));using var socket=await disabled.Connect();string facts=Facts(disabled.Fixture.Path);
+        foreach(ushort sequence in new ushort[]{50,51})
+        {await Send(socket,"//item 110",sequence);await disabled.Dispatched(sequence,"LocalGmForbidden");await NoReply(socket);}
+        Check.Equal(0,disabled.ResourcePreparations);Check.Equal(0,disabled.Store.PreparedWrites);Check.Equal(facts,Facts(disabled.Fixture.Path));
+        Check.True(disabled.Owner.Snapshot.Active);Check.Equal(0,disabled.Sink.Count("Sent"));
+        await using var invalid=await Harness.New("owner-fence",new LocalGmPolicy(["local"]),invalidOwner:true);using var stale=await invalid.Connect();facts=Facts(invalid.Fixture.Path);
+        await Send(stale,"//item 110",52);await invalid.Dispatched(52,"LocalGmLeaseLost");
+        using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5)))Check.Equal(0,await stale.ReceiveAsync(new byte[1],SocketFlags.None,deadline.Token));
+        Check.Equal(0,invalid.ResourcePreparations);Check.Equal(0,invalid.Store.PreparedWrites);Check.Equal(facts,Facts(invalid.Fixture.Path));
+        await invalid.Owner.Completion;Check.True(!invalid.Owner.Snapshot.Active);
+    }
+    private static async Task QuestClear()
+    {
+        var q=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc) with {Materials=[new(110,2)],Rewards=[new(110,5)],AwakeningAward=new(0,0)};
+        var other=LocalQuestCatalog.Parse(101,LocalGameplayRulesTests.MeetNpc);var old=LocalQuestCatalog.Parse(77,LocalGameplayRulesTests.MeetNpc);
+        var catalog=new LocalGameplayRulesTests.QuestCatalog(q,other,old);
+        await using var h=await Harness.New("quest-clear",new LocalGmPolicy(["local"]),catalog,async fixture=>
+        {
+            var state=new LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest>.Empty
+                .Add(100,new(q.Hash,[1],ImmutableHashSet<string>.Empty)).Add(101,new(other.Hash,[1],ImmutableHashSet<string>.Empty)),
+                ImmutableDictionary<ushort,byte>.Empty.Add(77,2));
+            var character=fixture.Account.Selected! with {Gameplay=fixture.Account.Selected!.Gameplay with {Quests=state}};
+            var item=new LocalItemTemplate(110,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,1,new('A',64));
+            await fixture.Save(character,LocalAssetMutations.PlanGrant(fixture.Account,fixture.Assets,new LocalAssetGrant(item,2,new(0,0))));
+        });
+        using var socket=await h.Connect();var original=h.Fixture.Account.Selected!;string uid=Text(h.Fixture.Path,"SELECT instance_id FROM local_item_assets");
+        await Send(socket,"//questclear2 100",60);
+        Check.Bytes([1,0,0,0,101,0,1,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,561,60)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,21,60);
+        var clear=await LocalEntryTests.ReadExpected(socket,0,356,0);Check.True(clear.Compressed);byte[] profile=Compression.Expand(clear.Body);
+        Check.Equal(30004,profile.Length);Check.Equal(30000u,BinaryPrimitives.ReadUInt32LittleEndian(profile));
+        Check.Equal((byte)1,profile[4+100]);Check.Equal((byte)2,profile[4+77]);Check.True(profile.Skip(4).Where((_,i)=>i is not (77 or 100)).All(b=>b==0));
+        await h.Dispatched(60);await NoReply(socket);Check.Equal(1,h.Store.PreparedWrites);Check.Equal(0,h.ResourcePreparations);
+        Check.Equal(1L,Scalar(h.Fixture.Path,"SELECT json_extract(gameplay_json,'$.Quests.Cleared.\"100\"') FROM local_entry_characters"));
+        Check.Equal(0L,Scalar(h.Fixture.Path,"SELECT json_extract(gameplay_json,'$.Progression.Experience') FROM local_entry_characters"));
+        Check.Equal(2L,Scalar(h.Fixture.Path,"SELECT SUM(count) FROM local_item_assets"));Check.Equal(uid,Text(h.Fixture.Path,"SELECT instance_id FROM local_item_assets"));
+        var account=h.Owner.Snapshot.Get<LocalAccountSnapshot>()!;Check.Equal(original.Gameplay.Progression,account.Selected!.Gameplay.Progression);
+        Check.Equal(original.Level,account.Selected.Level);Check.True(account.Selected.Gameplay.Quests.Active.ContainsKey(101));
+        Check.True(!h.Owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.ContainsKey("quest:100"));string facts=Facts(h.Fixture.Path);
+        await Send(socket,"//questclear2 100",61);await h.Dispatched(61,"LocalGmUnchanged");await NoReply(socket);
+        await Send(socket,"//questclear2 999",62);await h.Dispatched(62,"LocalGmRejected");await NoReply(socket);
+        Check.Equal(facts,Facts(h.Fixture.Path));Check.Equal(1,h.Store.PreparedWrites);Check.Equal(0,h.ResourcePreparations);
+        Check.True(h.Sink.Traces.Where(t=>t.Outcome=="Sent").All(t=>t.Class==0&&t.Opcode!=176));
+        var cold=new SqliteStateStore(h.Fixture.Path);var saved=await cold.ReadLocalEntryAsync(h.Owner.Id,account.Epoch,default);
+        Check.Equal((byte)1,saved.Selected!.Gameplay.Quests.Cleared[100]);Check.Equal((byte)2,saved.Selected.Gameplay.Quests.Cleared[77]);
+        Check.Equal(original.Gameplay.Progression,saved.Selected.Gameplay.Progression);
+    }
+    private static void Bind(int port)
+    {using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);socket.Bind(new IPEndPoint(IPAddress.Loopback,port));}
+    private static SqliteConnection Open(string path)
+    {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();return db;}
+    private static long Scalar(string path,string query)
+    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText=query;return Convert.ToInt64(command.ExecuteScalar());}
+    private static string Text(string path,string query)
+    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText=query;return (string)command.ExecuteScalar()!;}
+    private static string Facts(string path)
+    {
+        using var db=Open(path);var rows=new List<string>();
+        foreach(string table in new[]{"local_entry_accounts","local_entry_characters","local_weapon_assets","local_item_assets"})
+        {
+            using var command=db.CreateCommand();command.CommandText=$"SELECT * FROM {table} ORDER BY 1";using var reader=command.ExecuteReader();
+            while(reader.Read())rows.Add(table+":"+string.Join("|",Enumerable.Range(0,reader.FieldCount).Select(i=>reader.GetValue(i) is byte[] bytes?Convert.ToHexString(bytes):reader.GetValue(i).ToString())));
+        }
+        return string.Join("\n",rows);
+    }
+}
