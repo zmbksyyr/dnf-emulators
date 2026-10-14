@@ -139,8 +139,18 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     {
         Ready();
         if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
-            || !room.NpcTemplates.Contains(npc) || !_dungeonShops.Contains((npc,shop)))
+            || !HasDungeonMerchant(dungeon,room,npc) || !_dungeonShops.Contains((npc,shop)))
             throw new InvalidDataException("NPC/shop is absent from the cleared dungeon room");
+    }
+    private static bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
+    {
+        if(room.NpcTemplates.Contains(npc))return true;
+        // The matched client exposes Delilah after quest3170 clears map57918,
+        // although that map has no static NPC row. Keep this observed exception
+        // scoped to its exact quest maze and boss room; run/clear gates stay in Game.
+        return npc==1000 && dungeon.Id==13 && dungeon.MazeIndex==2
+            && dungeon.QuestConnections.SetEquals(new ushort[]{3170})
+            && room.MapId==57918 && room.X==dungeon.BossX && room.Y==dungeon.BossY;
     }
     public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
     {
