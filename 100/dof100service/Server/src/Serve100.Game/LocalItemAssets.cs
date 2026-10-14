@@ -89,14 +89,14 @@ public static class LocalItemRules
         && SameCashPurchases(a,b)
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
-        && a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r))
+        && (ReferenceEquals(a.Receipts,b.Receipts) || a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r)))
         && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
-    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>a.Key==b.Key && a.Input==b.Input
+    public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
         && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
-        =>JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
+        =>ReferenceEquals(a,b) || JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new

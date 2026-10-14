@@ -14,6 +14,12 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 当前LocalEntry连接关闭连接池、开启外键，等待超时为2秒；这不是请求总延迟预算。读快照使用deferred事务，仍核对owner/epoch；`PrepareSaveAsync`会写账号行，当前没有全面的零变化免writer保证。新增纯读/零变化路径不得隐式建行、保存或申请无用writer，资格校验及模块回复保持有效。SQLite单writer、自锁、快照规划复验、发送隔离和测量要求见[并发、事务与响应延迟](../ConcurrencyAndLatency.md)。
 
+## 永久回执的重复处理成本
+
+资产存储仍在原事务中读取并校验实际 owner、epoch、revision 和完整资产。每个 `SqliteStateStore` 只保留一份不可变回执 JSON 备忘，最多缓存 8 MiB UTF-8 字节及其解析结果；每次读取先在 SQLite 内逐字节比较实际 `receipts_json`，只有完全相同才复用解析结果。它不按角色版本猜测内容，也不代表已经提交；回滚、提交不明、换角和外部改写不能借缓存发布成功。超过预算走完整读写，不截断或删除历史；内容变化替换备忘，存储实例释放后随实例回收，没有后台任务。
+
+永久回执仅新增时，复用已核对的旧 JSON 字节，只序列化新增事实。JSON 仍以 TEXT 保存，采用不足 64 KiB 的尾部空白将常见追加写入对齐，减少长度频繁变化；旧版紧凑 JSON、Unicode 和合法空白均可读，无 schema 或回执语义变化。写后仍从同一事务读回实际内容并核对完整计划，触发器篡改和 SQL 失败整体回滚。怪物首次死亡可直接使用当前 owner 的资产快照规划，由实际 prepared 写入复验持久事实；重放仍先读库。每次死亡仍在确定提交后通知客户端，自动响应耗时不等于游戏内白边验收。
+
 ## 当前结构与迁移边界
 
 四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
