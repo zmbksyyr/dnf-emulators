@@ -20,7 +20,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 {
     public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
-    public const byte MinimumPoolLevel=3,MaximumPoolLevel=18;
+    public const byte MinimumPoolLevel=3,MaximumPoolLevel=20;
     private const int Budget=1024*1024,MaximumCandidates=1024;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;

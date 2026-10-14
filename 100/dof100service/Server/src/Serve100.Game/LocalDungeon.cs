@@ -7,11 +7,13 @@ namespace Serve100.Game;
 
 public enum LocalDungeonPhase { Idle, Selecting, Loading, Ready }
 public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true);
+public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
     public ImmutableHashSet<uint> MapAliases { get; init; }=ImmutableHashSet<uint>.Empty;
     public ImmutableArray<uint> PassiveObjectCodes { get; init; }=[];
     public ImmutableHashSet<uint> NpcTemplates { get; init; }=ImmutableHashSet<uint>.Empty;
+    public ImmutableArray<LocalDungeonCompanion> Companions { get; init; }=[];
 }
 public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte MazeIndex, byte BossX, byte BossY, LocalDungeonRoom Start)
 {
@@ -23,6 +25,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
 public interface ILocalDungeonCatalog
 {
     ImmutableArray<uint> Available(int gate, byte level);
+    ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)=>Available(gate,character.Level);
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
         =>Get(gate,id,character.Level);
@@ -35,7 +38,7 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
     {
         if(Owner!=owner || NextActor is <402 or >ushort.MaxValue)
             throw new InvalidDataException("Dungeon actor allocator does not belong to this connection");
-        int count=Math.Max(1,LocalDungeonNavigation.OrderedRooms(definition).Sum(r=>r.Monsters.Length));
+        int count=Math.Max(1,LocalDungeonNavigation.OrderedRooms(definition).Sum(r=>r.Monsters.Length+r.Companions.Length));
         if((long)NextActor+count>ushort.MaxValue)
             throw new InvalidDataException("This connection has exhausted its dungeon actor identities");
         return(checked((ushort)NextActor),this with {NextActor=checked(NextActor+count)});
@@ -105,8 +108,10 @@ public static class LocalDungeonNavigation
             .OrderBy(r=>r.Y).ThenBy(r=>r.X)).ToImmutableArray();
         // FFFF is a native sentinel; reserve it instead of wrapping a later
         // room's actors onto a previously allocated network key.
-        if(rooms.Length>256 || rooms.Any(r=>r.Monsters.Length>byte.MaxValue)
-            || rooms.Sum(r=>r.Monsters.Length)>ushort.MaxValue-402)
+        if(rooms.Length>256 || rooms.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
+                ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
+                ||r.Companions.Select(c=>c.ScriptIndex).Distinct().Count()!=r.Companions.Length)
+            || rooms.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)
             throw new InvalidDataException("Dungeon actor identity space is exhausted");
         return rooms;
     }
@@ -128,10 +133,10 @@ public static class LocalDungeonNavigation
         var room=run.Room??run.Definition!.Start;
         var rooms=OrderedRooms(run.Definition!);
         int offset=run.ActorFirst;
-        if(offset<402 || (long)offset+rooms.Sum(r=>r.Monsters.Length)>ushort.MaxValue)
+        if(offset<402 || (long)offset+rooms.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue)
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
-        {if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);offset=checked(offset+item.Monsters.Length);}
+        {if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);offset=checked(offset+item.Monsters.Length+item.Companions.Length);}
         throw new InvalidDataException("Room actor range is unavailable");
     }
 }
@@ -174,7 +179,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(loading)return Result(LocalDungeonStatus.Rejected,run,reason:"A run is already active");
                 int? gate=towns.DungeonGate(character.Town,character.Area);
                 if(gate is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Current area is not a supported dungeon gate");
-                var permissions=catalog.Available(gate.Value,character.Level);
+                var permissions=catalog.AvailableForCharacter(gate.Value,character);
                 if(select.Target!=0 && !permissions.Contains(select.Target))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Target is not permitted by this gate and level");
                 // The native target handshake continues directly to entry. Reopening
@@ -191,10 +196,14 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon
                         ? Result(LocalDungeonStatus.EntryReplay,run)
                         : Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
+                if(towns.DungeonGate(character.Town,character.Area)!=run.Gate
+                    ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
                 var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
                     .Where(id=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0
-                        &&quests.Get(id)?.DestinationDungeons.Contains(checked((int)enter.Dungeon))==true).Order().ToImmutableArray();
+                        &&quests.Get(id) is {} quest&&quest.DestinationDungeons.Contains(checked((int)enter.Dungeon))
+                        &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests)).Order().ToImmutableArray();
                 if(hint>ushort.MaxValue)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The quest hint exceeds the supported quest identity range");
                 // The native ordinary-entry writer infers this preference from

@@ -13,7 +13,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class GranForestTests
+internal static partial class GranForestTests
 {
     // Independent synthetic resource grammar, not an original capture or production output.
     private const string Town="""
@@ -56,6 +56,8 @@ internal static class GranForestTests
         yield return("Gran real SQLite rollback and real TCP roster reselection preserve nonreused run actor ranges",ActorHighWaterLoop);
         yield return("Gran native death-report grammar retains opaque fields and rejects inconsistent complete lengths",DeathReportGrammar);
         yield return("Gran synthetic chapter quest destinations and passive objects retain the task maze without accepting malformed rows",ChapterQuestResources);
+        yield return("Sky quest gate185 selector entry revalidates accepted frozen quest and current scene owner",SkyQuestQualification);
+        yield return("Sky quest gate185 real TCP qualified3163 enters maze2 and selector entry replay keeps one fatigue charge",SkyQuestTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Gran actual PVF worldmap2 and real TCP entry use the actual initial map and monster rows",ActualResources);}

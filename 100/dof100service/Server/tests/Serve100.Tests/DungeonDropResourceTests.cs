@@ -113,7 +113,7 @@ internal static class DungeonDropResourceTests
             Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,ground,[row],[definition]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row,row],[definition]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[],[definition]));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(19)]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(21)]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(2)]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.Parse(Common,Ground,[row],[Definition(hash:"")]));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("[creation rate]\n1","[creation rate]\n-1"),DefinitionHash));

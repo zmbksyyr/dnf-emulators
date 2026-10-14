@@ -3,8 +3,12 @@ using System.Collections.Immutable;
 namespace Serve100.Protocol;
 
 public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type);
+public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
-    IReadOnlyList<LocalDungeonWireMonster> Monsters,ushort ActorBase=402,bool CreateRoom=true);
+    IReadOnlyList<LocalDungeonWireMonster> Monsters,ushort ActorBase=402,bool CreateRoom=true)
+{
+    public IReadOnlyList<LocalDungeonWireCompanion> Companions { get; init; }=[];
+}
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
 /// <summary>The native client's death report. ReportedOwnerKey and the statistics
 /// are client data; parsing them does not authenticate a kill or damage event.</summary>
@@ -52,17 +56,30 @@ public static class LocalDungeonPackets
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
     {
-        int count=run.CreateRoom?run.Monsters.Count:0;
+        foreach(var companion in run.Companions)
+            if(companion.Code==0 || companion.Level==0 || companion.Type!=5 || companion.ScriptIndex>=64)
+                throw new ProtocolException("Dungeon companion lacks a supported native template, level, category or script index");
+        long total=run.CreateRoom?(long)run.Monsters.Count+run.Companions.Count:0;
+        if(total>byte.MaxValue)throw new ProtocolException("Dungeon spawn count exceeds the native byte width");
+        int count=(int)total;
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
         var w=new PacketWriter(23+count*21).U8(run.X).U8(run.Y).U8(0).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
-        for(int i=0;i<count;i++)
+        for(int i=0;run.CreateRoom&&i<run.Monsters.Count;i++)
         {
             var m=run.Monsters[i];
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
             w.U16(0).U32((uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.Type).U8(0).U8(0).U32(0).U8(0);
+        }
+        for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
+        {
+            var companion=run.Companions[i];
+            // Native category5 selects the MapScript AIC vector by ScriptIndex;
+            // it shares the patched21-byte spawn grammar, not monster ownership.
+            w.U16(0).U32(companion.ScriptIndex).U16(checked((ushort)(run.ActorBase+run.Monsters.Count+i)))
+                .U32(companion.Code).U8(companion.Level).U8(companion.Type).U8(0).U8(0).U32(0).U8(0);
         }
         return w.Raw(new byte[3]).U8(255).Bytes();
     }

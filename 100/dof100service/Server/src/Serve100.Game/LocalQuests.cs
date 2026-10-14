@@ -83,6 +83,11 @@ public static class LocalQuestsRules
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
         return LocalQuestTownRange.Advance(c,accepted,[q],towns);
     }
+    public static bool IsCurrentDungeonCandidate(LocalCharacter c,LocalQuestDefinition q,ILocalQuestCatalog catalog)
+    {
+        if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)||AcceptanceIssue(c,q,catalog) is not null)return false;
+        try{ValidateActive(q,active);return true;}catch(InvalidDataException){return false;}
+    }
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
     {
         ImmutableArray<uint> remaining=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster

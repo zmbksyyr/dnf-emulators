@@ -541,8 +541,11 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         return new AreaKey(town, area) == Home && Position(snapshot, Home, level, 0, 0, null)
             && Position(snapshot, Outdoor, level, snapshot.Exit.X, snapshot.Exit.Y, null) ? snapshot.Exit : null;
     }
-    public int? DungeonGate(ushort town, ushort area) => new AreaKey(town, area) == new AreaKey(38, 2)
-        && Current().Areas.TryGetValue(new(38, 2), out var value) && value.DungeonGate == 2 ? 2 : null;
+    public int? DungeonGate(ushort town, ushort area)
+    {
+        if(!Current().Areas.TryGetValue(new(town,area),out var value))return null;
+        return (town,area,value.DungeonGate) switch {(38,2,2)=>2,(40,7,185)=>185,_=>null};
+    }
 
     private static Dictionary<string, List<string>> Fields(string text)
     {

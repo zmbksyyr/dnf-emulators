@@ -117,7 +117,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalCharacterTemplates>(sp=>new LocalGameplayCharacterTemplates(sp.GetRequiredService<LocalCharacterTemplates>(),sp.GetRequiredService<ILocalSkillCatalog>(),sp.GetRequiredService<ILocalProgressionCatalog>()));
                 builder.Services.AddSingleton(sp=>new LocalTownRoutes(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>sp.GetRequiredService<LocalTownRoutes>());
-                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>()));
                 if(gameplay.ClientDelegatedCombatEnabled)
                 {
                     builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ExperienceMultiplier));
@@ -288,6 +288,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             await localStore.InitializeLocalEntryAsync(cancellationToken);
             int count=templates!.Prepare();
             int townCount=towns!.Prepare();
+            int questCount=quests!.Prepare();
             int dungeonCount=dungeons!.Available(2,byte.MaxValue).Length;
             dungeonExperience?.Prepare();
             if(dungeonCards is not null)
@@ -312,7 +313,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             }
             byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
             int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
-            int questCount=quests!.Prepare();int commerceCount=commerce!.Prepare();
+            int commerceCount=commerce!.Prepare();
             uint[] existingIds=localStore is SqliteStateStore sqlite?(await sqlite.ReadOwnedItemTemplateIdsAsync(cancellationToken)).ToArray():[];
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))

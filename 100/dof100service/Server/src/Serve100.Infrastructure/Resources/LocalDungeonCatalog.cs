@@ -9,21 +9,45 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Gran selector permissions remain ordinary worldmap rows. A supported
 /// quest maze requires an accepted server-qualified quest in the same dungeon.</summary>
-public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalDungeonCatalog
+public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
     private readonly object _gate=new();
-    private ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>>? _definitions;
+    private sealed record SkyBranch(LocalQuestDefinition Quest,LocalDungeonDefinition Dungeon);
+    private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
+        ImmutableDictionary<ushort,SkyBranch> Sky);
+    private Snapshot? _snapshot;
+    internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
     private static readonly ImmutableHashSet<ushort> UnsupportedAdventureQuests=[7939,7940];
-    public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()=>Current().Values.SelectMany(rows=>rows).ToImmutableArray();
+    public ImmutableArray<LocalDungeonDefinition> PreparedDefinitions()
+    {
+        var snapshot=Current();
+        return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon)).ToImmutableArray();
+    }
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
-        ?Current().Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
+        ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
     public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==2
-        &&Current().TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
+        &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
+    public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
+    {
+        if(gate!=185)return Available(gate,character.Level);
+        var snapshot=Current();return snapshot.Sky.Keys.Any(id=>QualifiedSky(snapshot,id,character))?[11U]:[];
+    }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
     {
-        if(gate!=2||!Current().TryGetValue(id,out var rows))return null;
+        if(gate==185)
+        {
+            if(id!=11)return null;
+            var snapshot=Current();
+            if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
+                throw new InvalidDataException("Sky quest hint is not in the current server-qualified selection");
+            var skyCandidates=questHint==0?eligibleQuests.Distinct().Order():Enumerable.Repeat((ushort)questHint,1);
+            foreach(ushort quest in skyCandidates)
+                if(QualifiedSky(snapshot,quest,character))return snapshot.Sky[quest].Dungeon;
+            return null;
+        }
+        if(gate!=2||!Current().Gran.TryGetValue(id,out var rows))return null;
         if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
             throw new InvalidDataException("Quest maze selection has no current server-qualified quest");
         if(questHint!=0&&UnsupportedAdventureQuests.Contains((ushort)questHint))
@@ -33,11 +57,20 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
         {var branch=rows.FirstOrDefault(d=>d.QuestConnections.Contains(quest));if(branch is not null)return character.Level>=branch.MinimumLevel?branch:null;}
         return Get(gate,id,character.Level);
     }
-    private ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Current()
+    private bool QualifiedSky(Snapshot snapshot,ushort id,LocalCharacter character)
+    {
+        if(quests is null||!snapshot.Sky.TryGetValue(id,out var branch)||quests.Get(id)!=branch.Quest
+            ||character.Gameplay.Quests.Active.Count>20||character.Level<branch.Dungeon.MinimumLevel
+            ||!character.Gameplay.Quests.Active.TryGetValue(id,out var active)||active.ObjectiveHash!=branch.Quest.Hash
+            ||active.Remaining.IsDefault||active.Remaining.Length!=1||active.Remaining[0]>1||active.Receipts is null)
+            return false;
+        return LocalQuestsRules.AcceptanceIssue(character,branch.Quest,quests) is null;
+    }
+    private Snapshot Current()
     {
         lock(_gate)
         {
-            if(_definitions is not null)return _definitions;
+            if(_snapshot is not null)return _snapshot;
             var worlds=resources.ReadIndex("worldmap",Budget);
             if(!worlds.Entries.TryGetValue(2,out var worldPath))throw new InvalidDataException("Gran worldmap2 is missing");
             string world=resources.ReadText(worldPath,Budget);
@@ -66,8 +99,80 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
                 }
                 if(ordinaryAdded)result.Add(id,branches.ToImmutable());
             }
-            _definitions=result.ToImmutable();return _definitions;
+            var sky=ImmutableDictionary<ushort,SkyBranch>.Empty;
+            if(quests is not null)
+            {
+                if(!worlds.Entries.TryGetValue(185,out var skyWorld)||!dungeons.Entries.TryGetValue(11,out var skyDungeon))
+                    throw new InvalidDataException("Sky gate185 worldmap or dungeon11 is missing");
+                sky=BuildSky(resources.ReadText(skyWorld,Budget),resources.ReadText(skyDungeon,Budget),
+                    map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
+                        :throw new InvalidDataException("Sky quest room resource is missing"),code=>monsters.Entries.ContainsKey(code),quests);
+            }
+            _snapshot=new(result.ToImmutable(),sky);return _snapshot;
         }
+    }
+    internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
+    {
+        if(text.Length>Budget)throw new InvalidDataException("Sky worldmap exceeds its parser budget");
+        // Extra maps have a separate selector owner; only the main world185 block qualifies this gate.
+        var extra=Match(text,@"^\[extra map\]");string main=extra.Success?text[..extra.Index]:text;
+        var blocks=Matches(main,@"^\[dungeon\]\s*(.*?)^\[/dungeon\]").ToArray();
+        if(blocks.Length!=1||Matches(main,@"^\[dungeon\]").Count()!=1||Matches(main,@"^\[/dungeon\]").Count()!=1)
+            throw new InvalidDataException("Sky worldmap requires one complete main dungeon block");
+        string body=blocks[0].Groups[1].Value;
+        var tokens=Regex.Matches(body,@"\G\s*(?<token>\[in progress\]|-?\d+)\s*",
+            RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        if(tokens.Count==0||tokens[^1].Index+tokens[^1].Length!=body.Length)
+            throw new InvalidDataException("Sky worldmap contains unsupported selector syntax");
+        var rows=ImmutableArray.CreateBuilder<SelectorRow>();int at=0;
+        long Integer()=>at<tokens.Count&&long.TryParse(tokens[at++].Groups["token"].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long value)
+            ?value:throw new InvalidDataException("Sky selector requires complete integer qualification rows");
+        while(at<tokens.Count)
+        {
+            long dungeon=Integer();bool inProgress=at<tokens.Count&&tokens[at].Groups["token"].Value.Equals("[in progress]",StringComparison.OrdinalIgnoreCase);
+            if(inProgress)at++;
+            long quest=Integer();
+            if(dungeon is <=0 or >int.MaxValue||quest is < -1 or 0 or >=30000||inProgress&&quest==-1)
+                throw new InvalidDataException("Sky selector dungeon or quest qualification is out of range");
+            rows.Add(new((uint)dungeon,(int)quest,inProgress));
+        }
+        return rows.ToImmutable();
+    }
+    private static ImmutableDictionary<ushort,SkyBranch> BuildSky(string world,string dungeon,Func<uint,string> readMap,
+        Func<uint,bool> knownMonster,ILocalQuestCatalog quests)
+    {
+        var selectors=ParseSkySelector(world);
+        var result=ImmutableDictionary.CreateBuilder<ushort,SkyBranch>();
+        foreach(var (id,maze,start,boss,count,prerequisite) in new (ushort,int,uint,uint,int,ushort)[]
+            {(3163,2,57879,57887,9,3162),(3164,3,57888,57894,7,3163)})
+        {
+            if(selectors.Count(row=>row.Dungeon==11&&row.InProgress&&row.Quest==id)!=1)
+                throw new InvalidDataException("Sky world185 requires one exact in-progress qualification for quest"+id);
+            var quest=quests.Get(id)??throw new InvalidDataException("Sky task has no prepared quest definition");
+            if(quest.UnsupportedReason is not null||quest.Kind!=LocalQuestKind.ClearMap||quest.Subtype!=-1||quest.Grade!="epic"
+                ||quest.MinimumLevel!=17||quest.Data.IsDefault||!quest.Data.SequenceEqual(new[]{checked((int)boss)})
+                ||quest.DestinationDungeons.IsDefault||!quest.DestinationDungeons.SequenceEqual(new[]{11})
+                ||quest.Required.IsDefault||quest.Required.Length!=1||quest.Required[0].IsDefault||!quest.Required[0].SequenceEqual(new[]{prerequisite})
+                ||quest.Hash is not {Length:64}||!quest.Hash.All(Uri.IsHexDigit))
+                throw new InvalidDataException("Sky task metadata differs from the confirmed quest maze");
+            var definition=ParseDefinition(11,dungeon,readMap,knownMonster,maze)
+                ??throw new InvalidDataException("Sky task maze is missing");
+            if(definition.MinimumLevel!=17||definition.Start.MapId!=start||definition.Rooms.Length!=count
+                ||!definition.QuestConnections.SetEquals(new[]{id})
+                ||definition.Rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY).MapId!=boss
+                ||!definition.Rooms.Select(room=>room.MapId).Order().SequenceEqual(Enumerable.Range((int)start,count).Select(map=>(uint)map)))
+                throw new InvalidDataException("Sky task maze does not contain the complete confirmed start and objective rooms");
+            result.Add(id,new(quest,definition));
+        }
+        return result.ToImmutable();
+    }
+    internal static LocalDungeonCatalog ParseSkyResources(string world,string dungeon,Func<uint,string> readMap,
+        Func<uint,bool> knownMonster,ILocalQuestCatalog quests,IEnumerable<LocalDungeonDefinition>? gran=null)
+    {
+        var catalog=new LocalDungeonCatalog(null!,quests);
+        catalog._snapshot=new((gran??[]).GroupBy(row=>row.Id).ToImmutableDictionary(group=>group.Key,group=>group.ToImmutableArray()),
+            BuildSky(world,dungeon,readMap,knownMonster,quests));
+        return catalog;
     }
     // Pure parser shares the production grammar with independent synthetic tests.
     public static LocalDungeonDefinition? ParseDefinition(uint id,string text,Func<uint,string> readMap,Func<uint,bool> knownMonster,int? mazeIndex=null)
@@ -120,7 +225,8 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
-                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText),NpcTemplates=UnconditionalNpcs(mapText)});
+                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText),NpcTemplates=UnconditionalNpcs(mapText),
+                    Companions=SkyCompanions(id,maze,map,mapText,basis)});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
@@ -135,6 +241,24 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources) : ILocalD
     {var m=Match(value,@"^\["+Regex.Escape(tag)+@"\]\s*(-?\d+)");return m.Success?Number(m.Groups[1].Value):fallback;}
     private static decimal DecimalScalar(string value,string tag,decimal fallback)
     {var m=Match(value,@"^\["+Regex.Escape(tag)+@"\]\s*(-?\d+(?:\.\d+)?)");return m.Success?decimal.Parse(m.Groups[1].Value,CultureInfo.InvariantCulture):fallback;}
+    private static ImmutableArray<LocalDungeonCompanion> SkyCompanions(uint dungeon,int maze,uint map,string text,int basis)
+    {
+        if(dungeon!=11||maze is not (2 or 3)||map is not (57879 or 57894))return [];
+        RequireSkyCompanion(text);
+        if(basis is <1 or >byte.MaxValue)throw new InvalidDataException("Sky companion basis level exceeds its positive native width");
+        // LocalDungeonBasisLevel/v1: this server generates the appearance level
+        // from the frozen dungeon basis. This is not the native APC level algorithm.
+        return [new(65006,(byte)basis,5,0)];
+    }
+    private static void RequireSkyCompanion(string map)
+    {
+        var blocks=Matches(map,@"^\[ai character\]\s*(.*?)^\[/ai character\]").ToArray();
+        if(blocks.Length!=1||Matches(map,@"^\[ai character\]").Count()!=1||Matches(map,@"^\[/ai character\]").Count()!=1)
+            throw new InvalidDataException("Sky companion requires one complete explicit AIC placement block");
+        var row=Match(blocks[0].Groups[1].Value,@"\A\s*65006\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`\[character\]`\s+`\[normal\]`\s+0\s+0\s*\z");
+        if(!row.Success||Enumerable.Range(1,3).Any(index=>!int.TryParse(row.Groups[index].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)))
+            throw new InvalidDataException("Only the unique unconditional normal Sky AIC65006 row0 is supported");
+    }
     private static ImmutableHashSet<ushort> QuestConnections(string maze)
     {
         string section=Section(maze,"quest connection",optional:true);
