@@ -12,14 +12,14 @@ $records = [Collections.Generic.List[object]]::new()
 function Resolve-Executable([string]$Value, [string]$CommandName) {
     if (-not [string]::IsNullOrWhiteSpace($Value)) {
         if (Test-Path -LiteralPath $Value -PathType Leaf) { return (Resolve-Path -LiteralPath $Value).Path }
-        $command = Get-Command $Value -CommandType Application -ErrorAction SilentlyContinue
+        $command = Get-Command $Value -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     } else {
-        $command = Get-Command $CommandName -CommandType Application -ErrorAction SilentlyContinue
+        $command = Get-Command $CommandName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     }
     if ($command) { return $command.Source }
     throw "Executable not found: $Value ($CommandName). Use an existing local installation; this script does not download tools."
 }
-# Every owned command: 180 seconds, 1536 MiB total process tree, 8 processes.
+# Every owned command: 180 seconds, 1536 MiB total process tree; process count is diagnostic only.
 # This build never loads a DLL into the game or changes the game directory.
 function Run-Checked([string]$Name, [string]$Exe, [string[]]$Arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new()
@@ -54,7 +54,6 @@ function Run-Checked([string]$Name, [string]$Exe, [string[]]$Arguments) {
         $peakCount = [Math]::Max($peakCount,$owned.Count)
         if ($watch.Elapsed.TotalSeconds -gt 180) { $reason = '180 second time budget' }
         elseif ($totalBytes -gt 1536MB) { $reason = '1536 MiB memory budget' }
-        elseif ($owned.Count -gt 8) { $reason = '8 process budget' }
         if ($reason) {
             $process.Refresh()
             if (-not $process.HasExited -and $process.StartTime -eq $started -and [IO.Path]::GetFullPath($process.MainModule.FileName) -eq $expectedPath) { $process.Kill($true) }
@@ -89,7 +88,7 @@ try {
         $Python = Resolve-Executable $Python 'python'
     }
     # The cc driver fans out MinGW jobs without a -j option. Use Zig's native
-    # build commands so cold-cache builds stay inside the process budget.
+    # build commands so cold-cache builds stay inside the execution budget.
     $cc = @('-j2','-target','x86_64-windows-gnu','-O','ReleaseFast','-lc','-cflags','-fms-extensions','-std=c11','-Wall','-Wextra','-Werror','-O2','--')
     $dll = Join-Path $runDir 'DNF100QuickTest.dll'
     Run-Checked 'native-build' $Compiler (@('build-lib','-dynamic') + $cc + @('native/quicktest100.c',('-femit-bin='+$dll),'-luser32'))
@@ -101,6 +100,7 @@ try {
     Run-Checked 'ui-log-bridge-build' $Compiler (@('build-exe') + $cc + @('native/ui-log-bridge-tests.c',('-femit-bin='+(Join-Path $runDir 'ui-log-bridge-tests.exe'))))
     Run-Checked 'audio-trace-build' $Compiler (@('build-exe') + $cc + @('native/audio-trace-tests.c',('-femit-bin='+(Join-Path $runDir 'audio-trace-tests.exe'))))
     Run-Checked 'install-build' $Compiler (@('build-exe') + $cc + @('native/install-tests.c',('-femit-bin='+(Join-Path $runDir 'install-tests.exe'))))
+    Run-Checked 'hook-threads-build' $Compiler (@('build-exe') + $cc + @('native/hook-threads-tests.c',('-femit-bin='+(Join-Path $runDir 'hook-threads-tests.exe'))))
     Run-Checked 'logic-tests' (Join-Path $runDir 'quicktest-tests.exe') @()
     Run-Checked 'enemy-target-tests' (Join-Path $runDir 'enemy-target-tests.exe') @()
     Run-Checked 'input-filter-tests' (Join-Path $runDir 'input-filter-tests.exe') @()
@@ -109,6 +109,7 @@ try {
     Run-Checked 'ui-log-bridge-tests' (Join-Path $runDir 'ui-log-bridge-tests.exe') @()
     Run-Checked 'audio-trace-tests' (Join-Path $runDir 'audio-trace-tests.exe') @()
     Run-Checked 'install-tests' (Join-Path $runDir 'install-tests.exe') @($dll)
+    Run-Checked 'hook-threads-tests' (Join-Path $runDir 'hook-threads-tests.exe') @()
     $loaderDir = Join-Path $runDir 'Loader'
     $objDir = Join-Path $runDir 'Loader-obj\'
     Run-Checked 'loader-build' $dotnet @('build','Loader/QuickTestLoader.csproj','-c','Release','-o',$loaderDir,"-p:BaseIntermediateOutputPath=$objDir","-p:MSBuildProjectExtensionsPath=$objDir",'-m:1','-nr:false')

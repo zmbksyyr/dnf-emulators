@@ -1,4 +1,4 @@
-# Optional local test plugin. Dot-sourcing does not inspect or start processes.
+﻿# Optional local test plugin. Dot-sourcing does not inspect or start processes.
 function Get-QuickTestPackage {
     param([Parameter(Mandatory=$true)][string]$PluginRoot)
     $root=[IO.Path]::GetFullPath($PluginRoot)
@@ -45,6 +45,15 @@ function ConvertTo-QuickTestArgument([string]$Value){
     return '"'+($Value -replace '(\\+)$','$1$1')+'"'
 }
 
+function Get-QuickTestInstallCode([string]$LoaderOutput){
+    if(![IO.File]::Exists($LoaderOutput)){return $null}
+    $info=Get-Item -LiteralPath $LoaderOutput -ErrorAction Stop
+    if($info.Length -gt 1MB){return $null}
+    $matches=[regex]::Matches([IO.File]::ReadAllText($info.FullName),'(?im)\binstall=(0x[0-9a-f]{8})\b')
+    if($matches.Count){return $matches[$matches.Count-1].Groups[1].Value.ToUpperInvariant()}
+    return $null
+}
+
 function Invoke-QuickTestPlugin {
     param([Parameter(Mandatory=$true)][string]$PluginRoot,[Parameter(Mandatory=$true)][string]$ClientRoot,
         [Parameter(Mandatory=$true)][string]$ResourceLog,[Parameter(Mandatory=$true)][long]$StartedAfterUtcTicks)
@@ -85,7 +94,11 @@ function Invoke-QuickTestPlugin {
             throw 'QuickTest loader timed out; do not retry in this game process. Restart the client.'
         }
         $status['ExitCode']=$loader.ExitCode
-        if($loader.ExitCode -ne 0){throw ('QuickTest loader failed: exit '+$loader.ExitCode+'; see '+$logDir+' and '+(Join-Path $package.Release 'Logs'))}
+        if($loader.ExitCode -ne 0){
+            $nativeCode=Get-QuickTestInstallCode (Join-Path $logDir ($run+'.stdout.log'))
+            if($nativeCode){$status['NativeInstallCode']=$nativeCode}
+            throw ('内辅自动加载失败：exit='+$loader.ExitCode+$(if($nativeCode){'，原生返回='+$nativeCode})+'。请查看 '+$logDir+' 及 '+(Join-Path $package.Release 'Logs')+'；退出游戏后从一键启动重新加载。')
+        }
         if($game.HasExited){throw 'Game exited during plugin startup.'}
         $status.State='Loaded';$status['FeaturesInitiallyEnabled']=$false
         Write-Host ('QuickTest loaded. Insert: kill; backtick: speed. Both initially OFF. Logs: '+$package.Release)

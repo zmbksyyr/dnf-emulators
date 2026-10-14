@@ -12,6 +12,7 @@
 #include "ui-log-bridge.h"
 #include "motion-speed.h"
 #include "audio-trace.h"
+#include "hook-threads.h"
 
 /* Opt-in, version-pinned local playtest plugin. No protocol command injection,
  * no saved stat mutation. Kill via the engine's HP setter and normal C39 tick. */
@@ -663,22 +664,41 @@ static uint8_t *near_page(uint8_t *origin){
     }
     return NULL;
 }
-static size_t suspend_threads(HANDLE handles[256],const Hook *hooks,size_t hook_count){
-    size_t count=0;HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);if(snapshot==INVALID_HANDLE_VALUE)return SIZE_MAX;
-    THREADENTRY32 entry={0};entry.dwSize=sizeof(entry);
-    if(!Thread32First(snapshot,&entry)){CloseHandle(snapshot);return SIZE_MAX;}
-    do{if(entry.th32OwnerProcessID==GetCurrentProcessId() && entry.th32ThreadID!=GetCurrentThreadId()){
-        HANDLE thread=count<256?OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT,FALSE,entry.th32ThreadID):NULL;
-        if(!thread || SuspendThread(thread)==(DWORD)-1){if(thread)CloseHandle(thread);for(size_t i=0;i<count;i++){ResumeThread(handles[i]);CloseHandle(handles[i]);}CloseHandle(snapshot);return SIZE_MAX;}
-        handles[count++]=thread;
-        CONTEXT context={0};context.ContextFlags=CONTEXT_CONTROL;
-        int safe=GetThreadContext(thread,&context)!=0;
-        for(size_t i=0;safe && i<hook_count;i++){
-            uintptr_t start=(uintptr_t)g_base+hooks[i].rva;
-            if(context.Rip>=start && context.Rip<start+hooks[i].size)safe=0;
+static HANDLE patch_thread_open(DWORD id){return OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,id);}
+static DWORD patch_thread_wait(HANDLE thread){return WaitForSingleObject(thread,0);}
+static void patch_thread_close(HANDLE thread){CloseHandle(thread);}
+static const QtThreadApi patch_thread_api={patch_thread_open,GetProcessIdOfThread,patch_thread_wait,SuspendThread,GetThreadContext,ResumeThread,patch_thread_close,GetLastError};
+static int suspend_threads(QtPausedThread **held,size_t *held_count,const Hook *hooks,size_t hook_count,QtThreadFailure *failure){
+    *held=NULL;*held_count=0;memset(failure,0,sizeof(*failure));
+    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+    if(snapshot==INVALID_HANDLE_VALUE){failure->stage="CreateToolhelp32Snapshot";failure->error=GetLastError();return 0;}
+    size_t capacity=1024,count=0;DWORD *ids=VirtualAlloc(NULL,capacity*sizeof(*ids),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    if(!ids){failure->stage="AllocateThreadIds";failure->error=GetLastError();CloseHandle(snapshot);return 0;}
+    THREADENTRY32 entry={0};entry.dwSize=sizeof(entry);BOOL next=Thread32First(snapshot,&entry);
+    DWORD error=next?0:GetLastError();
+    while(next){
+        if(entry.th32OwnerProcessID==GetCurrentProcessId() && entry.th32ThreadID!=GetCurrentThreadId()){
+            if(count==capacity){
+                if(capacity>SIZE_MAX/(2*sizeof(*ids))){error=ERROR_NOT_ENOUGH_MEMORY;break;}
+                DWORD *larger=VirtualAlloc(NULL,capacity*2*sizeof(*ids),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+                if(!larger){error=GetLastError();break;}
+                memcpy(larger,ids,count*sizeof(*ids));VirtualFree(ids,0,MEM_RELEASE);ids=larger;capacity*=2;
+            }
+            ids[count++]=entry.th32ThreadID;
         }
-        if(!safe){for(size_t i=0;i<count;i++){ResumeThread(handles[i]);CloseHandle(handles[i]);}CloseHandle(snapshot);return SIZE_MAX;}
-    }}while(Thread32Next(snapshot,&entry));CloseHandle(snapshot);return count;
+        next=Thread32Next(snapshot,&entry);error=next?0:GetLastError();
+    }
+    CloseHandle(snapshot);
+    if(error!=ERROR_NO_MORE_FILES){failure->stage="EnumerateThreads";failure->error=error;VirtualFree(ids,0,MEM_RELEASE);return 0;}
+    QtPausedThread *threads=VirtualAlloc(NULL,(count?count:1)*sizeof(*threads),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+    if(!threads){failure->stage="AllocateThreadHandles";failure->error=GetLastError();VirtualFree(ids,0,MEM_RELEASE);return 0;}
+    QtPatchRange ranges[9];
+    if(hook_count>sizeof(ranges)/sizeof(ranges[0])){failure->stage="InvalidPatchRanges";VirtualFree(threads,0,MEM_RELEASE);VirtualFree(ids,0,MEM_RELEASE);return 0;}
+    for(size_t i=0;i<hook_count;i++){ranges[i].begin=(uintptr_t)g_base+hooks[i].rva;ranges[i].size=hooks[i].size;}
+    int result=qt_pause_threads(ids,count,GetCurrentProcessId(),threads,ranges,hook_count,&patch_thread_api,failure);
+    VirtualFree(ids,0,MEM_RELEASE);
+    if(result==1){*held=threads;*held_count=count;}else VirtualFree(threads,0,MEM_RELEASE);
+    return result;
 }
 static __declspec(noinline) DWORD validate_image(void *base){
         const IMAGE_DOS_HEADER *dos=base;if(dos->e_magic!=IMAGE_DOS_SIGNATURE || dos->e_lfanew<64 || dos->e_lfanew>1048576)return 0x102;
@@ -719,8 +739,17 @@ static DWORD install(void *base){
     memcpy(page+416,hooks[8].before,6);jump_absolute(page+422,g_base+0x3c2e606);g_town_speed_original[1]=(MoveSpeed)(page+416);
     DWORD old; if(!VirtualProtect(page,4096,PAGE_EXECUTE_READ,&old)){VirtualFree(page,0,MEM_RELEASE);return 0x106;}
     FlushInstructionCache(GetCurrentProcess(),page,448);
-    HANDLE handles[256]={0};size_t suspended=suspend_threads(handles,hooks,hook_count),patched=0;
-    if(suspended==SIZE_MAX){VirtualFree(page,0,MEM_RELEASE);return 0x107;}
+    QtPausedThread *threads=NULL;size_t suspended=0,patched=0;QtThreadFailure failure={0};int ready=0;
+    for(unsigned attempt=1;attempt<=3;attempt++){
+        ready=suspend_threads(&threads,&suspended,hooks,hook_count,&failure);
+        if(ready==1)break;
+        /* Every refusal has resumed all of our suspensions before logging or
+         * waiting. No hook byte has been modified at this retry boundary. */
+        log_line("[插件] 线程检查拒绝：attempt=%u/3 stage=%s thread=%lu Win32=%lu RIP=0x%llX site=0x%llX，尚未写入钩子。",attempt,failure.stage,(unsigned long)failure.id,(unsigned long)failure.error,(unsigned long long)failure.rip,(unsigned long long)failure.site);
+        if(ready<0){InterlockedExchange(&g_permanent_failure,1);VirtualFree(page,0,MEM_RELEASE);return 0x10a;}
+        if(attempt<3)Sleep(10);
+    }
+    if(ready!=1){VirtualFree(page,0,MEM_RELEASE);return 0x107;}
     for(size_t i=0;i<hook_count;i++){
         uint8_t *site=g_base+hooks[i].rva;intptr_t delta=page+i*16-(site+5);DWORD protection;
         if(delta<INT32_MIN || delta>INT32_MAX || memcmp(site,hooks[i].before,hooks[i].size) || !VirtualProtect(site,hooks[i].size,PAGE_EXECUTE_READWRITE,&protection))break;
@@ -735,7 +764,8 @@ static DWORD install(void *base){
         }else restored=0;
     }
     if(patched==hook_count)InterlockedExchange(&g_installed,1);
-    for(size_t i=0;i<suspended;i++){ResumeThread(handles[i]);CloseHandle(handles[i]);}
+    int resumed=qt_release_threads(threads,suspended,&patch_thread_api,&failure);VirtualFree(threads,0,MEM_RELEASE);
+    if(!resumed){InterlockedExchange(&g_permanent_failure,1);log_line("[插件] 线程恢复失败：thread=%lu Win32=%lu；停止再次安装，请退出游戏。",(unsigned long)failure.id,(unsigned long)failure.error);if(!patched)VirtualFree(page,0,MEM_RELEASE);return 0x10a;}
     if(patched!=hook_count){if(restored)VirtualFree(page,0,MEM_RELEASE);else InterlockedExchange(&g_permanent_failure,1);return restored?0x108:0x10a;}
     log_line("[插件] 加载成功。单独 Ins 自动秒杀：关闭；反引号 ` 移速倍率：关闭。");
     log_line("[插件] 在游戏窗口按单独 Ins 或反引号 ` 切换；提示同步到右侧系统消息，完整日志仍保存到文件。");return 1;
