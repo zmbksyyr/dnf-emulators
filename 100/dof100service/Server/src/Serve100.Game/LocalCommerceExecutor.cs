@@ -6,7 +6,11 @@ namespace Serve100.Game;
 
 public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
 public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
-public sealed record LocalCashBuyCommand(ushort Seq,uint Commodity) : LocalCommerceCommand(Seq);
+public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
+{
+    public LocalCashBuyCommand(ushort seq,uint commodity) : this(seq,[commodity]) { }
+    public uint Commodity=>Commodities.IsDefaultOrEmpty?0:Commodities[0];
+}
 public sealed record LocalSaleInput(byte List,ushort Slot,uint Count);
 public sealed record LocalSellCommand(ushort Seq,uint Npc,uint Shop,ImmutableArray<LocalSaleInput> Rows) : LocalCommerceCommand(Seq);
 public sealed record LocalDisassembleCommand(ushort Seq,byte List,ushort Tool,uint Npc,ImmutableArray<ushort> Slots) : LocalCommerceCommand(Seq);
@@ -59,7 +63,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
                 || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
                 || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
-                || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault)
+                || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault
+                || commerce is LocalCashBuyCommand cashInput && (cashInput.Commodities.IsDefaultOrEmpty || cashInput.Commodities.Length>255
+                    || cashInput.Commodities.Any(id=>id is 0 or uint.MaxValue)))
                 throw new InvalidDataException("Commerce batch is unavailable");
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
@@ -88,17 +94,27 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Dungeon product does not permit selected character");
                     next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
-                    var cashOffer=catalog.ResolveCash(character,cash.Commodity);
-                    if(cashOffer.TargetBagExpansion!=0)
+                    var cashOffers=cash.Commodities.Select(id=>catalog.ResolveCash(character,id)).ToImmutableArray();
+                    if(cashOffers.Where((offer,i)=>offer.Commodity!=cash.Commodities[i] || offer.Count==0 || offer.Cera==0).Any())
+                        throw new InvalidDataException("Cash catalog offer differs from requested cart identity or quantity");
+                    if(cashOffers.Any(offer=>offer.TargetBagExpansion!=0))
                     {
+                        if(cashOffers.Length!=1)throw new InvalidDataException("Inventory expansion requires its single-stage purchase");
+                        var cashOffer=cashOffers[0];
                         if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
                         next=LocalInventoryExpansionRules.PlanPurchase(account,before,cashOffer);status=LocalCommerceStatus.CashBought;break;
                     }
-                    var cashTemplate=Template(cashOffer.TemplateId);
-                    if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
-                        throw new InvalidDataException("Cash recovery product does not permit selected character");
-                    if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
-                    next=LocalAssetMutations.PlanChange(account,before,[],[Grant(cashOffer.TemplateId,cashOffer.Count)],new(Cera:-cashOffer.Cera));status=LocalCommerceStatus.CashBought;break;
+                    long cashDebit=0;var cashGrants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+                    foreach(var cashOffer in cashOffers)
+                    {
+                        var cashTemplate=Template(cashOffer.TemplateId);
+                        if(cashTemplate.Kind!=LocalItemKind.Stackable || character.Level<cashTemplate.MinimumLevel || (cashTemplate.UsableJobs&(1<<character.Job))==0)
+                            throw new InvalidDataException("Cash recovery product does not permit selected character");
+                        cashDebit=checked(cashDebit+cashOffer.Cera);
+                        cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));
+                    }
+                    if(before.Cera<cashDebit)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA for complete cart",11);
+                    next=LocalAssetMutations.PlanChange(account,before,[],cashGrants.ToImmutable(),new(Cera:-cashDebit));status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
                     if(dungeonRoom is null)catalog.RequireNpc(character,sale.Npc);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");

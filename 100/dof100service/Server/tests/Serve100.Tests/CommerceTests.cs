@@ -14,6 +14,7 @@ internal static partial class CommerceTests
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
+        yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
     private static void Wire()

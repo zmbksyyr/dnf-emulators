@@ -11,7 +11,7 @@ public sealed class LocalGmPolicy(IEnumerable<string> accounts)
     public bool CanUse(string account)=>_accounts.Contains(account);
 }
 
-public enum LocalGmOperation { Item,Quest,QuestClear2,Kill }
+public enum LocalGmOperation { Item,Quest,QuestClear2,Kill,Cera }
 public sealed record LocalGmRequest(LocalGmOperation Operation,uint Id=0,uint Count=1);
 public sealed record LocalGmCommand(string Text,string OperationId) : SessionCommand;
 public sealed record LocalGmKillPlanCommand : SessionCommand;

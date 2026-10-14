@@ -23,3 +23,19 @@
 客户端桥接只在已授权的本地启动配置中启用，截获以上四种 ASCII 命令；其他文本沿原客户端处理。它只修改匹配客户端进程内存，不修改磁盘 `DNF.exe`。完整原版 GM 权限字段及全部 GM 协议仍未证实，本实现不冒用未知登录字段；协议边界见 [Gm](../Protocols/Gm.md)。
 
 代码、独立SQLite、真实TCP和机器码模拟验证不代替游戏验收。实际验收检查发物品后的数量、任务列表、清怪后的画面/掉落以及退出重登后的持久事实。
+
+## 本机运营点券发放
+
+服务端提供仅当前 Windows 用户可访问的 named pipe。入口仍检查 `Gameplay.GmAccounts`，只支持已授权账号 `local` 的审计角色1，并要求该角色已有正常登录、选角、城镇就绪的在线 owner。它不建立第二套在线状态，不打开维护数据库，也不允许聊天客户端构造发券命令。生产仍使用原五项目。
+
+从运行 Host 的同一 Windows 用户执行，`--root` 与正在运行服务端的根目录一致：
+
+```powershell
+.\Serve100.Host.exe --root <Server根目录> --gm-cera 10000000 --account local --character 1 --operation-id <固定非空GUID> --reason "用户授权追加1000万CERA"
+```
+
+首次执行前选定 operation ID；超时、连接中断、未知提交或服务端重启后沿用同一 ID 和完整输入，不生成新 ID 重试。`Granted` 或 `Replay` 且 `ReadBack=true` 才表示入口完成实际回读；返回 `Grant.Before/After` 是原发放收据余额，`CurrentCera` 是回读时实际余额，后续购买可能改变后者。余额不能超过原生有符号32位上限，零数、负数、未授权、其他账号/角色、不就绪场景及同 ID 不同输入明确拒绝。
+
+发放通过当前 GameSession 串行队列进入 `LocalGmExecutor`，复验 durable owner/epoch/revision，再以既有 shared prepared 事务共同保存账号CERA、共享资产revision、角色revision及 `gm-cera:{operationId:N}` 永久收据。收据记录完整目标/金额/理由、原余额与结果余额、实际授权owner/epoch、原revision及执行器构建身份；不修改物品、任务、经验或奖励。现有收据位于审计角色1，因此入口固定该角色，以避免把角色范围去重误当作账号跨角色去重。
+
+提交后以相同操作再次进入 owner，仅通过实际SQL读取及完整收据核验进行幂等重放，不第二次发放。未能确认 COMMIT 时保持 GameSession 原异常与退休语义；重连后同 ID 可以读取实际持久结果。管道不越过连接 owner 写客户端socket；原生请求63仍通过现有 `LocalAccountInfoCommand` 返回通知53，客户端重连也从已提交账号余额恢复。实际客户端余额显示未由运营命令返回值证明。

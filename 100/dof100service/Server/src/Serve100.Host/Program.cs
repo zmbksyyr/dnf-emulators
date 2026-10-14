@@ -21,6 +21,7 @@ public static class Program
         EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
         try
         {
+            if(args.Contains("--gm-cera",StringComparer.Ordinal))return await LocalGmOperatorService.RunClientAsync(args);
             string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
             {
@@ -86,6 +87,7 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(new LocalGmPolicy(gameplay.GmAccounts));
+                builder.Services.AddSingleton(sp=>new LocalGmOperatorService(root,sp.GetRequiredService<LocalGmPolicy>(),sp.GetRequiredService<ILogger<LocalGmOperatorService>>()));
                 builder.Services.AddSingleton<ILocalEntryStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalAssetsStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
                 builder.Services.AddSingleton<ILocalPlayerMailStore>(sp=>sp.GetRequiredService<SqliteStateStore>());
@@ -138,7 +140,7 @@ public static class Program
                     ? GameplayRoutes(sp,gameplay.ClientDelegatedCombatEnabled)
                     : CounterModule.Routes(testModules.CounterEnabled).Concat(AdjustmentModule.Routes(testModules.SharedBoundaryEnabled)),preserveEntryEvidence:!gameplay.LocalAccountEnabled),
                 sp.GetRequiredService<IDiagnosticSink>(),sp.GetRequiredService<ILogger<TcpServer>>(),gameplay.LocalAccountEnabled
-                    ? ()=>new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled))
+                    ? ()=>sp.GetRequiredService<LocalGmOperatorService>().Register(new GameSession(options.SessionQueueCapacity,GameplayExecutor(sp,gameplay.ClientDelegatedCombatEnabled)))
                     : testModules.CounterEnabled
                     ? ()=>new GameSession(options.SessionQueueCapacity,testModules.SharedBoundaryEnabled
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
@@ -162,6 +164,7 @@ public static class Program
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPlayerMailPolicy>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>() : null));
+            if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
             {

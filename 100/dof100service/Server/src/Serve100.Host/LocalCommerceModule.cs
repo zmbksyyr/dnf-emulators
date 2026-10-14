@@ -45,7 +45,9 @@ public static class LocalCommerceModule
                     }
                     await Bag();break;
                 case LocalCashBuyCommand cash:
-                    await Ack(LocalCommercePackets.CashBought(cash.Commodity));await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();break;
+                    for(int i=0;i<cash.Commodities.Length;i++)
+                        await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1)));
+                    await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
                 case LocalDisassembleCommand dis:
@@ -71,7 +73,7 @@ public static class LocalCommerceModule
                 case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);
                 case 22:var sale=LocalCommercePackets.ReadSale(packet.Body);return new LocalSellCommand(packet.Sequence,sale.Npc,sale.Shop,sale.Rows.Select(r=>new LocalSaleInput(r.List,r.Slot,r.Count)).ToImmutableArray());
                 case 26:var dis=LocalCommercePackets.ReadDisassembly(packet.Body);return new LocalDisassembleCommand(packet.Sequence,dis.List,dis.ToolSlot,dis.Npc,dis.Slots.ToImmutableArray());
-                case 64:return new LocalCashBuyCommand(packet.Sequence,LocalCommercePackets.ReadCash(packet.Body));
+                case 64:return new LocalCashBuyCommand(packet.Sequence,LocalCommercePackets.ReadCashCart(packet.Body).ToImmutableArray());
                 case 95:var claim=LocalCommercePackets.ReadMail(packet.Body,false);return new LocalMailClaimCommand(packet.Sequence,claim.Ids.ToImmutableArray());
                 case 96:LocalEntryPackets.ReadEmptyRequest(packet.Body);return new LocalMailReadCommand();
                 case 134:var change=LocalCommercePackets.ReadMail(packet.Body,true);return new LocalMailChangeCommand(packet.Sequence,change.Ids.ToImmutableArray(),change.State);

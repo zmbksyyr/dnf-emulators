@@ -19,6 +19,7 @@ internal static class LocalGmGameTests
         yield return("GM forced quest activation and clear flag preserve rewards materials growth and unrelated tasks",Quests);
         yield return("GM room kill preserves normal death EXP drop task receipts and rejects stale actor plans",Kill);
         yield return("GM unknown COMMIT retires session and cold read recovers one committed grant",UnknownCommit);
+        foreach(var test in LocalGmCeraTests.Cases())yield return test;
     }
     private static readonly string Hash=new('A',64);
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,1,Hash);

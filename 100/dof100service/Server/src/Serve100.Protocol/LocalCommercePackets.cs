@@ -42,10 +42,25 @@ public static class LocalCommercePackets
     }
     public static uint ReadCash(ReadOnlySpan<byte> body)
     {
-        if(body.Length!=19 || body[0]!=0 || body[1]!=0 || body[2]!=1 || body[3]!=0 || body[4]!=0 || body[5]!=255
-            || body[6] is not (0 or 255) || body[11..].IndexOfAnyExcept((byte)0)>=0)
-            throw new ProtocolException("Cash purchase requires one ordinary CERA product without gift/coupon/options");
-        uint item=BinaryPrimitives.ReadUInt32LittleEndian(body[7..]);if(item==0)throw new ProtocolException("Cash commodity is zero");return item;
+        var items=ReadCashCart(body);
+        if(items.Length!=1)throw new ProtocolException("Single cash purchase requires one product");
+        return items[0];
+    }
+    public static uint[] ReadCashCart(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<4 || body[0]!=0 || body[1]!=0 || body[2]==0 || body[3]!=0 || body.Length!=4+15*body[2])
+            throw new ProtocolException("Cash cart length/count/payment/gift/coupon mismatch");
+        var items=new uint[body[2]];
+        for(int i=0;i<items.Length;i++)
+        {
+            var row=body.Slice(4+15*i,15);
+            if(row[0]!=0 || row[1]!=255 || row[2] is not (0 or 255) || row[7..].IndexOfAnyExcept((byte)0)>=0)
+                throw new ProtocolException("Cash cart requires ordinary products without clothing/expiry/coupon/options");
+            uint item=BinaryPrimitives.ReadUInt32LittleEndian(row[3..]);
+            if(item is 0 or uint.MaxValue)throw new ProtocolException("Cash commodity is invalid");
+            items[i]=item;
+        }
+        return items;
     }
     public static LocalMailRequest ReadMail(ReadOnlySpan<byte> body,bool withState)
     {
@@ -72,7 +87,11 @@ public static class LocalCommercePackets
         var w=new PacketWriter().U8(1).U8((byte)slots.Count);foreach(ushort slot in slots)w.U16(slot);
         w.U8(list).U16(tool).U8((byte)grants.Count);foreach(var row in grants)w.U16(row.Slot).U32(row.Template).U32(row.Granted);return w.Bytes();
     }
-    public static byte[] CashBought(uint commodity)=>new PacketWriter(24).U8(1).U8(0).I32(-1).U32(commodity).U32(0).U32(0).U32(0).U16(0).Bytes();
+    public static byte[] CashBought(uint commodity,uint index=0,uint lastIndex=0)
+    {
+        if(commodity is 0 or uint.MaxValue || index>lastIndex || lastIndex>=255)throw new ProtocolException("Cash reply cart identity/index is invalid");
+        return new PacketWriter(24).U8(1).U8(0).I32(-1).U32(commodity).U32(index).U32(lastIndex).U32(0).U16(0).Bytes();
+    }
     public static byte[] CashRejected(uint commodity,ushort error=20)
     {
         if(error is not (4 or 11 or 20 or 21))throw new ProtocolException("Unsupported cash error");
