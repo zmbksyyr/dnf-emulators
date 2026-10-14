@@ -251,8 +251,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Report attribution does not match the current player");
         if(run.Definition!.ResourceHash.Length!=64||experience.Hash.Length!=64||run.MonsterExperienceTotals.Length!=4)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Frozen resource provenance is unavailable");
-        // Reading also rechecks the durable owner/epoch/revision, including retries.
-        assets=await store.ReadAssetsAsync(account,token);
+        // New deaths plan from the current owner snapshot; the prepared write
+        // rechecks all durable owner/epoch/revision and asset facts in its own
+        // transaction. Replays still read durable facts before responding.
+        string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        if(assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
+            assets=await store.ReadAssetsAsync(account,token);
         ushort cleanupBoss=0;
         if(cleanup)
         {
@@ -260,7 +264,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
         uint award=cleanup?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
-        string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {

@@ -5,6 +5,7 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
+public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq);
 public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
@@ -25,7 +26,7 @@ public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
 public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
-public enum LocalCommerceStatus { Bought,CashBought,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
     public string Scene { get; init; }="";
@@ -56,7 +57,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             var dungeonRoom=town?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && (dungeonRoom is null || commerce is not (LocalNpcBuyCommand or LocalSellCommand)))
-                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or cleared dungeon shop");
+                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or cleared dungeon shop",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
             if(dungeonRoom is not null)
@@ -92,6 +93,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             switch(commerce)
             {
+                case LocalCashPackageOpenCommand open:
+                    var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
+                        ??throw new InvalidDataException("Cash package source slot is empty");
+                    next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),(clock??(()=>DateTimeOffset.UtcNow))());
+                    status=LocalCommerceStatus.PackageOpened;break;
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
                 case LocalNpcBuyCommand buy:
@@ -160,6 +166,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             cashGrants.Add(new(cashTemplate,cashOffer.Count,new(0,0,ExpiresAt:expiry),raw.ToImmutableArray()));
                         }
                         else cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));
+                        if(cashOffer.BonusItems.IsDefault || cashOffer.BonusItems.Length>255 || cashOffer.BonusItems.Any(bonus=>bonus.Count==0))
+                            throw new InvalidDataException("Cash product bonus list is unavailable");
+                        foreach(var bonus in cashOffer.BonusItems)cashGrants.Add(Grant(bonus.TemplateId,bonus.Count));
                     }
                     var avatarOffers=cashLines.Where(row=>!row.Ordinary).Select(row=>
                         (avatars??throw new InvalidDataException("Cash avatar delivery is unavailable"))
@@ -222,7 +231,12 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
-        catch(InvalidDataException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,commerce is LocalCashBuyCommand && ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase)?(ushort)4:(ushort)(commerce is LocalCashBuyCommand?20:4));}
+        catch(InvalidDataException ex)
+        {
+            bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
+            ushort error=commerce switch {LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4};
+            return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
+        }
         catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}
     }
     private static ImmutableArray<LocalAssetDebit> PurchaseMaterials(LocalAssetsSnapshot assets,LocalNpcOffer offer,uint count)

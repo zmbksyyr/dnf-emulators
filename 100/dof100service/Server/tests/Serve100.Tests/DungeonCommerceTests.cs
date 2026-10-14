@@ -49,6 +49,19 @@ internal static class DungeonCommerceTests
         Check.Equal(LocalItemKind.Stackable,templates.Get(2600655)!.Kind);Check.Equal(LocalItemKind.Stackable,templates.Get(3037)!.Kind);
         Check.Equal((byte)3,templates.Get(2600655)!.MinimumLevel);Check.Equal(ushort.MaxValue,templates.Get(2600655)!.UsableJobs);
     }
+    public static void ActualGolemShop(PvfResourceProvider provider,LocalDungeonCatalog dungeons)
+    {
+        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
+        var golem=dungeons.PreparedDefinitions().Single(d=>d.Id==13 && d.MazeIndex==2);
+        var boss=LocalDungeonNavigation.OrderedRooms(golem).Single(r=>r.MapId==57918);
+        var character=new LocalCharacter(1,0,"资源核对",0,27,1,1,new(ImmutableDictionary<string,long>.Empty),40,7,884,254,0,0,golem.ResourceHash);
+        Check.True(boss.NpcTemplates.IsEmpty,"Actual quest3170 endpoint has no static NPC placement");
+        var offer=catalog.ResolveDungeonNpc(character,golem,boss,1000,1000,2600655);
+        Check.Equal(2600655U,offer.TemplateId);Check.Equal(0U,offer.UnitPrice);
+        Check.True(offer.Materials.SequenceEqual(new[]{new LocalNpcMaterialCost(3037,20)}));
+        foreach(var other in LocalDungeonNavigation.OrderedRooms(golem).Where(r=>r.MapId!=57918 && !r.NpcTemplates.Contains(1000)))
+            Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(character,golem,other,1000,1000));
+    }
     private static Task MapNpc()
     {
         const string dungeon="[minimum required level]\n1\n[maze info]\n[size]\n1 1\n[greed]\n`P`\n"
@@ -94,6 +107,20 @@ internal static class DungeonCommerceTests
         Check.Equal(0U,offer.UnitPrice);Check.True(!offer.Equipment);
         Check.True(offer.Materials.SequenceEqual(new[]{new LocalNpcMaterialCost(3037,20)}));
         Check.True(material.TemplateIds.Contains(2600655U) && material.TemplateIds.Contains(3037U));
+        var golemRoom=new LocalDungeonRoom(2,0,57918,[]);
+        var golem=new LocalDungeonDefinition(13,20,2,2,0,golemRoom)
+            {Rooms=[golemRoom],ResourceHash=Hash,QuestConnections=ImmutableHashSet.Create((ushort)3170)};
+        Check.Equal(offer,material.ResolveDungeonNpc(character,golem,golemRoom,1000,1000,2600655));
+        foreach(var invalid in new[]{golem with {Id=12},golem with {MazeIndex=0},golem with {BossX=1},
+            golem with {BossY=1},golem with {QuestConnections=ImmutableHashSet<ushort>.Empty},
+            golem with {QuestConnections=ImmutableHashSet.Create((ushort)3171)},golem with {ResourceHash=""}})
+            Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,invalid,golemRoom,1000,1000));
+        var otherRoom=golemRoom with {MapId=57917};
+        Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem with {Rooms=[otherRoom]},otherRoom,1000,1000));
+        Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom with {X=1},1000,1000));
+        Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom,1001,1000));
+        Check.Throws<InvalidDataException>(()=>material.RequireDungeonShop(character,golem,golemRoom,1000,1001));
+        Check.Throws<InvalidDataException>(()=>Prepare(includeNpc:false).RequireDungeonShop(character,golem,golemRoom,1000,1000));
         foreach(string unsupported in new[]{"3038 20", "3037 19", "3037 0", "3037", "3037 20 3038 1", "3037 20 3037 20"})
         {
             var unavailable=Prepare(productList:"2600655",materialCost:unsupported);

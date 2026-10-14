@@ -9,6 +9,7 @@ namespace Serve100.Tests;
 internal static partial class CommerceTests
 {
     internal const string CashPackageDefinition="[stackable type]\n`[usable cera package]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[expiration date]\n`2030-10-14 06:00:00`\n[package data]\n490709750 1 490709751 2 490709752 1\n[/package data]\n";
+    internal static string CashPackageRewardDefinition(uint id)=>"[stackable type]\n`["+(id==490709750?"waste":"expert town potion")+"]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n"+(id==490709751?100:1)+"\n[stack limit]\n1000\n[expiration date]\n`2030-10-"+(id==490709750?14:28)+" 06:00:00`\n";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
@@ -61,6 +62,16 @@ internal static partial class CommerceTests
           ["itemshop"]=new Dictionary<long,string>{{2,"itemshop/local.shp"}},["equipment"]=new Dictionary<long,string>(),["stackable"]=new Dictionary<long,string>{{10,"stackable/local.stk"}} };
         if(cashServices)
         {
+            texts["etc/(r)cerashop.etc"]+="\n"+CashMaterialResourceTests.Catalog+"\n";
+            texts["stackable/mould.stk"]=CashMaterialResourceTests.Definition;
+            ((Dictionary<long,string>)indices["stackable"])[490704427]="stackable/mould.stk";
+            texts["etc/(r)cerashop.etc"]+="\n"+CashDisguiseResourceTests.Catalog+"\n";
+            texts["etc/chn_cerashop_multibonus.etc"]=CashDisguiseResourceTests.Bonuses;
+            foreach(var (id,definition) in CashDisguiseResourceTests.Definitions())
+            {
+                string path="stackable/disguise-"+id+".stk";texts[path]=definition;
+                ((Dictionary<long,string>)indices["stackable"])[id]=path;
+            }
             texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
             texts["stackable/coin.stk"]="[stackable type]\n`[etc]` 0\n[attach type]\n`[trade delete]`\n[usable job]\n`[all]`\n";
             ((Dictionary<long,string>)indices["stackable"])[1]="stackable/coin.stk";
@@ -70,6 +81,11 @@ internal static partial class CommerceTests
             texts["etc/chn_coupon.etc"]="[coupon]\n80 106036 108750\n[/coupon]\n";
             texts["stackable/package.stk"]=CashPackageDefinition;
             ((Dictionary<long,string>)indices["stackable"])[490709749]="stackable/package.stk";
+            foreach(uint id in new uint[]{490709750,490709751,490709752})
+            {
+                string path="stackable/package-"+id+".stk";texts[path]=CashPackageRewardDefinition(id);
+                ((Dictionary<long,string>)indices["stackable"])[id]=path;
+            }
         }
         if(equipment)
         {

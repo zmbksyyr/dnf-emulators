@@ -5,8 +5,10 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
 {
     public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
 }
+public sealed record LocalCashBonus(uint TemplateId,uint Count);
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
+    public System.Collections.Immutable.ImmutableArray<LocalCashBonus> BonusItems { get; init; }=[];
     public ushort TargetBagExpansion { get; init; }
     public bool RevivalCoins { get; init; }
     public LocalSpecialTemplate? PetTemplate { get; init; }
@@ -15,6 +17,7 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    LocalCashPackageOffer ResolvePackage(uint template)=>throw new InvalidDataException("Cash package opening is unavailable");
     LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template);
     LocalCashOffer ResolveCash(LocalCharacter character,uint commodity);
     uint SalePrice(uint template);

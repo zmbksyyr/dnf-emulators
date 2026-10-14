@@ -13,6 +13,9 @@ public sealed record LocalDeathExpiryCommand(Guid Run,uint Cycle) : SessionComma
 public sealed record LocalTownRecovery(Guid Owner,long Epoch,ushort CharacterId,Guid RunId) : IModuleState
 {
     public static LocalTownRecovery Empty { get; }=new(Guid.Empty,0,0,Guid.Empty);
+    // Cancelling an authorized selector never left the ready town's asset owner.
+    // Its pending projection still blocks another dungeon entry until native C35.
+    public bool SelectorOnly { get; init; }
     public bool Current(LocalAccountSnapshot account)=>RunId!=Guid.Empty && Owner==account.OwnerGuid
         && Epoch==account.Epoch && CharacterId==account.Selected?.Id && account.Phase==LocalEntryPhase.TownReady;
 }
@@ -100,7 +103,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             var cancelled=await store.PrepareGameplayChangeAsync(account,assets,next,assets,token);
             // A selector has no run identity. This token identifies only its
             // pending native scene teardown and cannot qualify dungeon events.
-            var recovery=new LocalTownRecovery(account.OwnerGuid,account.Epoch,selected.Id,Guid.NewGuid());
+            var recovery=new LocalTownRecovery(account.OwnerGuid,account.Epoch,selected.Id,Guid.NewGuid())
+                {SelectorOnly=run.Phase==LocalDungeonPhase.Selecting};
             try
             {
                 LocalPreparedGameplayProof.Validate(cancelled,account,assets,next,assets);

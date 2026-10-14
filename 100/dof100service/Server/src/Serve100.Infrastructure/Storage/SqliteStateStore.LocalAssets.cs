@@ -75,13 +75,15 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             while(await historyReader.ReadAsync(token))cashPurchases[checked((uint)historyReader.GetInt64(0))]=new(historyReader.GetInt64(1),checked((uint)historyReader.GetInt64(2)));
         }
         using var wallet=db.CreateCommand();wallet.Transaction=transaction;
-        wallet.CommandText="SELECT gold,coin,personal_capacity,receipts_json,(SELECT cargo_capacity FROM local_entry_accounts WHERE account='local'),bag_expansion FROM local_entry_characters WHERE id=$id";
+        var receiptCache=Volatile.Read(ref _receiptJson);
+        wallet.CommandText="SELECT gold,coin,personal_capacity,CASE WHEN CAST(receipts_json AS BLOB)=$knownReceipts THEN NULL ELSE receipts_json END,(SELECT cargo_capacity FROM local_entry_accounts WHERE account='local'),bag_expansion FROM local_entry_characters WHERE id=$id";
+        wallet.Parameters.AddWithValue("$knownReceipts",(object?)receiptCache?.Utf8??DBNull.Value);
         wallet.Parameters.AddWithValue("$id",selected.Id);using var values=await wallet.ExecuteReaderAsync(token);
         if(!await values.ReadAsync(token))throw new LocalEntryLeaseException();
         return BindCarrySnapshot(account,new(account.OwnerGuid,account.Epoch,selected.Id,selected.Revision,weapons.ToImmutable())
         {
             Items=items.ToImmutable(),Gold=values.GetInt64(0),Coin=values.GetInt64(1),PersonalCargoCapacity=checked((ushort)values.GetInt32(2)),
-            Receipts=JsonSerializer.Deserialize<ImmutableDictionary<string,LocalRewardReceipt>>(values.GetString(3))??throw new InvalidDataException("Saved reward receipts are absent"),
+            Receipts=values.IsDBNull(3)?receiptCache!.Values:ReadReceiptJson(values.GetString(3)),
             AccountCargoCapacity=checked((ushort)values.GetInt32(4)),Cera=account.Cera,AccountRevision=account.AssetRevision,
             BagExpansion=checked((ushort)values.GetInt32(5)),CashPurchases=cashPurchases.ToImmutable()
         });
@@ -144,8 +146,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             bool shared=next.Cera!=before.Cera||next.AccountCargoCapacity!=before.AccountCargoCapacity||!SameCargo(before,next)||!LocalItemRules.SameCashPurchases(before,next);
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
-                Receipts=materialized.Receipts.ToImmutableDictionary(p=>p.Key,p=>before.Receipts.ContainsKey(p.Key)?p.Value:
-                    p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})};
+                Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
+                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})))};
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
                 .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
             if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
@@ -169,7 +171,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             {
                 update.Transaction=transaction;update.CommandText="""
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
-                        gold=$gold,coin=$coin,personal_capacity=$capacity,receipts_json=$receipts,state=$state,bag_expansion=$bagExpansion
+                        gold=$gold,coin=$coin,personal_capacity=$capacity,receipts_json=CAST($receipts AS TEXT),state=$state,bag_expansion=$bagExpansion
                     WHERE id=$id AND account='local' AND revision=$revision
                     AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
                         AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
@@ -179,7 +181,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 update.Parameters.AddWithValue("$state",character.State);
                 update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(character.Gameplay));
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
-                update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);update.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(materialized.Receipts));
+                update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);update.Parameters.AddWithValue("$receipts",WriteReceiptJson(materialized.Receipts));
                 update.Parameters.AddWithValue("$bagExpansion",materialized.BagExpansion);
                 update.Parameters.AddWithValue("$assetRevision",before.AccountRevision);update.Parameters.AddWithValue("$oldCera",before.Cera);LocalExpected(update,expected);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();

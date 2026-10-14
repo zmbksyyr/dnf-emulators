@@ -17,10 +17,11 @@ namespace Serve100.Tests;
 
 // Synthetic resources and native-shaped TCP reports; actual GameSession and SQLite
 // perform every death and pickup. These tests do not observe the game client's UI.
-internal static class DungeonDropIntegrationTests
+internal static partial class DungeonDropIntegrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
     }
@@ -246,12 +247,12 @@ internal static class DungeonDropIntegrationTests
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {public string Hash=>new('E',64);public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>10;}
-    private sealed class DungeonCatalog : ILocalDungeonCatalog
+    private sealed class DungeonCatalog(int monsters=2) : ILocalDungeonCatalog
     {
         private static readonly LocalDungeonDefinition Definition=new(3,1,0,1,0,new(0,0,100,[new(101,5,0),new(102,5,0)]))
             {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=DungeonDropIntegrationTests.Hash};
         public ImmutableArray<uint> Available(int gate,byte level)=>gate==2&&level>=1?[3U]:[];
-        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3&&Available(gate,level).Contains(id)?Definition:null;
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3&&Available(gate,level).Contains(id)?Definition with {Start=Definition.Start with {Monsters=Enumerable.Range(0,monsters).Select(i=>new LocalDungeonMonster((uint)(101+i),5,0)).ToImmutableArray()}}:null;
     }
     private sealed class CommitFaultStore(SqliteStateStore actual) : ILocalAssetsStore
     {
@@ -292,7 +293,7 @@ internal static class DungeonDropIntegrationTests
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;public LocalCharacter Character=>Account.Selected!;
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>_deadline.Token;
-        public static async Task<Fixture> Create()
+        public static async Task<Fixture> Create(int monsters=2)
         {
             string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -311,7 +312,7 @@ internal static class DungeonDropIntegrationTests
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
-                    executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(),executor,store,quests,clientDelegatedCombat:true);
+                    executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters),executor,store,quests,clientDelegatedCombat:true);
                     executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,drops);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);

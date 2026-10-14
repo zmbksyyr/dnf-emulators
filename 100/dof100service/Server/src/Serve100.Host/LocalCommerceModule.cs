@@ -9,7 +9,7 @@ public static class LocalCommerceModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134})
+        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -32,6 +32,8 @@ public static class LocalCommerceModule
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
+                case LocalCashPackageOpenCommand open:
+                    await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));await Bag();break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
@@ -80,6 +82,7 @@ public static class LocalCommerceModule
         {
             switch(opcode)
             {
+                case 510:return new LocalCashPackageOpenCommand(packet.Sequence,LocalCommercePackets.ReadCashPackageOpen(packet.Body));
                 case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);
                 case 22:var sale=LocalCommercePackets.ReadSale(packet.Body);return new LocalSellCommand(packet.Sequence,sale.Npc,sale.Shop,sale.Rows.Select(r=>new LocalSaleInput(r.List,r.Slot,r.Count)).ToImmutableArray());
                 case 26:var dis=LocalCommercePackets.ReadDisassembly(packet.Body);return new LocalDisassembleCommand(packet.Sequence,dis.List,dis.ToolSlot,dis.Npc,dis.Slots.ToImmutableArray());

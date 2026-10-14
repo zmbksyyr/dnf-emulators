@@ -101,6 +101,13 @@ internal static class AssetsTests
         var active=new LocalDungeonState(account.OwnerGuid,1,1,LocalDungeonPhase.Ready,2,[]);
         Check.True(!LocalAssetsRules.CanMove(account,active));
         Check.True(!LocalAssetsRules.CanMove(account with {Phase=LocalEntryPhase.TownLoading},null));
+        var recovery=new LocalTownRecovery(account.OwnerGuid,account.Epoch,account.Selected!.Id,Guid.NewGuid());
+        Check.True(!LocalAssetsRules.CanMove(account,LocalDungeonState.Empty,recovery));
+        var selectorRecovery=recovery with {SelectorOnly=true};
+        Check.True(LocalAssetsRules.CanMove(account,LocalDungeonState.Empty,selectorRecovery));
+        Check.True(!LocalAssetsRules.CanMove(account,active,selectorRecovery));
+        Check.True(!LocalAssetsRules.CanMove(account,active with {Phase=LocalDungeonPhase.Loading},selectorRecovery));
+        Check.True(!LocalAssetsRules.CanMove(account with {Phase=LocalEntryPhase.TownLoading},LocalDungeonState.Empty,selectorRecovery));
         return Task.CompletedTask;
     }
     private static SqliteConnection Open(string database)

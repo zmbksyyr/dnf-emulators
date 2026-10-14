@@ -25,6 +25,10 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
     {
         definition=definition.Replace("\r","");
+        if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))
+            return LocalPvfCashDisguiseTemplates.Parse(id,definition,hash);
+        if(!equipment && id is 490709750 or 490709751 or 490709752)
+            return LocalPvfCashPackageUse.ParseReward(id,definition,hash);
         if(!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[usable cera package]` 0")
             return LocalPvfCashPackageTemplates.Parse(id,definition,hash);
         string? emblemTarget=id switch {>=2500000 and <=2500004=>"`[A socket]`",>=2510000 and <=2510004=>"`[B socket]`",

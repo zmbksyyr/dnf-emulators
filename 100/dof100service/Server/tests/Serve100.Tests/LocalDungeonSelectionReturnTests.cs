@@ -115,6 +115,8 @@ internal static class LocalDungeonSelectionReturnTests
         string unopenedFacts=Facts(path);
         var unopened=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
         Check.Equal(LocalRevivalStatus.Returned,unopened.Result);Check.True(unopened.CancelledSelector);
+        Check.True(unopened.Recovery is {SelectorOnly:false});
+        Check.True(!LocalAssetsRules.CanMove(unopened.Account,unopened.Run,unopened.Recovery));
         Check.Equal(unopenedFacts,Facts(path));
         Check.Equal("Restored",(await session.SubmitAsync(new LocalTownRecoveryConfirmedCommand())).Status);
         Check.Equal("SelectorOpened",(await session.SubmitAsync(new LocalDungeonSelectCommand(0))).Status);
@@ -138,6 +140,9 @@ internal static class LocalDungeonSelectionReturnTests
         Sql(path,"CREATE TRIGGER fixture_no_write BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'unexpected selector write'); END;");
         var returned=(LocalRevivalOutcome)(await session.SubmitAsync(new LocalDungeonSelectionReturnCommand())).Outcome!;
         Check.True(returned.CancelledSelector && returned.Recovery!.Current(returned.Account));
+        Check.True(returned.Recovery is {SelectorOnly:true});
+        Check.True(LocalAssetsRules.CanMove(returned.Account,returned.Run,returned.Recovery));
+        Check.True(!LocalAssetsRules.CanMove(returned.Account,returned.Run,returned.Recovery! with {SelectorOnly=false}));
         Check.Equal(LocalDungeonPhase.Idle,session.Snapshot.Get<LocalDungeonState>()!.Phase);
         Check.Equal(space,session.Snapshot.Get<LocalDungeonActorSpace>()!);
         Check.Equal(LocalDungeonSettlementState.Empty,session.Snapshot.Get<LocalDungeonSettlementState>()!);
@@ -230,6 +235,11 @@ internal static class LocalDungeonSelectionReturnTests
         // Independent synthetic vectors: no C132 ACK, then the existing native 23/24 teardown.
         Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,51)).Body);
         Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,51)).Body);Check.Equal(before,Facts(path));
+        // Observed C132518 -> C64521 has no intervening C35. Assets remain ready
+        // after selector cancellation, while the following15/16 still fail until35.
+        Check.True(session.Snapshot.Get<LocalTownRecovery>() is {SelectorOnly:true});
+        Check.True(LocalAssetsRules.CanMove(session.Snapshot.Get<LocalAccountSnapshot>()!,
+            session.Snapshot.Get<LocalDungeonState>(),session.Snapshot.Get<LocalTownRecovery>()));
         await LocalEntryTests.Send(socket,132,[],52);
         Check.Bytes(area,(await LocalEntryTests.ReadExpected(socket,0,23,52)).Body);
         Check.Bytes(town,(await LocalEntryTests.ReadExpected(socket,0,24,52)).Body);Check.Equal(before,Facts(path));

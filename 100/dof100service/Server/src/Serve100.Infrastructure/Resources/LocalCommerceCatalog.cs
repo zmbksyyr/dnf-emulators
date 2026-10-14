@@ -16,7 +16,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    private LocalCashPackageOffer? _autumnPackage;
     public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
+        .Concat(_autumnPackage?.Contents.Select(r=>r.Template.TemplateId)??[])
+        .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();
     public LocalCommerceCatalog(PvfResourceProvider resources)=>_resources=new(resources);
     public static LocalCommerceCatalog Parse(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices)
@@ -102,6 +105,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPvfCashPackageCatalog.Prepare(_resources)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        _autumnPackage=LocalPvfCashPackageUse.Prepare(_resources);
+        foreach(var offer in LocalPvfCashDisguiseCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalPvfCashMaterialCatalog.Prepare(_resources)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
@@ -134,8 +140,18 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     {
         Ready();
         if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
-            || !room.NpcTemplates.Contains(npc) || !_dungeonShops.Contains((npc,shop)))
+            || !HasDungeonMerchant(dungeon,room,npc) || !_dungeonShops.Contains((npc,shop)))
             throw new InvalidDataException("NPC/shop is absent from the cleared dungeon room");
+    }
+    private static bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
+    {
+        if(room.NpcTemplates.Contains(npc))return true;
+        // The matched client exposes Delilah after quest3170 clears map57918,
+        // although that map has no static NPC row. Keep this observed exception
+        // scoped to its exact quest maze and boss room; run/clear gates stay in Game.
+        return npc==1000 && dungeon.Id==13 && dungeon.MazeIndex==2
+            && dungeon.QuestConnections.SetEquals(new ushort[]{3170})
+            && room.MapId==57918 && room.X==dungeon.BossX && room.Y==dungeon.BossY;
     }
     public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
     {
@@ -144,6 +160,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)
     {Ready();return _cash.GetValueOrDefault(commodity)??throw new InvalidDataException("Cash recovery product is unavailable or requires a special delivery owner");}
+    public LocalCashPackageOffer ResolvePackage(uint template)
+    {Ready();return _autumnPackage is {} package && package.Template.TemplateId==template?package:throw new InvalidDataException("Cash package opening is unavailable");}
     public uint SalePrice(uint template)
     {Ready();return _sale.TryGetValue(template,out uint price)?price:throw new InvalidDataException("Sale product is unavailable or requires unsupported rules");}
     public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)

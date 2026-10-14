@@ -62,7 +62,7 @@ public static partial class LocalAssetsRules
     public const ushort FirstBagSlot=9,LastBagSlot=64,WeaponSlot=12;
     public static bool CanProject(LocalAccountSnapshot account)=>account.Selected is not null
         && account.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady;
-    public static bool CanMove(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)=>recovery?.Current(account)!=true && account.Selected is not null
+    public static bool CanMove(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)=>!(recovery is {SelectorOnly:false} pending && pending.Current(account)) && account.Selected is not null
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
