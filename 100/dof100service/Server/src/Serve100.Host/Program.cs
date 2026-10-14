@@ -321,7 +321,10 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(var townResource in towns.ResourceProbes)
                 log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);
             log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",count);
-            log.LogInformation("LocalTownRoutesReady Areas={Count} SupportedAreas=38/0..3:39/0..4:40/0..4 CollisionGeometry=PENDING",townCount);
+            foreach(var gap in towns.CatalogGaps)
+                log.LogWarning("LocalTownRoutingGap Town={Town} Area={Area} Path={Path} Reason={Reason}",gap.Town,gap.Area,gap.Path,gap.Reason);
+            log.LogInformation("LocalTownRoutesReady Towns={Towns} DeclaredAreas={Declared} PreparedAreas={Count} RouteDeclarations={Routes} Gaps={Gaps} CollisionGeometry=PENDING",
+                towns.TownCount,towns.DeclaredAreaCount,townCount,towns.DeclaredRouteCount,towns.CatalogGaps.Length);
             log.LogInformation("LocalDungeonCatalogReady Gate=2 OrdinaryDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
             log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,questCount,commerceCount,itemCount);
         }

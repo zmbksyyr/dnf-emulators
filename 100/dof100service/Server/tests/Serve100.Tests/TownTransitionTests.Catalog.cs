@@ -1,0 +1,88 @@
+using Serve100.Game;
+
+namespace Serve100.Tests;
+
+internal static partial class TownTransitionTests
+{
+    internal static IEnumerable<(string, Func<Task>)> CatalogCases()
+    {
+        yield return ("Town catalog real TCP Sky Castle high-town roads and nonzero room source survive repeat and reconnect", CatalogRoadsAndRoom);
+        yield return ("Town catalog real TCP missing quest and ordinary gate refusals preserve connection and durable position", CatalogRefusals);
+    }
+
+    private static async Task CatalogRoadsAndRoom()
+    {
+        await using var f = await Fixture.Create(townRoutes: TownRouteCatalogTests.CatalogRoutes()); ushort id;
+        using (var initial = await Open(f)) { id = await CreateReady(initial, "CATALOGROAD"); }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        SeedTownCharacter(f, id, 17, new(40, 3, 501, 211, 2), 3159, 3161);
+        using (var client = await Open(f))
+        {
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, 40, 3, 501, 211, 2, state: 0);
+            AssertCharacter(f, 40, 3, 501, 211, 2, 0);
+            byte[] toSky = TownBody(town: 40, area: 7, x: 780, y: 250, direction: 6, previousTown: 40, previousArea: 3);
+            await LocalEntryTests.Send(client, 36, toSky, 300); await ReadAreaAndTown(client, 300, id, 40, 7, 780, 250, 6);
+            AssertCharacter(f, 40, 7, 780, 250, 6, 1);
+            var selected = f.State.Selected; string rows = CharacterRows(f.Database); int commits = f.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client, 36, toSky, 301); await ReadAreaAndTown(client, 301, id, 40, 7, 780, 250, 6);
+            Check.True(ReferenceEquals(selected, f.State.Selected)); Check.Equal(rows, CharacterRows(f.Database)); Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
+            await LocalEntryTests.Send(client, 36, TownBody(town: 40, area: 3, x: 620, y: 230, direction: 1, previousTown: 40, previousArea: 7), 302);
+            await ReadAreaAndTown(client, 302, id, 40, 3, 620, 230, 1); AssertCharacter(f, 40, 3, 620, 230, 1, 2);
+            await LocalEntryTests.Send(client, 36, toSky, 303); await ReadAreaAndTown(client, 303, id, 40, 7, 780, 250, 6);
+            await LocalEntryTests.Send(client, 36, TownBody(town: 115, area: 54, x: 812, y: 347, direction: 7, previousTown: 40, previousArea: 7), 304);
+            await ReadAreaAndTown(client, 304, id, 115, 54, 812, 347, 7); AssertCharacter(f, 115, 54, 812, 347, 7, 4);
+            await LocalEntryTests.Send(client, 36, TownBody(x: 873, y: 253, previousTown: 115, previousArea: 54), 305);
+            await ReadAreaAndTown(client, 305, id, 38, 1, 873, 253, 5); AssertCharacter(f, 38, 1, 873, 253, 5, 5);
+            AssertReturnPoint(f, new(115, 54, 812, 347, 7));
+            await LocalEntryTests.Send(client, 1418, [], 306); await ReadRoomReturn(client, 306, id, 812, 347, town: 115, area: 54, direction: 7);
+            AssertCharacter(f, 115, 54, 812, 347, 7, 6);
+            rows = CharacterRows(f.Database); commits = f.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client, 1418, [], 307); await ReadRoomReturn(client, 307, id, 812, 347, town: 115, area: 54, direction: 7);
+            Check.Equal(rows, CharacterRows(f.Database)); Check.Equal(commits, f.Boundary.SuccessfulSaveCommits); await Heartbeat(client, 308);
+        }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        using (var client = await Open(f))
+        {
+            // Selection evaluates this saved nonzero area and its completed
+            // quest. The room's default tuple is not the saved return point.
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+            AssertCharacter(f, 38, 1, 450, 234, 5, 7); AssertReturnPoint(f, new(115, 54, 812, 347, 7));
+            Check.Equal((byte)1, f.State.Selected!.Gameplay.Quests.Cleared[3161]);
+            await LocalEntryTests.Send(client, 1418, [], 309); await ReadRoomReturn(client, 309, id, 812, 347, town: 115, area: 54, direction: 7);
+            AssertCharacter(f, 115, 54, 812, 347, 7, 8); await Heartbeat(client, 310);
+        }
+    }
+
+    private static async Task CatalogRefusals()
+    {
+        await using var f = await Fixture.Create(townRoutes: TownRouteCatalogTests.CatalogRoutes()); ushort id;
+        using (var initial = await Open(f)) { id = await CreateReady(initial, "CATALOGDENY"); }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        SeedTownCharacter(f, id, 17, new(40, 3, 501, 211, 2), 3159);
+        using (var client = await Open(f))
+        {
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, 40, 3, 501, 211, 2, state: 0);
+            await RefusedTownChange(f, client, TownBody(town: 40, area: 7, previousTown: 40, previousArea: 3), 320);
+            await RefusedTownChange(f, client, TownBody(town: 255, area: 0, previousTown: 40, previousArea: 3), 322);
+            AssertCharacter(f, 40, 3, 501, 211, 2, 0);
+            await LocalEntryTests.Send(client, 36, TownBody(area: 0, x: 440, y: 320, direction: 6, previousTown: 40, previousArea: 3), 324);
+            await ReadAreaAndTown(client, 324, id, 38, 0, 440, 320, 6); AssertCharacter(f, 38, 0, 440, 320, 6, 1);
+        }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        SeedTownCharacter(f, id, 17, new(115, 0, 600, 400, 2), 3159);
+        using (var client = await Open(f))
+        {
+            // An ordinary [gate] outside38/1 does not turn selection into a room.
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, 115, 0, 600, 400, 2, state: 0);
+            AssertCharacter(f, 115, 0, 600, 400, 2, 1); Check.True(f.State.Selected!.RoomReturnPoint is null);
+            var selected = f.State.Selected; string rows = CharacterRows(f.Database); int commits = f.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client, 1418, [], 326);
+            Check.Bytes([0, 0], (await LocalEntryTests.ReadExpected(client, 1, 1418, 326)).Body); await Heartbeat(client, 327);
+            Check.True(ReferenceEquals(selected, f.State.Selected)); Check.Equal(rows, CharacterRows(f.Database)); Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
+            await RefusedTownChange(f, client, TownBody(previousTown: 115, previousArea: 0), 328);
+            await LocalEntryTests.Send(client, 36, TownBody(town: 40, area: 3, x: 550, y: 210, direction: 1, previousTown: 115), 330);
+            await ReadAreaAndTown(client, 330, id, 40, 3, 550, 210, 1); AssertCharacter(f, 40, 3, 550, 210, 1, 2);
+            await Heartbeat(client, 331);
+        }
+    }
+}

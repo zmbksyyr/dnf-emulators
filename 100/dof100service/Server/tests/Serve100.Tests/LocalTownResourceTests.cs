@@ -220,6 +220,7 @@ internal static class LocalTownResourceTests
 
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        foreach(var test in TownRouteCatalogTests.Cases()) yield return test;
         yield return ("Synthetic town resources: known edges native limits and room fallback without inferred collision", Boundaries);
         yield return ("Synthetic town resource parser rejects missing ambiguous conditional and truncated definitions", InvalidDefinitions);
         yield return ("Synthetic town PVF startup bounded reads immutable cache hashes and no missing-resource fallback", ProviderStartup);
@@ -534,7 +535,12 @@ internal static class LocalTownResourceTests
         }
         Check.Bytes(bytes,File.ReadAllBytes(path));rows.Remove("map/synthetic/magicguild.map");
         string missing=Path.Combine(directory,"missing-guild.pvf");File.WriteAllBytes(missing,Archive(rows));
-        using(var provider=new PvfResourceProvider(missing))Check.Throws<FileNotFoundException>(()=>new LocalTownRoutes(provider).Prepare());
+        using(var provider=new PvfResourceProvider(missing))
+        {
+            var partial=new LocalTownRoutes(provider);Check.Equal(12,partial.Prepare());
+            Check.True(partial.CatalogGaps.Any(gap=>gap.Path.Equals("map/synthetic/magicguild.map",StringComparison.OrdinalIgnoreCase)));
+            Check.True(!partial.AllowsPosition(ConnectionCharacter(22,3156),new(40,2,55,270,5)));
+        }
         return Task.CompletedTask;
     }
 
@@ -601,7 +607,11 @@ internal static class LocalTownResourceTests
         Check.Bytes(bytes,File.ReadAllBytes(path));
         rows.Remove("map/synthetic/hendon_city.map");string missing=Path.Combine(directory,"missing-city.pvf");File.WriteAllBytes(missing,Archive(rows));
         using(var provider=new PvfResourceProvider(missing))
-            Check.Throws<FileNotFoundException>(()=>new LocalTownRoutes(provider).Prepare());
+        {
+            var partial=new LocalTownRoutes(provider);Check.Equal(7,partial.Prepare());
+            Check.True(partial.CatalogGaps.Any(gap=>gap.Path.Equals("map/synthetic/hendon_city.map",StringComparison.OrdinalIgnoreCase)));
+            Check.True(!partial.AllowsPosition(ConnectionCharacter(22,3156,3186),new(39,1,300,250,5)));
+        }
         return Task.CompletedTask;
     }
 
@@ -609,7 +619,8 @@ internal static class LocalTownResourceTests
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(14, routes.Prepare());AssertConnection(routes,sharedRoom:true);AssertHendon(routes,west:true);AssertWest(routes);
+        var routes = new LocalTownRoutes(provider); Check.Equal(457, routes.Prepare());AssertConnection(routes,sharedRoom:true);
+        TownRouteCatalogTests.ValidateActualResources(routes).GetAwaiter().GetResult();
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
         var quest=quests.Get(3156)!;Check.Equal(LocalQuestKind.ReachRange,quest.Kind);Check.Equal(1,quest.Subtype);
         Check.True(quest.Data.SequenceEqual(new[]{38,3,445,115,400,300}));Check.True(quest.Materials.IsEmpty && quest.Rewards.IsEmpty);
@@ -629,7 +640,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(18, routes.ResourceProbes.Length);
+        Check.Equal(600, routes.ResourceProbes.Length);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));
         Check.Equal((int?)2, routes.DungeonGate(38, 2));

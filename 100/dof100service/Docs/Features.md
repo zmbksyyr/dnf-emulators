@@ -7,7 +7,8 @@
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复 | NOT_OBSERVED |
 | TOWN-38 | 38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、任务资格与返回点恢复 | LocalTownRoutes/LocalEntry/Town测试 | 动态回环TCP、原生36拒绝保活、完成态资格、共享状态和事务 | 38/0→38/2已实测；新增桥/贝尔玛尔路线及拒绝画面NOT_OBSERVED，由用户验收 |
-| TOWN-WEST-COAST | 39/0↔40/0、西海岸40/0..4明确道路、任务资格、共用房间与完整返回点 | LocalTownRoutes/LocalEntry存储；[规则与边界](Modules/Town.md#西海岸道路与共用房间) | 资源条件与有向边、独立SQLite与真实TCP、重复拒绝保活及重连 | NOT_OBSERVED；进入西海岸、分区与房间往返由用户验收，选图及40/5..8未接入 |
+| TOWN-WEST-COAST | 39/0↔40/0、西海岸全声明区域资格与40/3↔40/7、共用房间和完整返回点 | LocalTownRoutes/TownRouteCatalog/LocalEntry；[规则与边界](Modules/Town.md#西海岸道路与共用房间) | PVF目录、真实TCP和SQLite、重复拒绝保活及重连 | NOT_OBSERVED；3160→3161任务资格保留，选图仍独立验收 |
+| TOWN-CATALOG | 全town索引/base/phase图的普通与动画道路、AND/OR/关闭条件和匹配房间入口 | TownRouteCatalog；[缺口与事件边界](Modules/Town.md#剧情地图特殊入口与具体缺口) | 92town/462area盘点、457可读base、600probe、全目录规则及实际PVF与代表TCP | NOT_OBSERVED；缺图、off/in-progress、频道模式、事件差异及其他传送类型明确保留，不能报告全部传送完成 |
 | DUNGEON-GRAN-ENTRY | 格兰普通选图、入图和首房间加载 | LocalDungeon/LocalDungeonCatalog/LocalDungeonFlow | 独立字节、真实TCP、实际PVF、重复请求、旧owner、断线与正常重启 | 幽暗密林普通难度首房间ACCEPTED；其他副本UI未验收 |
 | EQUIPMENT-WEAPON-PROJECTION | 已保存普通武器的读取、外观与穿戴投影 | LocalEquippedWeapon/LocalEntry存储/LocalEntryPackets | 独立字节、升级/回滚/约束、城镇与副本TCP、替换owner和重启 | 生锈的武士刀、屠戮之刃的穿戴及物攻面板已观察；背包、在线穿脱及全部特殊效果未验收 |
 | ASSET-WEAPON-MOVE | 已保存普通武器包格9..64↔穿戴槽12，穿脱、交换与恢复 | LocalAssets/LocalAssetsPackets/LocalAssetsModule；[合同](Modules/Assets.md) | 独立请求/成功/拒绝字节、实例和opaque守恒、SQLite回滚、真实TCP、取消/未知COMMIT/发送失败和重启；实际执行见候选收据 | NOT_OBSERVED，原有武器显示观察不能代替在线穿脱验收 |

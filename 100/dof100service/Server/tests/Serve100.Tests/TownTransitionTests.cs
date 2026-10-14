@@ -16,7 +16,7 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 /// <summary>Independent loopback town boundary tests. All resources and databases below are test owned; no client UI is observed.</summary>
-internal static class TownTransitionTests
+internal static partial class TownTransitionTests
 {
     // Static independent vectors generated from declared schema and test values.
     private static readonly string SyntheticRoomReturn=Convert.ToHexString(ProtocolTests.Sample("synthetic_C2S_room_return.bin"));
@@ -29,6 +29,7 @@ internal static class TownTransitionTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in CatalogCases()) yield return test;
         yield return("Town transition synthetic1418 complete frames CRC and mailbox distinction",IndependentFrames);
         yield return("Town transition real TCP room exit motion and area return commit actual coordinates",RoundTrip);
         yield return("Town transition synthetic native35 grid8 and grid9 save XY speed without replacing scene direction",NativePositionAxis);

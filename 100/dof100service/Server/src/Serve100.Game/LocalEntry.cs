@@ -170,7 +170,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // Character selection starts in the resource-backed home room.
                     // Preserve the last outdoor position as the room's exit point;
                     // dungeon movement and an interrupted login cannot choose it.
-                    if(towns?.RoomEntry(selected.Town,selected.Area,selected.Level) is {} home
+                    if(towns?.RoomEntry(selected) is {} home
                         && !towns.IsRoom(selected.Town,selected.Area))
                     {
                         var outdoor=LocalTownRules.Point(selected);

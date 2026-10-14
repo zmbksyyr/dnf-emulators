@@ -1,0 +1,301 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class TownRouteCatalogTests
+{
+    // Independent, asset-free PVF grammar fixtures. They do not assert collision
+    // geometry or observed client UI, and do not load production/player data.
+    public static IEnumerable<(string, Func<Task>)> Cases()
+    {
+        yield return ("Town catalog synthetic high towns and areas preserve directed edges and legal signed exit rectangles", DirectedCatalog);
+        yield return ("Town catalog area permissions preserve zero levels completed AND OR and forbidden quests", AreaQualifications);
+        yield return ("Town catalog ordinary route AND OR close and unsupported conditions never grant unqualified roads", RouteQualifications);
+        yield return ("Town catalog shared room requires declared animated entrance and exact return source", SharedRoom);
+        yield return ("Town catalog missing maps unknown destinations and conflicting roads remain isolated gaps", CatalogIsolation);
+        yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
+        yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
+    }
+
+    private static LocalTownPoint Point(ushort town, ushort area, ushort x = 100, ushort y = 200, byte direction = 5) =>
+        new(town, area, x, y, direction);
+
+    internal static LocalCharacter Character(byte level, params ushort[] cleared)
+    {
+        var template = new LocalEntryTests.SyntheticTemplates().Get(0)!;
+        return new(1, 0, "CATALOG", 0, level, 1, 0, template.Stats, 38, 0, 100, 200, 5, 0, template.SourceHash)
+        {
+            Gameplay = LocalGameplayProfile.Empty with
+            {
+                Quests = LocalQuestState.Empty with { Cleared = cleared.ToImmutableDictionary(id => id, _ => (byte)2) }
+            }
+        };
+    }
+
+    private static string Ordinary(params string[] rows) =>
+        "[town movable area]\n" + string.Join('\n', rows) + "\n[/town movable area]\n";
+    private static string Animated(ushort town, ushort area) =>
+        $"[town movable area with animation]\n[movable area]\n[area]\n-10 20 0 0\n[move town]\n{town} {area}\n[basic animation]\n`synthetic/gate.ani`\n[/movable area]\n[/town movable area with animation]\n";
+    private static string Quests(string tag, params ushort[] ids) =>
+        $"[{tag}]\n{string.Join(' ', ids)}\n[/{tag}]\n";
+    private static string Permission(string body) => "[permission]\n" + body + "[/permission]\n";
+    private static string Phase(string condition, ushort id, int slot) =>
+        $"[phase shift]\n[condition]\n`[{condition}]` {id}\n[phase Index]\n{slot}\n[/phase shift]\n";
+
+    private sealed class CatalogFixture
+    {
+        internal readonly Dictionary<ushort, string> Towns = [];
+        internal readonly Dictionary<string, string> Maps = new(StringComparer.OrdinalIgnoreCase);
+        internal CatalogFixture()
+        {
+            Add(38, 0, "outdoor", Ordinary("0 0 0 0 38 1"));
+            Add(38, 1, "seria_room", Ordinary("858 103 30 300 38 0 433 311 0 0 -1 -1"), marker: "`[gate]` 450 234");
+        }
+        internal static string Path(string name) => "map/synthetic/" + name + ".map";
+        internal void Add(ushort town, ushort area, string name, string? map = null, string permission = "",
+            string marker = "`[normal]`", params string[] phases)
+        {
+            string phase = phases.Length == 0 ? "" : "[phase]\n" + string.Join(' ', phases.Select(path => "`" + Path(path) + "`")) + "\n[/phase]\n";
+            Towns[town] = Towns.GetValueOrDefault(town, "") + $"[area]\n{area} `{Path(name)}`\n{phase}{permission}{marker}\n[/area]\n";
+            if (map is not null) Maps[Path(name)] = map;
+        }
+        internal void Rules(ushort town, string rules) => Towns[town] = rules + Towns[town];
+        internal LocalTownRoutes Parse() => LocalTownRoutes.ParseCatalog(Towns, Maps);
+    }
+
+    private static void Gap(LocalTownRoutes routes, ushort town, ushort area, string name) =>
+        Check.True(routes.CatalogGaps.Any(gap => gap.Town == town && gap.Area == area
+            && gap.Path.Equals(CatalogFixture.Path(name), StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(gap.Reason)), $"Missing explicit catalog gap for {town}/{area} {name}");
+
+    private static Task DirectedCatalog()
+    {
+        var f = new CatalogFixture();
+        f.Add(88, 0, "hub", Ordinary("-90 -20 0 0 88 54", "0 0 50 50 120 0"));
+        f.Add(88, 54, "high_area", Ordinary("0 0 10 10 135 0"));
+        f.Add(120, 0, "cross", Ordinary("-300 0 0 20 88 0"));
+        f.Add(135, 0, "last", Ordinary("0 0 10 0 88 54"));
+        var routes = f.Parse(); var character = Character(0);
+        Check.Equal(4, routes.TownCount); Check.Equal(6, routes.DeclaredAreaCount); Check.Equal(6, routes.Prepare());
+        foreach (var (from, to) in new[] { (Point(88, 0), Point(88, 54)), (Point(88, 0), Point(120, 0)),
+                     (Point(120, 0), Point(88, 0)), (Point(88, 54), Point(135, 0)), (Point(135, 0), Point(88, 54)) })
+            Check.True(routes.AllowsTransition(character, from, to), $"Declared road {from.Town}/{from.Area}->{to.Town}/{to.Area}");
+        Check.True(!routes.AllowsTransition(character, Point(88, 54), Point(88, 0)), "Reverse roads are not inferred");
+        Check.True(!routes.AllowsTransition(character, Point(88, 0), Point(135, 0)), "Reachability is not a direct road");
+        Check.True(routes.AllowsPosition(character, Point(88, 54, 32767, 32767)));
+        Check.True(!routes.AllowsPosition(character, Point(88, 54, 32768, 0)));
+        Check.True(!routes.AllowsTransition(character, Point(88, 0, direction: 8), Point(88, 54)));
+        var probes = routes.ResourceProbes;
+        f.Towns.Clear(); f.Maps.Clear();
+        Check.Equal(6, routes.Prepare()); Check.Equal(probes, routes.ResourceProbes);
+        Check.True(routes.AllowsTransition(character, Point(135, 0), Point(88, 54)), "Preparation owns an immutable snapshot");
+        return Task.CompletedTask;
+    }
+
+    private static Task AreaQualifications()
+    {
+        var f = new CatalogFixture();
+        f.Add(88, 0, "unrestricted", Ordinary(), Permission("[need level]\n0\n"));
+        f.Add(88, 1, "all", Ordinary(), Permission("[need level]\n17\n" + Quests("need quest", 501, 502)));
+        f.Add(88, 2, "any", Ordinary(), Permission(Quests("need quest or", 503, 504)));
+        f.Add(88, 3, "except", Ordinary(), Permission(Quests("except quest", 505, 506)));
+        f.Add(88, 4, "closed", Ordinary(), Permission(Quests("except quest", 507, 508)));
+        f.Add(88, 5, "off", Ordinary(), Permission(Quests("off quest", 509)));
+        f.Add(88, 6, "progress", Ordinary(), Permission(Quests("in progress quest", 510)));
+        var routes = f.Parse();
+        Check.True(routes.AllowsPosition(Character(0), Point(38, 0)), "No permission means level-zero unrestricted");
+        Check.True(routes.AllowsPosition(Character(0), Point(88, 0)), "Explicit need level zero is valid");
+        Check.True(!routes.AllowsPosition(Character(16, 501, 502), Point(88, 1)));
+        Check.True(!routes.AllowsPosition(Character(17, 501), Point(88, 1)));
+        Check.True(routes.AllowsPosition(Character(17, 501, 502), Point(88, 1)));
+        Check.True(!routes.AllowsPosition(88, 1, 100, 100, 200), "Level-only API cannot establish completed quests");
+        Check.True(!routes.AllowsPosition(Character(0), Point(88, 2)));
+        foreach (ushort quest in new ushort[] { 503, 504 }) Check.True(routes.AllowsPosition(Character(0, quest), Point(88, 2)));
+        Check.True(routes.AllowsPosition(Character(0), Point(88, 3)) && routes.AllowsPosition(Character(0), Point(88, 4)));
+        foreach (var (area, quest) in new (ushort, ushort)[] { (3, 505), (3, 506), (4, 507), (4, 508) })
+        {
+            Check.True(!routes.AllowsPosition(Character(0, quest), Point(88, area)));
+            var zero = Character(0, quest); zero = zero with { Gameplay = zero.Gameplay with { Quests = zero.Gameplay.Quests with { Cleared = zero.Gameplay.Quests.Cleared.SetItem(quest, 0) } } };
+            Check.True(routes.AllowsPosition(zero, Point(88, area)), "Zero cleared value does not close an area");
+        }
+        var active = Character(100, 501);
+        active = active with { Gameplay = active.Gameplay with { Quests = active.Gameplay.Quests with
+        { Active = ImmutableDictionary<ushort, LocalActiveQuest>.Empty.Add(502, new("synthetic", [0], ImmutableHashSet<string>.Empty)) } } };
+        Check.True(!routes.AllowsPosition(active, Point(88, 1)), "Active with zero remaining is not cleared");
+        Check.True(!routes.AllowsPosition(Character(100, 509, 510), Point(88, 5)) && !routes.AllowsPosition(active, Point(88, 6)));
+        Gap(routes, 88, 5, "off"); Gap(routes, 88, 6, "progress");
+        return Task.CompletedTask;
+    }
+
+    private static Task RouteQualifications()
+    {
+        var f = new CatalogFixture();
+        f.Add(88, 0, "gates", Ordinary("0 0 1 1 88 1\n" + Quests("quest condition", 601, 602),
+            "0 0 1 1 88 2\n" + Quests("quest condition or", 603, 604),
+            "0 0 1 1 88 3\n" + Quests("close quest condition", 605, 606),
+            "0 0 1 1 88 4\n[check condition]\n99\n[/check condition]", "0 0 1 1 88 5",
+            "0 0 1 1 88 6\n" + Quests("quest condition", 601, 602) + Quests("quest condition or", 603, 604) + Quests("close quest condition", 605, 606),
+            "0 0 1 1 88 7\n[check condition]\n1\n[/check condition]"));
+        for (ushort area = 1; area <= 7; area++) f.Add(88, area, "gate_target" + area, Ordinary());
+        var routes = f.Parse(); var from = Point(88, 0);
+        Check.True(!routes.AllowsTransition(Character(100, 601), from, Point(88, 1)));
+        Check.True(routes.AllowsTransition(Character(0, 601, 602), from, Point(88, 1)));
+        foreach (ushort quest in new ushort[] { 603, 604 }) Check.True(routes.AllowsTransition(Character(0, quest), from, Point(88, 2)));
+        Check.True(!routes.AllowsTransition(Character(100), from, Point(88, 2)));
+        Check.True(routes.AllowsTransition(Character(0), from, Point(88, 3)));
+        foreach (ushort quest in new ushort[] { 605, 606 }) Check.True(!routes.AllowsTransition(Character(100, quest), from, Point(88, 3)));
+        Check.True(!routes.AllowsTransition(Character(100, 601, 602, 603, 604, 605, 606), from, Point(88, 4)));
+        Check.True(routes.AllowsTransition(Character(0), from, Point(88, 5)), "Unknown predicate isolates only its road");
+        Check.True(routes.AllowsTransition(Character(0, 601, 602, 603), from, Point(88, 6)));
+        foreach (var character in new[] { Character(100, 601, 603), Character(100, 601, 602), Character(100, 601, 602, 604, 605) })
+            Check.True(!routes.AllowsTransition(character, from, Point(88, 6)), "AND, OR and close clauses compose on one road");
+        Check.True(!routes.AllowsTransition(Character(100), from, Point(88, 7)), "Known check modes still require authoritative channel/scene state");
+        Gap(routes, 88, 0, "gates");
+        return Task.CompletedTask;
+    }
+
+    private static Task SharedRoom()
+    {
+        var f = new CatalogFixture();
+        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 88 0 700 400 0 0 120 0 610 420 0 0 -1 -1");
+        f.Add(88, 0, "room_source", Ordinary() + Animated(38, 1), Permission(Quests("need quest", 701)));
+        f.Add(88, 7, "no_return", Ordinary() + Animated(38, 1));
+        f.Add(120, 0, "ordinary_gate", Ordinary(), marker: "`[gate]` 474 234");
+        var routes = f.Parse(); var outside = Point(88, 0, 711, 421, 7); var character = Character(100, 701) with { Town = 88, Area = 0 };
+        Check.True(routes.IsRoom(38, 1) && !routes.IsRoom(120, 0) && !routes.IsRoom(88, 7));
+        Check.Equal(Point(38, 1, 450, 234), routes.RoomEntryPoint);
+        Check.Equal(routes.RoomEntryPoint, routes.RoomEntry(character));
+        Check.True(routes.RoomEntry(character with { Gameplay = LocalGameplayProfile.Empty }) is null);
+        Check.True(routes.RoomEntry(character with { Town = 88, Area = 7 }) is null, "An animation alone does not establish its return source");
+        Check.True(routes.RoomEntry(character with { Town = 120, Area = 0 }) is null, "A return tuple and gate alone do not establish entrance");
+        Check.True(routes.AllowsTransition(character, outside, Point(38, 1, 873, 253)));
+        Check.True(routes.AllowsTransition(character, Point(38, 1), outside));
+        Check.True(!routes.AllowsTransition(character, Point(88, 7), Point(38, 1)));
+        Check.Equal(Point(38, 0, 433, 311), routes.RoomExit(38, 1, 100));
+        Check.True(routes.RoomExit(120, 0, 100) is null);
+        return Task.CompletedTask;
+    }
+
+    private static Task CatalogIsolation()
+    {
+        var f = new CatalogFixture();
+        f.Add(88, 0, "isolated", Ordinary("0 0 1 1 88 1", "0 0 1 1 88 2", "0 0 1 1 99 0",
+            "0 0 -1 2 88 3", "0 0 1 1 256 0", "0 0 1 1 88 256", "0 0 1 1 88 4"));
+        f.Add(88, 1, "readable", Ordinary()); f.Add(88, 2, "missing");
+        f.Add(88, 3, "negative_extent", Ordinary()); f.Add(88, 4, "survivor", Ordinary());
+        f.Add(120, 0, "conflict", Ordinary("0 0 1 1 88 1\n" + Quests("quest condition", 801),
+            "10 10 1 1 88 1\n" + Quests("quest condition", 802), "0 0 1 1 88 4"));
+        var routes = f.Parse(); var character = Character(100, 801, 802); var from = Point(88, 0);
+        Check.Equal(8, routes.DeclaredAreaCount); Check.Equal(7, routes.Prepare());
+        foreach (var target in new[] { Point(88, 2), Point(88, 3), Point(99, 0), Point(256, 0), Point(88, 256) })
+            Check.True(!routes.AllowsTransition(character, from, target), "Missing or invalid declarations cannot grant roads");
+        Check.True(!routes.AllowsPosition(character, Point(88, 2)) && !routes.AllowsPosition(character, Point(99, 0)));
+        Check.True(routes.AllowsTransition(character, from, Point(88, 1)) && routes.AllowsTransition(character, from, Point(88, 4)));
+        Check.True(!routes.AllowsTransition(character, Point(120, 0), Point(88, 1)), "Conflicting qualifications are never overwritten");
+        Check.True(routes.AllowsTransition(character, Point(120, 0), Point(88, 4)));
+        Gap(routes, 88, 2, "missing"); Gap(routes, 88, 0, "isolated"); Gap(routes, 120, 0, "conflict");
+        return Task.CompletedTask;
+    }
+
+    private static Task CompletedPhases()
+    {
+        var f = new CatalogFixture();
+        f.Add(120, 0, "base", Ordinary("0 0 1 1 120 1"), phases: ["phase0", "phase1", "phase2"]);
+        for (ushort area = 1; area <= 6; area++) f.Add(120, area, "phase_target" + area,
+            area == 5 ? Ordinary("0 0 1 1 120 6") : Ordinary());
+        f.Maps[CatalogFixture.Path("phase0")] = Ordinary("0 0 1 1 120 2");
+        f.Maps[CatalogFixture.Path("phase1")] = Ordinary("0 0 1 1 120 3");
+        f.Maps[CatalogFixture.Path("phase2")] = Ordinary("0 0 1 1 120 4");
+        f.Rules(120, Phase("completed quest", 900, 0) + Phase("completed quest", 100, 1)
+            + Phase("completed quest", 500, 2) + Phase("completed quest", 950, -1));
+        var routes = f.Parse(); var from = Point(120, 0);
+        // native04f4c9ff compares each satisfied slot against the entry baseline
+        // -1, not the previous selected slot: a later Index=-1 cannot replace0.
+        foreach (var (character, allowedArea) in new[] { (Character(0), (ushort)1), (Character(0, 100), (ushort)3),
+                     (Character(0, 500), (ushort)4), (Character(0, 100, 500, 900), (ushort)2),
+                     (Character(0, 900, 950), (ushort)2), (Character(0, 950), (ushort)1) })
+        {
+            for (ushort area = 1; area <= 4; area++)
+                Check.Equal(area == allowedArea, routes.AllowsTransition(character, from, Point(120, area)));
+            Check.True(routes.AllowsTransition(character, Point(120, 5), Point(120, 6)), "An area without the selected slot uses its base map");
+        }
+        var zero = Character(0, 900); zero = zero with { Gameplay = zero.Gameplay with { Quests = zero.Gameplay.Quests with { Cleared = zero.Gameplay.Quests.Cleared.SetItem(900, 0) } } };
+        Check.True(routes.AllowsTransition(zero, from, Point(120, 1)) && !routes.AllowsTransition(zero, from, Point(120, 2)));
+        return Task.CompletedTask;
+    }
+
+    private static Task EventPhases()
+    {
+        var f = new CatalogFixture();
+        f.Add(120, 0, "event_base", Ordinary("0 0 1 1 120 1", "0 0 1 1 120 2"), phases: ["event0", "event1", "confirmed"]);
+        for (ushort area = 1; area <= 5; area++) f.Add(120, area, "event_target" + area, Ordinary());
+        f.Maps[CatalogFixture.Path("event0")] = Ordinary("0 0 1 1 120 1", "0 0 1 1 120 3");
+        f.Maps[CatalogFixture.Path("event1")] = Ordinary("0 0 1 1 120 1", "0 0 1 1 120 4");
+        f.Maps[CatalogFixture.Path("confirmed")] = Ordinary("0 0 1 1 120 5");
+        f.Rules(120, Phase("by event", 1, 0) + Phase("depend townarea event", 2, 1) + Phase("completed quest", 901, 2));
+        var routes = f.Parse(); var from = Point(120, 0);
+        Check.True(routes.AllowsTransition(Character(100), from, Point(120, 1)), "Stable road is common to base and every possible event phase");
+        foreach (ushort area in new ushort[] { 2, 3, 4, 5 }) Check.True(!routes.AllowsTransition(Character(100), from, Point(120, area)));
+        Check.True(routes.AllowsTransition(Character(100, 901), from, Point(120, 5)), "Confirmed completed-quest phase takes event precedence");
+        Check.True(!routes.AllowsTransition(Character(100, 901), from, Point(120, 1)));
+        Gap(routes, 120, 0, "event_base");
+        f.Maps.Remove(CatalogFixture.Path("event1"));
+        var missingPhase = f.Parse();
+        Check.True(!missingPhase.AllowsTransition(Character(100), from, Point(120, 1)), "Unreadable possible phase cannot prove a stable road");
+        Check.True(missingPhase.AllowsTransition(Character(100, 901), from, Point(120, 5)));
+        Gap(missingPhase, 120, 0, "event1");
+        return Task.CompletedTask;
+    }
+
+    // Reused by loopback tests; every edge and room source is explicit, including
+    // a nonzero source area. Map rectangles do not constrain player coordinates.
+    internal static LocalTownRoutes CatalogRoutes()
+    {
+        var f = new CatalogFixture();
+        f.Maps[CatalogFixture.Path("outdoor")] = Ordinary("0 0 1 1 38 1", "0 0 1 1 40 3");
+        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 40 7 770 240 0 0 115 54 777 333 0 0 -1 -1");
+        f.Add(40, 3, "west_d", Ordinary("0 0 1 1 40 7", "0 0 1 1 38 0"), Permission("[need level]\n17\n" + Quests("need quest", 3159)));
+        f.Add(40, 7, "sky_castle", Ordinary("0 0 1 1 40 3", "0 0 1 1 115 54") + Animated(38, 1),
+            Permission("[need level]\n17\n" + Quests("need quest", 3161)), "`[dungeon gate]` 185");
+        f.Add(115, 0, "high_gate", Ordinary("0 0 1 1 40 3"), marker: "`[gate]` 474 234");
+        f.Add(115, 54, "high_source", Ordinary("0 0 1 1 40 7") + Animated(38, 1), Permission(Quests("need quest", 3161)));
+        return f.Parse();
+    }
+
+    // Called by the existing full-resource case after its single owner prepares
+    // the catalog; no second production PVF load is hidden inside this helper.
+    internal static Task ValidateActualResources(LocalTownRoutes routes)
+    {
+        Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
+        Check.Equal(600, routes.ResourceProbes.Length);
+        Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
+        Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
+        Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");
+        var character = Character(100, 3156, 3159, 3161, 3223, 3248, 3280);
+        foreach (var (from, to) in new[] { (Point(40, 3), Point(40, 7)), (Point(40, 7), Point(40, 3)),
+                     (Point(39, 0), Point(41, 3)), (Point(42, 0), Point(42, 1)), (Point(42, 1), Point(42, 0)),
+                     (Point(43, 0), Point(43, 1)), (Point(43, 1), Point(43, 0)) })
+            Check.True(routes.AllowsTransition(character, from, to), $"Actual declared road {from.Town}/{from.Area}->{to.Town}/{to.Area}");
+        Check.True(!routes.AllowsTransition(Character(100, 3156, 3159), Point(40, 3), Point(40, 7)), "Sky Castle requires completed 3161");
+        Check.True(!routes.AllowsTransition(Character(16, 3159, 3161), Point(40, 3), Point(40, 7)));
+        Check.True(!routes.AllowsTransition(character, Point(42, 0), Point(43, 0)), "An absent cross-town link is not inferred");
+        foreach (var (town, area) in new (ushort, ushort)[] { (98, 0), (98, 1), (98, 2), (119, 0), (135, 0) })
+        {
+            Check.True(!routes.AllowsPosition(character, Point(town, area)));
+            Check.True(routes.CatalogGaps.Any(gap => gap.Town == town && gap.Area == area && !string.IsNullOrWhiteSpace(gap.Reason)));
+        }
+        Check.True(!routes.AllowsTransition(character, Point(119, 1), Point(119, 0)));
+        Check.True(!routes.AllowsPosition(character, Point(255, 0)));
+        foreach (var gate in new[] { Point(4, 0), Point(42, 0), Point(115, 0) }) Check.True(!routes.IsRoom(gate.Town, gate.Area));
+        File.WriteAllText(System.IO.Path.Combine(Program.Work, "actual-town-catalog.json"), JsonSerializer.Serialize(new
+        {
+            Mode = "ActualReadonlyTownCatalog", Program.Build, routes.TownCount, routes.DeclaredAreaCount,
+            PreparedBaseAreas = routes.Prepare(), routes.DeclaredRouteCount, ReadMapCount = 507,
+            routes.ResourceProbes, routes.CatalogGaps, ClientUI = "NOT_OBSERVED", Collision = "NOT_OBSERVED"
+        }, new JsonSerializerOptions { WriteIndented = true }));
+        return Task.CompletedTask;
+    }
+}
