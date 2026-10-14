@@ -26,6 +26,8 @@ internal static class QuestDungeonCompletionTests
         yield return("Ordered dungeon children confirm permanent passive death and accept late clear objectives across runs",OrderedChildren);
         yield return("Native last-child parent claim commits both flags receipts reward and growth atomically",ParentTransaction);
         yield return("Real TCP ordered child31 passive39 native33 and parent34 preserve receipt-backed completion and replay suppression",OrderedTcp);
+        yield return("Quest companion death remains a valid town terminal source after reconnect and rejects attribution tampering",()=>TownClaim(true));
+        yield return("Real TCP cross-room companion C39 commits NOTI38 and leaves the cleared room navigable",()=>OrderedTcp(true));
     }
     private static LocalItemTemplate Reward=>new(123,LocalItemKind.Stackable,65,65,ushort.MaxValue,1,0,1,1,new('A',64));
     private static LocalQuestDefinition Objective=>LocalQuestCatalog.Parse(3145,LocalGameplayRulesTests.MeetNpc
@@ -251,11 +253,19 @@ internal static class QuestDungeonCompletionTests
         Check.True(replay.Prepared is null);Check.Equal(250U,Outcome(replay).ExperienceAward);
         Check.Equal(saved.Revision,Outcome(replay).Assets!.Revision);Check.Equal(saved.Items.Single().InstanceId,Outcome(replay).Assets!.Items.Single().InstanceId);
     }
-    private static byte[] DeathBody(uint actor,ushort owner)
-    {byte[] body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);return body;}
-    private static async Task<Fixture> CompletedFirst(string name)
+    private static byte[] DeathBody(uint actor,ushort owner,ushort companionActor=0)
     {
-        var f=await Fixture.Chain(name);f.Adopt(Commit(await f.Execute(new LocalQuestAcceptCommand(3157))));
+        byte[] body=new byte[companionActor==0?74:102];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);
+        if(companionActor!=0)
+        {
+            body[30]=2;Convert.FromHexString("110101001B00000000000000030011F1920101000000000000000100").CopyTo(body,31);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(47),companionActor);
+        }
+        return body;
+    }
+    private static async Task<Fixture> CompletedFirst(string name,bool companion=false)
+    {
+        var f=await Fixture.Chain(name,companion:companion);f.Adopt(Commit(await f.Execute(new LocalQuestAcceptCommand(3157))));
         await f.Death(13099,ushort.MaxValue);f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3157))));return f;
     }
     private static async Task OrderedChildren()
@@ -427,8 +437,14 @@ internal static class QuestDungeonCompletionTests
         await uncertain.Reconnect();var restored=Outcome(await uncertain.Execute(new LocalQuestCompleteCommand(3146)));
         Check.True(restored.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275U,restored.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(restored.Assets!.Receipts["quest:3146"].Revision,restored.Assets.Receipts["quest:3054"].Revision);
-        var town=await CompletedFirst("townclaim");town.LastRoom();
-        town.Adopt(Commit(await town.Execute(new LocalQuestAcceptCommand(3054))));await town.Kill();
+        await TownClaim();
+    }
+    private static async Task TownClaim(bool companion=false)
+    {
+        var town=await CompletedFirst(companion?"towncompanion":"townclaim",companion);
+        town.LastRoom();town.Adopt(Commit(await town.Execute(new LocalQuestAcceptCommand(3054))));
+        if(companion)await town.Death(LocalDungeonNavigation.ActorBase(town.Run),ushort.MaxValue,402);
+        else await town.Kill();
         string deathKey=LocalDungeonCombatRules.DeathKey(town.Run,town.Run.Room!,LocalDungeonNavigation.ActorBase(town.Run));
         Guid completedRun=town.Run.RunId;
         await town.Reconnect();Check.Equal(LocalDungeonPhase.Idle,town.Run.Phase);
@@ -436,6 +452,8 @@ internal static class QuestDungeonCompletionTests
             town.Assets with {Receipts=town.Assets.Receipts.Remove(deathKey)},Parent,town.Catalog,town.Account));
         var deathReceipt=town.Assets.Receipts[deathKey];
         var deathInput=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(deathReceipt.Input)!;
+        Check.Equal(companion?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version,deathInput.Version);
+        Check.Equal(companion?(ushort)402:(ushort)0,deathInput.CompanionActor);
         foreach(var malformed in new[] {deathInput with {Source="ClientCallback"},deathInput with {Character=2},
             deathInput with {RunId=Guid.NewGuid()},deathInput with {MazeIndex=0},deathInput with {ResourceHash="missing"},
             deathInput with {Body=Convert.ToBase64String(new byte[74])}})
@@ -444,6 +462,23 @@ internal static class QuestDungeonCompletionTests
             Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedTownTerminal(town.Account.Selected!,town.Assets with {Receipts=receipts},
                 Parent,town.Catalog,town.Account));
         }
+        if(companion)
+        {
+            var zeroCounter=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt64LittleEndian(zeroCounter.AsSpan(49),0);
+            var zeroCount=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt16LittleEndian(zeroCount.AsSpan(57),0);
+            var wrongClass=Convert.FromBase64String(deathInput.Body);BinaryPrimitives.WriteUInt16LittleEndian(wrongClass.AsSpan(45),0x0111);
+            foreach(var malformed in new[] {deathInput with {Version=LocalDungeonCombatRules.Version},
+                deathInput with {CompanionActor=0},deathInput with {CompanionActor=403},
+                deathInput with {Body=Convert.ToBase64String(zeroCounter)},deathInput with {Body=Convert.ToBase64String(zeroCount)},
+                deathInput with {Body=Convert.ToBase64String(wrongClass)}})
+            {
+                var receipts=town.Assets.Receipts.SetItem(deathKey,deathReceipt with {Input=JsonSerializer.Serialize(malformed)});
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedTownTerminal(town.Account.Selected!,town.Assets with {Receipts=receipts},
+                    Parent,town.Catalog,town.Account));
+            }
+        }
+        var terminal=LocalQuestsRules.RequireCompletedTownTerminal(town.Account.Selected!,town.Assets,Parent,town.Catalog,town.Account);
+        Check.Equal(completedRun,terminal.RunId);Check.Equal((ushort)3054,terminal.Terminal!.Id);
         var confirmation=await town.Execute(new LocalQuestTriggerCommand(3146,0,0));Check.True(confirmation.Prepared is null);
         Check.Equal(LocalGameplayStatus.Progressed,Outcome(confirmation).Result);
         town.Adopt(Commit(await town.Execute(new LocalQuestCompleteCommand(3146))));
@@ -465,10 +500,11 @@ internal static class QuestDungeonCompletionTests
                 id=>id==123?Reward:null,combat).ExecuteAsync(command,context,token);
         }
     }
-    private static async Task OrderedTcp()
+    private static Task OrderedTcp()=>OrderedTcp(false);
+    private static async Task OrderedTcp(bool companion)
     {
         var executor=new TcpExecutor();await using var owner=new GameSession(8,executor);
-        var f=await Fixture.Chain("tcp",owner.Id);executor.Fixture=f;
+        var f=await Fixture.Chain(companion?"tcpcompanion":"tcp",owner.Id,companion);executor.Fixture=f;
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticOrderedDungeonBootstrap"));
         using var entry=new LocalEntryModule(f.Store,[],()=>0);var sink=new MemorySink();
         var routes=LocalRevivalModule.Routes(LocalDungeonCombatModule.Routes(
@@ -507,10 +543,18 @@ internal static class QuestDungeonCompletionTests
         // Synthetic fixture changes only the loaded scene. Deaths, quest
         // progress, claims and reward identities use the actual TCP handlers.
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticOrderedDungeonBootstrap"));
-        await LocalEntryTests.Send(client,39,DeathBody(LocalDungeonNavigation.ActorBase(f.Run),f.Account.Selected!.Id),108);
+        await LocalEntryTests.Send(client,39,DeathBody(LocalDungeonNavigation.ActorBase(f.Run),companion?ushort.MaxValue:f.Account.Selected!.Id,companion?(ushort)402:(ushort)0),108);
         ushort actor=LocalDungeonNavigation.ActorBase(f.Run);
         Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,108)).Body);
         Check.Equal(25U,BinaryPrimitives.ReadUInt32LittleEndian((await LocalEntryTests.ReadExpected(client,0,37,108)).Body.AsSpan(1)));
+        if(companion)
+        {
+            var cleared=owner.Snapshot.Get<LocalDungeonState>()!;Check.True(cleared.Room!.Companions.IsEmpty);
+            Check.True(cleared.ClearedRooms.Contains((1,0)));Check.Equal(cleared.Definition!.Start,LocalDungeonNavigation.Destination(cleared,0,0));
+            var receipt=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts[
+                LocalDungeonCombatRules.DeathKey(cleared,cleared.Room,actor)].Input)!;
+            Check.Equal(LocalDungeonCombatRules.CompanionVersion,receipt.Version);Check.Equal((ushort)402,receipt.CompanionActor);
+        }
         // The client can accept the final clear-map child after its room event.
         // An SQL failure must leave it absent, with no provisional projection.
         Sql(f.File,"CREATE TRIGGER tcp_late_failure BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json LIKE '%3054%' BEGIN SELECT RAISE(ABORT,'TCP late accept rollback'); END");
@@ -596,9 +640,9 @@ internal static class QuestDungeonCompletionTests
         public void Adopt(LocalGameplayOutcome outcome){Account=outcome.Account;Assets=outcome.Assets!;}
         public async Task Kill()
             =>await Death(checked((uint)LocalDungeonNavigation.ActorBase(Run)),Account.Selected!.Id);
-        public async Task Death(uint actor,ushort reportedOwner)
+        public async Task Death(uint actor,ushort reportedOwner,ushort companionActor=0)
         {
-            byte[] body=DeathBody(actor,reportedOwner);
+            byte[] body=DeathBody(actor,reportedOwner,companionActor);
             var combat=new LocalDungeonCombatExecutor(Store,Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true);
             // Settlement starts after the boss death, never while minting it.
             var context=Context();context=context with {Snapshot=context.Snapshot with {Modules=context.Snapshot.Modules!.Remove(typeof(LocalDungeonSettlementState))}};
@@ -618,14 +662,14 @@ internal static class QuestDungeonCompletionTests
         }
         public async Task Reload()
         {Account=await Store.ReadLocalEntryAsync(Account.OwnerGuid,Account.Epoch,default);Assets=await Store.ReadAssetsAsync(Account,default);}
-        public static async Task<Fixture> Chain(string name,Guid? owner=null)
+        public static async Task<Fixture> Chain(string name,Guid? owner=null,bool companion=false)
         {
             var f=await Create(name,owner);f.Catalog=new ChainCatalog();
             var character=f.Account.Selected! with {Gameplay=f.Account.Selected!.Gameplay with {Quests=LocalQuestState.Empty}};
             character=LocalQuestsRules.Accept(character,f.Assets,Parent,f.Catalog);
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,character,f.Assets,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
-            var start=new LocalDungeonRoom(0,0,76131,[]){PassiveObjectCodes=[13099]};
+            var start=new LocalDungeonRoom(0,0,76131,[]){PassiveObjectCodes=[13099],Companions=companion?[new(65006,20,5,0)]:[]};
             var end=new LocalDungeonRoom(1,0,76136,[new(1,1,3)]);
             f.Run=f.Run with {Room=start,Definition=new(3,1,2,1,0,start){Rooms=[start,end],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3146)}};
             return f;

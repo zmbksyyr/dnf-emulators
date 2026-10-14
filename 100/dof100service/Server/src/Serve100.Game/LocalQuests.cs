@@ -404,7 +404,9 @@ public static class LocalQuestsRules
             if(input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0))throw new InvalidDataException("Town terminal GM death source is invalid");
             var report=new LocalDungeonDeathCommand(input.Actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
             if(!LocalDungeonCombatRules.BodyMatches(report))throw new InvalidDataException("Town terminal death report differs from its actor");
-            if(input.CleanupBossActor==0)
+            if(input.CompanionActor!=0)
+            {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
+            else if(input.CleanupBossActor==0)
             {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
             else
             {

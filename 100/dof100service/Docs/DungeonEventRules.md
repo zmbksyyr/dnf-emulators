@@ -4,6 +4,8 @@
 
 ## 当前能力与准入
 
+地图同伴莱诺参与的无玩家归属击杀另采用 `ClientDelegated / TrustedLocalClientCompanionCombat/v1`：完整统计绑定本轮已加载房间生成的同伴actor，保持原文并以 `CompanionActor` 标明来源。按本服既有玩家击杀规则共同提交经验、任务、掉落和清房；未知同伴、尚未加载来源及无匹配正计数的FFFF报告不获此资格。完整范围与客户端待验边界见[莱诺参与的怪物击杀](Modules/Dungeon.md#莱诺参与的怪物击杀)。
+
 当前 `Gameplay:ClientDelegatedCombatEnabled` 显式启用匹配100旧服本地战斗模式，仅允许本地账号及127.0.0.1入口。客户端计算命中、伤害与怪物HP，服务端接受符合当前生成对象身份的玩家归属怪物死亡报告；来源明确记录为 `ClientDelegated / TrustedLocalClientCombat/v1`。Boss房间的无归属清场另以 `ClientDelegated / TrustedLocalClientBossCleanup/v1` 保存完整报告和此前正式Boss死亡依赖，只提交零经验、零掉落的对象移除及清房/通关事实；准入和限制见[Dungeon](Modules/Dungeon.md)。这项信任政策不提供逐击服务端裁决，完整字节、CRC和身份校验也不证明客户端没有伪造死亡。
 
 [LocalDungeonState](../Server/src/Serve100.Game/LocalDungeon.cs) 管理独立run、owner/epoch/角色、冻结资源、房间、连接内不复用actor及清除状态。死亡完整输入、经验、任务进度和永久receipt共同提交；结算确认已提交死亡/清图及经验总额，并冻结普通免费金币计划，领取金币与唯一run/free收据在同一资产事务提交，规则见[免费翻牌金币](Modules/Dungeon.md#免费翻牌金币)。普通装备/金币地面资格与死亡共同保存，拾取以独立永久收据通过共同资产事务消费一次；地面对象属于冻结奖励资格，实际库存UID在拾取事务内创建。当前没有特殊/堆叠地面分支或翻牌实物奖池，也不恢复断线前运行中的副本。禁用本地委托时，观察报告不能推进这些玩法；玩家自报死亡政策本身仍不授予怪物清除资格。
