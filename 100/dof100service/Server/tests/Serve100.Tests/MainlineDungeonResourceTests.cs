@@ -136,6 +136,8 @@ internal static class MainlineDungeonResourceTests
         foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Where(g=>g.Count()>1))
             Check.True(shared.All(d=>!d.UsesOrdinaryRewards)&&shared.Select(d=>d.ResourceHash).Distinct().Count()==1,
                 "Only advancement quest qualifications may share an identical frozen maze");
+        Check.True(catalog.UnavailableMainlineMazes.All(issue=>issue.Dungeon is 45 or 233 or 517),
+            "Matched PVF introduced an unexpected mainline resource gap");
         var items=new LocalPvfItemTemplates(resources);
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
