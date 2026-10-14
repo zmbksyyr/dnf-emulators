@@ -21,6 +21,7 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
+        yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
         yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
         yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
         yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
@@ -217,6 +218,55 @@ internal static class LocalDungeonSettlementTests
         f.Run=original with {MonsterExperienceTotals=[0,0,0,80]};Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Boss())).Result);
     }
     private static LocalDungeonRoom CleanupRoom()=>new(0,0,901,[new(11,1,0),new(12,1,3),new(13,1,0),new(14,1,0)]);
+    private static async Task CompanionSettlement()
+    {
+        // Synthetic multi-room spawn: companions share the actor range, but
+        // never supply monster deaths, experience or card reward weight.
+        var start=new LocalDungeonRoom(0,0,901,[new(11,1,0)]){Companions=[new(65006,20,5,0)]};
+        var middle=new LocalDungeonRoom(1,0,902,[new(13,1,1)])
+            {Companions=[new(65006,20,5,0),new(65007,20,5,1)]};
+        var bossRoom=new LocalDungeonRoom(2,0,903,[new(12,1,3),new(14,1,0)])
+            {Companions=[new(65006,20,5,0)]};
+        var f=await Seed("companion-gaps",start);
+        f.Run=f.Run with {ActorFirst=700,Definition=f.Run.Definition! with {BossX=2,Rooms=[bossRoom,middle,start]}};
+        await Kill(f,700);
+        f.Run=f.Run with {Room=LocalDungeonNavigation.Destination(f.Run,1,0),
+            InitializedRooms=f.Run.InitializedRooms.Add((1,0))};
+        Check.Equal((ushort)702,LocalDungeonNavigation.ActorBase(f.Run));await Kill(f,702);
+        f.Run=f.Run with {Room=LocalDungeonNavigation.Destination(f.Run,2,0),
+            InitializedRooms=f.Run.InitializedRooms.Add((2,0))};
+        Check.Equal((ushort)705,LocalDungeonNavigation.ActorBase(f.Run));
+        var confirm=Confirmation(705,f.Account.Selected!.Id);
+        Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,(await Execute(f,confirm)).Result);
+        await Kill(f,705);await Cleanup(f,706);Check.True(f.Run.DungeonCleared);
+        Check.True(f.Run.MonsterExperienceTotals.SequenceEqual(new uint[]{20,40,0,80}));
+        Check.True(f.Run.DeadActors.SetEquals(new ushort[]{700,702,705,706}));
+
+        var cold=new SqliteStateStore(f.Path);
+        f.Assets=await cold.ReadAssetsAsync(f.Account,default);
+        LocalDungeonSettlementRules.ValidateConfirmationDeaths(f.Account,f.Assets,f.Run);
+        Check.Equal(7U,LocalDungeonSettlementRules.RewardWeight(f.Account,f.Assets,f.Run));
+        foreach(ushort companion in new ushort[]{701,703,704,707})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonSettlementRules.ValidateConfirmationDeaths(
+                f.Account,f.Assets,f.Run with {DeadActors=f.Run.DeadActors.Add(companion)}));
+        var receipts=f.Assets.Receipts;
+        SaveReceipts(f,receipts.Remove(LocalDungeonCombatRules.DeathKey(f.Run,middle,702)));
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,confirm)).Result);
+        SaveReceipts(f,receipts);
+
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,new LocalDungeonTryConfirmPendingCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,confirm)).Result);
+        var rewards=new CardRewards();
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play(),rewards:rewards)).Result);
+        Check.Equal((f.Run.RunId,7U),rewards.Calls.Single());
+        Check.Equal(LocalDungeonSettlementStatus.Layout,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free())).Result);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(true))).Result);
+        Check.Equal(revision,f.Assets.Revision);Check.Equal(37L,(await cold.ReadAssetsAsync(f.Account,default)).Gold);
+        Check.Equal(LocalDungeonSettlementStatus.Exited,(await Execute(f,new LocalDungeonSettlementExitCommand(1,2,[1,2]))).Result);
+        Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+    }
     private static ILocalQuestCatalog CleanupQuests()
     {
         string text=LocalGameplayRulesTests.MeetNpc;

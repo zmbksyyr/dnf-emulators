@@ -118,7 +118,7 @@ public static class LocalDungeonSettlementRules
                 if(room.Monsters[i].Type>3)throw new InvalidDataException("Unknown category in the committed spawn");
                 LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
             }
-            offset=checked(offset+room.Monsters.Length);
+            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         if(run.DeadActors.Any(actor=>!known.Contains(actor)))
             throw new InvalidDataException("Committed deaths contain an unknown generated actor");
@@ -136,7 +136,7 @@ public static class LocalDungeonSettlementRules
                 if(death.CleanupBossActor!=0)continue;
                 weight=checked(weight+(room.Monsters[i].Type==3?4U:room.Monsters[i].Type is 1 or 2?2U:1U));
             }
-            offset=checked(offset+room.Monsters.Length);
+            offset=checked(offset+room.Monsters.Length+room.Companions.Length);
         }
         return weight;
     }
@@ -173,7 +173,7 @@ public static class LocalDungeonSettlementRules
                     clearReceipt=true;
                 }
             }
-            offset=checked(offset+candidate.Monsters.Length);
+            offset=checked(offset+candidate.Monsters.Length+candidate.Companions.Length);
         }
         if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
             || totals.Sum(n=>(decimal)n)>uint.MaxValue || !totals.Select(n=>checked((uint)n)).SequenceEqual(run.MonsterExperienceTotals))
