@@ -224,6 +224,9 @@ public static class LocalDungeonSettlementRules
                 || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64} || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c))))
                 throw new InvalidDataException("Frozen free-card reward is invalid");
             if(result.PaidCardReward is {} paid)ValidatePaidPlan(paid);
+            if((run.Definition is not {} definition||definition.DisableClearReward||!definition.UsesOrdinaryRewards)
+                &&(result.FreeCardReward is not null||result.PaidCardReward is not null))
+                throw new InvalidDataException("Restricted dungeon has a forbidden frozen card reward");
             return result;
         }
         catch(Exception error) when(error is JsonException or FormatException)
@@ -412,8 +415,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     // It must not reroll or acquire a reward after a catalog update.
                     result=replay ? LocalDungeonSettlementRules.ReadResult(assets,run,entry)
                         : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:
-                            cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
-                            paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)));
+                            run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
+                            run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)));
+                    if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null))
+                        throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
                     if(result.PaidCardReward is {} paidPlan)LocalDungeonSettlementRules.ValidatePaidPlan(paidPlan);
                     state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
                     if(result.RankPoint!=play.RankPoint || result.ClearExperienceAward!=0

@@ -98,6 +98,7 @@ internal static class Level100ProgressionTests
     private static async Task Restore()
     {
         var (store,path,account)=await Seed("legacy",0,97);string schema=Rows(path,"SELECT name,sql FROM sqlite_schema ORDER BY name");
+        long schemaVersion=Scalar(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'");
         // Freeze the old numeric32 JSON representation independently of the new
         // ulong serializer. No DDL change or historical reward recalculation occurs.
         Sql(path,"UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.Progression.Experience',4294967295)");
@@ -110,9 +111,7 @@ internal static class Level100ProgressionTests
         Check.Equal(4294967297UL,account.Selected!.Gameplay.Progression.Experience);Check.Equal((ushort)10,account.Selected.Gameplay.Progression.Sp);
         var restart=new SqliteStateStore(path);await restart.InitializeLocalEntryAsync(default);account=await Login(restart);
         Check.Equal(4294967297UL,account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)97,account.Selected.Level);
-        // Existing v8 shared materials and v9 cash restrictions remain unchanged;
-        // widening the JSON experience value requires no additional migration.
-        Check.Equal(schema,Rows(path,"SELECT name,sql FROM sqlite_schema ORDER BY name"));Check.Equal(9L,Scalar(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(schema,Rows(path,"SELECT name,sql FROM sqlite_schema ORDER BY name"));Check.Equal(schemaVersion,Scalar(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         string current=Facts(path);
         await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await restart.PrepareGameplayChangeAsync(stale,assets,stale.Selected!,assets,default);});
         Check.Equal(current,Facts(path));

@@ -103,7 +103,7 @@ internal static class MainlineQuestDropTests
             f.Quests=new(repeated?[f.Quest,hunt]:[f.Quest]){Award=0};var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,f.Quest,f.Quests);
             if(repeated)accepted=LocalQuestsRules.Accept(accepted,f.Assets,hunt,f.Quests);
             await f.Save(accepted,f.Assets);
-            var room=new LocalDungeonRoom(0,0,100,[new(kind==3?901U:Code,1,3){AicScriptIndex=kind==2?(byte)0:null}])
+            var room=new LocalDungeonRoom(0,0,100,[new(kind==3?901U:Code,1,3){AiScriptIndex=kind==2?(byte)0:null}])
                 {PassiveObjectCodes=repeated?[Code,901,Code]:kind==3?[Code]:[]};
             var definition=new LocalDungeonDefinition(14,1,1,0,0,room){Rooms=[room],ResourceHash=new('A',64)};
             f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,20,[14U],definition)
@@ -125,6 +125,12 @@ internal static class MainlineQuestDropTests
         foreach(var source in new (uint Code,byte Kind)[]{(Code,2),(Code,3),(Code+1,1)})
             Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run,f.Key,source.Code,source.Kind,f.Quests,_=>Template()).Receipt is null);
         Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run with {Definition=f.Run.Definition! with {Id=15}},f.Key,Code,1,f.Quests,_=>Template()).Receipt is null);
+        foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryRewards=false}})
+        {
+            var restricted=f.Run with {Definition=definition};
+            var blocked=LocalQuestDrops.Plan(f.Account,f.Assets,restricted,f.Key,Code,1,f.Quests,_=>Template());
+            Check.True(blocked.Grants.IsEmpty&&blocked.Receipt is null);
+        }
         var changed=new LocalGameplayRulesTests.QuestCatalog(f.Quest with {Hash=new('D',64)});
         Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run,f.Key,Code,1,changed,_=>Template()).Receipt is null);
         Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run,f.Key,Code,1,f.Quests,_=>Template(),repeatedPassive:true).Receipt is null);
@@ -180,6 +186,8 @@ internal static class MainlineQuestDropTests
         LocalQuestDropReceipt drops=kind==3?JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(receipt.Result)!.QuestDrop!
             :LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).QuestDrop!;
         LocalQuestDrops.ValidateReceipt(drops,receipt,f.Run,f.Key,Code,kind);
+        foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryRewards=false}})
+            Check.Throws<InvalidDataException>(()=>LocalQuestDrops.ValidateReceipt(drops,receipt,f.Run with {Definition=definition},f.Key,Code,kind));
         Check.Throws<InvalidDataException>(()=>LocalQuestDrops.ValidateReceipt(drops with {Rolls=drops.Rolls.SetItem(0,drops.Rolls[0] with {Granted=1})},receipt,f.Run,f.Key,Code,kind));
         var reopen=new SqliteStateStore(f.File);var saved=await reopen.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);var savedItems=await reopen.ReadAssetsAsync(saved,default);
         Check.Equal(item.InstanceId,savedItems.Items.Single().InstanceId);Check.Equal(receipt.Result,savedItems.Receipts[f.Key].Result);

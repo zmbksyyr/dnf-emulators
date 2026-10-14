@@ -11,6 +11,7 @@ internal static class TownRouteCatalogTests
     // geometry or observed client UI, and do not load production/player data.
     public static IEnumerable<(string, Func<Task>)> Cases()
     {
+        foreach(var test in TownEpisodeTests.Cases())yield return test;
         yield return ("Town catalog synthetic high towns and areas preserve directed edges and legal signed exit rectangles", DirectedCatalog);
         yield return ("Town catalog area permissions preserve zero levels completed AND OR and forbidden quests", AreaQualifications);
         yield return ("Town catalog ordinary route AND OR close and unsupported conditions never grant unqualified roads", RouteQualifications);
@@ -337,7 +338,7 @@ internal static class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(601, routes.ResourceProbes.Length);
+        Check.Equal(604, routes.ResourceProbes.Length);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");

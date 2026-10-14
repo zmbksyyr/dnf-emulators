@@ -19,7 +19,7 @@ namespace Serve100.Tests;
 
 // Synthetic resources, actual native-shaped TCP requests, one isolated SQLite.
 // No fixture command creates a kill, a room clear, quest progress or a reward.
-internal static class GameplayFullFlowTests
+internal static partial class GameplayFullFlowTests
 {
     private static readonly string Hash=new('A',64);
     private const ushort FirstQuest=3145,NextQuest=4873;
@@ -33,6 +33,36 @@ internal static class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
+        yield return("Class change native1880 real TCP publishes committed branch skills before ACK and restores once",ClassChangeTcp);
+        yield return("Awakening native34 real TCP publishes grow before kind2 skill presets and persists third-stage refund once",AwakeningTcp);
+    }
+    private static async Task ClassChangeTcp()
+    {
+        await using var f=await Fixture.Create(skillCatalog:new LocalGameplayRulesTests.ClassChangeSkills());
+        using var socket=await f.Open();await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CLASSWIRE",2);
+        await SelectTown(f,socket,id,3);
+        byte[] request=Convert.FromHexString("00112233445566778899AABBCC01");
+        await LocalEntryTests.Send(socket,1880,request,10);await Projection(10);
+        Check.Equal((byte)1,f.Character.Gameplay.Progression.GrowType);
+        Check.True(f.Character.Gameplay.Skills.Any(s=>s.Id==10&&s.Level==1));
+        long revision=f.Character.Revision;string facts=CharacterFacts(f.Database);
+        await LocalEntryTests.Send(socket,1880,request,11);await Projection(11);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(facts,CharacterFacts(f.Database));
+        request[^1]=2;await LocalEntryTests.Send(socket,1880,request,12);
+        Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,1880,12)).Body);await Barrier(socket,13);
+        Check.Equal(facts,CharacterFacts(f.Database));
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,20);
+        Check.Equal((byte)1,f.Character.Gameplay.Progression.GrowType);
+        Check.True(f.Character.Gameplay.Skills.Any(s=>s.Id==10&&s.Level==1));
+        async Task Projection(ushort sequence)
+        {
+            var actor=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)0,actor.Body[0]);
+            LocalEntryTests.WalkActor(actor.Body,0);
+            await LocalEntryTests.ReadExpected(socket,0,19,sequence);
+            foreach(ushort opcode in new ushort[]{561,21,356})await LocalEntryTests.ReadExpected(socket,0,opcode,opcode==356?(ushort)0:sequence);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1880,sequence)).Body);
+        }
     }
     private static async Task HighExperienceTcp()
     {
@@ -478,7 +508,7 @@ internal static class GameplayFullFlowTests
         .U8(3).U16(14).U32(0).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
     private static async Task Barrier(Socket socket,ushort seq)
     {await LocalEntryTests.Send(socket,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);}
-    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq)
+    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq,IReadOnlyDictionary<ushort,byte>? expectedCleared=null)
     {
         await LocalEntryTests.Send(socket,4,[0,0],seq);var selected=await LocalEntryTests.ReadExpected(socket,1,4,seq);
         Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await LocalEntryTests.ReadExpected(socket,0,1378,seq);
@@ -488,7 +518,7 @@ internal static class GameplayFullFlowTests
         Check.Equal((ushort)450,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));
         AssertBag(initialized.First(p=>p.Opcode==13).Body,0,checked((uint)f.Assets.Coin));
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
-        AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest));
+        AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest),expectedCleared);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
         var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,3);Check.Equal(id,actor.Id);
         Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);
@@ -601,11 +631,13 @@ internal static class GameplayFullFlowTests
         uint Var(){uint n=0;int shift=0;while(at<body.Length&&shift<=28){byte b=body[at++];n|=(uint)(b&127)<<shift;if(b<128)return n;shift+=7;}throw new InvalidDataException("Truncated quest varint");}
         while(at<body.Length){uint field=Var();Check.Equal(0U,field&7);uint value=Var();if(field>>3==4)ids.Add(value);}return ids;
     }
-    private static void AssertCleared(WirePacket packet,bool firstCleared)
+    private static void AssertCleared(WirePacket packet,bool firstCleared,IReadOnlyDictionary<ushort,byte>? additional=null)
     {
         Check.True(packet.Compressed);Check.Equal((byte)1,packet.Raw[15]);Check.Equal(1U,BinaryPrimitives.ReadUInt32LittleEndian(packet.Raw.AsSpan(7)));
         using var input=new MemoryStream(packet.Body,false);using var zlib=new ZLibStream(input,CompressionMode.Decompress);using var output=new MemoryStream();zlib.CopyTo(output);
-        var expected=new byte[30004];BinaryPrimitives.WriteUInt32LittleEndian(expected,30000);if(firstCleared)expected[4+FirstQuest]=1;Check.Bytes(expected,output.ToArray());
+        var expected=new byte[30004];BinaryPrimitives.WriteUInt32LittleEndian(expected,30000);if(firstCleared)expected[4+FirstQuest]=1;
+        if(additional is not null)foreach(var row in additional)expected[4+row.Key]=row.Value;
+        Check.Bytes(expected,output.ToArray());
     }
     private static void AssertSkills(byte[] body,byte sp,byte tp=0)
     {var expected=Convert.FromHexString("1E0000000813120C080D10001A060800100C1801120C080D10001A060800100C1801");expected[9]=sp;expected[23]=sp;expected[11]=tp;expected[25]=tp;Check.Bytes(expected,body);}
@@ -696,12 +728,12 @@ internal static class GameplayFullFlowTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
             var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));
-            var quests=new LocalGameplayRulesTests.QuestCatalog(
+            var quests=questCatalog??new LocalGameplayRulesTests.QuestCatalog(
                 LocalQuestCatalog.Parse(FirstQuest,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)
                     +"[dungeon info]\n3 -1\n[/dungeon info]\n[reward type]\n`[item]`\n[reward int data]\n10165055 1\n[/reward int data]\n"),
                 LocalQuestCatalog.Parse(NextQuest,LocalGameplayRulesTests.MeetNpc+"[pre required quest]\n3145\n[/pre required quest]\n"));
@@ -714,7 +746,8 @@ internal static class GameplayFullFlowTests
             var reward=new LocalItemTemplate(RewardItem,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
             TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
-                .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())))),quests)),quests);
+                .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())))),quests)),quests)
+                .Concat(new LocalClassChangeModule(quests).Routes());
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
@@ -723,7 +756,8 @@ internal static class GameplayFullFlowTests
                     executor=new LocalDungeonCombatExecutor(store,quests,progress,new Experience(),executor,true);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSpecialAssetsExecutor(store,executor);
                     executor=new LocalSkillsExecutor(store,skills,progress,executor);
-                    executor=new LocalQuestsExecutor(store,quests,progress,n=>n==RewardItem?reward:null,executor);
+                    executor=new LocalClassChangeExecutor(store,skills,progress,executor);
+                    executor=new LocalQuestsExecutor(store,quests,progress,n=>n==RewardItem?reward:null,executor,skills:skills);
                     executor=new LocalRevivalExecutor(store,executor);executor=new LocalDungeonSettlementExecutor(store,store,executor);
                     var session=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));fixture!.Sessions.Add(session);return session;
                 },new LocalDeathLifecycle(entry));

@@ -79,7 +79,7 @@ internal sealed class LocalMainlineDungeonCatalog
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         return Parse(worldTexts,mainline,mainlineQuests,quests,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
-            id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
+            id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
     }
     internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,

@@ -43,7 +43,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            string reason = "贴图、音乐与音效资源兼容启动失败：" + error.Message;
+            string reason = "客户端资源及经验兼容启动失败：" + error.Message;
             try { Log("ERROR " + error); } catch { }
             Console.Error.WriteLine(reason);
             if (logPath.Length != 0) Console.Error.WriteLine("日志：" + logPath);

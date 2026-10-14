@@ -71,7 +71,14 @@ internal static partial class SkyQuestDungeonResourceTests
             Check.True(catalog.AvailableForCharacter(185,c).SequenceEqual(new uint[]{12,13}));
             Check.Equal(maze,d.MazeIndex);Check.Equal(start,d.Start.MapId);Check.Equal(count,d.Rooms.Length);
             var end=d.Rooms.Single(r=>r.X==d.BossX&&r.Y==d.BossY);Check.Equal(boss,end.MapId);
-            Check.Equal(id==3171?2:1,end.Monsters.Count(m=>m.Type==3));
+            Check.Equal(id==3171?3:1,end.Monsters.Count(m=>m.Type==3));
+            if(id==3171)
+            {
+                // The matched map57926 has two combat bosses and a third
+                // 63821 [dummy] [boss] row; dummy is independent of category.
+                Check.True(end.Monsters.Where(m=>m.Type==3&&!m.Dummy).Select(m=>m.Code).SequenceEqual(new uint[]{50094,59521}));
+                Check.True(end.Monsters.Single(m=>m.Dummy) is {Code:63821,Type:3});
+            }
             Check.True(d.Rooms.SelectMany(r=>r.Monsters).Select(m=>m.Level).Distinct().SequenceEqual(new byte[]{22}));
             if(id==3170){Check.True(d.Start.Companions.SequenceEqual(new LocalDungeonCompanion[]{new(2012,22,5,0)}));Check.True(end.Companions.SequenceEqual(d.Start.Companions));}
             if(id==3171)Check.True(end.Companions.SequenceEqual(new LocalDungeonCompanion[]{new(6114,22,5,0),new(2012,22,5,1)}));

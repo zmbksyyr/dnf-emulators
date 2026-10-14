@@ -218,6 +218,7 @@ internal static partial class SkyQuestDungeonResourceTests
         Check.Equal(2, catalog.PreparedDefinitions().Count(definition => definition.Id == 11));
         PuppetActualResources(catalog, quests);
         GolemActualResources(catalog, quests);
+        DungeonAdvancementTests.ActualResources(provider);
         DungeonCommerceTests.ActualGolemShop(provider, catalog);
         DungeonDropResourceTests.ActualResources(provider, new LocalPvfItemTemplates(provider), catalog);
         return Task.CompletedTask;

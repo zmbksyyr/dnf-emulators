@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>A bounded, immutable catalog of the town36 roads declared by the supplied PVF.</summary>
-internal sealed class TownRouteCatalog : ILocalTownRoutes
+internal sealed partial class TownRouteCatalog : ILocalTownRoutes
 {
     private const int MaximumBytes = 1024 * 1024;
     private const int MaximumTowns = 256;
@@ -23,15 +23,17 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     private sealed record Permission(byte Level, ImmutableArray<ushort> All, ImmutableArray<ushort> Any,
         ImmutableArray<ushort> Except, bool Blocked)
     {
+        public ImmutableArray<ushort> Started { get; init; }=[];
         public static readonly Permission Empty = new(0, [], [], [], false);
-        public bool Unconditional => !Blocked && All.IsEmpty && Any.IsEmpty && Except.IsEmpty;
-        public string Signature => $"{Level}:{Blocked}:{string.Join(',', All)}:{string.Join(',', Any)}:{string.Join(',', Except)}";
+        public bool Unconditional => !Blocked && All.IsEmpty && Any.IsEmpty && Except.IsEmpty && Started.IsEmpty;
+        public string Signature => $"{Level}:{Blocked}:{string.Join(',', All)}:{string.Join(',', Any)}:{string.Join(',', Except)}:{string.Join(',', Started)}";
         public bool Allows(byte level, LocalCharacter? character)
         {
             if (Blocked || level < Level) return false;
             if (character is null) return Unconditional;
             bool Cleared(ushort id) => character.Gameplay.Quests.Cleared.GetValueOrDefault(id) != 0;
-            return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared);
+            return All.All(Cleared) && (Any.IsEmpty || Any.Any(Cleared)) && !Except.Any(Cleared)
+                && Started.All(id=>Cleared(id) || character.Gameplay.Quests.Active.ContainsKey(id));
         }
     }
     private sealed record PhaseRule(string Kind, int Id, int Index);
@@ -44,7 +46,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
         int Towns, int DeclaredAreas, int DeclaredRoutes, ImmutableArray<ResourceProbe> Probes,
-        ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps);
+        ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps,
+        ImmutableArray<NpcWarp> NpcWarps);
     private sealed class Gaps
     {
         private readonly HashSet<(ushort, ushort, string, string)> _seen = [];
@@ -68,7 +71,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint RoomEntryPoint => Current().RoomPoint;
 
     public static TownRouteCatalog Parse(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps, string? xui = null)
+        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null)
     {
         ArgumentNullException.ThrowIfNull(townDefinitions);
         ArgumentNullException.ThrowIfNull(maps);
@@ -82,7 +85,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 throw new InvalidDataException("Town map has conflicting case-insensitive definitions");
         }
         return new(Build(townDefinitions.Select(row => (row.Key, $"town/synthetic-{row.Key}.twn", row.Value)),
-            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui));
+            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui,npcDefinitions));
     }
 
     private Snapshot Current()
@@ -111,13 +114,21 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
             }
             string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
             probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
-            _snapshot = Build(definitions, ReadMap, probes, xui);
+            var npcs=new Dictionary<uint,string>();
+            if(definitions.Any(d=>d.Town==82))
+            {
+                var npcIndex=resources.ReadIndex("npc",MaximumBytes);probes.Add(resources.Probe(npcIndex.SourcePath));
+                foreach(uint npc in new uint[]{352,100000338})
+                    if(npcIndex.Entries.TryGetValue(npc,out string? path))
+                    {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
+            }
+            _snapshot = Build(definitions, ReadMap, probes, xui,npcs);
             return _snapshot;
         }
     }
 
     private static Snapshot Build(IEnumerable<(ushort Town, string Path, string Text)> townDefinitions,
-        Func<string, string> readMap, List<ResourceProbe> probes, string? xui)
+        Func<string, string> readMap, List<ResourceProbe> probes, string? xui,IReadOnlyDictionary<uint,string>? npcDefinitions)
     {
         var gaps = new Gaps();
         var declared = new Dictionary<AreaKey, Area>();
@@ -143,7 +154,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 var permissionBlocks = Blocks(body, "permission");
                 if (permissionBlocks.Count > 1) throw new InvalidDataException("Town area has duplicate permissions");
                 Permission permission = ReadPermission(permissionBlocks.Count == 0 ? "" : permissionBlocks[0].Groups[1].Value,
-                    false, reason => gaps.Add(key, mapPath, reason));
+                    false, reason => gaps.Add(key, mapPath, reason),key==new AreaKey(82,0));
                 if (BareTagCount(body, "permission") != permissionBlocks.Count || BareTagCount(body, "/permission") != permissionBlocks.Count)
                 {
                     permission = permission with { Blocked = true };
@@ -234,8 +245,10 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                     && area.Key != TeachingRoomReturn)
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
         var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
+        var npcWarps=ReadNpcWarps(readable,maps,npcDefinitions,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
-            returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps);
+            returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,
+            npcWarps);
     }
 
     private static ImmutableArray<PhaseRule> ReadPhases(string text, AreaKey key, string path, Gaps gaps)
@@ -269,13 +282,13 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         return rules.Values.OrderBy(rule => rule.Id).ThenBy(rule => rule.Kind, StringComparer.Ordinal).ToImmutableArray();
     }
 
-    private static Permission ReadPermission(string text, bool route, Action<string> issue)
+    private static Permission ReadPermission(string text, bool route, Action<string> issue,bool memoryEpisode=false)
     {
         var fields = Fields(text);
         byte level = 0;
         bool blocked = !PolicyBoundary(text, route);
         if (blocked) issue("Qualification has an incomplete or unexpected token boundary and stays closed");
-        var all = new List<ushort>(); var any = new List<ushort>(); var except = new List<ushort>();
+        var all = new List<ushort>(); var any = new List<ushort>(); var except = new List<ushort>();var started=new List<ushort>();
         foreach (var (tag, values) in fields)
         {
             if (tag == "need level" && !route)
@@ -292,6 +305,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 "need quest" when !route => all,
                 "need quest or" when !route => any,
                 "except quest" when !route => except,
+                "off quest" when !route && memoryEpisode => except,
+                "in progress quest" when !route && memoryEpisode => started,
                 "quest condition" when route => all,
                 "quest condition or" when route => any,
                 "close quest condition" when route => except,
@@ -307,8 +322,13 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 else list.Add((ushort)id);
             }
         }
+        // Explicit local policy for the matched third-awakening episode only.
+        // Do not infer generic off/progress semantics for other town resources.
+        if(memoryEpisode && (level!=95 || !started.SequenceEqual(new ushort[]{6420})
+            || !except.SequenceEqual(new ushort[]{6423}) || all.Count!=0 || any.Count!=0))
+        {blocked=true;issue("Memory episode permission differs from the supported quest-stage policy and stays closed");}
         return new(level, all.Distinct().Order().ToImmutableArray(), any.Distinct().Order().ToImmutableArray(),
-            except.Distinct().Order().ToImmutableArray(), blocked);
+            except.Distinct().Order().ToImmutableArray(), blocked){Started=started.ToImmutableArray()};
     }
 
     private static Map ReadMap(string text, bool room)

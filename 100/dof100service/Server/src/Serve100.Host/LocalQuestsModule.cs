@@ -74,9 +74,22 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Quest account lease lost");
             if(outcome.QuestReply==LocalQuestReply.Suppressed)
                 return new(packet.Opcode==33?"LocalQuestsTriggerReplaySuppressed":"LocalQuestsAcceptReplaySuppressed",outcome.Reason);
+            var awakening=packet.Opcode==34&&outcome.Result==LocalGameplayStatus.Completed
+                ?module._quests.Get(outcome.QuestId)?.AwakeningAward:null;
             byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure?LocalQuestsPackets.Rejected(outcome.Error)
                 :packet.Opcode switch {31=>LocalQuestsPackets.Accepted(outcome.QuestId,outcome.Remaining),32=>LocalQuestsPackets.Abandoned(outcome.QuestId),
-                    33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
+                    33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),
+                    34 when awakening is not null=>LocalQuestsPackets.AwakeningCompleted(outcome.QuestId,outcome.ExperienceAward,awakening.Stage,
+                        outcome.Account.Selected!.Gameplay.Skills.Select(row=>new LocalSkillWireRow(row.Slot,row.Id,row.Level)).ToArray()),
+                    34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
+            if(awakening is not null)
+            {
+                // ACK34 kind2 reads the current player grow, then applies two skill
+                // presets. Publish committed grow and SP/TP before this consumer runs.
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
+                    LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!))),token);
+                await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             if(outcome.QuestReply==LocalQuestReply.FullProjection && outcome.Assets is {} assets&&outcome.Result is not (LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure))
             {
@@ -91,7 +104,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,37,packet.Sequence,
                             LocalDungeonPackets.Loaded(character.Level,growth.Experience,growth.Sp,growth.Tp)),token);
                     }
-                    else
+                    else if(awakening is null)
                     {
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!))),token);

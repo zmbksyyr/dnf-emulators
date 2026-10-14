@@ -67,6 +67,7 @@ internal static class LocalEntryHostTests
             Check.Equal(initial.Sources.Single(s=>s.Id==expected.Id).Active,definition.Active);
         }
         CheckOrdinarySkillPurchases(resources,skillCatalog,initial);
+        LocalGameplayRulesTests.ActualAdvancementSkills(resources,skillCatalog);
         var questIndex=resources.ReadIndex("quest",1024*1024);
         Check.Equal("list/quest.lst",questIndex.SourcePath);
         var independentQuestIndex=new Dictionary<long,string>();
@@ -596,7 +597,7 @@ internal static class LocalEntryHostTests
             Check.True(index.Entries.TryGetValue(id,out string? path),"Projected quest must exist in the actual PVF index");
             var q=LocalQuestCatalog.Parse(id,resources.ReadText(path!,1024*1024));
             Check.True(q.UnsupportedReason is null && q.Kind!=LocalQuestKind.Unsupported);
-            Check.True(q.MinimumLevel<=1 && q.MaximumLevel>=1 && q.Job is -1 or 0 && q.Grow is -1 or 0 && q.Awakening is -1 or 0);
+            Check.True(q.MinimumLevel<=1 && q.MaximumLevel>=1 && q.Job is -1 or 0 && q.Grow is -1 or 0);
             Check.Equal((ushort)0,q.Parent);Check.True(q.Required.IsEmpty && q.Answers.IsEmpty);
             bool Matches(LocalQuestTarget t)=>(t.Job<0||t.Job==0)&&(t.Grow<0||t.Grow==0)&&(t.Awakening<0||t.Awakening==0);
             Check.True(q.Targets.IsEmpty || q.Targets.Any(Matches));Check.True(!q.NonTargets.Any(Matches));

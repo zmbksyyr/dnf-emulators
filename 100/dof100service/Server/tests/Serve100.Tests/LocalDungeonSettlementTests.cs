@@ -21,10 +21,12 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
+        yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
         yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
         yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
         yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
         yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
+        yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
         yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",RetryTcp);
@@ -186,6 +188,24 @@ internal static class LocalDungeonSettlementTests
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
     }
+    private static async Task RestrictedRewards()
+    {
+        var f=await Seed("advancement-no-rewards");
+        f.Run=f.Run with {Definition=f.Run.Definition! with {DisableExperience=true,DisableDrops=true,DisableClearReward=true,UsesOrdinaryRewards=false}};
+        var free=new CardRewards();var paid=new PaidRewards();
+        await Kill(f,402);await Kill(f,403);
+        Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(0,free.Calls.Count);Check.Equal(0,paid.Calls.Count);
+        Check.Equal(LocalDungeonSettlementStatus.Layout,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.EmptyPaidCard,(await Execute(f,Paid(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(0L,f.Assets.Gold);
+        var ordinary=await RewardFixture("advancement-forbidden-plan",new CardRewards());
+        ordinary.Run=ordinary.Run with {Definition=ordinary.Run.Definition! with {UsesOrdinaryRewards=false}};
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(ordinary,Free())).Result);
+    }
     private static async Task Storage()
     {
         var f=await Seed("exact");
@@ -311,6 +331,18 @@ internal static class LocalDungeonSettlementTests
         using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=$id";
         command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.Parameters.AddWithValue("$id",f.Account.Selected!.Id);
         Check.Equal(1,command.ExecuteNonQuery());
+    }
+    private static async Task DummyBossCleanup()
+    {
+        var f=await Seed("dummy-apc-boss",new(0,0,901,[new(63821,50,3){Dummy=true},new(2005,50,3){AiScriptIndex=1}]));
+        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Dummy cannot replace the real boss dependency");
+        await Kill(f,403);Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
+        await Cleanup(f,402);Check.True(f.Run.DungeonCleared);
+        var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402);
+        Check.Equal((ushort)403,proof.CleanupBossActor);Check.Equal(0U,proof.ExperienceAward);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);
+        var only=await Seed("dummy-no-real-boss",new(0,0,901,[new(107009972,100,3){Dummy=true}]));
+        CombatRejected(await Combat(only,Death(402,ushort.MaxValue)),"A cinematic dummy needs its separate proven event source");
     }
     private static async Task BossCleanup()
     {

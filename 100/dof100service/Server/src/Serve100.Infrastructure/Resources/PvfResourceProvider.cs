@@ -157,6 +157,16 @@ public sealed class PvfResourceProvider : IResourceProvider
         using var read = Acquire();
         return Text(read.Archive, Entry(read.Archive, resourcePath, maximumBytes));
     }
+    internal string ReadDungeonMapText(string resourcePath,int maximumBytes)
+    {
+        Budget(maximumBytes);
+        if(!resourcePath.Replace('\\','/').StartsWith("map/",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Dungeon map reader requires a map resource");
+        using var read=Acquire();var archive=read.Archive;
+        int index=Entry(archive,resourcePath,maximumBytes);
+        string text=archive.DecodeDungeonMapTextBounded(Raw(archive,index),archive.Items[index].DataType,checked((int)Math.Min(int.MaxValue,_settings.MaximumTextCharacters)));
+        SourceCurrent(archive);return text;
+    }
     internal ImmutableArray<long> ReadExperienceThresholds(int maximumBytes)
     {
         Budget(maximumBytes);

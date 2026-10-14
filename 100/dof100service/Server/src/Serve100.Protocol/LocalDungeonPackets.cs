@@ -2,12 +2,16 @@ using System.Collections.Immutable;
 
 namespace Serve100.Protocol;
 
-public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type,byte? AicScriptIndex=null);
+public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
+{
+    public byte? AiScriptIndex {get;init;}
+}
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
     IReadOnlyList<LocalDungeonWireMonster> Monsters,ushort ActorBase=402,bool CreateRoom=true)
 {
     public IReadOnlyList<LocalDungeonWireCompanion> Companions { get; init; }=[];
+    public byte Difficulty { get; init; }
 }
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
 /// <summary>The native client's death report. ReportedOwnerKey and the statistics
@@ -25,6 +29,7 @@ public static class LocalDungeonPackets
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
         && request.Flag==0 && request.NativeExtension is null or 0;
+    public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
     public static (byte X,byte Y) ReadMove(ReadOnlySpan<byte> body)
@@ -51,14 +56,14 @@ public static class LocalDungeonPackets
     public static byte[] DeathNotice(ushort actor)=>new PacketWriter(8).U16(actor).U16(0).Raw([0,0,255,0]).Bytes();
     public static byte[] Permissions(IReadOnlyList<uint> ids)
     {if(ids.Count>ushort.MaxValue)throw new ProtocolException("Too many dungeon permissions");var w=new PacketWriter(2+ids.Count*5).U16((ushort)ids.Count);foreach(uint id in ids)w.U32(id).U8(1);return w.Bytes();}
-    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(0).U16(0)
+    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(0)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(255).U8(255).U8(0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
     {
         foreach(var monster in run.Monsters)
-            if(monster.AicScriptIndex is {} index
-                ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (5 or 8)
+            if(monster.AiScriptIndex is {} index
+                ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (0 or 3)
                 :monster.Type>3)
                 throw new ProtocolException("Dungeon actor lacks a supported native category or AIC script index");
         foreach(var companion in run.Companions)
@@ -74,9 +79,10 @@ public static class LocalDungeonPackets
         for(int i=0;run.CreateRoom&&i<run.Monsters.Count;i++)
         {
             var m=run.Monsters[i];
+            if(m.AiScriptIndex is >=64)throw new ProtocolException("Hostile APC script index exceeds its native bound");
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(0).U32(m.AicScriptIndex is {} index?index:(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.Type).U8(0).U8(0).U32(0).U8(0);
+            w.U16(0).U32(m.AiScriptIndex is {} script?(uint)script:(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(0).U32(0).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {

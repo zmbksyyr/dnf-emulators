@@ -53,7 +53,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         {
             if(_snapshot is {} ready)return ready.Candidates;
             if(_resources is null||_items is null)throw new InvalidOperationException("Synthetic paid card snapshot is already prepared");
-            var frozen=Definitions(definitions);
+            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards));
             string common=_resources.ReadText(CommonPath,Budget),clear=_resources.ReadText(ClearPath,Budget);
             string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
             var index=_resources.ReadCommerceIndex("equipment").Entries;

@@ -29,6 +29,7 @@ public static class LocalQuestDrops
     {
         if(!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty||run.Definition is null||kind is not (1 or 2 or 3))
             throw new InvalidDataException("Quest drop has no current dungeon owner or source");
+        if(run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards)return new([],null);
         var held=LocalItemRules.All(assets).Where(item=>item.Location==0).GroupBy(item=>item.Template.TemplateId)
             .ToDictionary(g=>g.Key,g=>g.Aggregate(0UL,(sum,item)=>checked(sum+item.Count)));
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var rolls=ImmutableArray.CreateBuilder<LocalQuestDropRoll>();int trials=0;
@@ -85,6 +86,8 @@ public static class LocalQuestDrops
         string key,uint code,byte kind)
     {
         if(drops is null){if(!receipt.Grants.IsDefaultOrEmpty)throw new InvalidDataException("Death contains grants without a quest-drop rule");return;}
+        if(run.Definition is null||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards)
+            throw new InvalidDataException("This dungeon cannot contain quest item rewards");
         if(drops.Version!=Version||drops.Rolls.IsDefaultOrEmpty||drops.Rolls.Length>MaximumRows||receipt.Grants.IsDefault)
             throw new InvalidDataException("Quest drop receipt has an unsupported version or row count");
         var expected=new Dictionary<uint,ulong>();var held=new Dictionary<uint,ulong>();var identities=new HashSet<(ushort,int)>();int trials=0;

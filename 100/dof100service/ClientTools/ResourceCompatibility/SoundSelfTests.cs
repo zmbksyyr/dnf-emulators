@@ -128,6 +128,7 @@ internal static class SoundSelfTests
         var target = new OwnedProcess(new Identity(1, 0, 1, @"C:\client\DNF.exe"), handle, null) { ExperiencePatched = true };
         for (int mask = 0; mask < 8; mask++)
         {
+            target.ExperiencePatched = true;
             target.NpkPatched = (mask & 1) != 0; target.MusicPatched = (mask & 2) != 0; target.SoundPatched = (mask & 4) != 0;
             check(target.Patched == (mask == 7), $"Sound就绪仅接受NPK、Music、Sound全部完成 mask={mask}");
         }

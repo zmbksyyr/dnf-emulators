@@ -36,7 +36,9 @@ internal static class MusicSelfTests
             check(!target.Patched, "仅Music完成不足以就绪");
             target.NpkPatched = true;
             check(!target.Patched, "NPK和Music完成但音效未完成时不能就绪");
-            target.SoundPatched = true; target.ExperiencePatched = true;
+            target.SoundPatched = true;
+            check(!target.Patched, "资源全部完成但经验兼容未完成时不能就绪");
+            target.ExperiencePatched = true;
             check(target.Patched, "贴图、音乐和音效全部完成才就绪");
             target.MusicPatched = false;
             check(!target.Patched, "音效与贴图完成仍不能跳过音乐");

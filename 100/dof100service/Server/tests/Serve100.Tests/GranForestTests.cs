@@ -414,7 +414,10 @@ internal static partial class GranForestTests
             await LocalEntryTests.Send(socket,16,input.Item1,input.Item2);
             Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,input.Item2)).Body);
             Check.Equal(LocalDungeonPhase.Selecting,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
-            Check.Equal(before,f.Account);Check.Equal(0,catalog.Selections.Count);
+            Check.Equal(before,f.Account);
+            // A supported nonzero difficulty now needs the frozen definition
+            // before rejection; this catalog lookup does not publish a run.
+            Check.Equal(input.Item2==21?0:1,catalog.Selections.Count);
         }
         // C120 is an ordered barrier for C35, which has no success ACK.
         await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(1100,260),23);
@@ -424,7 +427,7 @@ internal static partial class GranForestTests
         Check.Equal(before.Selected.Revision+1,moved.Selected.Revision);
         Check.Equal(before.Selected.Gameplay.Progression.Fatigue,moved.Selected.Gameplay.Progression.Fatigue);
         await Selector(socket,25);await LocalEntryTests.Send(socket,16,body,26);await EntryReplies(socket,26,id);
-        var selected=catalog.Selections.Single();Check.Equal(0U,selected.Hint);Check.True(selected.Eligible.IsEmpty);
+        var selected=catalog.Selections.Last();Check.Equal(0U,selected.Hint);Check.True(selected.Eligible.IsEmpty);
         var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;
         Check.Equal((byte)0,run.Definition!.MazeIndex);Check.True(run.Definition.QuestConnections.IsEmpty);
         Check.True(f.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.True(f.Account.Selected.Gameplay.Quests.Cleared.IsEmpty);

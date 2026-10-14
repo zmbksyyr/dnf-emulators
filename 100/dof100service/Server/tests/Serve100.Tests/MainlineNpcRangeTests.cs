@@ -15,6 +15,8 @@ internal static class MainlineNpcRangeTests
         yield return ("Mainline NPC range exact objectives retain level prerequisites and require frozen scene targets", Objectives);
         yield return ("Mainline NPC range visible resource and unique unconditional placement fail closed", ResourceBoundaries);
         yield return ("Mainline NPC range saved position owner requires current scene and inclusive native tolerance", Arrival);
+        yield return ("Mainline hidden NPC resource statements and phase placement fail closed", HiddenResources);
+        yield return ("Mainline hidden NPC arrival requires persisted show and current story window", HiddenArrival);
     }
 
     private static string Text(int npc, int radius, byte level, ushort prior) => QuestNpcRangeResourceTests.QuestText
@@ -62,7 +64,7 @@ internal static class MainlineNpcRangeTests
             Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(row.Id,Text(row.Npc,row.Radius+1,row.Level,row.Prior)));
             Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(row.Id,text.Replace("epic","normal",StringComparison.Ordinal)));
         }
-        foreach (ushort id in new ushort[] { 6301,12302,12312,12314,3163 })
+        foreach (ushort id in new ushort[] { 6301,12313,3163 })
             Check.Throws<InvalidDataException>(() => LocalQuestCatalog.Parse(id,Text(100000374,2000,100,12301)));
         return Task.CompletedTask;
     }
@@ -133,6 +135,106 @@ internal static class MainlineNpcRangeTests
             Check.True(routes.HasNpc(c,target),$"Actual quest{row.Id} requires NPC in current scene");
         }
         foreach(ushort id in new ushort[]{6301,12302,12312,12314})
-            Check.True(quests.Get(id)?.UnsupportedReason is not null,$"Hidden NPC quest{id} remains unsupported");
+        {
+            var q=quests.Get(id)!;
+            Check.True(q.UnsupportedReason is null,q.UnsupportedReason ?? $"Hidden NPC quest{id} must prepare");
+            Check.True(LocalQuestTownRange.SupportedNpcObjective(q));
+            var c=VisibleCharacter(id,q);
+            Check.True(routes.HasNpc(c,q.NpcRangeTarget!),$"Actual quest{id} requires NPC in current completed-quest phase");
+            Check.True(LocalQuestTownRange.InRange(c,q));
+            var hidden=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=ImmutableDictionary<ushort,byte>.Empty}}};
+            Check.True(!LocalQuestTownRange.InRange(hidden,q));
+            var arrived=LocalQuestTownRange.Advance(c,c,[q],routes);
+            Check.True(LocalQuestTownRange.HasArrival(arrived.Gameplay.Quests.Active[id],q));
+        }
+    }
+
+    private static LocalQuestDefinition HiddenQuest(ushort id)
+    {
+        bool ron=id==6301;
+        var q=LocalQuestCatalog.Parse(id,Text(ron?100000091:100000374,ron?100:2000,ron?(byte)95:(byte)100,ron?(ushort)6300:(ushort)12301));
+        return q with {NpcRangeTarget=new(ron?100000091u:100000374u,ron?(ushort)54:(ushort)40,3,
+            ron?(ushort)573:(ushort)515,ron?(ushort)88:(ushort)102,"SCENE") {Visibility=new(id,new string('A',64))}};
+    }
+    private static LocalCharacter VisibleCharacter(ushort id,LocalQuestDefinition q)
+    {
+        ushort[] cleared=id==6301?[5936,6045,6300]:id==12312?[3156,3159,12151,12166,12301,12303,12311]:[3156,3159,12151,12166,12301];
+        var c=TownRouteCatalogTests.Character(100,cleared) with {Town=q.NpcRangeTarget!.Town,Area=3,X=q.NpcRangeTarget.X,Y=q.NpcRangeTarget.Y};
+        return c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(id,new(q.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+    }
+    private static Task HiddenResources()
+    {
+        const uint ron=100000091;
+        void Validate(string hidden=Hidden,string npc="[name]\n`Ron`",string? hash=null)=>
+            MainlineHiddenNpcRangeResources.ValidateHidden(hidden,npc,hash??MainlineHiddenNpcRangeResources.RonHash,ron);
+        Validate();
+        Check.Throws<InvalidDataException>(()=>Validate(Hidden.Replace("100000091","100000092",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>Validate(Hidden.Replace("6356 5962 1","6300 5962 1",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>Validate(npc:"[upgrade]\n1\n[/upgrade]"));
+        Check.Throws<InvalidDataException>(()=>Validate(hash:new string('0',64)));
+        var sources=new Dictionary<ushort,string>
+        {
+            [6300]="A81FA241B1C5C5E571CAB49A72D68CCAC5CC55A5BF20C8496E62D39B3D707D46",
+            [6302]="71103C9BF362E867CBDBC619CE5FEFD23A841E800524DFE6ADCF770FE0958B88"
+        };
+        Check.Equal(64,MainlineHiddenNpcRangeResources.ValidateSources(ron,sources).Length);
+        var missing=new Dictionary<ushort,string>(sources);missing.Remove(6300);
+        Check.Throws<InvalidDataException>(()=>MainlineHiddenNpcRangeResources.ValidateSources(ron,missing));
+        var changed=new Dictionary<ushort,string>(sources){[6300]=new string('0',64)};
+        Check.Throws<InvalidDataException>(()=>MainlineHiddenNpcRangeResources.ValidateSources(ron,changed));
+        var extra=new Dictionary<ushort,string>(sources){[6301]=new string('A',64)};
+        Check.Throws<InvalidDataException>(()=>MainlineHiddenNpcRangeResources.ValidateSources(ron,extra));
+        const string shift="[phase shift]\n[condition]\n`[completed quest]` 12301\n[phase Index]\n2\n[/phase shift]\n";
+        const string town=shift+"[area]\n3 `synthetic/base.map`\n[phase]\n`synthetic/zero.map` `synthetic/one.map` `synthetic/two.map`\n[/phase]\n[/area]\n";
+        string map=Map(100000374,515,102);
+        LocalQuestNpcRangeTarget Freeze(string text,string mapText,string townHash="TOWN",string mapHash="MAP")=>
+            MainlineHiddenNpcRangeResources.FreezeGrandis(text,townHash,path=>{Check.Equal("map/synthetic/two.map",path);return(mapText,mapHash);});
+        var target=Freeze(town,map);
+        Check.Equal((ushort)515,target.X);Check.Equal((ushort)102,target.Y);
+        Check.True(target.ResourceHash!=Freeze(town,map,"CHANGED").ResourceHash);
+        Check.True(target.ResourceHash!=Freeze(town,map,mapHash:"CHANGED").ResourceHash);
+        Check.Throws<InvalidDataException>(()=>Freeze(town.Replace("12301","12300",StringComparison.Ordinal),map));
+        Check.Throws<InvalidDataException>(()=>Freeze(shift+town,map));
+        Check.Throws<InvalidDataException>(()=>Freeze(town,Map(100000374,515,114)));
+        Check.Throws<InvalidDataException>(()=>Freeze(town,map+map));
+        return Task.CompletedTask;
+    }
+    private static Task HiddenArrival()
+    {
+        foreach(ushort id in new ushort[]{6301,12302,12312,12314})
+        {
+            var q=HiddenQuest(id);var c=VisibleCharacter(id,q);
+            Check.True(LocalQuestTownRange.SupportedNpcObjective(q));
+            Check.True(LocalQuestTownRange.InRange(c,q));
+            Check.True(!LocalQuestTownRange.InRange(c,q with {NpcRangeTarget=q.NpcRangeTarget! with {Visibility=null}}));
+            Check.True(!LocalQuestTownRange.InRange(c,q with {NpcRangeTarget=q.NpcRangeTarget! with {Visibility=new(id,new string('X',64))}}));
+            ushort show=id==6301?(ushort)6300:id==12312?(ushort)12311:(ushort)12166;
+            var hidden=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Remove(show)}}};
+            Check.True(!LocalQuestTownRange.InRange(hidden,q));
+            var ready=hidden with {Gameplay=hidden.Gameplay with {Quests=hidden.Gameplay.Quests with {Active=hidden.Gameplay.Quests.Active.Add(show,new("SOURCE",[0],ImmutableHashSet<string>.Empty))}}};
+            Check.True(!LocalQuestTownRange.InRange(ready,q),"Ready source never substitutes for persisted clear");
+            ushort[] hides=id==6301?[6302]:id==12312?[12384,12401]:[12303,12315,12384,12401];
+            foreach(ushort hide in hides)
+            {
+                var started=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(hide,new("HIDE",[1],ImmutableHashSet<string>.Empty))}}};
+                Check.True(!LocalQuestTownRange.InRange(started,q));
+                var cleared=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.SetItem(hide,1)}}};
+                Check.True(!LocalQuestTownRange.InRange(cleared,q));
+            }
+            var routes=Routes(c.Town,Area(1,show).Replace("0 `synthetic/range.map`","3 `synthetic/range.map`",StringComparison.Ordinal),Map(q.Data[0],c.X,c.Y));
+            Check.True(ReferenceEquals(hidden,LocalQuestTownRange.Advance(hidden,hidden,[q],routes)));
+            Check.True(ReferenceEquals(hidden,LocalQuestTownRange.RevalidateSavedDestination(hidden,hidden,[q])));
+            Check.True(ReferenceEquals(c,LocalQuestTownRange.Advance(c,c,[q],Routes(c.Town,Area(1,show).Replace("0 `synthetic/range.map`","3 `synthetic/range.map`",StringComparison.Ordinal),""))));
+            var arrived=LocalQuestTownRange.Advance(c,c,[q],routes);
+            Check.True(LocalQuestTownRange.HasArrival(arrived.Gameplay.Quests.Active[id],q));
+            Check.True(ReferenceEquals(arrived,LocalQuestTownRange.Advance(arrived,arrived,[q],routes)));
+            Check.True(!LocalQuestTownRange.HasArrival(arrived.Gameplay.Quests.Active[id],q with {Hash="CHANGED"}));
+            if(id==12312)
+            {
+                var other=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Remove(12311).SetItem(12323,1)}}};
+                Check.True(LocalQuestTownRange.InRange(other,q),"Both actual terminal-clear branches restore Grandis");
+            }
+        }
+        return Task.CompletedTask;
     }
 }

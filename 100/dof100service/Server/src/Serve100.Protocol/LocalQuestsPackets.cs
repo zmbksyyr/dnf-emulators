@@ -34,6 +34,21 @@ public static class LocalQuestsPackets
     public static byte[] Abandoned(ushort id)=>new PacketWriter(3).U8(1).U16(id).Bytes();
     public static byte[] Triggered(ushort id,uint remaining)=>new PacketWriter(7).U8(1).U16(id).U32(remaining).Bytes();
     public static byte[] Completed(ushort id,uint experience)=>new PacketWriter(11).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(0).U8(0).Bytes();
+    public static byte[] AwakeningCompleted(ushort id,uint experience,byte stage,IReadOnlyList<LocalSkillWireRow> skills)
+    {
+        if(stage is <1 or >3||skills.Count>255||skills.Any(row=>row.Slot>254||row.Id==0||row.Level==0)
+            ||skills.Select(row=>row.Id).Distinct().Count()!=skills.Count||skills.Select(row=>row.Slot).Distinct().Count()!=skills.Count)
+            throw new ProtocolException("Invalid awakening completion projection");
+        // Quest reward type [awakening type] is native kind2 for every stage.
+        // Kind20 is [expert job], not a second-awakening discriminator.
+        var writer=new PacketWriter(13+skills.Count*8).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(2).U8(stage);
+        for(int preset=0;preset<2;preset++)
+        {
+            writer.U8((byte)skills.Count);
+            foreach(var row in skills.OrderBy(row=>row.Id))writer.U8((byte)row.Slot).U16(row.Id).U8(row.Level);
+        }
+        return writer.Bytes();
+    }
     public static byte[] Rejected(ushort error=7)=>LocalSkillsPackets.Rejected(error);
     public static byte[] Active(IReadOnlyList<LocalActiveQuestWire> rows)
     {

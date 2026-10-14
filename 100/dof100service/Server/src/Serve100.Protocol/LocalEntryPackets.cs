@@ -15,6 +15,10 @@ public sealed record LocalTownChangeRequest(uint Town, byte Area, ushort X, usho
     // and kind5/6. Retain the historical DTO and unrelated six-byte tails.
     public byte CanonicalSeriaWarpKind => OpaqueTail.Length==6 && OpaqueTail.AsSpan(0,5).IndexOfAnyExcept((byte)0)<0
         && OpaqueTail[5] is 5 or 6 ? OpaqueTail[5] : (byte)0;
+    // NPC confirmation window 0x543 writes target NPC U32 at body16;
+    // previousArea's high byte and transfer kind remain zero.
+    public uint CanonicalTargetNpcId => OpaqueTail.Length==6 && OpaqueTail[0]==0 && OpaqueTail[5]==0
+        ?System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(OpaqueTail.AsSpan(1,4)):0;
 }
 public sealed record LocalPositionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed);
 public sealed record LocalMotionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed,

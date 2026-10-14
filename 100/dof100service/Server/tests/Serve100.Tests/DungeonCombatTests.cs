@@ -18,6 +18,8 @@ internal static partial class DungeonCombatTests
         yield return("Dungeon native no-drop death notice and character-state projection retain exact widths",DeathWire);
         yield return("Dungeon delegated death SQLite rollback retains HP EXP task-map quest and permanent full report as one commit",()=>DeathTransaction(1));
         yield return("Dungeon tenfold monster EXP commits once and rejects replay under a changed event qualification",()=>DeathTransaction(10));
+        yield return("Dungeon restricted advancement deaths preserve quest transaction and replay without EXP or random drops",()=>DeathTransaction(1,rewardRestricted:true));
+        yield return("Dungeon hostile APC boss uses permanent combat receipts without monster EXP or item rewards",()=>DeathTransaction(1,hostileApc:true));
         yield return("Dungeon companion attribution binds only positive AIC statistics to loaded run actors and never blocks a room",CompanionAttribution);
         yield return("Dungeon cross-room companion ordinary death commits EXP quest drops once with SQLite rollback and complete receipts",()=>DeathTransaction(1,true,false));
         yield return("Dungeon cross-room companion boss death commits clear rewards once with SQLite rollback and complete receipts",()=>DeathTransaction(1,true));
@@ -67,6 +69,11 @@ internal static partial class DungeonCombatTests
         Check.True(boss.Monsters[0].BlocksRoom);Check.True(!boss.Monsters[1].BlocksRoom);
         Check.Equal((byte)5,boss.Monsters[0].Level);Check.Equal((byte)3,boss.Monsters[1].Level);
         Check.Equal((byte)3,boss.Monsters[0].Type);Check.Equal(64,definition.ResourceHash.Length);
+        var dummy=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>id==102?Map.Replace("`[normal]` `[boss]`","`[fixed]` `[dummy]` `[boss]`",StringComparison.Ordinal):"",id=>true)!;
+        var dummyBoss=dummy.Rooms.Single(row=>row.X==1).Monsters[0];
+        Check.True(dummyBoss.Dummy);Check.Equal((byte)3,dummyBoss.Type);Check.True(dummyBoss.BlocksRoom);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(3,Dungeon,
+            id=>id==102?Map.Replace("`[normal]` `[boss]`","`[fixed]` `[dummy]`",StringComparison.Ordinal):"",id=>true));
         var same=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>id==102?Map:"",id=>true)!;
         Check.Equal(definition.ResourceHash,same.ResourceHash);
         var changed=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>id==102?Map.Replace("\r\n","\n",StringComparison.Ordinal).Replace("1 0\n","1 1\n",StringComparison.Ordinal):"",id=>true)!;
@@ -163,7 +170,7 @@ internal static partial class DungeonCombatTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(clearedOrigin,1,0));
         Check.Equal(current,LocalDungeonNavigation.Destination(clearedOrigin with {ClearedRooms=clearedOrigin.ClearedRooms.Add((0,0))},1,0));
     }
-    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null,bool enemyAic=false)
+    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null,bool rewardRestricted=false,bool hostileApc=false,bool enemyAic=false)
     {
         string file=Path.Combine(Program.Work,"DELEGATED-COMBAT-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -191,12 +198,14 @@ internal static partial class DungeonCombatTests
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
         byte roomX=companion?(byte)1:(byte)0,type=boss?(byte)3:(byte)0;
-        var room=new LocalDungeonRoom(roomX,0,76126,[new(1,5,type){AicScriptIndex=enemyAic?(byte)0:null},new(2,3,0,false)]);
+        var room=new LocalDungeonRoom(roomX,0,76126,[new(1,5,type){AiScriptIndex=enemyAic?(byte)0:null},new(2,3,0,false)]);
+        if(hostileApc)room=room with {Monsters=room.Monsters.SetItem(0,new(2005,50,3){AiScriptIndex=1})};
         var origin=companion?new LocalDungeonRoom(0,0,100,[new(1,20,0),new(1,20,0),new(1,20,0)])
             {Companions=[companionTemplate??new(65006,20,5,0)]}:room;
         var destination=new LocalDungeonRoom(2,0,76127,[new(3,5,3)]);
         var definition=new LocalDungeonDefinition(3,1,1,boss?roomX:(byte)2,0,origin)
-            {Rooms=companion?[origin,room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145)};
+            {Rooms=companion?[origin,room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145),
+                DisableExperience=rewardRestricted,DisableDrops=rewardRestricted,DisableClearReward=rewardRestricted,UsesOrdinaryRewards=!rewardRestricted};
         var initialDead=companion?ImmutableHashSet.Create((ushort)402,(ushort)403,(ushort)404):ImmutableHashSet<ushort>.Empty;
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[3U],definition)
         {RunId=Guid.NewGuid(),RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,DeadActors=initialDead,
@@ -204,8 +213,8 @@ internal static partial class DungeonCombatTests
             InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0),(roomX,(byte)0))};
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
             .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets).Add(typeof(LocalDungeonState),run)));
-        uint expectedAward=experienceMultiplier==10?250U:25U;
-        var drops=companion?new CompanionDrops():null;
+        uint expectedAward=rewardRestricted||hostileApc||enemyAic?0U:experienceMultiplier==10?250U:25U;
+        var drops=companion||rewardRestricted||hostileApc?new CompanionDrops():null;
         var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(experienceMultiplier),new FoundationExecutor(),true,drops);
         ushort actor=companion?(ushort)406:(ushort)402,owner=companion?ushort.MaxValue:account.Selected.Id;
         byte[] body=companion?CompanionBody():new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=companion?(byte)2:(byte)1;body[^1]=0xA5;
@@ -248,6 +257,8 @@ internal static partial class DungeonCombatTests
         Check.True(assets.Receipts[key].Revision==account.Selected.Revision);
         var committed=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
         Check.Equal(boss,committed.DungeonCleared);Check.True(committed.RoomCleared);
+        if(rewardRestricted||hostileApc){Check.Equal(0,drops!.Calls);Check.True(committed.Drops.IsEmpty);Check.True(string.IsNullOrEmpty(committed.DropRuleHash));}
+        Check.Equal(hostileApc?(byte?)1:enemyAic?(byte?)0:null,input.AiScriptIndex);
         if(companion)
         {
             Check.Equal(drops!.Hash,committed.DropRuleHash);var drop=committed.Drops.Single();

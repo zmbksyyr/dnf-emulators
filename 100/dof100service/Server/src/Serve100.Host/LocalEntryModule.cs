@@ -90,7 +90,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
-                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.NormalOptions(dungeon),dungeon.QuestHint);break;
+                    command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint){Difficulty=dungeon.Difficulty};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
                 case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y);break;
                 case 8: LocalEntryPackets.ReadListRequest(packet.Body);command=new LocalListCommand();break;
@@ -120,7 +120,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var townChange=LocalEntryPackets.ReadTownChangeRequest(packet.Body);
                     command=new LocalTownChangeCommand(townChange.Town,townChange.Area,townChange.X,townChange.Y,
                         townChange.Direction,townChange.PreviousTown,townChange.PreviousArea)
-                        {TransitionKind=townChange.CanonicalSeriaWarpKind};break;
+                        {TransitionKind=townChange.CanonicalSeriaWarpKind,TargetNpcId=townChange.CanonicalTargetNpcId};break;
                 case LocalEntryPackets.RoomReturnOpcode:
                     LocalEntryPackets.ReadRoomReturnRequest(packet.Body);command=new LocalRoomReturnCommand();break;
                 case LocalEntryPackets.MotionOpcode:

@@ -521,7 +521,7 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
-    private static void AssertHendon(LocalTownRoutes routes,bool west=false)
+    private static void AssertHendon(LocalTownRoutes routes,bool west=false,int? expectedGate=null)
     {
         var qualified = ConnectionCharacter(22,3156,3186);
         LocalTownPoint HendonPoint(ushort area) => new(39,area,300,250,5);
@@ -557,7 +557,7 @@ internal static class LocalTownResourceTests
         foreach (ushort town in west ? new ushort[] {41,89,5000} : new ushort[] {40,41,89,5000})
             Check.True(!routes.AllowsTransition(qualified,HendonPoint(0),new(town,0,450,234,5)));
         Check.True(!routes.AllowsPosition(ConnectionCharacter(100,3156,3332),new(39,5,300,250,5)));
-        Check.True(routes.DungeonGate(39,0) is null);
+        Check.Equal(expectedGate,routes.DungeonGate(39,0));
         Check.Equal(Point(1,450,234),routes.RoomEntry(39,17));
         Check.Equal(Point(1,450,234),routes.RoomEntry(39,0,17));
         foreach (ushort area in new ushort[] {1,2,3,4,5}) Check.True(routes.RoomEntry(39,area,22) is null);
@@ -790,7 +790,7 @@ internal static class LocalTownResourceTests
                 byte[] expected=Encoding.UTF8.GetBytes(rows[probe.Path]);Check.Equal(expected.Length,probe.Bytes);
                 Check.Equal(Convert.ToHexString(SHA256.HashData(expected)),probe.Sha256);
             }
-            provider.Dispose();AssertHendon(routes);AssertCatalogSeriaWarps(routes);Check.Equal(9,routes.Prepare());
+            provider.Dispose();AssertHendon(routes,expectedGate:102);AssertCatalogSeriaWarps(routes);Check.Equal(9,routes.Prepare());
         }
         Check.Bytes(bytes,File.ReadAllBytes(path));
         rows.Remove("map/synthetic/hendon_city.map");string missing=Path.Combine(directory,"missing-city.pvf");File.WriteAllBytes(missing,Archive(rows));
@@ -829,7 +829,8 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(601, routes.ResourceProbes.Length);
+        Check.Equal(604, routes.ResourceProbes.Length);
+        TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));
         Check.Equal((int?)2, routes.DungeonGate(38, 2));

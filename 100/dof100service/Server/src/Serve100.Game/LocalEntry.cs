@@ -220,8 +220,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var origin=LocalTownRules.Point(before.Selected!);
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
-                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind))return Result(LocalEntryStatus.TownAreaReplay);
-                    bool allowed=change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
+                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId))return Result(LocalEntryStatus.TownAreaReplay);
+                    bool allowed=change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
+                        :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
                         :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area) && towns.RecordsRoomReturnFrom(origin.Town,origin.Area)
@@ -263,7 +264,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 var write=rangeChanged?await store.PrepareTownArrivalAsync(before,next,definitions,token)
                     :await store.PrepareSaveAsync(before,next,false,token);
                 return Prepared(write,before,status,
-                    command is LocalTownChangeCommand transition?transition.TransitionKind:(byte)0);
+                    command is LocalTownChangeCommand transition?transition.TransitionKind:(byte)0,
+                    command is LocalTownChangeCommand npcTransition?npcTransition.TargetNpcId:0);
             }
         }
         catch(LocalEntryLeaseException){return Result(LocalEntryStatus.LeaseLost);}
@@ -272,9 +274,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,
-        byte transitionKind=0)
+        byte transitionKind=0,uint targetNpcId=0)
     {
-        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind));}
+        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId));}
         catch{write.Dispose();throw;}
     }
     private sealed class LocalPrepared : IPreparedCommandEffect
@@ -283,7 +285,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         private readonly LocalAccountSnapshot _before;
         private int _disposed;
         public CommandEffect Success { get; }
-        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind)
+        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId)
         {
             _write=write;_before=before;
             var next=write.Proposed;
@@ -292,7 +294,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 ? next.Characters.IsEmpty : next.Phase==LocalEntryPhase.CharacterList && before.EmptyRosterProbe;
             var trace=status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ? new LocalSceneTransition(next.Selected!.Id,LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
-                    {TransitionKind=transitionKind}
+                    {TransitionKind=transitionKind,TargetNpcId=targetNpcId}
                 : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
                     ? before.LastSceneTransition : null;
             Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true));

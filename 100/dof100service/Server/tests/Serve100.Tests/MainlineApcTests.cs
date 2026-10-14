@@ -24,9 +24,9 @@ internal static class MainlineApcTests
     {
         var d=Parse();var room=d.Start;
         Check.Equal(3,room.Monsters.Length);Check.Equal(2,room.Companions.Length);
-        Check.True(room.Monsters[0].AicScriptIndex is null);
-        Check.Equal((byte?)1,room.Monsters[1].AicScriptIndex);Check.Equal((byte)0,room.Monsters[1].Type);
-        Check.Equal((byte?)3,room.Monsters[2].AicScriptIndex);Check.Equal((byte)3,room.Monsters[2].Type);
+        Check.True(room.Monsters[0].AiScriptIndex is null);
+        Check.Equal((byte?)1,room.Monsters[1].AiScriptIndex);Check.Equal((byte)0,room.Monsters[1].Type);
+        Check.Equal((byte?)3,room.Monsters[2].AiScriptIndex);Check.Equal((byte)3,room.Monsters[2].Type);
         Check.True(room.Monsters.All(m=>m.BlocksRoom&&m.Level==30));
         Check.True(room.Companions.Select(c=>c.ScriptIndex).SequenceEqual(new byte[]{0,2}));
         Check.True(room.Companions.All(c=>c.CreditsPlayerKills&&c.Type==5));
@@ -53,7 +53,7 @@ internal static class MainlineApcTests
     }
     private static Task Wire()
     {
-        var run=new LocalDungeonWireRun(14,0,0,0,0,0,101,42,[new(77,30,0),new(901,30,5,1),new(903,30,8,3)])
+        var run=new LocalDungeonWireRun(14,0,0,0,0,0,101,42,[new(77,30,0),new(901,30,0){AiScriptIndex=1},new(903,30,3){AiScriptIndex=3}])
             {Companions=[new(900,30,5,0),new(902,30,5,2)]};
         byte[] body=LocalDungeonPackets.Start(run);
         Check.Equal(128,body.Length);Check.Equal((byte)5,body[18]);
@@ -77,7 +77,7 @@ internal static class MainlineApcTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(14,Dungeon,_=>Ordinary+Aics,_=>true,mainline:true));
         var d=Parse();var duplicate=d.Start with {Companions=[new(900,30,5,1)]};
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.OrderedRooms(d with {Start=duplicate,Rooms=[duplicate]}));
-        foreach(var actor in new LocalDungeonWireMonster[]{new(901,30,5),new(901,30,0,1),new(901,30,8,64)})
+        foreach(var actor in new LocalDungeonWireMonster[]{new(901,30,5),new(901,30,1){AiScriptIndex=1},new(901,30,3){AiScriptIndex=64}})
             Check.Throws<ProtocolException>(()=>LocalDungeonPackets.Start(new(14,0,0,0,0,0,101,42,[actor])));
         return Task.CompletedTask;
     }
@@ -87,7 +87,7 @@ internal static partial class DungeonCombatTests
 {
     internal static IEnumerable<(string,Func<Task>)> MainlineApcCases()
     {
-        yield return ("Mainline APC boss death commits category2 quest experience clear and receipt once with rollback",()=>DeathTransaction(1,enemyAic:true));
+        yield return ("Mainline APC boss death commits category2 quest clear and receipt once with rollback",()=>DeathTransaction(1,enemyAic:true));
         yield return ("Mainline APC ordinary death retains kind2 attribution without advancing identical ordinary monster code",()=>DeathTransaction(1,boss:false,enemyAic:true));
     }
 }

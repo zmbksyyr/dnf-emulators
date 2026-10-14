@@ -14,12 +14,15 @@ public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
-public sealed record LocalQuestAwakening(byte Job,byte Grow);
-public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash);
+public sealed record LocalQuestAwakening(int Job,int Grow,byte Stage=1);
+public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash)
+{
+    public LocalQuestNpcVisibilityPolicy? Visibility {get;init;}
+}
 public sealed record LocalQuestTownCinematicTarget(uint Movie,ushort Town,ushort Area);
 public sealed record LocalQuestDungeonCinematicTarget(uint Movie,uint Map,string ResourceHash);
 public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subtype,ImmutableArray<int> Data,string Hash,
-    byte MinimumLevel,byte MaximumLevel,int Job,int Grow,int Awakening,string Grade,ushort Parent,
+    byte MinimumLevel,byte MaximumLevel,int Job,int Grow,int GrowNumber,string Grade,ushort Parent,
     ImmutableArray<ImmutableArray<ushort>> Required,ImmutableArray<(ushort Quest,byte Answer)> Answers,
     ImmutableArray<ushort> Collisions,ImmutableArray<LocalQuestTarget> Targets,ImmutableArray<LocalQuestTarget> NonTargets,
     ImmutableArray<ushort> Children,ImmutableArray<LocalQuestItemRequirement> Materials,ImmutableArray<LocalQuestItemRequirement> Rewards,
@@ -27,6 +30,9 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
 {
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
+    public int AdvancementChain {get;init;}
+    public ImmutableArray<LocalSkillQuestEffect> SkillEffects {get;init;}=[];
+    public ImmutableArray<ushort> CascadeClear {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
@@ -67,7 +73,8 @@ public static class LocalQuestsRules
             return "Quest NPC range target has no frozen resource owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel || q.Job>=0&&q.Job!=c.Job
-            || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15) || q.Awakening>=0&&q.Awakening!=(c.Gameplay.Progression.GrowType>>4))return "Quest level or character branch does not match";
+            || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
+        if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
         if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
         if(q.Answers.Any(a=>state.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1))return "Quest answer branch does not match";
@@ -214,8 +221,11 @@ public static class LocalQuestsRules
     {
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireDefinition(q,run);return;}
-        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||q.AwakeningAward is not null||run.Definition is not {} definition)
-            throw new InvalidDataException("Only ordinary server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
+        if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
+            throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
+        if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
+            ||q.AdvancementChain!=awakening.Stage+1||!definition.QuestConnections.Contains(q.Id)))
+            throw new InvalidDataException("Dungeon awakening requires its exact connected first or second awakening map quest");
         bool matches=q.Kind switch
         {
             LocalQuestKind.ClearMap=>(q.Data.Length==1||q.Data.Length==2&&q.Data[1]==-1)&&q.Data[0]>0
@@ -410,6 +420,7 @@ public static class LocalQuestsRules
                 ||result.DropRuleHash is null||result.DropRuleHash.Length!=0&&(result.DropRuleHash.Length!=64||!result.DropRuleHash.All(Uri.IsHexDigit))
                 ||!result.Drops.IsEmpty&&result.DropRuleHash.Length!=64)
                 throw new InvalidDataException("Town terminal death differs from its complete frozen source");
+            LocalDungeonCombatRules.RequireActorRewardShape(input,result);
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
             if(body.Length<74)throw new InvalidDataException("Town terminal death report is incomplete");
             if(input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0))throw new InvalidDataException("Town terminal GM death source is invalid");
@@ -421,12 +432,13 @@ public static class LocalQuestsRules
             {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
             else
             {
-                if(!allowCleanup||!LocalDungeonCombatRules.IsBossCleanupReport(report,new(input.Code,input.Level,input.Type,input.BlocksRoom))
+                if(!allowCleanup||!LocalDungeonCombatRules.IsBossCleanupReport(report,new(input.Code,input.Level,input.Type,input.BlocksRoom)
+                    {Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
                     ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0
                     ||input.CleanupBossActor==input.Actor||!assets.Receipts.TryGetValue($"dungeon-death:{run:N}:{maze}:{x}:{y}:{input.CleanupBossActor}",out var boss)
                     ||boss.Revision>=receipt.Revision)throw new InvalidDataException("Town terminal cleanup lacks its earlier boss death");
                 var proof=HistoricalDeath(boss.Key,boss,assets,account,c,terminal,run,maze,x,y,map,false);
-                if(proof.Input.CleanupBossActor!=0||proof.Input.Type!=3||proof.Input.ResourceHash!=input.ResourceHash
+                if(proof.Input.CleanupBossActor!=0||proof.Input.Type!=3||proof.Input.Dummy||proof.Input.ResourceHash!=input.ResourceHash
                     ||proof.Input.OwnerGuid!=input.OwnerGuid||proof.Input.Epoch!=input.Epoch)
                     throw new InvalidDataException("Town terminal cleanup differs from its boss dependency");
             }
@@ -571,14 +583,16 @@ public static class LocalQuestsRules
     }
     public static LocalCharacter MarkCompleted(LocalCharacter c,LocalQuestDefinition q)
     {
-        byte grow=c.Gameplay.Progression.GrowType;
-        if(q.AwakeningAward is {} award)
+        byte grow=LocalQuestAdvancement.RewardGrowType(c,q);
+        var cleared=c.Gameplay.Quests.Cleared.SetItem(q.Id,1);
+        var active=c.Gameplay.Quests.Active.Remove(q.Id);
+        foreach(ushort linked in q.CascadeClear)
         {
-            if(c.Job!=award.Job || (grow&15)!=award.Grow)throw new InvalidDataException("First-awakening character does not match its exact PVF branch");
-            grow=(byte)(award.Grow|(Math.Max(grow>>4,1)<<4));
+            if(linked is 0 or >=30000||linked==q.Id)throw new InvalidDataException("Invalid cascade-clear quest identity");
+            cleared=cleared.SetItem(linked,1);active=active.Remove(linked);
         }
         return c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {GrowType=grow},
-            Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(q.Id),Cleared=c.Gameplay.Quests.Cleared.SetItem(q.Id,1)}}};
+            Quests=c.Gameplay.Quests with {Active=active,Cleared=cleared}}};
     }
     private static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
     private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
@@ -599,7 +613,7 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -697,6 +711,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 ImmutableArray<LocalQuestDefinition> objectives=terminal is null?[q]:[terminal,q];
                 foreach(var claimed in objectives)
                 {
+                    if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null)
+                        &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
+                        throw new InvalidDataException(advancementIssue);
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
                     foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
                     {
@@ -705,11 +722,24 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
                         grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
                     }
+                    var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
                         quests.ExperienceReward(claimed,level),progression);
                     character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=character.Gameplay with {Progression=growth.Progression}};
+                    if(claimed.AwakeningAward is not null||!claimed.SkillEffects.IsEmpty||!claimed.CascadeClear.IsEmpty
+                        ||character.Level!=level&&(character.Gameplay.Progression.GrowType&15)!=0&&skills is not null)
+                    {
+                        if(skills is null)throw new InvalidDataException("Advancement skill catalog is not prepared");
+                        character=character with
+                        {
+                            Stats=progression.Growth(character.Job,character.Level,character.Gameplay.Progression.GrowType,character.Stats),
+                            Gameplay=LocalSkillsRules.Advance(character.Job,character.Level,character.Gameplay,character.Gameplay.Progression.GrowType,skills)
+                        };
+                        character=character with {Gameplay=LocalSkillsRules.ApplyQuestEffects(character.Job,character.Level,
+                            beforeQuest,character.Gameplay,claimed.SkillEffects,skills)};
+                    }
                     claims.Add((claimed,grants.ToImmutable(),checked((uint)(character.Gameplay.Progression.Experience-previous))));
                 }
                 // A joint claim can grant two full UInt32 awards. Preserve both

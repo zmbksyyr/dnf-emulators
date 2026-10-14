@@ -12,7 +12,7 @@ public static class LocalQuestTownRange
     private const string ReceiptPrefix = "town-range:";
 
     public static bool InRange(LocalCharacter c, LocalQuestDefinition q) =>
-        c is not null && Supported(q) && Contains(q, c.Town, c.Area, c.X, c.Y);
+        c is not null && Supported(q) && LocalQuestNpcVisibility.Allows(c,q) && Contains(q, c.Town, c.Area, c.X, c.Y);
 
     public static bool HasArrival(LocalActiveQuest active, LocalQuestDefinition q)
     {
@@ -55,7 +55,7 @@ public static class LocalQuestTownRange
     /// Game has already qualified the NPC in the immutable current scene; this does not grant scene permission.</summary>
     public static LocalCharacter RevalidateSavedDestination(LocalCharacter previous, LocalCharacter destination,
         IReadOnlyList<LocalQuestDefinition> definitions) =>
-        AdvanceCore(previous, destination, definitions, q => Contains(q, destination.Town, destination.Area, destination.X, destination.Y));
+        AdvanceCore(previous, destination, definitions, q => LocalQuestNpcVisibility.Allows(destination,q) && Contains(q, destination.Town, destination.Area, destination.X, destination.Y));
 
     private static LocalCharacter AdvanceCore(LocalCharacter previous, LocalCharacter destination,
         IReadOnlyList<LocalQuestDefinition> definitions, Func<LocalQuestDefinition, bool> inRange)
@@ -98,7 +98,7 @@ public static class LocalQuestTownRange
         && (q.Id == 3162 && q.Data[0] == 13 && q.Data[1] == 350 && q.Data[2] == 250 && target.Town == 40 && target.Area == 3
             || q.Id == 3224 && q.Data[0] == 15 && q.Data[1] == 100 && q.Data[2] == 100 && target.Town == 39 && target.Area == 0
             || q.Id == 3672 && q.Data[0] == 15 && q.Data[1] == 50 && q.Data[2] == 50 && target.Town == 39 && target.Area == 0
-            || q.Id == 3281 && q.Data[0] == 39 && q.Data[1] == 250 && q.Data[2] == 250 && target.Town == 43 && target.Area == 0)
+            || q.Id == 3281 && q.Data[0] == 39 && q.Data[1] == 250 && q.Data[2] == 250 && target.Town == 43 && target.Area == 0 || LocalQuestNpcVisibility.Supported(q))
         && target.X <= short.MaxValue && target.Y <= short.MaxValue && SafeHash(target.ResourceHash);
     private static bool Matches(LocalActiveQuest? active, LocalQuestDefinition? q) => Supported(q) && active is not null
         && string.Equals(active.ObjectiveHash, q!.Hash, StringComparison.Ordinal)

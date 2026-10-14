@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Buffers.Binary;
+using Serve100.Infrastructure.Resources.NativePvf100;
 using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
@@ -40,6 +42,7 @@ internal static class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
@@ -47,6 +50,21 @@ internal static class MainlineDungeonResourceTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task MapNames()
+    {
+        byte[] raw=new byte[20];raw[0]=3;raw[5]=8;raw[10]=3;raw[15]=6;
+        for(int i=0;i<4;i++)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(i*5+1),i);
+        string Original(int value)=>value switch {0=>"[map name]",1=>"<missing::name>",2=>"[monster]",_=>"[boss]"};
+        string Display(int value)=>value==1?throw new InvalidDataException("missing display registry"):Original(value);
+        string text=PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,1000);
+        Check.True(text.Contains("<missing::name>")&&text.Contains("[boss]"));
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,10));
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw[..19],Original,Display,true,1000));
+        raw[6]=3; // Missing text moved into gameplay field must still fail.
+        raw[16]=1;
+        Check.Throws<InvalidDataException>(()=>PvfArchive.DecodeDungeonMapScriptBounded(raw,Original,Display,true,1000));
+        return Task.CompletedTask;
     }
     private static Task Admission()
     {
@@ -111,8 +129,13 @@ internal static class MainlineDungeonResourceTests
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
+        Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
-        Check.Equal(definitions.Length,definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
+        var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
+        Check.Equal(ordinary.Length,ordinary.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count());
+        foreach(var shared in definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Where(g=>g.Count()>1))
+            Check.True(shared.All(d=>!d.UsesOrdinaryRewards)&&shared.Select(d=>d.ResourceHash).Distinct().Count()==1,
+                "Only advancement quest qualifications may share an identical frozen maze");
         var items=new LocalPvfItemTemplates(resources);
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
@@ -121,8 +144,8 @@ internal static class MainlineDungeonResourceTests
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
         {
-            Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Length,
-            Rooms=definitions.Sum(d=>d.Rooms.Length),Levels=drops.PreparedLevels,Issues=catalog.UnavailableMainlineMazes,
+            Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,
+            Rooms=definitions.GroupBy(d=>(d.Id,d.MazeIndex)).Sum(g=>g.First().Rooms.Length),Levels=drops.PreparedLevels,Issues=catalog.UnavailableMainlineMazes,
             UnsupportedQuests=quests.All.Where(q=>q.UnsupportedReason is not null).Select(q=>new{q.Id,q.UnsupportedReason}),
             ClientUI="NOT_OBSERVED"
         },new JsonSerializerOptions{WriteIndented=true}));

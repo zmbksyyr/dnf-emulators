@@ -459,6 +459,22 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
             return text;
         }
 
+        // Map display names are not consumed by dungeon admission or spawn rules.
+        // Keep their original string/reference instead of requiring localization;
+        // every other tag and value retains the normal strict resolver.
+        internal string DecodeDungeonMapTextBounded(byte[] raw,int dataType,int maximumCharacters)
+        {
+            if(dataType!=1)return DecodeTextBounded(raw,dataType,maximumCharacters);
+            return DecodeDungeonMapScriptBounded(raw,ResolveString,ResolveDisplayString,_isClient100,maximumCharacters);
+        }
+        internal static string DecodeDungeonMapScriptBounded(byte[] raw,Func<int,string> rawString,
+            Func<int,string> displayString,bool client100,int maximumCharacters)
+        {
+            if(maximumCharacters<0)throw new ArgumentOutOfRangeException(nameof(maximumCharacters));
+            if(raw.Length%5!=0)throw new InvalidDataException("Truncated PVF dungeon map token");
+            return DecodeScript(raw,displayString,client100,maximumCharacters,rawString);
+        }
+
         public string DecodeScript(byte[] raw) => DecodeScript(raw, ResolveDisplayString, _isClient100);
         private string ResolveDisplayString(int offset)
         {
@@ -502,7 +518,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         internal static string DecodeScriptBounded(byte[] raw,Func<int,string> resolveString,int maximumCharacters)
             =>DecodeScript(raw,resolveString,false,maximumCharacters);
 
-        private static string DecodeScript(byte[] raw, Func<int, string> resolveString, bool client100,int maximumCharacters=int.MaxValue)
+        private static string DecodeScript(byte[] raw, Func<int, string> resolveString, bool client100,int maximumCharacters=int.MaxValue,Func<int,string> mapNameString=null)
         {
             var sb = new StringBuilder(Math.Min(raw.Length,maximumCharacters));
             void Append(string value)
@@ -510,6 +526,7 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 if(value.Length>maximumCharacters-sb.Length)throw new InvalidDataException("PVF catalog text exceeds decoded character budget");
                 sb.Append(value);
             }
+            string currentTag="";
             var lineCount = raw.Length / 5;
             for (var i = 0; i < lineCount; i++)
             {
@@ -520,11 +537,11 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
                 {
                     case 0: Append(value.ToString(CultureInfo.InvariantCulture));Append(" "); break;
                     case 2: Append(BitConverter.Int32BitsToSingle(value).ToString(client100 ? "R" : "0.00", CultureInfo.InvariantCulture));Append(" "); break;
-                    case 3: Append("\n");Append(resolveString(value));Append("\n"); break;
+                    case 3: currentTag=resolveString(value);Append("\n");Append(currentTag);Append("\n"); break;
                     case 5: Append("\n{5=``}"); break;
-                    case 6: Append("`");Append(resolveString(value));Append("` "); break;
+                    case 6: Append("`");Append(currentTag=="[map name]"&&mapNameString is not null?mapNameString(value):resolveString(value));Append("` "); break;
                     case 7: Append("\n{7=``}"); break;
-                    case 8 when client100: Append("`");Append(resolveString(value));Append("` "); break;
+                    case 8 when client100: Append("`");Append(currentTag=="[map name]"&&mapNameString is not null?mapNameString(value):resolveString(value));Append("` "); break;
                 }
             }
             return sb.ToString();

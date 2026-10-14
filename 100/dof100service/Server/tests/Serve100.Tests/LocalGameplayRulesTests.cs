@@ -14,6 +14,9 @@ internal static partial class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
+        yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
+        yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
         yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);
         yield return("Gameplay learned skill slot SQLite disposal SQL rollback and replacement owner restore one set",SkillSlotTransaction);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
