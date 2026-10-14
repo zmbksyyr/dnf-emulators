@@ -86,6 +86,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
             (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch
             {"waste"=>(65,120),"material"=>(121,176),"material expert job"=>(233,288),"quest"=>(177,232),
                 "avatar emblem" when emblem=>(289,360),
+                "unlimited waste" when LocalCommunicatorResources.SupportsItem(id,definition,hash)=>(65,120),
                 _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
             first=(ushort)start;last=(ushort)end;
             kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);

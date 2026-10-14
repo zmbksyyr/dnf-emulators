@@ -283,10 +283,17 @@ internal static class PlayerMailTests
     private static async Task Migration()
     {
         string path=Path.Combine(Program.Work,"player-mail-v6-"+Guid.NewGuid().ToString("N")+".db");
-        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
-        // Reconstruct an actual v6 fixture, including removal of the later v8
-        // table; merely lowering its marker creates an intentionally invalid catalog.
-        Sql(path,"DROP TABLE local_shared_material_assets;ALTER TABLE local_entry_characters DROP COLUMN bag_expansion;UPDATE next_schema_modules SET version=6 WHERE module='local-entry';");
+        var store=new SqliteStateStore(path);await store.InitializeAsync(default);
+        // Build exactly the published v6 chain, independent of later tables.
+        using(var fixture=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
+        {
+            fixture.Open();using var transaction=fixture.BeginTransaction();
+            foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Where(step=>step.Version<=6))
+                await step.Apply(fixture,transaction,default);
+            using var marker=fixture.CreateCommand();marker.Transaction=transaction;
+            marker.CommandText="INSERT INTO next_schema_modules(module,version) VALUES('local-entry',6)";
+            marker.ExecuteNonQuery();transaction.Commit();
+        }
         await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();using var read=db.CreateCommand();
         read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,Convert.ToInt64(read.ExecuteScalar()));

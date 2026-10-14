@@ -101,17 +101,19 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token);
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
-        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token)
+        LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(next.Owner!=before.Owner||next.Epoch!=before.Epoch||next.CharacterId!=before.CharacterId||nextCharacter.Id!=before.CharacterId)
             throw new InvalidDataException("Gameplay plan changes the owner identity");
-        LocalAssetsRules.ValidateGameplayPlan(expected,before,nextCharacter,next);
+        if(communicator is not null)LocalCommunicatorRules.ValidatePlan(expected,before,communicator);
+        LocalAssetsRules.ValidateGameplayPlan(expected,before,communicator is null?nextCharacter:LocalCommunicatorRules.RestoreOrigin(nextCharacter,expected.Selected!),next);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         bool unchanged=LocalItemRules.SameAssets(before,next) && nextCharacter.Level==expected.Selected!.Level && nextCharacter.State==expected.Selected.State
             && nextCharacter.Stats.Values.OrderBy(p=>p.Key).SequenceEqual(expected.Selected.Stats.Values.OrderBy(p=>p.Key))
-            && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null;
+            && LocalItemRules.SameProfile(nextCharacter.Gameplay,expected.Selected.Gameplay) && playerMail is null
+            && LocalTownRules.Point(nextCharacter)==LocalTownRules.Point(expected.Selected);
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
@@ -123,6 +125,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(!LocalItemRules.SameAssets(actual,before))throw new LocalEntryLeaseException();
             LocalAssetCarryingRules.ValidateTransition(current,actual,next,nextCharacter);
             if(playerMail is not null)RevalidatePlayerMail(current,actual,playerMail);
+            if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
             if(unchanged)
             {token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,expected,before);}
             var identityIndex=await ReadGlobalAssetIdentityIndex(db,transaction,current,token);var used=identityIndex.Identities;
@@ -169,9 +172,10 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
             using(var update=db.CreateCommand())
             {
-                update.Transaction=transaction;update.CommandText="""
+                string positionColumns=communicator is null?"":",town=$town,area=$area,x=$x,y=$y,direction=$direction";
+                update.Transaction=transaction;update.CommandText=$"""
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
-                        gold=$gold,coin=$coin,personal_capacity=$capacity,receipts_json=CAST($receipts AS TEXT),state=$state,bag_expansion=$bagExpansion
+                        gold=$gold,coin=$coin,personal_capacity=$capacity,receipts_json=CAST($receipts AS TEXT),state=$state,bag_expansion=$bagExpansion{positionColumns}
                     WHERE id=$id AND account='local' AND revision=$revision
                     AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
                         AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
@@ -179,6 +183,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 update.Parameters.AddWithValue("$id",character.Id);update.Parameters.AddWithValue("$revision",before.Revision);
                 update.Parameters.AddWithValue("$nextRevision",revision);update.Parameters.AddWithValue("$level",character.Level);
                 update.Parameters.AddWithValue("$state",character.State);
+                if(communicator is not null)
+                {
+                    update.Parameters.AddWithValue("$town",character.Town);update.Parameters.AddWithValue("$area",character.Area);
+                    update.Parameters.AddWithValue("$x",character.X);update.Parameters.AddWithValue("$y",character.Y);update.Parameters.AddWithValue("$direction",character.Direction);
+                }
                 update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(character.Gameplay));
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
                 update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);update.Parameters.AddWithValue("$receipts",WriteReceiptJson(materialized.Receipts));

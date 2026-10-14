@@ -23,3 +23,15 @@
 同账号玩家邮件接入94/315/324，邮箱管理95/96/97/99/134保持完整63bit身份；字段、原生发送/消费地址、分页、独立153字节预览和依据限制统一见 [Mailbox](Modules/Mailbox.md)。96未加载数量与324回应沿用来源服务端合同，不能称为当前客户端抓包观察。完整NOTI13头U16为扩展格数，原生3401D83读取后右移3得到阶段，再交398E960/398DE40更新库存；发送实际0/8/16/24，不能一直写0。商城三阶段扩容仍使用64/53/13，通用实物扩容券的422路径没有因此接入。
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。宠物槽26使用专用尾字段，装扮还需socket/color条件块，由特殊资产模块维护。
+
+## 米娅通讯器507
+
+仅接入米娅通讯器10312154的原生action239。[LocalCommunicatorPackets](../Server/src/Serve100.Protocol/LocalCommunicatorPackets.cs)解析C2S/Game/class1/opcode507的19字节解码包体：slot:U16、list:U8、reserved:U32、action:U32、argument0:U32、argument1:U32，偏移依次为0、2、3、7、11、15。list/reserved/argument0/argument1必须0、action必须239；无command echo，不接受44或510作为别名，也不按此格式开放其他507 action。
+
+S2C/Game/class1/opcode507成功体8字节：result=1:U8、slot:U16、list=0:U8、action=239:U32。拒绝体10字节：result=0:U8、error=0:U16、slot:U16、list=0:U8、action=239:U32。error0是已追明的通用拒绝分支，无条件尾；不借未核实错误码输出成功或未知尾字段。成功提交后发送ACK507、NOTI23、NOTI24，资产/技能/任务完整重建复用真实C35恢复屏障；同一次未完成转场的重试只重发这些通知，不重做业务。
+
+匹配研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、image base `0x140000000`。本段地址均为RVA。`use action packet`从052F1D6E..94写resource+891，真实使用入口03A03820在03A03EB5检查此字段并到03A04090；action239进入03A04274，03A04299/2BF/2CE/2E1/2F0/2FF依次写上述六字段。04FB0330只构建13字节帧头，不能将头中opcode算作包体echo。507消费者039EA3D0在公共result/error前缀后按slot/list/action读入；00032F00注册的回调表不包含239，成功switch经039EC6AF/039EC5FC到039EB00E且无239尾读取，失败error0经039EC487通用分支返回。依据是同哈希原始字节及有界汇编；本轮REA环境检查因Node/JDK版本不足未取得新Ghidra结果。
+
+任务原生kind72由0597F046写quest+480=0x48。507成功在039EA4E3派发item-use event9，03026EA7..03026F04校验kind72及item后走0302BB50，发送显式C33 trigger0x10；NPC event4经03025F10，在030260D4..03026162核对kind72、最后intData项NPC和已用物品计数后发送trigger0x20。两者沿现有7字节33语法，增量和零尾均为0。初始/已用待会面/已会面Remaining投影为513/512/0。`unlimited waste`在052F3C79映射类型18，039EA4EC..4FB跳过物品扣除。
+
+507→23→24→真实35是复用匹配消费者及既有恢复屏障的服务端方案，未取得原版服务器的完整通讯器抓包。独立协议向量和Host用例见[MainlineCommunicatorTests](../Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs)；客户端UI为NOT_OBSERVED，实际使用及会面由用户验收。

@@ -30,6 +30,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             try
             {
                 var quest=Parse(id,text);
+                if(LocalQuestChildRangeResources.IsKnown(id))quest=LocalQuestChildRangeResources.Prepare(resources,quest);
+                if(quest.Kind==LocalQuestKind.UseItemAndMeetNpc)quest=LocalCommunicatorResources.Prepare(resources,quest);
                 if(quest.Kind==LocalQuestKind.Question)
                 {
                     var target=LocalQuestQuestionResources.Prepare(resources,quest);
@@ -49,7 +51,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                     TownNpcPlacements.ValidateQuest3162Visibility(hidden,npc,npcHash);
                     quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash+"\n"+hiddenHash+"\n"+npcHash)};
                 }
-                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id!=3162)
+                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id!=3162 && !LocalQuestChildRangeResources.IsKnown(quest.Id))
                 {
                     var target=MainlineNpcRangeResources.Prepare(resources,quest);
                     quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
@@ -76,7 +78,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                 rows.Add(id,quest);policies.Add(id,ExperiencePolicy(text));
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
-            catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869||MainlineNpcRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
+            catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
         _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
     }
@@ -104,12 +106,13 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
-            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,
+            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,"use item n meet npc"=>LocalQuestKind.UseItemAndMeetNpc,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;
         LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
         switch(kind)
         {
+            case LocalQuestKind.UseItemAndMeetNpc:LocalCommunicatorResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.Question:questionChoices=LocalQuestQuestionResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.MeetNpc: if(subtype!=-1||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
@@ -125,7 +128,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             case LocalQuestKind.ReachRange:
                 if(subtype==0)
                 {
-                    if(grade!="epic" || !(id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
+                    if(!(grade=="epic" && (id==3162&&data.SequenceEqual(new[]{13,350,250}) || MainlineNpcRangeResources.Supports(id,data)))
+                        &&!LocalQuestChildRangeResources.Supports(id,grade,subtype,data,text))
                         throw new InvalidDataException("NPC range target or visibility is not confirmed for this quest");
                 }
                 else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)

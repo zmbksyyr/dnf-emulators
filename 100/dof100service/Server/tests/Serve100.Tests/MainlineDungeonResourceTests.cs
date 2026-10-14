@@ -145,8 +145,10 @@ internal static class MainlineDungeonResourceTests
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();MainlineQuestResourceTests.ActualResources(quests);MainlineQuestionTests.ActualResources(quests);MainlineHuntSelectorTests.ActualResources(quests);
-        MainlineNpcRangeTests.ActualResources(quests,new LocalTownRoutes(resources));
+        var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
+        MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));

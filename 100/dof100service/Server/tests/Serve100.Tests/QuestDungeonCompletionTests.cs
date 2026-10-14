@@ -15,10 +15,11 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 // Synthetic combat reports and isolated SQLite files; no player saves or PVF.
-internal static class QuestDungeonCompletionTests
+internal static partial class QuestDungeonCompletionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in MixedCases())yield return test;
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);

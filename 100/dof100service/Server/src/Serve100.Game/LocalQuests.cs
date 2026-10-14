@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -28,7 +28,9 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     ImmutableArray<ushort> Children,ImmutableArray<LocalQuestItemRequirement> Materials,ImmutableArray<LocalQuestItemRequirement> Rewards,
     LocalQuestAwakening? AwakeningAward,string? UnsupportedReason=null)
 {
+    public LocalCommunicatorTarget? CommunicatorTarget {get;init;}
     public byte QuestionChoices {get;init;}
+    public LocalQuestChildRangeBinding? ChildRangeBinding {get;init;}
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
     public int AdvancementChain {get;init;}
@@ -74,6 +76,7 @@ public static class LocalQuestsRules
         if(q.Id is 0 or >=30000 || q.Kind==LocalQuestKind.Unsupported)return "Quest has no supported objective owner";
         if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
             return "Quest NPC range target has no frozen resource owner";
+        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc&&!LocalCommunicatorRules.Supported(q))return "Communicator resources are not frozen";
         if(q.Kind==LocalQuestKind.Question&&!LocalQuestQuestions.Supported(q))return "Question has no frozen NPC choice owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel || q.Job>=0&&q.Job!=c.Job
@@ -124,6 +127,7 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
         if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster)
         {uint packed=0;for(int i=0;i<active.Remaining.Length;i++)packed|=active.Remaining[i]<<(9*i);return packed;}
+        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)return active.Remaining[0]|(active.NpcMet?0u:1u<<9);
         if(q.Kind is LocalQuestKind.Seeking or LocalQuestKind.SeekAndMeetNpc)
         {
             var held=Held(assets);uint mask=0;var requirements=Requirements(q.Materials);
@@ -147,7 +151,7 @@ public static class LocalQuestsRules
                 foreach(ushort id in q.Children.Take(q.Children.Length-1))
                 {
                     var receipt=ReadChildCompletion(c,assets,catalog.Get(id)!);
-                    if(receipt is null||receipt.DungeonRunId==Guid.Empty){preceding=false;break;}
+                    if(receipt is null||receipt.DungeonRunId==Guid.Empty&&!LocalQuestMixedDungeonParents.AllowsOutsideDungeonClaim(catalog.Get(id)!)){preceding=false;break;}
                 }
                 if(preceding&&terminal.Remaining.All(n=>n==0)&&terminal.Receipts.Any(key=>
                     key.StartsWith("dungeon-room-clear:",StringComparison.Ordinal)&&key.Length>"dungeon-room-clear:".Length+33))remaining=0;
@@ -165,6 +169,11 @@ public static class LocalQuestsRules
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
+        {
+            if(!hasExplicitTrigger)throw new InvalidDataException("Communicator callback requires its explicit native trigger");
+            return LocalCommunicatorRules.Trigger(c,assets,q,trigger,increment,towns);
+        }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
             return LocalQuestCinematic.Trigger(c,assets,q,trigger,run,account,hasExplicitTrigger);
         if(trigger==0x10)
@@ -238,8 +247,8 @@ public static class LocalQuestsRules
             LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster=>q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4)
                 .Any(row=>row.Length==(q.Kind==LocalQuestKind.HuntEnemy?5:4)&&(row[0]==-1||row[0]==definition.Id)),
             LocalQuestKind.ClearCondition=>!q.Data.IsEmpty&&q.Data[0]==definition.Id,
-            LocalQuestKind.QuestClear=>definition.QuestConnections.Contains(q.Id)&&q.DestinationDungeons.Contains(checked((int)definition.Id))
-                &&catalog is not null&&IsOrderedDungeonParent(q,catalog),
+            LocalQuestKind.QuestClear=>catalog is not null&&LocalQuestMixedDungeonParents.Connected(q,definition,catalog)
+                &&q.DestinationDungeons.Contains(checked((int)definition.Id))&&IsOrderedDungeonParent(q,catalog),
             _=>false
         };
         if(!matches)throw new InvalidDataException("Quest objective does not belong to the current dungeon definition");
@@ -280,8 +289,9 @@ public static class LocalQuestsRules
     }
     public static bool IsOrderedDungeonParent(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.QuestClear
         &&q.Subtype==2&&q.Materials.IsEmpty&&q.AwakeningAward is null&&!q.Children.IsEmpty&&q.Data.SequenceEqual(q.Children.Select(id=>(int)id))
-        &&q.Children.Distinct().Count()==q.Children.Length&&q.Children.All(id=>catalog.Get(id) is {} child
-            &&child.Parent==q.Id&&IsDungeonObjective(child)&&child.Materials.IsEmpty&&child.AwakeningAward is null&&child.UnsupportedReason is null)
+        &&q.Children.Distinct().Count()==q.Children.Length
+        &&(LocalQuestMixedDungeonParents.Supported(q,catalog)||q.Children.All(id=>catalog.Get(id) is {} child
+            &&child.Parent==q.Id&&IsDungeonObjective(child)&&child.Materials.IsEmpty&&child.AwakeningAward is null&&child.UnsupportedReason is null))
         &&catalog.Get(q.Children[^1])!.Kind==LocalQuestKind.ClearMap;
     public static bool IsOrderedPassiveFirstChild(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.HuntEnemy
         &&q.Data.Length>=5&&q.Data.Length%5==0&&q.Data[3]==3&&q.Parent!=0&&catalog.Get(q.Parent) is {} parent
@@ -339,7 +349,7 @@ public static class LocalQuestsRules
         RequireDungeonObjective(q,run,catalog);
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var parent))throw new InvalidDataException("Quest is not active");
         ValidateActive(q,parent);
-        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!);
+        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!,account:account);
         var terminal=catalog.Get(q.Children[^1])!;RequireDungeonObjective(terminal,run);
         if(c.Gameplay.Quests.Cleared.GetValueOrDefault(terminal.Id)!=0){RequireChildCompletion(c,assets,terminal,run);return null;}
         if(account is null)throw new InvalidDataException("Dungeon parent confirmation requires the current account's committed room facts");
@@ -352,7 +362,7 @@ public static class LocalQuestsRules
         if(!assets.Current(account)||assets.CharacterId!=c.Id||!IsOrderedDungeonParent(q,catalog)
             ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Town parent claim has no supported active ordered chain");
         ValidateActive(q,active);
-        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!);
+        foreach(ushort id in q.Children.Take(q.Children.Length-1))RequireChildCompletion(c,assets,catalog.Get(id)!,account:account);
         var terminal=catalog.Get(q.Children[^1])!;
         if(c.Gameplay.Quests.Cleared.GetValueOrDefault(terminal.Id)!=0)
         {RequireChildCompletion(c,assets,terminal);return(null,ReadChildCompletion(c,assets,terminal)!.DungeonRunId);}
@@ -508,20 +518,32 @@ public static class LocalQuestsRules
         throw new InvalidDataException("Passive hunt confirmation has no committed current-run object death");
     }
     public static void RequireDungeonChildAcceptance(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
-        ILocalQuestCatalog catalog,LocalDungeonState run)
+        ILocalQuestCatalog catalog,LocalDungeonState run,LocalAccountSnapshot? account=null)
     {
         RequireDungeonObjective(q,run);
-        if(q.Parent==0||!run.Definition!.QuestConnections.Contains(q.Parent)||catalog.Get(q.Parent) is not {Kind:LocalQuestKind.QuestClear} parent
+        if(q.Parent==0||catalog.Get(q.Parent) is not {Kind:LocalQuestKind.QuestClear} parent
+            ||!LocalQuestMixedDungeonParents.Connected(parent,run.Definition!,catalog)
             ||!c.Gameplay.Quests.Active.TryGetValue(parent.Id,out var active))
             throw new InvalidDataException("Dungeon acceptance requires an active parent connected to the current task maze");
         ValidateActive(parent,active);RequireDungeonObjective(parent,run,catalog);
         int at=parent.Children.IndexOf(q.Id);
         if(at<0)throw new InvalidDataException("Dungeon child is absent from its parent's ordered objectives");
-        foreach(ushort id in parent.Children.Take(at))RequireChildCompletion(c,assets,catalog.Get(id)!);
+        foreach(ushort id in parent.Children.Take(at))RequireChildCompletion(c,assets,catalog.Get(id)!,account:account);
     }
-    private static void RequireChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child,LocalDungeonState? run=null)
+    private static void RequireChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
-        if(ReadChildCompletion(c,assets,child) is not { } result||result.DungeonRunId==Guid.Empty||run is not null&&result.DungeonRunId!=run.RunId)
+        var result=ReadChildCompletion(c,assets,child);
+        if(result is not null&&LocalQuestMixedDungeonParents.TownPredecessor(child))
+        {
+            if(result.DungeonRunId!=Guid.Empty)throw new InvalidDataException("Town predecessor has an unexpected dungeon claim source");
+            return;
+        }
+        if(result is not null&&LocalQuestMixedDungeonParents.CinematicPredecessor(child))
+        {
+            LocalQuestCinematic.RequireCompleted(c,assets,child,null,account,claimed:true);
+            return;
+        }
+        if(result is null||result.DungeonRunId==Guid.Empty||run is not null&&result.DungeonRunId!=run.RunId)
             throw new InvalidDataException("Dungeon child claim does not belong to the current run and objective");
     }
     private static LocalQuestCompletionReceipt? ReadChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child)
@@ -647,6 +669,7 @@ public static class LocalQuestsRules
         int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
+        if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.ValidateActive(q,active);return;}
@@ -689,8 +712,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
-                if(inDungeon&&q.DungeonCinematicTarget is null&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
-                    LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!);
+                if(inDungeon&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
+                    LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns);
                 if(inDungeon&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
@@ -709,6 +732,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(q.DungeonCinematicTarget is not null)
                     LocalQuestCinematic.RequireCompleted(selected,before,q,inDungeon?run:null,account,
                         claimed:selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
+                if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
+                    LocalCommunicatorRules.RequireUsed(selected,before,q,selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(complete.Selection!=ushort.MaxValue || complete.Multiplier!=1 || complete.Tail!=ushort.MaxValue)throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
                 string key="quest:"+id;string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
@@ -739,6 +764,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
                 if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
                 else if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run,account);
+                else if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)LocalCommunicatorRules.RequireCompleted(selected,before,q,towns);
                 else if(q.Kind==LocalQuestKind.Question)
                 {
                     if(LocalQuestsRules.AcceptanceIssue(selected,q,quests) is {} questionIssue)throw new InvalidDataException(questionIssue);
@@ -747,6 +773,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 }
                 else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
                     (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
+                else if(q.Parent!=0&&quests.Get(q.Parent) is {} mixedParent&&LocalQuestMixedDungeonParents.Supported(mixedParent,quests)
+                    &&mixedParent.Children[^1]==q.Id)
+                    (_,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,mixedParent,quests,account);
                 else if(LocalQuestsRules.IsOrderedPassiveFirstChild(q,quests))
                 {
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
