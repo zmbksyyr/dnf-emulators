@@ -33,7 +33,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
             SessionCommand command;
             if(packet.Opcode==31)command=new LocalQuestAcceptCommand(LocalQuestsPackets.ReadId(packet.Body,31));
             else if(packet.Opcode==32)command=new LocalQuestAbandonCommand(LocalQuestsPackets.ReadId(packet.Body,32));
-            else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment);}
+            else if(packet.Opcode==33){var dto=LocalQuestsPackets.ReadTrigger(packet.Body);command=new LocalQuestTriggerCommand(dto.Id,dto.Trigger,dto.Increment){HasExplicitTrigger=dto.HasExplicitTrigger};}
             else{var dto=LocalQuestsPackets.ReadComplete(packet.Body);command=new LocalQuestCompleteCommand(dto.Id,dto.Selection,dto.Multiplier,dto.Tail);}
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Unexpected quest owner result");
             var run=context.Session.Snapshot.Get<LocalDungeonState>();

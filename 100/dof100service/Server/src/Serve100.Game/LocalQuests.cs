@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -34,7 +34,8 @@ public interface ILocalQuestCatalog
 }
 public sealed record LocalQuestAcceptCommand(ushort Id) : SessionCommand;
 public sealed record LocalQuestAbandonCommand(ushort Id) : SessionCommand;
-public sealed record LocalQuestTriggerCommand(ushort Id,byte Trigger,byte Increment) : SessionCommand;
+public sealed record LocalQuestTriggerCommand(ushort Id,byte Trigger,byte Increment) : SessionCommand
+{ public bool HasExplicitTrigger {get;init;} }
 public sealed record LocalQuestCompleteCommand(ushort Id,ushort Selection=ushort.MaxValue,ushort Multiplier=1,ushort Tail=ushort.MaxValue) : SessionCommand;
 public sealed record LocalQuestCompletionReceipt(ushort QuestId,string ObjectiveHash,uint ExperienceAward,byte Level,ushort Sp,byte GrowType,
     ImmutableArray<LocalAssetGrant> Rewards)
@@ -127,9 +128,9 @@ public static class LocalQuestsRules
                 &&c.X<(long)q.Data[2]+q.Data[4]&&c.Y<(long)q.Data[3]+q.Data[5]?0u:1u;
         return active.Remaining[0];
     }
-    // Town NPC callbacks are an explicit inherited local dialogue policy, not
-    // proof of combat, PVP, item use, cinematic completion or arbitrary increments.
-    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
+    // NPC dialogue and the narrowly supported native movie-end callback are
+    // explicit local policies; neither authorizes combat or arbitrary increments.
+    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
         if(trigger==0x10)
@@ -156,7 +157,15 @@ public static class LocalQuestsRules
             return c;
         }
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
-        if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
+        if(q.Kind==LocalQuestKind.Cinematic)
+        {
+            if(q.Id!=3158||q.Subtype!=-1||q.Data.Length!=1||q.Data[0]!=121||run is not null
+                ||c.Town!=39||c.Area!=0||trigger!=0||hasExplicitTrigger)
+                throw new InvalidDataException("Cinematic callback does not match the supported movie and town");
+            if(active.Remaining[0]==0)return c;
+            active=active with {Remaining=[0],Receipts=active.Receipts.Add("cinematic:121")};
+        }
+        else if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
         {
             if(active.NpcMet&&active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],NpcMet=true};
@@ -548,6 +557,9 @@ public static class LocalQuestsRules
         int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
+        if(q.Kind==LocalQuestKind.Cinematic&&(q.Id!=3158||q.Subtype!=-1||q.Data.Length!=1||q.Data[0]!=121
+            ||active.Remaining[0]>1||(active.Remaining[0]==0)!=active.Receipts.Contains("cinematic:121")))
+            throw new InvalidDataException("Saved cinematic progress has no matching movie callback fact");
     }
 }
 
@@ -591,7 +603,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
-            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account);status=LocalGameplayStatus.Progressed;}
+            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger);status=LocalGameplayStatus.Progressed;}
             else
             {
                 var complete=(LocalQuestCompleteCommand)command;

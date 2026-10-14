@@ -63,7 +63,7 @@ internal static class TestSelection
         ["entry"]=["LocalEntryTests","InputPreflightTests","LocalEntryHostTests","ConfigurationTests"],
         ["client-tools"]=["ClientSourcePackageTests","InputPreflightTests"],
         ["town"]=["TownTransitionTests","TownProtocolTests","LocalTownResourceTests"],
-        ["quests"]=["QuestDungeonCompletionTests","QuestCallbackReplayTests","LocalGameplayRulesTests"],
+        ["quests"]=["QuestDungeonCompletionTests","QuestCallbackReplayTests","QuestCinematicTests","LocalGameplayRulesTests"],
         ["dungeon"]=["GranForestTests","DungeonCombatTests","LocalDungeonSettlementTests","LocalDungeonSelectionReturnTests","DungeonDropProtocolTests","DungeonDropTests","DungeonDropResourceTests","DungeonDropIntegrationTests","LocalDungeonCardRewardCatalogTests","DungeonPassiveCombatTests","RevivalMigrationTests"],
         ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","AssetCarryingTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
         ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests"],

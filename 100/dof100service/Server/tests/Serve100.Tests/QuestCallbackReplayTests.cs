@@ -144,7 +144,7 @@ internal static class QuestCallbackReplayTests
         Check.Bytes([1,0x54,0x0C,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,33,100)).Body);
         // A rejected request is a real ordered TCP barrier: any extra ACK or
         // task projection left by the burst fails the next exact frame check.
-        await LocalEntryTests.Send(client,33,Convert.FromHexString("2100540C0001"),500);
+        await LocalEntryTests.Send(client,33,Convert.FromHexString("2100540C0100"),500);
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(client,1,33,500)).Body);
         await Check.Eventually(()=>sink.Traces.Count(t=>t.Outcome=="Sent"&&t.Class==1&&t.Opcode==33)==2);
         Check.Equal(0,sink.Traces.Count(t=>t.Outcome=="Sent"&&t.Opcode is 561 or 21 or 356));

@@ -43,6 +43,7 @@ internal static class Program
                 .Concat(Group(nameof(LocalDungeonPaidCardRewardCatalogTests),LocalDungeonPaidCardRewardCatalogTests.Cases()))
                 .Concat(Group(nameof(LocalDungeonPaidCardProtocolTests),LocalDungeonPaidCardProtocolTests.Cases()))
                 .Concat(Group(nameof(QuestCallbackReplayTests),QuestCallbackReplayTests.Cases()))
+                .Concat(Group(nameof(QuestCinematicTests),QuestCinematicTests.Cases()))
                 .Concat(Group(nameof(DungeonPassiveCombatTests),DungeonPassiveCombatTests.Cases()))
                 .Concat(Group(nameof(PlayerMailTests),PlayerMailTests.Cases())).Concat(Group(nameof(MailboxManagementTests),MailboxManagementTests.Cases())).Concat(Group(nameof(AssetCarryingTests),AssetCarryingTests.Cases()))
                 .Concat(Group(nameof(InventoryExpansionTests),InventoryExpansionTests.Cases())).Concat(Group(nameof(RewardCarryingTests),RewardCarryingTests.Cases()))

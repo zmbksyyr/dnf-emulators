@@ -27,7 +27,19 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
             ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
-            try{rows.Add(id,Parse(id,text));policies.Add(id,ExperiencePolicy(text));}
+            try
+            {
+                var quest=Parse(id,text);
+                if(quest.Kind==LocalQuestKind.Cinematic)
+                {
+                    var movies=resources.ReadIndex("cinematic",1024*1024);
+                    if(!movies.Entries.TryGetValue(121,out string? path))throw new InvalidDataException("Supported quest movie121 is missing");
+                    string movie=resources.ReadText(path,1024*1024);
+                    if(LocalGameplayResourceText.Scalar(movie,"MAP",0)!=-1||LocalGameplayResourceText.Blocks(movie,"SCENARIO").Length!=1)
+                        throw new InvalidDataException("Supported quest movie121 is not a town scenario");
+                }
+                rows.Add(id,quest);policies.Add(id,ExperiencePolicy(text));
+            }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
         _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
@@ -56,7 +68,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
-            "condition under clear"=>LocalQuestKind.ClearCondition,_=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
+            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,
+            _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;
         switch(kind)
         {
@@ -73,6 +86,12 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
             case LocalQuestKind.ReachRange: if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");break;
             case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
+            case LocalQuestKind.Cinematic:
+                if(id!=3158||subtype!=-1||data.Length!=1||data[0]!=121||grade!="epic"
+                    ||!Regex.IsMatch(LocalGameplayResourceText.Section(text,"go area guide"),@"\A39\s+0\s+2000\s+240\s+`\[bottom\]`\z")
+                    ||!Regex.IsMatch(LocalGameplayResourceText.Section(text,"auto accept"),@"\A`enter town`\s+39\z"))
+                    throw new InvalidDataException("Only the matched quest3158 town cinematic121 is supported");
+                break;
         }
         var dungeonInfo=Data("dungeon info");
         if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1]!=-1))
@@ -83,6 +102,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         ushort IdValue(int n)=>n is >0 and <30000?(ushort)n:throw new InvalidDataException("Quest dependency ID is out of range");
         var required=LocalGameplayResourceText.Blocks(text,"pre required quest").Select(b=>LocalGameplayResourceText.Integers(b).Select(IdValue).ToImmutableArray()).ToImmutableArray();
         if(required.Any(g=>g.IsEmpty))throw new InvalidDataException("Empty prerequisite group would broaden eligibility");
+        if(kind==LocalQuestKind.Cinematic&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3156))
+            throw new InvalidDataException("Supported cinematic3158 requires the original quest3156 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
         foreach(string block in LocalGameplayResourceText.Blocks(text,"pre required quest answer"))
         {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}

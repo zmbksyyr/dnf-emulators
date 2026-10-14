@@ -24,9 +24,10 @@
 | seeking、seek n meet npc | 按背包list0中实际持有模板聚合数量；后一种还须已记录NPC回调，材料不足不能确认交付 |
 | quest clear | 通常按children已保存clearflag计算剩余数量；受支持subtype2有序战斗链的末项已由房间事件完成时，结合前序永久领取收据显示父任务Ready |
 | reach the range | 仅受支持的城镇/区域矩形，使用已保存角色位置，不接受客户端任意进度增量 |
+| look cinematic | 仅3158「赫顿玛尔的骚乱」及电影121；核对已接受任务、冻结目标和Town39/Area0后接纳原生电影结束33回调，这是受限本地播放回调政策 |
 | hunt enemy、hunt monster、clear map、condition under clear | 由显式本地委托模式的已校验39死亡、实际房间/通关事件推进；完整死亡收据、经验和目标变化同事务。禁用该来源时不根据观察报告推进 |
 
-战斗目标只解析普通难度、正怪物code及有界行；明确拒绝负怪物选择器和未证明的困难度、特殊清除条件。`clear map` 的目标是房间MapId，仅由已确认清除房间的事件及实际MapId匹配，并核对其 `[dungeon info]` 声明的副本列；不能拿DungeonId或通关通知代替该地图，也不把困难度列当副本ID。服务端事件须有稳定key，在活动任务中保存已应用key去重；事件不能由客户端自报键替代。房间/通关规则存在不代表相应任务目前可打完并领取。PVP、电影、问答、道具使用等没有迁移其实际条件owner，拒绝。任何非零客户端increment均不能直接产生进度。
+战斗目标只解析普通难度、正怪物code及有界行；明确拒绝负怪物选择器和未证明的困难度、特殊清除条件。`clear map` 的目标是房间MapId，仅由已确认清除房间的事件及实际MapId匹配，并核对其 `[dungeon info]` 声明的副本列；不能拿DungeonId或通关通知代替该地图，也不把困难度列当副本ID。服务端事件须有稳定key，在活动任务中保存已应用key去重；事件不能由客户端自报键替代。房间/通关规则存在不代表相应任务目前可打完并领取。PVP、其他电影任务、问答、道具使用等没有迁移其实际条件owner，拒绝。任何非零客户端increment均不能直接产生进度。
 
 活动任务保存目标hash和剩余数组；PVF改变导致hash或形状不一致时拒绝，避免按新目标解释旧计数。狩猎计数按9位字段组合，采集进度依据库存实时计算，已清除状态保存为30000项压缩flag投影。
 
@@ -37,6 +38,10 @@
 33抑制状态复用GameSession的任务重放owner，每个活动ID只保留最近一次确认、最多20项固定字段，不保存请求队列或抓包体，不持久化，也不证明ACK已到达客户端。revision或共享资产revision变更使旧确认失效，trigger/remaining/目标/副本场景变化重新确认；成功放弃或完成清除对应ID，接取新活动任务不复用旧确认。名单、换角、退出及重连恢复沿31的生命周期；失败、取消、释放prepared或未提交均不推进确认状态，GameSession串行发布及取消/退出等待维持原合同。
 
 配套任务3156「朝着新的冒险」是 `reach the range/subtype1`，要求Town38/Area3的矩形 `445≤X<845`、`115≤Y<415`，前置3155。进入矩形后的33确认从保存位置返回剩余0；离开矩形仍按当前位置计算，34须再次满足完成条件。剧情提到赫顿玛尔不改变这项资源目标，也不绕过任务门槛提前放行城镇连接。
+
+后继3158「赫顿玛尔的骚乱」保持原资源17级、3156已领取的门槛，`look cinematic/subtype-1/int121`，导引Town39/Area0的2000/240，`auto accept enter town39`。目录只支持这一精确任务与地域形状，监听前还核对电影索引121及其MAP-1/SCENARIO资源，其他电影不因此开放。正常31接受保存Remaining1，不提前完成或给奖；TownReady39/0收到无显式trigger的原生6字节零增量33，才共同保存Remaining0及活动事实`cinematic:121`。电影会移动角色，因此结束不要求仍在导引矩形内。重复回调只读并复用33回复抑制；旧hash、错误区域、显式trigger、非零increment以及只有Remaining0而缺少电影事实均拒绝。34按已保存事实走现有奖励/经验事务与永久领取收据，重连可继续领取，实际领取后3159「月光酒馆」才具备前置资格；不直接改玩家存档或代清任务。
+
+该政策接纳客户端的受限电影结束报告，不代表服务端独立观察到播放。匹配研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`中，解析kind为0x41，电影结束RVA01C46490/01C46847读取movieId并调用03001F30，event42经03025987复核任务kind及电影121，再进入0302BE10/032CA360的33写入器。原生6字节解码体`2100560C0000`是U16opcode、U16任务ID、U8increment、U8零尾；FF只为写入器内部省略trigger的哨兵。7字节体在increment前额外携带trigger，不能混读。REA环境检查因缺完整JDK21而未运行Ghidra，本结论由同哈希PE原始字节及有界汇编核对；电影开始的完整资源绑定、播放画面和游戏内接取仍为NOT_OBSERVED，未添加未经证明的播放通知。
 
 `hunt enemy` 的kind3目标可来自PVF房间的passive object，不能把模板code当成已生成怪物actor。匹配原生客户端的13099/FFFF完整39报告只在当前任务连接、活动匹配目标、唯一且不与怪物actor冲突的对象code下，由独立passive死亡owner提交 `dungeon-passive-death:{run}:...` 永久收据和kind3进度；不授予怪物经验、掉落或房间清除。房间对象保留PVF声明顺序及重复项，重复code歧义拒绝。
 
@@ -113,3 +118,5 @@ prepared在COMMIT前验证实际材料化结果及全部授权事实，确定COM
 [QuestDungeonCompletionTests](../../Server/tests/Serve100.Tests/QuestDungeonCompletionTests.cs)增加有序child接取、kind3首目标0x10只读确认、缺失永久事实拒绝、3157延迟至回城重连领取后新run接末子、前序跨run、迟到ClearMap接取回滚、真实空房加载补记、末child与父领取共同回滚/未知COMMIT恢复及UID防重。代表TCP链使用原生形状31→13099/FFFF的39→3157的33/34→迟到3054的31→父3146的33/34，核对ACK、561/21/压缩356、NOTI38/37及完整资产包序，保留接受重放一次ACK后抑制的组合验证；加载场景使用合成夹具，未启动客户端。
 
 [QuestCallbackReplayTests](../../Server/tests/Serve100.Tests/QuestCallbackReplayTests.cs)覆盖20活动任务确认上限、超容量拒绝、真实进度提交/释放/失败、取消、资源及场景复验、另一任务改变事实后的重新ACK、放弃/完成清理与owner换代。隔离真实TCP连续179个相同3156零增量33只应产生一次ACK、无任务投影；后置失败ACK作为完整包序屏障，新owner重新确认。该回归使用合成资源及隔离SQLite；实际客户端停止重复回调和提示显示仍为NOT_OBSERVED。
+
+[QuestCinematicTests](../../Server/tests/Serve100.Tests/QuestCinematicTests.cs)覆盖3158精确资源形状、独立6/7字节回调边界、接取及前置门槛、原生33一次保存与重复抑制、错误地域/hash/增量、prepared释放和SQL失败回滚、重连领取防重及3159前置开放；真实TCP验证31/33/34的完整回复与投影顺序。测试使用隔离SQLite及合成资源，不模拟或证明电影实际播放。

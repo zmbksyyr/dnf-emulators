@@ -2,7 +2,8 @@ using System.Buffers.Binary;
 
 namespace Serve100.Protocol;
 
-public sealed record LocalQuestTriggerDto(ushort Id,byte Trigger,byte Increment);
+public sealed record LocalQuestTriggerDto(ushort Id,byte Trigger,byte Increment)
+{ public bool HasExplicitTrigger {get;init;} }
 public sealed record LocalQuestCompleteDto(ushort Id,ushort Selection,ushort Multiplier,ushort Tail);
 public sealed record LocalActiveQuestWire(ushort Id,uint Remaining);
 public static class LocalQuestsPackets
@@ -16,7 +17,12 @@ public static class LocalQuestsPackets
     public static LocalQuestTriggerDto ReadTrigger(ReadOnlySpan<byte> body)
     {
         if(body.Length is not (6 or 7)||BinaryPrimitives.ReadUInt16LittleEndian(body)!=33)throw new ProtocolException("Quest trigger boundary mismatch");
-        return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body[4],body[5]);
+        if(body[^1]!=0)throw new ProtocolException("Quest trigger tail must be zero");
+        // The native writer omits its internal FF trigger sentinel. A six-byte
+        // callback therefore contains increment then tail, not trigger then increment.
+        return body.Length==6
+            ?new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),0,body[4])
+            :new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),body[4],body[5]){HasExplicitTrigger=true};
     }
     public static LocalQuestCompleteDto ReadComplete(ReadOnlySpan<byte> body)
     {
