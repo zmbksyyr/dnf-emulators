@@ -40,6 +40,7 @@ internal static partial class Program
  static int Main(string[] args)
  {
   if(args.Length==1 && args[0]=="--self-test-local-telemetry")return LocalTelemetrySelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-client-scope")return ClientLaunchScopeSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
   try{
@@ -77,7 +78,13 @@ internal static partial class Program
    Log("PVF mode: "+(UnwrappedPvf?"unwrapped client100_nkpi":"original wrapped PVF"));
    if(!File.Exists(Path.Combine(Client,"sk.dat")))throw new Exception("请保留客户端原配 sk.dat，客户端初始化仍需要该文件。");
    if(check){Log("CHECK OK: configuration and pinned client files; no client launched");complete=true;return 0;}
-   foreach(var process in Process.GetProcessesByName("DNF")){using(process){if(!process.HasExited){Log("DNF is already running; no duplicate launch");complete=true;return 0;}}}
+   foreach(var process in Process.GetProcessesByName("DNF")){
+    using(process){
+     string? image=ClientLaunchScope.ReadImagePath(process.Id);
+     if(!ClientLaunchScope.Matches(image,Client)){Log($"UNRELATED_DNF_IGNORED pid={process.Id} image={image??"unavailable"}");continue;}
+     if(!process.HasExited){Log($"CURRENT_CLIENT_RUNNING pid={process.Id} image={image}; no duplicate launch");complete=true;return 0;}
+    }
+   }
    if(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))throw new Exception("请以管理员身份运行启动器。");
    EnsureServer();Process.EnterDebugMode();
    var start=new ProcessStartInfo(Path.Combine(Client,"DNF.exe"),Arguments){UseShellExecute=false,WorkingDirectory=Client};
