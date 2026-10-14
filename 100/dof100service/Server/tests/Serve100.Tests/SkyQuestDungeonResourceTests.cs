@@ -219,6 +219,9 @@ internal static partial class SkyQuestDungeonResourceTests
         PuppetActualResources(catalog, quests);
         GolemActualResources(catalog, quests);
         DungeonAdvancementTests.ActualResources(provider);
+        TournamentResourceTests.ActualResources(provider);
+        AwakeningMaterialResourceTests.ActualResources(provider);
+        AwakeningScriptResourceTests.ActualResources(provider);
         DungeonCommerceTests.ActualGolemShop(provider, catalog);
         DungeonDropResourceTests.ActualResources(provider, new LocalPvfItemTemplates(provider), catalog);
         return Task.CompletedTask;

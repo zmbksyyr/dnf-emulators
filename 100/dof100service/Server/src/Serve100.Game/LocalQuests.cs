@@ -394,6 +394,32 @@ public static class LocalQuestsRules
         }
         throw new InvalidDataException("Town parent claim has no permanent terminal room completion source");
     }
+    public static Guid RequireCompletedScriptTerminal(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
+        ILocalQuestCatalog catalog,LocalAccountSnapshot account)
+    {
+        if(quest.Id is not (12301 or 6422)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
+            ||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
+            throw new InvalidDataException("Script terminal town claim has no current completed objective");
+        foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
+        {
+            string[] fields=key.Split(':');
+            if(fields.Length!=6||fields[0]!="dungeon-room-clear"||!Guid.TryParseExact(fields[1],"N",out var run)||run==Guid.Empty
+                ||!byte.TryParse(fields[2],out var maze)||!byte.TryParse(fields[3],out var x)||!byte.TryParse(fields[4],out var y)
+                ||!uint.TryParse(fields[5],out var map)||map!=quest.Data[0]
+                ||key!=$"dungeon-room-clear:{run:N}:{maze}:{x}:{y}:{map}")continue;
+            string prefix=$"dungeon-death:{run:N}:{maze}:{x}:{y}:";
+            foreach(var receipt in assets.Receipts.Values.Where(row=>row.Key.StartsWith(prefix,StringComparison.Ordinal)))
+            {
+                LocalDungeonDeathReceiptInput? input;
+                try{input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input);}
+                catch(JsonException error){throw new InvalidDataException("Script terminal source is malformed",error);}
+                if(input?.ScriptTerminal is null)continue;
+                var proof=HistoricalDeath(receipt.Key,receipt,assets,account,character,quest,run,maze,x,y,map);
+                if(proof.Result.RoomCleared&&proof.Result.DungeonCleared)return run;
+            }
+        }
+        throw new InvalidDataException("Script terminal town claim lacks its permanent completion source");
+    }
     private sealed record EmptyRoomInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,ushort Character,
         Guid RunId,uint Id,byte MazeIndex,byte X,byte Y,uint MapId,ImmutableArray<uint> Maps,string ResourceHash,ImmutableArray<LocalDungeonMonster> Spawns);
     private static bool PermanentSource(LocalRewardReceipt receipt,string key,LocalAssetsSnapshot assets)=>receipt.Key==key
@@ -430,7 +456,19 @@ public static class LocalQuestsRules
             if(input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0))throw new InvalidDataException("Town terminal GM death source is invalid");
             var report=new LocalDungeonDeathCommand(input.Actor,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
             if(!LocalDungeonCombatRules.BodyMatches(report))throw new InvalidDataException("Town terminal death report differs from its actor");
-            if(input.CompanionActor!=0)
+            if(input.ScriptTerminal is not null)
+            {
+                if(!allowCleanup)throw new InvalidDataException("Script terminal cannot be another terminal's prerequisite");
+                LocalDungeonScriptTerminal.ValidateHistorical(input,result,receipt,terminal,dependency=>
+                {
+                    string dependencyKey=$"dungeon-death:{run:N}:{maze}:{x}:{y}:{dependency}";
+                    if(!assets.Receipts.TryGetValue(dependencyKey,out var dependencyReceipt))
+                        throw new InvalidDataException("Town terminal lacks an earlier APC receipt");
+                    var proof=HistoricalDeath(dependencyKey,dependencyReceipt,assets,account,c,terminal,run,maze,x,y,map,false);
+                    return(proof.Input,proof.Result,dependencyReceipt);
+                });
+            }
+            else if(input.CompanionActor!=0)
             {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
             else if(input.CleanupBossActor==0)
             {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
@@ -714,6 +752,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
+                else if(q.Id is 12301 or 6422)
+                    completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
                     uint pending=LocalQuestsRules.Remaining(selected,before,q,quests);

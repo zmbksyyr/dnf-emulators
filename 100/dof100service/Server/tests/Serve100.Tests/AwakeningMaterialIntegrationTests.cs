@@ -1,0 +1,157 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net.Sockets;
+using System.Text.Json;
+using Serve100.Game;
+
+namespace Serve100.Tests;
+
+internal static partial class DungeonDropIntegrationTests
+{
+    // The catalog forces a win; production probability and level boundaries are
+    // covered separately. Every death/pickup below crosses TCP and real SQLite.
+    private sealed class WinningSeals : ILocalAwakeningMaterialDropCatalog
+    {
+        public string Hash=>new('F',64);
+        public int Calls {get;private set;}
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        {Calls++;return [new(0,SealTemplate(monster.Level<=40?3051U:3052U))];}
+    }
+    private static LocalItemTemplate SealTemplate(uint id)=>new(id,LocalItemKind.Stackable,121,176,
+        ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new('B',64));
+    private static LocalDungeonDefinition SealDungeon(params LocalDungeonMonster[] monsters)=>new(3,1,0,1,0,new(0,0,100,monsters.ToImmutableArray()))
+        {Rooms=[new(1,0,101,[new(103,5,3)])],ResourceHash=Hash,UsesOrdinaryRewards=false};
+
+    private static async Task<ushort> SeedSealInventory(Fixture f,params LocalAssetGrant[] grants)
+    {
+        using var created=await f.Open();await LocalEntryTests.List(created);
+        ushort id=await LocalEntryTests.Create(created,"SEALTCP",2);
+        created.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        LocalAccountSnapshot seed;
+        using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),f.Token)){login.Commit();seed=login.Proposed;}
+        using(var select=await f.Store.PrepareSaveAsync(seed,seed with {Phase=LocalEntryPhase.TownReady,Selected=seed.Characters.Single()},false,f.Token))
+        {select.Commit();seed=select.Proposed;}
+        var initial=await f.Store.ReadAssetsAsync(seed,f.Token);
+        var next=LocalAssetMutations.PlanGrant(seed,initial,grants);
+        using(var write=await f.Store.PrepareGameplayChangeAsync(seed,initial,seed.Selected!,next,f.Token))
+        {write.Commit();seed=write.ProposedAccount;}
+        await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,f.Token);return id;
+    }
+
+    private static async Task AwakeningSealTransactions()
+    {
+        var seals=new WinningSeals();
+        await using var f=await Fixture.Create(materials:seals,definition:SealDungeon(new(101,35,0),new(102,45,0)),ordinaryDrops:false);
+        ushort id=await SeedSealInventory(f,new LocalAssetGrant(SealTemplate(3051),5,new(0,0)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        var stack=f.Assets.Items.Single();Guid uid=stack.InstanceId;Check.Equal(5U,stack.Count);
+        byte[] death=Death(402,id);long revision=f.Character.Revision;
+        SealFailure(f,true);
+        await LocalEntryTests.Send(socket,39,death,20);Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);
+        Check.Equal(1,seals.Calls);Check.Equal(revision,f.Character.Revision);Check.True(f.Run.DeadActors.IsEmpty&&f.Run.GroundDrops.IsEmpty);
+        Check.Equal(0,(await f.Store.ReadAssetsAsync(f.Account,f.Token)).Receipts.Count);
+        Check.Equal(5U,f.Assets.Items.Single().Count);SealFailure(f,false);
+        AssertSealGround(await Kill(socket,death,22,10),402,id,0x01920001,1,3051);
+        var drop=f.Run.GroundDrops[0x01920001];Check.Equal(2,seals.Calls);Check.Equal(0,f.Drops.Calls);
+        var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[drop.DeathKey].Result)!;
+        Check.Equal(LocalAwakeningMaterialDropRules.CombineHash("",seals.Hash),frozen.DropRuleHash);
+        Check.Equal(drop,frozen.Drops.Single());Check.True(f.Assets.Receipts[drop.DeathKey].Grants.IsEmpty);
+        revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,39,death,24);Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,24)).Body);
+        await Barrier(socket,25);Check.Equal(2,seals.Calls);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
+
+        SealFailure(f,true);
+        await LocalEntryTests.Send(socket,43,ItemPickup,26);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,26)).Body);await Barrier(socket,27);
+        Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.Equal(5U,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);Check.Equal(1,durable.Receipts.Count);
+        SealFailure(f,false);
+        var picked=await PickupSeal(socket,ItemPickup,28,id,121,3051,6);
+        Check.Equal(uid,f.Assets.Items.Single().InstanceId);Check.Equal(6U,f.Assets.Items.Single().Count);Check.True(f.Run.GroundDrops.IsEmpty);
+        var receipt=f.Assets.Receipts[LocalDungeonDropRules.PickupKey(f.Run,f.Run.Room!,drop.ObjectKey)];
+        Check.Equal(uid,receipt.Grants.Single().InstanceId);Check.Equal(1U,receipt.Grants.Single().Granted);
+        var input=JsonSerializer.Deserialize<LocalDungeonPickupReceiptInput>(receipt.Input)!;
+        Check.Equal(frozen.DropRuleHash,input.DropRuleHash);Check.Equal(f.Assets.Receipts[drop.DeathKey].Result,input.DeathResult);
+        revision=f.Character.Revision;
+        var replay=await PickupSeal(socket,ItemPickup,30,id,121,3051,6,replay:true);
+        Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);Check.Equal(2,seals.Calls);
+        await LocalEntryTests.Send(socket,39,death,32);Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,32)).Body);
+        await Barrier(socket,33);Check.Equal(2,seals.Calls);Check.True(f.Run.GroundDrops.IsEmpty);Check.Equal(revision,f.Character.Revision);
+
+        AssertSealGround(await Kill(socket,Death(403,id),34,20),403,id,0x01930001,2,3052);
+        await PickupSeal(socket,GoldPickup,36,id,122,3052,1);Check.Equal(3,seals.Calls);
+        durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        Check.Equal(4,durable.Receipts.Count);Check.Equal(2,durable.Items.Length);
+        Check.Equal(uid,durable.Items.Single(x=>x.Template.TemplateId==3051).InstanceId);
+        Check.Equal(6U,durable.Items.Single(x=>x.Template.TemplateId==3051).Count);
+        Check.Equal(1U,durable.Items.Single(x=>x.Template.TemplateId==3052).Count);
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,50);
+        Check.Equal(uid,f.Assets.Items.Single(x=>x.Template.TemplateId==3051).InstanceId);Check.Equal(4,f.Assets.Receipts.Count);
+        Check.Equal(6U,f.Assets.Items.Single(x=>x.Template.TemplateId==3051).Count);
+    }
+
+    private static async Task AwakeningSealFullBag()
+    {
+        var seals=new WinningSeals();await using var f=await Fixture.Create(materials:seals,definition:SealDungeon(new LocalDungeonMonster(101,35,0)),ordinaryDrops:false);
+        ushort id=await SeedSealInventory(f,Enumerable.Range(0,32).Select(i=>new LocalAssetGrant(SealTemplate((uint)(5000+i)),1,new(0,0))).ToArray());
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,3051);
+        var drop=f.Run.GroundDrops[0x01920001];long revision=f.Character.Revision;
+        foreach(ushort seq in new ushort[]{22,24})
+        {
+            await LocalEntryTests.Send(socket,43,ItemPickup,seq);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);await Barrier(socket,checked((ushort)(seq+1)));
+            Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);Check.Equal(revision,f.Character.Revision);
+            var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.Equal(32,durable.Items.Length);Check.Equal(1,durable.Receipts.Count);
+            Check.True(durable.Items.All(x=>x.Template.TemplateId!=3051));Check.Equal(1,seals.Calls);
+        }
+    }
+
+    private static async Task AwakeningSealExclusions()
+    {
+        // A nonboss room keeps the death projection independent of settlement.
+        foreach(bool disabled in new[]{false,true})
+        {
+            var seals=new WinningSeals();var monsters=disabled?new LocalDungeonMonster[]{new(101,35,0)}:
+                [new(101,35,0){AiScriptIndex=0},new(102,35,0){Dummy=true}];
+            await using var f=await Fixture.Create(materials:seals,definition:SealDungeon(monsters) with {DisableDrops=disabled},ordinaryDrops:false);
+            using var socket=await f.Open();await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"SEALNO",2);
+            await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+            for(int i=0;i<monsters.Length;i++)
+            {
+                ushort actor=checked((ushort)(402+i)),seq=checked((ushort)(20+i*2));await LocalEntryTests.Send(socket,39,Death(actor,id),seq);
+                var expected=new byte[]{(byte)actor,(byte)(actor>>8),0,0,0,0,255,0};Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,38,seq)).Body);
+                if(monsters[i].AiScriptIndex is null)await LocalEntryTests.ReadExpected(socket,0,37,seq);
+                await Barrier(socket,checked((ushort)(seq+1)));Check.Equal(0,seals.Calls);Check.True(f.Run.GroundDrops.IsEmpty);
+                Check.True(f.Run.DeadActors.Contains(actor));
+            }
+            var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.True(durable.Items.IsEmpty);Check.Equal(monsters.Length,durable.Receipts.Count);
+        }
+    }
+
+    private static void SealFailure(Fixture f,bool enabled)=>Sql(f.Database,enabled?
+        "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
+        "DROP TRIGGER seal_transaction_failure");
+    private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template)
+    {
+        var expected=new byte[135];BinaryPrimitives.WriteUInt16LittleEndian(expected,actor);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(2),1);
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);Core(slot,template,1,0).CopyTo(expected,8);
+        BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
+        Check.Bytes(expected,body);
+    }
+    private static async Task<(byte[] Update,byte[] Bag)> PickupSeal(Socket socket,byte[] body,ushort seq,ushort id,ushort slot,uint template,uint quantity,bool replay=false)
+    {
+        await LocalEntryTests.Send(socket,43,body,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
+        if(!replay)
+        {
+            var expected=new byte[19];body.AsSpan(0,4).CopyTo(expected);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(4),id);
+            BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(14),id);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(16),slot);
+            Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,39,seq)).Body);
+        }
+        byte[] update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
+        Check.Equal(122,update.Length);Check.Bytes([0,1,0],update[..3]);Check.Bytes(Core(slot,template,quantity,0),update[3..]);
+        byte[] bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;int count=BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3));
+        Check.Equal(5+count*119,bag.Length);
+        var row=Enumerable.Range(0,count).Select(i=>bag.AsSpan(5+i*119,119).ToArray()).Single(x=>BinaryPrimitives.ReadUInt16LittleEndian(x)==slot);
+        Check.Bytes(Core(slot,template,quantity,0),row);return(update,bag);
+    }
+}

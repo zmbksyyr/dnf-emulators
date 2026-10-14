@@ -69,6 +69,12 @@ public static class LocalDungeonSettlementModule
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
+                if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true)
+                    &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
+                {
+                    await Reply(72,[0,4,0,0]);
+                    return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
+                }
                 if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
                     throw new ProtocolException(outcome.Reason??"Settlement rejected without a confirmed failure packet");
                 var character=outcome.Account.Selected??throw new ProtocolException("Settlement has no selected character");

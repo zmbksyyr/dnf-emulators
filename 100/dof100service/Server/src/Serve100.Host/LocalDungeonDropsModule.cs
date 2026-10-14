@@ -14,7 +14,8 @@ public static class LocalDungeonDropsModule
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
         drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:1,
-        drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability);
+        drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability)
+        {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable};
     private sealed class Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)

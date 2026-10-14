@@ -9,8 +9,24 @@ internal static class DungeonDropProtocolTests
     {
         yield return("Dungeon ground pickup preserves native20-byte request and opaque fields",PickupGrammar);
         yield return("Dungeon death notification matches independent119-byte ground rows",DeathRows);
+        yield return("Awakening seal ground core carries quantity rather than equipment quality",MaterialRows);
         yield return("Dungeon equipment and gold pickup use distinct native result branches",PickupReplies);
         yield return("Dungeon pickup inventory14 updates use absolute list0 rows without a replacement header",InventoryUpdate);
+    }
+
+    private static Task MaterialRows()
+    {
+        var drop=new LocalDungeonWireDrop(0x01920001,1,3051,1,false){IsStackable=true};
+        var expected=new byte[135];
+        BinaryPrimitives.WriteUInt16LittleEndian(expected,402);expected[2]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),0x01920001);expected[8]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(10),3051);expected[14]=1;
+        expected[127]=255;expected[128]=255;expected[129]=1;expected[133]=255;
+        Check.Bytes(expected,LocalDungeonDropPackets.DeathNotice(402,[drop],1));
+        Check.Equal(19,LocalDungeonDropPackets.PickupResult(drop,1,104).Length);
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {QualitySeed=1}],1));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {Amount=2}],1));
+        return Task.CompletedTask;
     }
 
     private static Task InventoryUpdate()

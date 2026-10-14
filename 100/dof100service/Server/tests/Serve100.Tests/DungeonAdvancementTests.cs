@@ -49,9 +49,10 @@ internal static class DungeonAdvancementTests
     internal static void ActualResources(PvfResourceProvider provider)
     {
         var quests=new LocalQuestCatalog(provider);
-        quests.Prepare([3161,3162,3163,3164,3167,3168,3169,3170,3171,3356,3358,5146,4929,
-            7102,7103,12154,12155,12156,12157,12158,12159,12162,12163,12164,12165,12166,12167,12301,6421,6422]);
+        quests.Prepare();
         var catalog=new LocalDungeonCatalog(provider,quests);
+        TournamentResourceTests.ActualCatalog(catalog,quests);
+        AwakeningMaterialResourceTests.ActualReachableDefinitions(catalog);
         foreach(var (id,gate,dungeon,stage,rooms) in new (ushort,int,uint,byte,int)[]{(3358,7,7123,1,6),(4929,17,5100,2,4)})
         {
             var quest=quests.Get(id)!;Check.True(quest.UnsupportedReason is null,quest.UnsupportedReason??"Actual advancement quest must be supported");
@@ -67,9 +68,9 @@ internal static class DungeonAdvancementTests
             Check.True(!definition.UsesOrdinaryRewards);Check.Equal(stage==2?(byte)2:(byte)0,definition.Difficulty);
             Check.True(catalog.IsQuestDestination(gate,dungeon,quest));
             if(stage==2)Check.True(definition.DisableDrops&&definition.DisableClearReward&&definition.DisableExperience);
-            Check.True(catalog.AvailableForCharacter(gate,character with {Level=1}).IsEmpty);
+            Check.True(!catalog.AvailableForCharacter(gate,character with {Level=1}).Contains(dungeon));
             var changed=character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with {GrowType=(byte)(quest.Grow|(stage<<4))}}};
-            Check.True(catalog.AvailableForCharacter(gate,changed).IsEmpty);
+            Check.True(!catalog.AvailableForCharacter(gate,changed).Contains(dungeon),"Wrong awakening stage must not expose target dungeon: "+dungeon);
             var stale=character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with {Active=character.Gameplay.Quests.Active.SetItem(id,new(new('F',64),[1],ImmutableHashSet<string>.Empty))}}};
             Check.True(catalog.GetForCharacter(gate,dungeon,stale,id,[id]) is null);
         }

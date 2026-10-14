@@ -1,0 +1,119 @@
+using System.Collections.Immutable;
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Text.Json;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed record LocalAwakeningMaterialResourceRow(byte LevelKey,uint Item,uint RawValue,ImmutableArray<uint> Columns);
+public sealed record LocalAwakeningMaterialResource(string Hash,ImmutableArray<LocalAwakeningMaterialResourceRow> Rows);
+
+// PVF supplies the unchanged candidate/range evidence. The user explicitly
+// chose a local independent 10% chance for one seal per eligible monster;
+// RawValue=1000 is not claimed to establish the original probability.
+public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialDropCatalog
+{
+    private sealed record Snapshot(string Hash,ImmutableDictionary<uint,LocalItemTemplate> Templates,
+        ImmutableHashSet<LocalDungeonDefinition> Definitions);
+    private readonly PvfResourceProvider? _provider;
+    private readonly LocalPvfItemTemplates? _items;
+    private readonly object _gate=new();
+    private Snapshot? _snapshot;
+    public static ImmutableArray<uint> PrepareIds {get;}=[3051,3052];
+    public LocalAwakeningMaterialDropCatalog(PvfResourceProvider provider,LocalPvfItemTemplates items)
+    {_provider=provider;_items=items;}
+    private LocalAwakeningMaterialDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
+    private Snapshot Current=>_snapshot??throw new InvalidOperationException("Awakening material drops must be prepared before listening");
+    public string Hash=>Current.Hash;
+
+    public void Prepare(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        lock(_gate)
+        {
+            if(_snapshot is not null)return;
+            if(_provider is null||_items is null)throw new InvalidOperationException("Synthetic material drops are already prepared");
+            var resource=Parse(_provider.ReadText("etc/worlddrop.etc",1024*1024));
+            _items.Prepare(PrepareIds);
+            _snapshot=Create(resource,PrepareIds.Select(id=>_items.Get(id)
+                ??throw new InvalidDataException("Awakening material template is unsupported: "+id)),definitions);
+        }
+    }
+    public static LocalAwakeningMaterialDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
+        IEnumerable<LocalDungeonDefinition> definitions)=>new(Create(Parse(source),templates,definitions));
+    private static Snapshot Create(LocalAwakeningMaterialResource resource,IEnumerable<LocalItemTemplate> templates,
+        IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        var items=templates.ToImmutableDictionary(item=>item.TemplateId);
+        if(items.Count!=2||PrepareIds.Any(id=>!items.TryGetValue(id,out var item)||!LocalAwakeningMaterialDropRules.IsSealReward(new(0,item))))
+            throw new InvalidDataException("Awakening seal templates are not exact supported material cores");
+        var inputs=definitions.Take(4097).ToArray();var sources=inputs.ToImmutableHashSet();
+        if(sources.IsEmpty||inputs.Length>4096||sources.Any(d=>d.ResourceHash.Length!=64||!d.ResourceHash.All(Uri.IsHexDigit)))
+            throw new InvalidDataException("Awakening material dungeon sources are missing or exceed capacity");
+        string text=LocalAwakeningMaterialDropRules.Policy+"\n"+resource.Hash+"\n"
+            +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key).Select(pair=>pair.Value))+"\n"
+            +JsonSerializer.Serialize(sources.Select(d=>new {d.Id,d.MazeIndex,d.ResourceHash}).Distinct().OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ThenBy(d=>d.ResourceHash));
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),items,sources);
+    }
+    public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        var snapshot=Current;
+        if(run.RunId==Guid.Empty||run.Definition is not {} definition||!snapshot.Definitions.Contains(definition))
+            throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
+        var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
+        if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
+            throw new InvalidDataException("Material drop actor does not match the current room");
+        if(!LocalAwakeningMaterialDropRules.Eligible(run,monster))return [];
+        Span<byte> input=stackalloc byte[64];
+        BinaryPrimitives.WriteUInt32LittleEndian(input,run.Seed);run.RunId.TryWriteBytes(input[4..20]);
+        BinaryPrimitives.WriteUInt16LittleEndian(input[20..],actor);BinaryPrimitives.WriteUInt32LittleEndian(input[22..],monster.Code);
+        input[26]=monster.Level;input[27]=monster.Type;Convert.FromHexString(snapshot.Hash).CopyTo(input[28..60]);
+        // Rejection avoids modulo bias. Replays use the same run/actor/hash and
+        // the committed death receipt remains the reward owner.
+        for(uint attempt=0;attempt<16;attempt++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(input[60..],attempt);
+            uint sample=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(input));
+            if(sample<96)continue;
+            return sample%100<10?[new(0,snapshot.Templates[LocalAwakeningMaterialDropRules.ItemForLevel(monster.Level)])]:[];
+        }
+        throw new InvalidDataException("Material sampling exhausted its bounded rejection attempts");
+    }
+
+    internal static LocalAwakeningMaterialResource Parse(string source)
+    {
+        if(source.Length>1024*1024)throw new InvalidDataException("World-drop resource exceeds its bounded parser");
+        var block=Regex.Match(source,@"\A\s*\[world drop\]\s*(.*?)\s*\[/world drop\]\s*\z",
+            RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        if(!block.Success)throw new InvalidDataException("World-drop resource requires one complete block");
+        string[] tokens=block.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        const int width=224;
+        if(tokens.Length!=200*(width+1))throw new InvalidDataException("World-drop row width or count changed");
+        var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(70);
+        for(int level=1;level<=200;level++)
+        {
+            int start=(level-1)*(width+1);
+            if(tokens[start+width]!="-1")throw new InvalidDataException("World-drop row terminator changed");
+            var columns=ImmutableArray.CreateBuilder<uint>(width);
+            for(int column=0;column<width;column++)
+            {
+                if(!uint.TryParse(tokens[start+column],NumberStyles.None,CultureInfo.InvariantCulture,out uint value))
+                    throw new InvalidDataException("World-drop row contains an invalid integer");
+                columns.Add(value);
+            }
+            if(columns[0]!=level||columns[1]!=0||columns.Skip(width-6).Any(value=>value!=0))
+                throw new InvalidDataException("World-drop key, parameter or reserved tail changed");
+            var matches=new List<(uint Item,uint Value)>();
+            for(int column=2;column<width;column+=2)
+                if(columns[column] is 3051 or 3052)matches.Add((columns[column],columns[column+1]));
+            uint expected=level<31?0U:level<=40?3051U:3052U;
+            if(expected==0?matches.Count!=0:matches.Count!=1||matches[0]!=(expected,1000U))
+                throw new InvalidDataException("Awakening seal world-drop entry changed");
+            if(level is >=31 and <=100)rows.Add(new((byte)level,expected,1000,columns.MoveToImmutable()));
+        }
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.MoveToImmutable());
+    }
+}
