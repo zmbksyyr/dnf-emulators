@@ -13,6 +13,7 @@
 | 修复账号/创建/选择/退出 | [账号角色](Modules/Entry.md) | [协议依据](Protocol.md)、[存储](Modules/Storage.md) |
 | 修复房间/艾尔文/格兰入口进出与移动 | [城镇](Modules/Town.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |
 | 格兰选图/普通房间与死亡复活 | [副本](Modules/Dungeon.md) | [副本协议](Protocols/Dungeon.md)、[资源](Modules/Resources.md) |
+| 命运的抉择Ⅱ入口、路线、养成与奖励 | [命运活动](Modules/Fate.md) | [活动协议](Protocols/Fate.md)、[资产约束](AssetRules.md) |
 | 普通与特殊穿戴的装备显示与恢复 | [装备](Modules/Equipment.md) | [账号角色](Modules/Entry.md)、[存储](Modules/Storage.md)、LocalEntryPackets |
 | 商店、点券购买、分解与系统邮件 | [商务](Modules/Commerce.md) | [资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
 | 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |

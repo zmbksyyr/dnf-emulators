@@ -20,7 +20,7 @@ internal static class GameplayAssetsTests
         yield return("Gameplay complete inventory119 projects wallet stack equipment and saved known attributes",Wire);
     }
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new string('A',64));
-    private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new string('A',64));
+    private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new string('A',64)){WeaponQualification=LocalWeaponQualification.None};
     private static void Assert(bool condition,string reason){if(!condition)throw new InvalidDataException(reason);}
     private static async Task Throws<T>(Func<Task> run) where T:Exception
     {try{await run();}catch(T){return;}throw new InvalidDataException("Expected "+typeof(T).Name);}

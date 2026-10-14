@@ -43,6 +43,12 @@ public static class LocalCommerceModule
                         var added=LocalItemRules.All(assets).Single(r=>r.InstanceId==extra.InstanceId);
                         await Notice(14,new PacketWriter().U8(0).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
                     }
+                    if(!outcome.ExchangeCounts.IsDefaultOrEmpty)
+                    {
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,707,packet.Sequence,
+                            LocalFateExchangeModule.CountsBody(outcome.ExchangeCounts)),token);
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
+                    }
                     await Bag();break;
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)
@@ -103,10 +109,11 @@ public static class LocalCommerceModule
         uint remaining=purchase is not null && purchase.PeriodStart>=start?0u:1u;
         return LocalCommercePackets.CashPurchaseLimits([(310,checked((uint)(start+7*24*60*60)),remaining)]);
     }
-    public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account)
+    public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account,bool announceUnread=true)
     {
         var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);
-        return [..LocalMailPackets.MailboxPages(Mails(page),page.NotLoaded).Select(body=>((ushort)97,body)),(99,LocalMailPackets.AlarmCount(page.Unread))];
+        var pages=LocalMailPackets.MailboxPages(Mails(page),page.NotLoaded).Select(body=>((ushort)97,body));
+        return announceUnread?[..pages,(99,LocalMailPackets.AlarmCount(page.Unread))]:[..pages];
     }
     public static async ValueTask ProjectMailboxAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,CancellationToken token,bool opening=false,bool reset=false)
     {

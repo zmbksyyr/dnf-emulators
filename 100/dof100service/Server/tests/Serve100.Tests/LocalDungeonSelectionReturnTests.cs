@@ -238,7 +238,7 @@ internal static class LocalDungeonSelectionReturnTests
         await LocalEntryTests.Send(socket,16,Convert.FromHexString("030000000000000000FFFF00000000000000000000"),54);
         Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,54)).Body);Check.Equal(before,Facts(path));
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),55);
-        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,99,19,561,21})
+        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,19,561,21})
         {
             var packet=await LocalEntryTests.ReadExpected(socket,0,op,55);
             if(op==19)Check.True(packet.Body.Length>0);

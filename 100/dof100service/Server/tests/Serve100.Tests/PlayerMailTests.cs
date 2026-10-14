@@ -283,10 +283,22 @@ internal static class PlayerMailTests
     private static async Task Migration()
     {
         string path=Path.Combine(Program.Work,"player-mail-v6-"+Guid.NewGuid().ToString("N")+".db");
-        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
-        // Reconstruct an actual v6 fixture, including removal of the later v8
-        // table; merely lowering its marker creates an intentionally invalid catalog.
-        Sql(path,"DROP TABLE local_shared_material_assets;ALTER TABLE local_entry_characters DROP COLUMN bag_expansion;UPDATE next_schema_modules SET version=6 WHERE module='local-entry';");
+        _=new SqliteStateStore(path);var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry);
+        using(var seedDb=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString()))
+        {
+            seedDb.Open();using var tx=seedDb.BeginTransaction();
+            using(var command=seedDb.CreateCommand())
+            {
+                command.Transaction=tx;command.CommandText="CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));"
+                    +"CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));"
+                    +"INSERT INTO next_schema_metadata VALUES('serve100-next',1);PRAGMA user_version=1;";
+                command.ExecuteNonQuery();
+            }
+            foreach(var step in steps.Take(6))await step.Apply(seedDb,tx,default);
+            using(var command=seedDb.CreateCommand()){command.Transaction=tx;command.CommandText="INSERT INTO next_schema_modules VALUES('local-entry',6)";command.ExecuteNonQuery();}
+            tx.Commit();
+        }
+        var store=new SqliteStateStore(path);
         await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();using var read=db.CreateCommand();
         read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,Convert.ToInt64(read.ExecuteScalar()));

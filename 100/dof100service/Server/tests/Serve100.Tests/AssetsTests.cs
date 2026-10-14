@@ -32,7 +32,7 @@ internal static class AssetsTests
         yield return("Assets unknown commit retires the owner without publishing a proposed weapon",UncertainCommit);
     }
     private static LocalEquippedWeapon Weapon(Guid? instance=null,uint quality=Quality,ushort jobs=1,byte minimum=3)
-        =>new(instance ?? Instance,Template,quality,45,45,minimum,jobs,new string('A',64));
+        =>new(instance ?? Instance,Template,quality,45,45,minimum,jobs,new string('A',64)){Qualification=LocalWeaponQualification.None};
     private static ImmutableArray<byte> Raw(byte opaque=0xa5)
     {var row=new byte[119];row[50]=opaque;row[118]=0x5a;return ImmutableArray.CreateRange(row);}
     private static LocalAssetMove Move(ushort sequence=30,byte source=0,ushort from=9,uint sourceTemplate=0,
@@ -126,7 +126,8 @@ internal static class AssetsTests
         command.Parameters.AddWithValue("$id",state.Characters.Single().Id);command.Parameters.AddWithValue("$instance",Instance.ToString("N"));
         command.Parameters.AddWithValue("$template",(long)Template);command.Parameters.AddWithValue("$quality",(long)Quality);command.Parameters.AddWithValue("$hash",new string('A',64));
         command.ExecuteNonQuery();transaction.Commit();
-        using var opaque=db.CreateCommand();opaque.CommandText="UPDATE local_weapon_assets SET raw119=$raw";opaque.Parameters.AddWithValue("$raw",Raw().ToArray());opaque.ExecuteNonQuery();
+        using var opaque=db.CreateCommand();opaque.CommandText="UPDATE local_weapon_assets SET raw119=$raw,weapon_qualification_json=$qualification";
+        opaque.Parameters.AddWithValue("$raw",Raw().ToArray());opaque.Parameters.AddWithValue("$qualification",System.Text.Json.JsonSerializer.Serialize(LocalWeaponQualification.None));opaque.ExecuteNonQuery();
     }
     private static async Task<LocalAccountSnapshot> Select(SqliteStateStore store,Guid owner)
     {

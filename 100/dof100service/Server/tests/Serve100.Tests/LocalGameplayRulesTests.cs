@@ -196,16 +196,16 @@ internal static partial class LocalGameplayRulesTests
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive+"[required level]\n1 2\n",1));
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[maximum level]\n1\n",""),1));
         Check.Throws<InvalidDataException>(()=>LocalSkillCatalog.Parse(33,initialPassive.Replace("[purchase cost]\n0\n",""),1));
-        // Distinct synthetic IDs prove that explicit branch caps control ordinary
-        // SP eligibility; neither fitness label acts as a purchase deny-list.
+        // Profession fitness gates the branch-specific maximum before ordinary
+        // SP eligibility is evaluated.
         const string branchSkill="[type]\n`[active]`\n[required level]\n15\n[required level range]\n2\n[maximum level]\n60\n[growtype maximum level]\n50 0 0 0 0 50\n[skill fitness growtype]\n5\n[skill fitness second growtype]\n2\n[purchase cost]\n20\n";
         var allowed=LocalSkillCatalog.Parse(40,branchSkill);
-        var excluded=LocalSkillCatalog.Parse(41,branchSkill.Replace("50 0 0 0 0 50","0 0 0 0 0 50"));
+        var excluded=LocalSkillCatalog.Parse(41,branchSkill.Replace("[skill fitness growtype]\n5\n","[skill fitness growtype]\n4\n"));
         Check.True(allowed.Fitness.SequenceEqual(new[]{5}));Check.True(allowed.SecondFitness.SequenceEqual(new[]{2}));
-        foreach(var boundary in new (byte Level,int Cap)[]{(14,0),(15,1),(16,1),(17,2)})Check.Equal(boundary.Cap,allowed.Cap(boundary.Level,0));
-        Check.Equal(50,allowed.Cap(255,0));Check.Equal(0,excluded.Cap(90,0));Check.Equal(38,excluded.Cap(90,5));
+        foreach(var boundary in new (byte Level,int Cap)[]{(14,0),(15,1),(16,1),(17,2)})Check.Equal(boundary.Cap,allowed.Cap(boundary.Level,5));
+        Check.Equal(50,allowed.Cap(255,5));Check.Equal(0,excluded.Cap(90,5));
         Check.Equal(20,allowed.Cost(1));Check.Equal(20,allowed.Cost(2));
-        var branchCatalog=new DefinitionSkillsCatalog(allowed,excluded);var purchase=Profile() with {Skills=[]};
+        var branchCatalog=new DefinitionSkillsCatalog(allowed,excluded);var purchase=Profile() with {Skills=[],Progression=Profile().Progression with {GrowType=5}};
         foreach(var boundary in new (byte Level,byte Rank,ushort Sp)[]{(15,1,80),(16,1,80),(17,2,60)})
         {
             var plan=LocalSkillsRules.Train(0,boundary.Level,purchase,new(0,0,[new(40,boundary.Rank,false)]),branchCatalog);

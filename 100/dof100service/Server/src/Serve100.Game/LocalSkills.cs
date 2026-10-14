@@ -8,13 +8,15 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     ImmutableArray<int> SecondFitness,ImmutableArray<int> SecondMaximum,ImmutableArray<int> Costs,
     ImmutableArray<LocalSkillRequirement> Prerequisites,byte FreeLevel,string SourceHash,bool OrdinarySp=true)
 {
+    public ImmutableArray<int> AwakeningMaximum { get; init; }=[];
     public int Cap(byte level,byte growType)
     {
         int grow=growType&15,stage=growType>>4;
-        // Ordinary SP purchase eligibility uses the branch level caps. Fitness
-        // classifies skills and must not override an explicit growtype cap (282).
+        if((!Fitness.IsEmpty || !SecondFitness.IsEmpty) && !Fitness.Contains(grow) && !SecondFitness.Any(minimum=>stage>=minimum))return 0;
         int max=Indexed(Maximum,grow);
-        if(!GrowMaximum.IsEmpty)max=Math.Min(max,Indexed(GrowMaximum,grow));
+        if(GrowMaximum.Any(value=>value>0))max=Indexed(GrowMaximum,grow);
+        else if(!AwakeningMaximum.IsEmpty)max=stage is >=1 and <=3 && grow<=5?AwakeningMaximum[(stage-1)*6+grow]:0;
+        else if(!GrowMaximum.IsEmpty)max=0;
         if(!SecondMaximum.IsEmpty)max=Math.Min(max,Indexed(SecondMaximum,stage));
         return level<RequiredLevel ? 0 : Math.Min(byte.MaxValue,Math.Min(max,Interval==0 ? max : 1+(level-RequiredLevel)/Interval));
     }
@@ -44,8 +46,11 @@ public static class LocalSkillsRules
             throw new LocalSkillRuleException("Unsupported tree or active slot move",7);
         Validate(profile.Skills);
         var from=profile.Skills.SingleOrDefault(s=>s.Slot==source);var to=profile.Skills.SingleOrDefault(s=>s.Slot==destination);
-        if(from is null || catalog.Get(job,from.Id) is not {Active:true} || to is not null && catalog.Get(job,to.Id) is not {Active:true})
-            throw new LocalSkillRuleException("Only learned active skills can move between ordinary learned slots",7);
+        if(from is null || catalog.Get(job,from.Id) is not {} fromDefinition
+            || destination<14 && !fromDefinition.Active
+            || to is not null && (catalog.Get(job,to.Id) is not {} toDefinition || source<14 && !toDefinition.Active)
+            || job is 9 or 10 && (destination is 6 or 13 || to is not null && source is 6 or 13))
+            throw new LocalSkillRuleException("Learned skills must remain compatible with their final shortcut positions",7);
         return profile.Skills.Select(s=>s==from?s with {Slot=destination}:s==to?s with {Slot=source}:s).ToImmutableArray();
     }
     private static bool OrdinarySlot(byte slot)=>slot<=11 || slot is >=14 and <=254;
@@ -114,8 +119,10 @@ public static class LocalSkillsRules
     {
         if(d.Id==0 || d.RequiredLevel<1 || d.Interval<0 || d.Maximum.IsDefaultOrEmpty || d.Costs.IsDefaultOrEmpty
             || d.Maximum.Any(n=>n<0) || d.Costs.Any(n=>n<0) || d.GrowMaximum.IsDefault || d.SecondMaximum.IsDefault
-            || d.Fitness.IsDefault || d.SecondFitness.IsDefault || d.Prerequisites.IsDefault
+            || d.Fitness.IsDefault || d.SecondFitness.IsDefault || d.Prerequisites.IsDefault || d.AwakeningMaximum.IsDefault
             || d.GrowMaximum.Any(n=>n<0) || d.SecondMaximum.Any(n=>n<0)
+            || d.Fitness.Any(n=>n is <0 or >5) || d.SecondFitness.Any(n=>n is <0 or >3)
+            || !d.AwakeningMaximum.IsEmpty && (d.AwakeningMaximum.Length!=18 || d.AwakeningMaximum.Any(n=>n<0))
             || d.Prerequisites.Any(p=>p.Id==0 || p.Level==0))throw new InvalidDataException("Unsupported PVF skill definition");
     }
 }

@@ -131,11 +131,39 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         var result=new LocalSkillDefinition(id,(first.Length>0?first:second)=="active",
             LocalGameplayResourceText.Scalar(text,"required level",ordinary && !grantedDefaultLevel?0:1),interval.IsEmpty?0:interval[0],
             ordinary?max:max.IsEmpty?[0]:max,LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"growtype maximum level")),
-            LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"skill fitness growtype")),
-            LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"skill fitness second growtype")),
-            LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"second growtype maximum level")),
+            Fitness(text,"skill fitness growtype"),
+            Fitness(text,"skill fitness second growtype"),
+            [],
             ordinary?costs:costs.IsEmpty?[0]:costs,prerequisites.ToImmutable(),freeLevel,
-            sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary);
+            sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary)
+            {AwakeningMaximum=AwakeningCaps(text)};
         LocalSkillsRules.ValidateDefinition(result);return result;
+    }
+    private static ImmutableArray<int> Fitness(string text,string tag)
+    {
+        var blocks=LocalGameplayResourceText.Blocks(text,tag);
+        // The matching second-awakening passive declares this empty list twice.
+        // Only repeated empty lists have no ambiguity; valued duplicates still fail.
+        if(blocks.Length>1 && blocks.All(string.IsNullOrWhiteSpace))return [];
+        return LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,tag));
+    }
+    private static ImmutableArray<int> AwakeningCaps(string text)
+    {
+        const string current="awakening maximum level",legacy="second growtype maximum level";
+        var stages=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,current));
+        var branches=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,legacy));
+        var declarations=Regex.Matches(text,@"(?im)^[ \t]*\[(awakening maximum level|second growtype maximum level)\][ \t]*");
+        if(declarations.Count==0)return [];
+        if(declarations.Cast<Match>().Any(m=>m.Groups[1].Value.Equals(current,StringComparison.OrdinalIgnoreCase)
+            ? stages.Length!=18 || stages.Any(n=>n<0) : branches.Length!=12 || branches.Any(n=>n<0)))
+            throw new InvalidDataException("Awakening cap table has an invalid shape");
+        var caps=new int[18];
+        foreach(Match declaration in declarations)
+        {
+            bool full=declaration.Groups[1].Value.Equals(current,StringComparison.OrdinalIgnoreCase);
+            for(int branch=0;branch<6;branch++)for(int stage=0;stage<(full?3:2);stage++)
+                caps[stage*6+branch]=full?stages[stage*6+branch]:branches[branch*2+stage];
+        }
+        return caps.ToImmutableArray();
     }
 }

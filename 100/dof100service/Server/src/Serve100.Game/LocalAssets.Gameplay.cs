@@ -8,6 +8,9 @@ public sealed partial record LocalGameplayProfile
     {var next=this;MaterializeReservedAssets(allocate,ref next);return next;}
     public ImmutableArray<LocalItemAsset> ReservedAssets()
     {var rows=new List<LocalItemAsset>();AppendReservedAssets(rows);return rows.ToImmutableArray();}
+    public LocalGameplayProfile MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map)
+    {var next=this;MapReservedAssets(map,ref next);return next;}
+    partial void MapReservedAssets(Func<LocalItemAsset,LocalItemAsset> map,ref LocalGameplayProfile next);
     partial void MaterializeReservedAssets(Func<Guid> allocate,ref LocalGameplayProfile next);
     partial void AppendReservedAssets(List<LocalItemAsset> assets);
 }
@@ -23,7 +26,7 @@ public static partial class LocalAssetsRules
             || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1))
             throw new InvalidDataException("Gameplay change does not retain the selected owner and revision");
         var selected=character with {Revision=checked(before.Revision+1),Weapon=next.Equipped,Worn=next.Worn};
-        return account with {Selected=selected,Cera=next.Cera,
+        return account with {Selected=selected,Cera=next.Cera,Exchange=next.Exchange,
             AssetRevision=next.AccountRevision,Characters=account.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
@@ -68,7 +71,9 @@ public static partial class LocalAssetsRules
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
                 || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
-                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
+                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0
+                || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)))
+                throw new InvalidDataException("Asset does not fit destination category, capacity or wearer skill");
         }
         uint count=request.Count;
         if(count==0)

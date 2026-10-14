@@ -11,6 +11,8 @@
 | NuGet失败 | 看实际源/网络错误；依赖以csproj为准 |
 | PVF/profile/频道脚本失败 | 运行CHECK_RESOURCES.bat核对配套四文件；恢复缺失或损坏文件，配置路径基于Next，不改哈希绕过损坏 |
 | 客户端目录缺DLL或Launcher不匹配 | 在客户端目录核对自己的配套文件；这不是服务端启动条件 |
+| Missing resource compatibility files | 客户端LocalTools缺少DNF100ResourceLauncher四件套；按[客户端工具说明](../ClientTools/README.md)完整补齐。编译服务端不会生成这项外部工具；不要重命名旧启动器或绕过版本校验 |
+| 使用一个参数调用Wait时发生异常 | 旧客户端脚本掩盖了TCP连接错误；完整更新ClientTools脚本。新版显示目标频道地址与内层Socket错误，ConnectionRefused通常表示该地址没有服务端监听 |
 | 服务端缺资源 | 配套文件已随仓库交付；完整恢复Next/Data目录，再运行CHECK_RESOURCES.bat；自定义路径按Setup核对 |
 | 客户端权限提示被取消 | 匹配启动器要求管理员权限；取消则不启动客户端，服务端继续运行 |
 | 端口占用 | 查本次PID/ready，正常停本实例；不强杀其他进程 |

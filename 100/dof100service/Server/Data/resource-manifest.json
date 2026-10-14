@@ -1,7 +1,7 @@
 {
   "Schema": 1,
   "Distribution": "SourceRepositoryWithExternalPvf",
-  "PVFSource": "Byte-identical copy of the matching client Script.pvf",
+  "PVFSource": "Maintainer-supplied modified Script.pvf, byte-identical on the client and server; experience table still has 90 thresholds and activity item expiration is 2030",
   "Files": [
     {
       "Path": "channel_info.etc",

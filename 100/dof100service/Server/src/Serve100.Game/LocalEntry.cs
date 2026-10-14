@@ -31,6 +31,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public static LocalAccountSnapshot Empty(Guid owner)=>new(LocalAccount,owner,0,LocalEntryPhase.Exited,[],null);
 }
 public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnapshot State, bool ApplyState=false,
@@ -41,7 +42,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
-                ?[State,LocalDungeonState.Empty]:[State,LocalDungeonState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
+                ?[State,LocalDungeonState.Empty,LocalFateState.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
 }
 public sealed record LocalLoginCommand : SessionCommand;
 public sealed record LocalListCommand : SessionCommand;
@@ -142,7 +143,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(!LocalEntryRules.CanRejectEmptyRosterProbe(before))return Result(LocalEntryStatus.InvalidPhase);
                     return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.EmptyRosterProbeRejected,before with {EmptyRosterProbe=false},ApplyState:true));
                 case LocalAccountInfoCommand:
-                    return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.AccountInfo,before with {Cera=current.Cera},ApplyState:true));
+                    if(before.Cera!=current.Cera || before.AssetRevision!=current.AssetRevision
+                        || !LocalFateExchangeRules.Same(before.Exchange,current.Exchange))return Result(LocalEntryStatus.LeaseLost);
+                    return Result(LocalEntryStatus.AccountInfo);
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
                 case LocalRejectQuestCommand quest:
                     if(!LocalEntryRules.CanRejectPendingQuest(before))return Result(LocalEntryStatus.InvalidPhase);
@@ -220,8 +223,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var origin=LocalTownRules.Point(before.Selected!);
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
-                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind))return Result(LocalEntryStatus.TownAreaReplay);
-                    bool allowed=change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
+                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind))
+                        return !change.NativeNpc || towns.AllowsNpcTransition(before.LastSceneTransition!.From,target,before.Selected!,change.DestinationNpc)
+                            ?Result(LocalEntryStatus.TownAreaReplay):Result(LocalEntryStatus.Invalid);
+                    bool allowed=change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.DestinationNpc)
+                        :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
                         :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
                     var returnPoint=towns.IsRoom(target.Town,target.Area) && towns.RecordsRoomReturnFrom(origin.Town,origin.Area)

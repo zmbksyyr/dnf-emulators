@@ -5,6 +5,8 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
+
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
 public sealed class LocalPvfItemTemplates : ILocalItemTemplates
 {
@@ -16,13 +18,20 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
-            try{next[id]=Parse(id,equipment,_resources.Text(path),_resources.Hash(path));}catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
+            try
+            {
+                string text=_resources.Text(path);
+                var tokens=Regex.IsMatch(text,@"(?im)^\[/?required job skill\]")?_resources.WeaponRequirementTokens(path):null;
+                next[id]=Parse(id,equipment,text,_resources.Hash(path),tokens);
+            }
+            catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
         }
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
-    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,
+        IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
         if(!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[usable cera package]` 0")
@@ -32,6 +41,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         bool emblem=emblemTarget is not null;
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
             if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
+                && !tag.Groups[1].Value.Equals("required job skill",StringComparison.OrdinalIgnoreCase)
                 && Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
         uint minimum=Integer(CommerceResourceTexts.Section(definition,"minimum level"),1,255,fallback:1);
@@ -86,9 +96,48 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
             first=(ushort)start;last=(ushort)end;
             kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);
         }
-        var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash){WornSlotIsNative=equipment};
+        var qualification=ParseQualification(definition,kind,tokens);
+        var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
+            {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification};
         if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ordinary item template is invalid");return template;
     }
+    private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,IReadOnlyList<LocalItemRequirementToken>? tokens)
+    {
+        const string open="[required job skill]",close="[/required job skill]";
+        int starts=Regex.Matches(definition,@"(?im)^\[required job skill\][ \t]*$").Count;
+        int ends=Regex.Matches(definition,@"(?im)^\[/required job skill\][ \t]*$").Count;
+        if(starts==0 && ends==0)
+        {
+            if(Regex.IsMatch(definition,@"(?im)^\[/?required job skill\]") || tokens?.Any(t=>t.Type==3 && t.Text is open or close)==true)
+                throw new InvalidDataException("Malformed or mismatched weapon qualification field");
+            return LocalWeaponQualification.None;
+        }
+        if(kind!=LocalItemKind.Weapon || starts!=1 || ends!=1 || tokens is null)
+            throw new InvalidDataException("Weapon required-job-skill field must be unique and native");
+        int start=-1,end=-1;
+        for(int i=0;i<tokens.Count;i++)if(tokens[i].Type==3)
+        {
+            if(tokens[i].Text==open){if(start!=-1)throw new InvalidDataException("Duplicate weapon requirement");start=i;}
+            if(tokens[i].Text==close){if(end!=-1)throw new InvalidDataException("Duplicate weapon requirement close");end=i;}
+        }
+        if(start<0 || end<=start+1 || (end-start-1)%2!=0 || end+1<tokens.Count && tokens[end+1].Type!=3)
+            throw new InvalidDataException("Weapon requirement must be a nonempty closed job/skill vector");
+        var rows=new List<LocalWeaponJobSkill>();var seen=new HashSet<byte>();
+        for(int i=start+1;i<end;i+=2)
+        {
+            var job=tokens[i];var skill=tokens[i+1];int ordinal=Array.FindIndex(JobLabels,x=>job.Text=="["+x+"]");
+            if(job.Type!=6 || ordinal<0 || skill.Type!=0 || skill.Value is <=0 or >=512 || !seen.Add((byte)ordinal))
+                throw new InvalidDataException("Weapon requirement has an unknown, duplicate or invalid literal/I32 pair");
+            rows.Add(new((byte)ordinal,(ushort)skill.Value));
+        }
+        string expected=string.Join(" ",rows.Select(row=>$"`[{JobLabels[row.Job]}]` {row.Skill}"));
+        string actual=CommerceResourceTexts.Section(definition,"required job skill");
+        if(Regex.Replace(actual.Trim(),@"\s+"," ")!=expected)
+            throw new InvalidDataException("Decoded weapon requirement differs from its complete native vector");
+        return new(true,rows.OrderBy(x=>x.Job).ToImmutableArray());
+    }
+    private static readonly string[] JobLabels=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
+        "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
     // Pinned PVF 1107/1113 use waste subtype 4 with the ordinary inventory core.
     // This qualifies acquisition and storage; item-use effects are a separate command.
     private static bool BasicRecoveryPotion(string definition)
@@ -110,13 +159,11 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
     }
     private static ushort Jobs(string value)
     {
-        string[] labels=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
-            "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
         if(value.Trim().Length==0)throw new InvalidDataException("Item usable-job policy absent");
         int consumed=0;ushort jobs=0;foreach(Match token in Regex.Matches(value,@"\G\s*`\[([^\]]+)\]`"))
         {
             string label=token.Groups[1].Value;if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
-            else {int index=Array.FindIndex(labels,x=>x.Equals(label,StringComparison.OrdinalIgnoreCase));if(index<0)throw new InvalidDataException("Item usable-job label unknown");jobs|=(ushort)(1<<index);}
+            else {int index=Array.FindIndex(JobLabels,x=>x.Equals(label,StringComparison.OrdinalIgnoreCase));if(index<0)throw new InvalidDataException("Item usable-job label unknown");jobs|=(ushort)(1<<index);}
             consumed=token.Index+token.Length;
         }
         if(jobs==0 || !string.IsNullOrWhiteSpace(value[consumed..]))throw new InvalidDataException("Item usable-job grammar unsupported");return jobs;

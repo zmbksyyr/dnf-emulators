@@ -61,6 +61,9 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
     }
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {
+        // Archived activity introduction is reopened for already level100 characters.
+        // The matching archive ends its EXP table at90; no level100 EXP is fabricated.
+        if(quest.FateIntroduction)return 0;
         if(_table is null || !_experience.TryGetValue(quest.Id,out var policy))throw new InvalidDataException("Quest experience policy is unsupported or unprepared");
         uint ordinaryReward=_table.Calculate(policy,level);
         return _experienceEvent.Apply(ordinaryReward);
@@ -72,13 +75,20 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         int Scalar(string name,int fallback)=>LocalGameplayResourceText.Scalar(text,name,fallback);
+        bool fateIntroduction=id is 8884 or 8885 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
+            && Tag("grade")=="special" && Tag("type")=="meet npc" && Scalar("npc index",0)==400001285
+            && Scalar("complete npc index",0)==(id==8884?400001285:400001287)
+            && Data("int data").SequenceEqual(new[]{id==8884?400001285:400001287})
+            && Data("level").SequenceEqual(new[]{100,10000}) && Scalar("synchronization account quest",0)==1
+            && Data("pre required quest").SequenceEqual(id==8884?Array.Empty<int>():new[]{8884})
+            && Tag("reward type")=="item" && Data("reward int data").SequenceEqual(new[]{0,100});
         foreach(string name in new[]{"depend give item","reward selection int data","clear reward item","account collision quest","event quest","is account quest","expertjob level","monster reward item","enemy reward item"})
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
-        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0
+        if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
             || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
-        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system"))throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
@@ -138,7 +148,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         var targets=Targets(text,"target character");var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
-        int chain=Scalar("job change quest",0);
+        int chain=Scalar("job change quest",0);uint goldAward=0;
         if(reward=="awakening type")
         {
             var rewardData=LocalGameplayResourceText.Integers(rewardText);
@@ -152,12 +162,14 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             if(chain!=0)throw new InvalidDataException("Class change or later awakening is unsupported");
             if(reward=="item")
             {
-                (rewards,rewardRows)=ItemRewards(rewardText);
+                if(fateIntroduction && LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,100}))goldAward=100;
+                else (rewards,rewardRows)=ItemRewards(rewardText);
             }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons};
+            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,
+                FateIntroduction=fateIntroduction,GoldAward=goldAward};
     }
     // Native100/fd59e68 QuestItemRewards: template [job] job grow count;
     // unconditioned rows are template count, and only0 0 is a gold placeholder.

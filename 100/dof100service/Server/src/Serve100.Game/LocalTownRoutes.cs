@@ -12,6 +12,9 @@ public interface ILocalTownRoutes
     bool IsRoom(ushort town, ushort area);
     bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y);
     bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level);
+    bool AllowsNpcTransition(LocalTownPoint from,LocalTownPoint to,byte level,uint destinationNpc)=>false;
+    bool AllowsNpcTransition(LocalTownPoint from,LocalTownPoint to,LocalCharacter character,uint destinationNpc)
+        =>AllowsNpcTransition(from,to,character.Level,destinationNpc);
     bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
         AllowsPosition(point.Town, point.Area, character.Level, point.X, point.Y);
     bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
@@ -30,6 +33,8 @@ public sealed record LocalTownChangeCommand(uint Town, byte Area, ushort X, usho
     uint PreviousTown, byte PreviousArea) : SessionCommand
 {
     public byte TransitionKind { get; init; }
+    public uint DestinationNpc { get; init; }
+    public bool NativeNpc { get; init; }
 }
 public sealed record LocalRoomReturnCommand : SessionCommand;
 public sealed record LocalMotionCommand(ushort X, ushort Y, byte GridDirection, ushort Speed,

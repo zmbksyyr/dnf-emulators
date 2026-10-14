@@ -52,11 +52,12 @@ public sealed partial class SqliteStateStore
                 ? update?"""
                     UPDATE local_weapon_assets SET character_id=$owner,template_id=$template,quality_seed=$quality,durability=$durability,
                         maximum_durability=$maximum,minimum_level=$level,usable_jobs=$jobs,resource_hash=$hash,location=$location,
-                        slot=$slot,raw119=$raw,attributes_json=$attributes,detail=$detail WHERE instance_id=$uid;
+                        slot=$slot,raw119=$raw,attributes_json=$attributes,detail=$detail,
+                        weapon_qualification_json=$qualification WHERE instance_id=$uid;
                     """:"""
                     INSERT INTO local_weapon_assets(character_id,instance_id,template_id,quality_seed,durability,maximum_durability,
-                        minimum_level,usable_jobs,resource_hash,location,slot,raw119,attributes_json,detail)
-                    VALUES($owner,$uid,$template,$quality,$durability,$maximum,$level,$jobs,$hash,$location,$slot,$raw,$attributes,$detail);
+                        minimum_level,usable_jobs,resource_hash,location,slot,raw119,attributes_json,detail,weapon_qualification_json)
+                    VALUES($owner,$uid,$template,$quality,$durability,$maximum,$level,$jobs,$hash,$location,$slot,$raw,$attributes,$detail,$qualification);
                     """
                 : update?"""
                     UPDATE local_item_assets SET character_id=$owner,template_json=$templateJson,count=$count,location=$location,slot=$slot,
@@ -67,7 +68,7 @@ public sealed partial class SqliteStateStore
                     """;
             if(!shared)
             {
-                command.Parameters.AddWithValue("$owner",row.Location==12?DBNull.Value:next.CharacterId);
+                command.Parameters.AddWithValue("$owner",LocalItemRules.SharedLocation(row.Location)?DBNull.Value:next.CharacterId);
                 command.Parameters.AddWithValue("$location",row.Location);
             }
             command.Parameters.AddWithValue("$uid",row.InstanceId.ToString("N"));command.Parameters.AddWithValue("$slot",row.Slot);
@@ -79,6 +80,8 @@ public sealed partial class SqliteStateStore
                 command.Parameters.AddWithValue("$durability",row.Attributes.Durability);command.Parameters.AddWithValue("$maximum",row.Template.MaximumDurability);
                 command.Parameters.AddWithValue("$level",row.Template.MinimumLevel);command.Parameters.AddWithValue("$jobs",row.Template.UsableJobs);
                 command.Parameters.AddWithValue("$hash",row.Template.ResourceHash);
+                command.Parameters.AddWithValue("$qualification",row.Template.WeaponQualification.Verified
+                    ?JsonSerializer.Serialize(row.Template.WeaponQualification):"null");
             }
             else{command.Parameters.AddWithValue("$templateJson",JsonSerializer.Serialize(row.Template));command.Parameters.AddWithValue("$count",(long)row.Count);}
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
@@ -94,7 +97,7 @@ public sealed partial class SqliteStateStore
                 +(SELECT COUNT(*) FROM (
                     SELECT location,slot,COUNT(*) AS count FROM (
                         SELECT location,slot FROM local_weapon_assets WHERE location=12
-                        UNION ALL SELECT location,slot FROM local_item_assets WHERE location=12)
+                        UNION ALL SELECT location,slot FROM local_item_assets WHERE location IN (12,44,45))
                     GROUP BY location,slot HAVING count>1));
             """;
         if(Convert.ToInt64(await validate.ExecuteScalarAsync(token))!=0)throw new InvalidDataException("Stored asset UID/container uniqueness or stage completion failed");

@@ -32,6 +32,8 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
         var points=ParseSkillPoints(resources.ReadText("etc/sptable.etc",1024*1024));
         _thresholds=thresholds;_sp=points;
     }
+    public byte ExperienceLevelCap
+    {get{lock(_gate){if(_thresholds.IsDefault)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return checked((byte)Math.Min(LocalProgressionRules.MaximumExperienceLevel,_thresholds.Length));}}}
     public long ThresholdForNext(byte level)
     {lock(_gate){if(_thresholds.IsDefault)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return level is 0 || level>_thresholds.Length ? long.MaxValue : _thresholds[level-1];}}
     public ushort SkillPointsAtLevel(byte level)
@@ -54,7 +56,7 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
     {
         var rows=Regex.Matches(text,@"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])").Select(m=>
             long.TryParse(m.Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long n) && n>=0
-            ? n : throw new InvalidDataException("Invalid PVF experience threshold")).Take(LocalProgressionRules.MaximumLevel).ToImmutableArray();
+            ? n : throw new InvalidDataException("Invalid PVF experience threshold")).Take(LocalProgressionRules.MaximumExperienceLevel).ToImmutableArray();
         if(rows.IsEmpty || rows.Zip(rows.Skip(1)).Any(pair=>pair.First>pair.Second))throw new InvalidDataException("PVF experience table is empty or not monotonic");return rows;
     }
     public static ImmutableDictionary<byte,ushort> ParseSkillPoints(string text)

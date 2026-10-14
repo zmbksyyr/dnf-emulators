@@ -51,7 +51,9 @@ public static class LocalSkillsModule
                 :outcome.Training is {} training?LocalSkillsPackets.TrainingAccepted(training.Tree,training.Sp,training.Tp,Rows(training.Changed),training.Mode)
                 :throw new ProtocolException("Skill outcome omitted the committed training projection");
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
-            if(outcome.Result is LocalGameplayStatus.Learned or LocalGameplayStatus.Slotted)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+            // ACK28 swaps the native slot pointers. A full NOTI19 clears and
+            // rebuilds the skill objects, so do not append it to a slot move.
+            if(outcome.Result==LocalGameplayStatus.Learned)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
             return new("LocalSkills"+outcome.Result,outcome.Reason);
         }
     }
