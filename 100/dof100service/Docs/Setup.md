@@ -60,6 +60,21 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 只想编译或测试可单独运行BUILD.bat、TEST.bat --suite basic，basic仍使用独立合成资源。准备修改按[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[RepairGuide](RepairGuide.md)选择模块；实际检查见[Testing](Testing.md)。
 
+## 清理临时产物
+
+双击[清理临时产物入口](../Tool/Commands/CLEAN_TEMPORARY.bat)，先查看按磁盘实际分配大小排序的清单，输入 `Y` 后清理，直接回车只预览。从仓库根命令行可执行：
+
+```powershell
+.\Tool\Commands\CLEAN_TEMPORARY.bat -Mode Preview
+.\Tool\Commands\CLEAN_TEMPORARY.bat -Mode Clean
+```
+
+脚本仅处理主仓库中的可再生成 `bin/obj` 缓存、旧成功客户端工具构建缓存，以及有匹配成功回执和固定字节身份的 `fixture-x64.dmp` 合成测试文件。合成 dump 删除前完整验证零填充内容，保留测试回执和日志。默认保留最近一小时有写入的产物、最近三组客户端工具构建、当前和上一组已选择工具对应的候选，以及存储清单显式保留路径；可用 `-MinAgeHours` 和 `-KeepRecent` 调整保留时间和组数。
+
+源码、PVF、配置、玩家数据库、真实崩溃 dump、原始日志、失败或身份不明的候选、`LocalBuilds` 源码快照与回滚、已安装服务端和仓库外目录保留。检测到本仓库构建/诊断测试活动或无法取得构建锁时不删除；清理不结束游戏或服务端。未知旧目录不能仅凭文件名、大小或年龄删掉。
+
+清单区分逻辑长度与 NTFS 实际分配，压缩文件的逻辑大小不等于可释放空间。计划、删除结果及前后磁盘余量记录在 `Work/CleanupReports`；部分失败返回非零退出码并保留具体原因。必要时先关闭正在执行的构建，再重新预览。
+
 ## 客户端与可选研究输入
 
 一键启动会在关闭旧会话后选择完整客户端，工具缺失或损坏时自动编译并安装启动器与资源兼容工具，不需要另找二进制；已有完整工具复用。也可从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'` 提前单独准备，或在服务端就绪后按[客户端工具](../ClientTools/README.md)使用独立客户端入口。工具包按版本保存，已有本机配置保留；日常入口传递 `-BuildOnly` 不执行开发自测，单独构建入口保留自测。当前匹配启动器与入口仅支持本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序、PVF与编译输出不在Git源码包内。
