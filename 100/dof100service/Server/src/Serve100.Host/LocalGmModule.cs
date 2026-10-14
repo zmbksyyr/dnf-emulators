@@ -1,11 +1,20 @@
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
 
 public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,Action<uint> prepareItem)
 {
+    public LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,LocalPvfItemTemplates items,LocalPlayerMailPolicy carrying)
+        :this(policy,quests,id=>
+        {
+            // A GM item may be absent from startup rewards, shops and saved bags.
+            // Prepare both catalogs before entering the owner or SQLite writer.
+            items.Prepare([id]);
+            carrying.Prepare([id]);
+        }) { }
     private readonly object _preparation=new();
     private readonly LocalGmPolicy _policy=policy;
     private readonly ILocalQuestCatalog _quests=quests;

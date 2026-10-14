@@ -53,7 +53,8 @@ internal static class Program
                 .Concat(Group(nameof(ResourceProfileTests),ResourceProfileTests.Cases())).Concat(suite=="full"?Group(nameof(LocalEntryHostTests),LocalEntryHostTests.Cases()):[]).Concat(suite=="full"?Group(nameof(LocalTownResourceTests),LocalTownResourceTests.FullCases()):[])
                 .Concat(evidenceSeen?Group(nameof(EvidenceTests),EvidenceTests.Cases()):[]).Concat(evidenceSeen?Group(nameof(InputPreflightTests),InputPreflightTests.FullCases()):[]).Concat(Group(nameof(TestSelectionTests),TestSelectionTests.Cases())).ToArray();
             tests=tests.Concat(Group(nameof(LocalGmGameTests),LocalGmGameTests.Cases())).Concat(Group(nameof(LocalGmWireTests),LocalGmWireTests.Cases()))
-                .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases())).ToArray();
+                .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             var selected=TestSelection.Select(tests,options);
             if(options.List)
             {

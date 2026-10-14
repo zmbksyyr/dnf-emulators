@@ -22,6 +22,10 @@ internal static class LocalGmHostTests
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
     }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
+    }
     private sealed record BootstrapSeed : SessionCommand;
     private sealed record SeedOutcome(LocalGmGameTests.Fixture Fixture) : IModuleOutcome
     {public string Status=>"SyntheticGmTcpSeed";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets];}
@@ -44,26 +48,32 @@ internal static class LocalGmHostTests
     {
         public required LocalGmGameTests.Fixture Fixture;public required GameSession Owner;public required ObservedStore Store;
         public required TcpServer Server;public required MemorySink Sink;public int ResourcePreparations;
+        public LocalPvfItemTemplates? Items;public LocalPlayerMailPolicy? Carrying;
         public static async Task<Harness> New(string name,LocalGmPolicy policy,ILocalQuestCatalog? quests=null,
-            Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false)
+            Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false,
+            PvfResourceProvider? resources=null,long weight=1000)
         {
             var executor=new DelegatingExecutor();var owner=new GameSession(8,executor);
             try
             {
-                var fixture=existing is null?await LocalGmGameTests.New("host-"+name,owner.Id):await Restore(existing,owner.Id);
+                var items=resources is null?null:new LocalPvfItemTemplates(resources);
+                var carrying=resources is null?null:new LocalPlayerMailPolicy(resources,items!);
+                carrying?.Prepare([]); // Gold limits only; the requested item is first prepared by the production handler.
+                var fixture=existing is null?await LocalGmGameTests.New("host-"+name,owner.Id,carrying,weight):await Restore(existing,owner.Id,carrying);
                 if(seed is not null)await seed(fixture);
                 var store=new ObservedStore(fixture.Store);quests??=new LocalGameplayRulesTests.QuestCatalog();
-                executor.Inner=fixture.Executor(quests,policy,store);executor.Fixture=fixture;
+                executor.Inner=items is null?fixture.Executor(quests,policy,store)
+                    :new LocalGmExecutor(store,quests,items.Get,policy,new FoundationExecutor());executor.Fixture=fixture;
                 if(invalidOwner)fixture.Account=fixture.Account with {OwnerGuid=Guid.NewGuid()};
                 await owner.SubmitAsync(new BootstrapSeed());
                 var sink=new MemorySink();Harness? harness=null;
-                var gm=new LocalGmModule(policy,quests,id=>
+                var gm=items is not null?new LocalGmModule(policy,quests,items,carrying!):new LocalGmModule(policy,quests,id=>
                 {
                     Interlocked.Increment(ref harness!.ResourcePreparations);
                     if(id!=110)throw new InvalidDataException("Synthetic PVF has no requested item template");
                 });
                 var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes()),sink,NullLogger.Instance,()=>owner);
-                harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink};
+                harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink,Items=items,Carrying=carrying};
                 try{await server.StartAsync();return harness;}catch{await server.DisposeAsync();throw;}
             }
             catch{await owner.DisposeAsync();throw;}
@@ -78,9 +88,9 @@ internal static class LocalGmHostTests
             &&t.Payload?.Sequence==sequence&&t.Outcome==(outcome??"DispatchCompleted")));
         public async ValueTask DisposeAsync(){try{await Server.DisposeAsync();}finally{await Owner.DisposeAsync();}}
     }
-    private static async Task<LocalGmGameTests.Fixture> Restore(string path,Guid owner)
+    private static async Task<LocalGmGameTests.Fixture> Restore(string path,Guid owner,ILocalAssetCarryPolicy? carrying=null)
     {
-        var store=new SqliteStateStore(path);LocalAccountSnapshot account;
+        var store=new SqliteStateStore(path,carrying);LocalAccountSnapshot account;
         using(var write=await store.PrepareLoginAsync(owner,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
         {write.Commit();account=write.Proposed;}
@@ -99,14 +109,14 @@ internal static class LocalGmHostTests
         using var deadline=new CancellationTokenSource(150);
         await Check.ThrowsAsync<OperationCanceledException>(async()=>await socket.ReceiveAsync(new byte[1],SocketFlags.None,deadline.Token));
     }
-    private static async Task AssertItemProjection(Socket socket,ushort sequence,uint count)
+    private static async Task AssertItemProjection(Socket socket,ushort sequence,uint count,uint template=110,ushort slot=65)
     {
         var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);
         Check.Equal((byte)0,bag.Body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(1)));
         Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(3)));Check.Equal(5+3*119,bag.Body.Length);
-        // Independent inventory119 offsets: two wallet rows followed by the item in slot65.
-        int row=5+2*119;Check.Equal((ushort)65,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(row)));
-        Check.Equal(110u,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+2)));Check.Equal(count,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+6)));
+        // Independent inventory119 offsets: two wallet rows followed by the ordinary item.
+        int row=5+2*119;Check.Equal(slot,BinaryPrimitives.ReadUInt16LittleEndian(bag.Body.AsSpan(row)));
+        Check.Equal(template,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+2)));Check.Equal(count,BinaryPrimitives.ReadUInt32LittleEndian(bag.Body.AsSpan(row+6)));
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,sequence);Check.Equal((byte)3,worn.Body[0]);
         Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(worn.Body.AsSpan(1)));Check.Equal(3+14*119,worn.Body.Length);
         var wallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Equal(13,wallet.Body.Length);
@@ -154,6 +164,45 @@ internal static class LocalGmHostTests
         using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(5)))Check.Equal(0,await stale.ReceiveAsync(new byte[1],SocketFlags.None,deadline.Token));
         Check.Equal(0,invalid.ResourcePreparations);Check.Equal(0,invalid.Store.PreparedWrites);Check.Equal(facts,Facts(invalid.Fixture.Path));
         await invalid.Owner.Completion;Check.True(!invalid.Owner.Snapshot.Active);
+    }
+    private static async Task ActualResources()
+    {
+        // Full-only, explicitly configured read-only PVF; every player fact belongs to Program.Work.
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        await using var h=await Harness.New("actual-3330",new LocalGmPolicy(["local"]),resources:resources);
+        Check.True(h.Items!.Get(3330) is null);Check.Throws<InvalidDataException>(()=>h.Carrying!.ItemWeight(3330));
+        using var socket=await h.Connect();await Send(socket,"//item 3330 11",70);
+        await AssertItemProjection(socket,70,11,3330,121);await h.Dispatched(70,"LocalGmGranted");
+        Check.Equal(0L,h.Carrying!.ItemWeight(3330));Check.Equal(LocalItemKind.Stackable,h.Items.Get(3330)!.Kind);
+        Check.Equal("E6E3CFA04083C3DCBEE5B6B02665FA093CCF4965F0AC7F20A4F9F06EE71AE943",h.Items.Get(3330)!.ResourceHash);
+        Check.Equal(LocalMailAttachmentRule.Unsupported,h.Carrying.Attachment(3330)!.Rule);
+        Check.Equal(1,h.Store.PreparedWrites);Check.Equal(11L,Scalar(h.Fixture.Path,"SELECT SUM(count) FROM local_item_assets WHERE json_extract(template_json,'$.TemplateId')=3330"));
+        string uid=Text(h.Fixture.Path,"SELECT instance_id FROM local_item_assets WHERE json_extract(template_json,'$.TemplateId')=3330");string facts=Facts(h.Fixture.Path);
+        await Send(socket,"//item 2147483647",71);await h.Dispatched(71,"LocalGmResourceRejected");await NoReply(socket);
+        Check.Equal(facts,Facts(h.Fixture.Path));Check.Equal(1,h.Store.PreparedWrites);
+        Check.True(h.Items.Get(2147483647) is null);Check.Throws<InvalidDataException>(()=>h.Carrying.ItemWeight(2147483647));
+        var account=h.Owner.Snapshot.Get<LocalAccountSnapshot>()!;int channel=h.Server.ChannelPort,game=h.Server.GamePort;
+        await h.Server.StopAsync();await h.Owner.Completion;Bind(channel);Bind(game);
+        var cold=new SqliteStateStore(h.Fixture.Path,h.Carrying);var saved=await cold.ReadLocalEntryAsync(h.Owner.Id,account.Epoch,default);
+        var assets=await cold.ReadAssetsAsync(saved,default);var item=assets.Items.Single();
+        Check.Equal(3330u,item.Template.TemplateId);Check.Equal(11u,item.Count);Check.Equal(uid,item.InstanceId.ToString("N"));Check.Equal(1,assets.Receipts.Count);
+
+        await using(var forbidden=await Harness.New("actual-forbidden",new LocalGmPolicy([]),resources:resources))
+        {
+            using var denied=await forbidden.Connect();facts=Facts(forbidden.Fixture.Path);
+            await Send(denied,"//item 3330 11",72);await forbidden.Dispatched(72,"LocalGmForbidden");await NoReply(denied);
+            Check.Equal(facts,Facts(forbidden.Fixture.Path));Check.Equal(0,forbidden.Store.PreparedWrites);Check.Equal(0,forbidden.Sink.Count("Sent"));
+            Check.True(forbidden.Items!.Get(3330) is null);Check.Throws<InvalidDataException>(()=>forbidden.Carrying!.ItemWeight(3330));
+        }
+        await using(var heavy=await Harness.New("actual-weight",new LocalGmPolicy(["local"]),resources:resources,weight:0))
+        {
+            using var capped=await heavy.Connect();facts=Facts(heavy.Fixture.Path);
+            await Send(capped,"//item 1107",73);await heavy.Dispatched(73,"LocalGmRejected");await NoReply(capped);
+            Check.Equal(20L,heavy.Carrying!.ItemWeight(1107));Check.True(heavy.Items!.Get(1107) is not null);
+            Check.True(heavy.Sink.Traces.Any(t=>t.Outcome=="LocalGmRejected"&&t.Detail?.Contains("Carried inventory weight would exceed the character limit",StringComparison.Ordinal)==true));
+            Check.Equal(facts,Facts(heavy.Fixture.Path));Check.Equal(0,heavy.Store.PreparedWrites);Check.Equal(0,heavy.Sink.Count("Sent"));
+        }
     }
     private static async Task QuestClear()
     {

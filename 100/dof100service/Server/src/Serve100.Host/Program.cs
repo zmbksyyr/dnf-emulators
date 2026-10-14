@@ -233,7 +233,7 @@ public static class Program
             .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes());
         if(delegatedCombat)routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)));
         return LocalRevivalModule.Routes(routes,quests).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
-            quests,id=>services.GetRequiredService<LocalPvfItemTemplates>().Prepare([id])).Routes());
+            quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>()).Routes());
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
