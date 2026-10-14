@@ -87,8 +87,20 @@ public sealed partial class SqliteStateStore
             throw;
         }
     }
-    public async ValueTask<IPreparedLocalEntryWrite> PrepareSaveAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
-        bool releaseOwner,CancellationToken token)
+    public ValueTask<IPreparedLocalEntryWrite> PrepareSaveAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
+        bool releaseOwner,CancellationToken token)=>PrepareSaveCore(expected,next,releaseOwner,[],token);
+    public ValueTask<IPreparedLocalEntryWrite> PrepareTownArrivalAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
+        ImmutableArray<LocalQuestDefinition> definitions,CancellationToken token)
+    {
+        if(definitions.IsDefaultOrEmpty||definitions.Length>20||definitions.Select(q=>q.Id).Distinct().Count()!=definitions.Length
+            ||expected.Selected is not {} previous||next.Selected is not {} selected||selected.Id!=previous.Id
+            ||selected.Revision!=checked(previous.Revision+1)
+            ||expected.Phase!=LocalEntryPhase.TownReady||next.Phase!=LocalEntryPhase.TownReady)
+            throw new ArgumentException("Range arrival requires a bounded owned town motion plan");
+        return PrepareSaveCore(expected,next,false,definitions,token);
+    }
+    private async ValueTask<IPreparedLocalEntryWrite> PrepareSaveCore(LocalAccountSnapshot expected,LocalAccountSnapshot next,
+        bool releaseOwner,ImmutableArray<LocalQuestDefinition> arrivalDefinitions,CancellationToken token)
     {
         if(next.Account!=LocalAccountSnapshot.LocalAccount || next.Epoch!=expected.Epoch
             || (!releaseOwner && next.OwnerGuid!=expected.OwnerGuid)
@@ -108,6 +120,17 @@ public sealed partial class SqliteStateStore
                 var persisted=current.Characters.SingleOrDefault(c=>c.Id==selected.Id);
                 if(persisted==null)throw new LocalEntryLeaseException();
                 if(expected.Selected!=null && selected.Id!=expected.Selected.Id)throw new ArgumentException("Changing an already selected character requires returning to the roster");
+                bool arrival=!arrivalDefinitions.IsDefaultOrEmpty;
+                if(arrival)
+                {
+                    if(!LocalItemRules.SameProfile(persisted.Gameplay,expected.Selected!.Gameplay))throw new LocalEntryLeaseException();
+                    var motion=persisted with {Town=selected.Town,Area=selected.Area,X=selected.X,Y=selected.Y,
+                        Direction=selected.Direction,State=selected.State,WireTail=selected.WireTail,
+                        RoomReturnPoint=selected.RoomReturnPoint,Revision=selected.Revision};
+                    var qualified=LocalQuestTownRange.Advance(persisted,motion,arrivalDefinitions);
+                    if(ReferenceEquals(qualified,motion)||JsonSerializer.Serialize(qualified)!=JsonSerializer.Serialize(selected))
+                        throw new ArgumentException("Town motion may only append arrival facts proven by its actual destination");
+                }
                 if(selected.Revision!=persisted.Revision)
                 {
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
@@ -122,9 +145,9 @@ public sealed partial class SqliteStateStore
                     if(!(motion||roomSelection) || selected.Revision!=checked(persisted.Revision+1) || selected.Direction>7)
                         throw new LocalEntryLeaseException();
                     using var position=db.CreateCommand();position.Transaction=transaction;
-                    position.CommandText="""
+                    position.CommandText=$"""
                         UPDATE local_entry_characters SET town=$town,area=$area,x=$x,y=$y,direction=$direction,state=$state,
-                            wire_tail=$wireTail,revision=$nextRevision,
+                            wire_tail=$wireTail,revision=$nextRevision{(arrival?",gameplay_json=$gameplay":"")},
                             return_town=$returnTown,return_area=$returnArea,return_x=$returnX,return_y=$returnY,return_direction=$returnDirection
                         WHERE account='local' AND id=$id AND revision=$revision
                         AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
@@ -133,6 +156,7 @@ public sealed partial class SqliteStateStore
                     position.Parameters.AddWithValue("$town",selected.Town);position.Parameters.AddWithValue("$area",selected.Area);
                     position.Parameters.AddWithValue("$state",selected.State);
                     position.Parameters.AddWithValue("$direction",selected.Direction);position.Parameters.AddWithValue("$wireTail",selected.WireTail);
+                    if(arrival)position.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(selected.Gameplay));
                     position.Parameters.AddWithValue("$returnTown",selected.RoomReturnPoint is {} r1?(object)r1.Town:DBNull.Value);
                     position.Parameters.AddWithValue("$returnArea",selected.RoomReturnPoint is {} r2?(object)r2.Area:DBNull.Value);
                     position.Parameters.AddWithValue("$returnX",selected.RoomReturnPoint is {} r3?(object)r3.X:DBNull.Value);

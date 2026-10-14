@@ -72,6 +72,9 @@ public interface ILocalEntryStore
         LocalCharacterTemplate template,uint created,CancellationToken token);
     ValueTask<IPreparedLocalEntryWrite> PrepareSaveAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
         bool releaseOwner,CancellationToken token);
+    ValueTask<IPreparedLocalEntryWrite> PrepareTownArrivalAsync(LocalAccountSnapshot expected,LocalAccountSnapshot next,
+        ImmutableArray<LocalQuestDefinition> definitions,CancellationToken token) =>
+        throw new NotSupportedException("This store cannot atomically save town position and range arrival");
     Task ReleaseOwnerAsync(Guid owner,CancellationToken token);
 }
 public sealed class LocalEntryLeaseException : Exception;
@@ -110,7 +113,8 @@ public static class LocalEntryRules
 }
 
 /// <summary>One local account and the character/town entry loop only. No inventory, skill, quest or shop migration.</summary>
-public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTemplates templates,ILocalTownRoutes? towns=null) : ICommandExecutor
+public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTemplates templates,ILocalTownRoutes? towns=null,
+    ILocalQuestCatalog? quests=null) : ICommandExecutor
 {
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -200,8 +204,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     // projection direction is updated by a confirmed transition,
                     // never by treating this movement axis as facing.
                     var moved=before.Selected! with {X=position.X,Y=position.Y,WireTail=position.WireTail,Revision=checked(before.Selected!.Revision+1)};
-                    var characters=before.Characters.Select(c=>c.Id==moved.Id?moved:c).ToImmutableArray();
-                    return Prepared(await store.PrepareSaveAsync(before,before with {Selected=moved,Characters=characters},false,token),before,LocalEntryStatus.PositionSaved);
+                    return await SaveTown(moved,LocalEntryStatus.PositionSaved);
                 case LocalMotionCommand motion:
                     if(!LocalTownRules.ValidMotion(motion))return Result(LocalEntryStatus.Invalid);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
@@ -252,8 +255,14 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             }
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status)
             {
+                var definitions=quests is null?ImmutableArray<LocalQuestDefinition>.Empty:LocalQuestTownRange.Eligible(before.Selected!,quests);
+                var arrived=LocalQuestTownRange.Advance(before.Selected!,character,definitions);
+                bool rangeChanged=!ReferenceEquals(arrived,character);
+                character=arrived;
                 var next=before with {Selected=character,Characters=before.Characters.Select(c=>c.Id==character.Id?character:c).ToImmutableArray()};
-                return Prepared(await store.PrepareSaveAsync(before,next,false,token),before,status,
+                var write=rangeChanged?await store.PrepareTownArrivalAsync(before,next,definitions,token)
+                    :await store.PrepareSaveAsync(before,next,false,token);
+                return Prepared(write,before,status,
                     command is LocalTownChangeCommand transition?transition.TransitionKind:(byte)0);
             }
         }

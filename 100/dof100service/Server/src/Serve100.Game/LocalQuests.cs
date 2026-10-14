@@ -76,7 +76,8 @@ public static class LocalQuestsRules
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
-        return c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
+        var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
+        return LocalQuestTownRange.Advance(c,accepted,[q]);
     }
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
     {
@@ -129,8 +130,7 @@ public static class LocalQuestsRules
             return remaining;
         }
         if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==1)
-            return c.Town==q.Data[0]&&c.Area==q.Data[1]&&c.X>=q.Data[2]&&c.Y>=q.Data[3]
-                &&c.X<(long)q.Data[2]+q.Data[4]&&c.Y<(long)q.Data[3]+q.Data[5]?0u:1u;
+            return LocalQuestTownRange.HasArrival(active,q)||LocalQuestTownRange.InRange(c,q)?0u:1u;
         return active.Remaining[0];
     }
     // NPC dialogue and the narrowly supported native movie-end callback are
@@ -181,7 +181,9 @@ public static class LocalQuestsRules
             if(active.NpcMet)return c;
             active=active with {NpcMet=true};
         }
-        else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind is LocalQuestKind.QuestClear or LocalQuestKind.ReachRange&&trigger==0)
+        else if(q.Kind==LocalQuestKind.ReachRange&&trigger==0)
+            return LocalQuestTownRange.Advance(c,c,[q]);
+        else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind==LocalQuestKind.QuestClear&&trigger==0)
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
             return c;
@@ -716,7 +718,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             try{return new("LocalQuests",Prepared:new LocalGameplayPrepared(write,account,before,character,next,
                 (a,b)=>new LocalGameplayOutcome(status,a,b,QuestId:id,Remaining:remaining,ExperienceAward:experience,Apply:true)
                 {QuestReplay=command is LocalQuestTriggerCommand changed
-                    ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay}));}
+                    ?replay.Confirm(a,b,q,changed.Trigger,remaining,inDungeon?run:null).Replay:replay,
+                    QuestReply=command is LocalQuestTriggerCommand && q.Kind==LocalQuestKind.ReachRange?LocalQuestReply.AckOnly:LocalQuestReply.FullProjection}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Result(LocalGameplayStatus.LeaseLost);}

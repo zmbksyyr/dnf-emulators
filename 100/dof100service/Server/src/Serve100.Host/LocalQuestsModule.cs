@@ -6,14 +6,41 @@ namespace Serve100.Host;
 public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> assetsProjection)
 {
+    private readonly ILocalQuestCatalog _quests=quests;
     private readonly Func<RouteContext,ushort,LocalAccountSnapshot,LocalAssetsSnapshot,CancellationToken,ValueTask> _assetsProjection=assetsProjection;
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
     {
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:31}
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
-                ?new(route.Key,new Projection(this,route.Value)):route;
+                ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
+                ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
         foreach(ushort opcode in new ushort[]{32,33,34})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
+    }
+    private sealed class ArrivalProjection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var result=await entry.HandleAsync(packet,context,token);
+            var after=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if(result.Outcome is not ("LocalEntryPositionSaved" or "LocalEntryMotionSaved" or "LocalEntryTownAreaChanged" or "LocalEntryRoomReturned")
+                ||before?.Selected is not {} prior||after?.Selected is not {} current
+                ||before.OwnerGuid!=after.OwnerGuid||before.Epoch!=after.Epoch||prior.Id!=current.Id)return result;
+            foreach(var quest in LocalQuestTownRange.Eligible(current,module._quests))
+            {
+                var active=current.Gameplay.Quests.Active[quest.Id];
+                if(!LocalQuestTownRange.HasArrival(active,quest)
+                    ||prior.Gameplay.Quests.Active.TryGetValue(quest.Id,out var old)&&LocalQuestTownRange.HasArrival(old,quest))continue;
+                // Native CMD33 applies a single active remaining value and opens
+                // the range completion path. Publish once, after the motion COMMIT.
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,33,packet.Sequence,
+                    LocalQuestsPackets.Triggered(quest.Id,0)),token);
+                await context.RecordResultAsync("LocalQuestTownRangeArrived",System.Text.Json.JsonSerializer.Serialize(new
+                    {QuestId=quest.Id,current.Town,current.Area,current.X,current.Y,current.Revision,SourceOpcode=packet.Opcode,ClientUI="NOT_OBSERVED"}));
+            }
+            return result;
+        }
     }
     private sealed class Projection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
     {
@@ -78,7 +105,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     }
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
-        foreach(var packet in ProjectionPackets(character,assets,quests))
+        foreach(var packet in ProjectionPackets(character,assets,_quests))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
     public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests)

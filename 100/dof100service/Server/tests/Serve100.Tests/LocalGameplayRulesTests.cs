@@ -488,19 +488,33 @@ internal static class LocalGameplayRulesTests
         await Position(38,3,176,154);
         await Apply(new LocalQuestAcceptCommand(3156),LocalGameplayStatus.Accepted);
         Check.Equal(1u,LocalQuestsRules.Remaining(account.Selected!,assets,range,catalog));
-        await Position(38,3,596,250);
-        await Confirm(3156,0,0);await Confirm(3156,0,0);
-        Check.Equal(1u,account.Selected!.Gameplay.Quests.Active[3156].Remaining.Single());
-        Check.True(!assets.Receipts.ContainsKey("quest:3156"));Check.Equal(0u,account.Selected.Gameplay.Progression.Experience);
+        var pendingRange=account.Selected!.Gameplay.Quests.Active[3156];
+        // Bounds are projected on the still-unarrived profile. A completed
+        // arrival deliberately remains complete when coordinates later change.
         foreach(var point in new (ushort Town,ushort Area,ushort X,ushort Y,uint Remaining)[]{
             (38,3,445,115,0),(38,3,844,414,0),(38,3,444,250,1),(38,3,845,250,1),
             (38,3,596,114,1),(38,3,596,415,1),(39,3,596,250,1),(38,0,596,250,1)})
         {
-            await Position(point.Town,point.Area,point.X,point.Y);await Confirm(3156,0,point.Remaining);
-            if(point.Remaining!=0)await Reject(new LocalQuestCompleteCommand(3156));
+            await Position(point.Town,point.Area,point.X,point.Y);
+            Check.Equal(point.Remaining,LocalQuestsRules.Remaining(account.Selected!,assets,range,catalog));
+            Check.True(!LocalQuestTownRange.HasArrival(account.Selected!.Gameplay.Quests.Active[3156],range));
+            if(point.Remaining!=0){await Confirm(3156,0,1);await Reject(new LocalQuestCompleteCommand(3156));}
         }
         await Position(38,3,596,250);
         await Reject(new LocalQuestTriggerCommand(3156,0,1));await Reject(new LocalQuestTriggerCommand(3156,1,0));
+        long beforeArrival=account.Selected!.Revision;
+        var arrival=await executor.ExecuteAsync(new LocalQuestTriggerCommand(3156,0,0),Context(account,assets),default);
+        Check.True(arrival.Prepared is not null);
+        var arrived=Commit(arrival);Check.Equal(LocalGameplayStatus.Progressed,arrived.Result);Check.Equal(LocalQuestReply.AckOnly,arrived.QuestReply);
+        account=arrived.Account;assets=arrived.Assets!;
+        Check.Equal(beforeArrival+1,account.Selected!.Revision);Check.Equal(0u,arrived.Remaining);
+        Check.Equal(0u,account.Selected.Gameplay.Quests.Active[3156].Remaining.Single());
+        Check.True(LocalQuestTownRange.HasArrival(account.Selected.Gameplay.Quests.Active[3156],range));
+        Check.Equal(1,account.Selected.Gameplay.Quests.Active[3156].Receipts.Count);
+        await Confirm(3156,0,0);await Confirm(3156,0,0);
+        Check.True(!assets.Receipts.ContainsKey("quest:3156"));Check.Equal(0u,account.Selected.Gameplay.Progression.Experience);
+        await Position(38,3,176,154);await Confirm(3156,0,0);
+        Check.True(!LocalQuestTownRange.InRange(account.Selected!,range));
         var valid=account.Selected!.Gameplay.Quests.Active[3156];
         foreach(var corrupt in new[]{valid with {ObjectiveHash=new string('B',64)},valid with {Remaining=[]}})
         {
@@ -509,8 +523,19 @@ internal static class LocalGameplayRulesTests
             await Reject(new LocalQuestTriggerCommand(3156,0,0));
         }
         await SaveGameplay(account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=account.Selected.Gameplay.Quests with
+            {Active=account.Selected.Gameplay.Quests.Active.SetItem(3156,pendingRange with {Remaining=[0]})}}});
+        Check.True(!LocalQuestTownRange.HasArrival(account.Selected!.Gameplay.Quests.Active[3156],range));
+        await Reject(new LocalQuestCompleteCommand(3156));
+        await SaveGameplay(account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=account.Selected.Gameplay.Quests with
             {Active=account.Selected.Gameplay.Quests.Active.SetItem(3156,valid)}}});
         await Confirm(3156,0,0);
+        await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default)){select.Commit();account=select.Proposed;}
+        assets=await store.ReadAssetsAsync(account,default);
+        Check.True(LocalQuestTownRange.HasArrival(account.Selected!.Gameplay.Quests.Active[3156],range));
+        Check.Equal(0u,LocalQuestsRules.Remaining(account.Selected,assets,range,catalog));Check.Equal(0u,account.Selected.Gameplay.Progression.Experience);
+        Check.True(!assets.Receipts.ContainsKey("quest:3156"));await Confirm(3156,0,0);
         long beforeClaim=account.Selected!.Revision;
         await Apply(new LocalQuestCompleteCommand(3156),LocalGameplayStatus.Completed);
         Check.Equal(beforeClaim+1,account.Selected!.Revision);Check.Equal(250u,account.Selected.Gameplay.Progression.Experience);
