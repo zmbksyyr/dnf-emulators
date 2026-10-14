@@ -573,6 +573,7 @@ internal static class GranForestTests
         DungeonDropResourceTests.ActualResources(p,new LocalPvfItemTemplates(p),catalog);
         DungeonCommerceTests.ActualResources(p,catalog);
         LocalDungeonCardRewardCatalogTests.ActualResources(p);
+        LocalDungeonPaidCardRewardCatalogTests.ActualResources(p,new LocalPvfItemTemplates(p),catalog);
         var routes=new LocalTownRoutes(p);routes.Prepare();var templates=new LocalCharacterTemplates(p);templates.Prepare();
         await using var f=await Fixture.Create(routes,catalog,templates);using var s=await f.Open();
         await LocalEntryTests.List(s);ushort id=await LocalEntryTests.Create(s,"ACTUALGRAN",2);await Ready(s,3);

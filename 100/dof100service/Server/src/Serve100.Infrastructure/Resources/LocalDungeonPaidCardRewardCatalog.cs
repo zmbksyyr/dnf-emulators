@@ -1,0 +1,281 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed record LocalDungeonPaidCardProbabilityRow(byte Minimum,byte Maximum,uint Probability,uint SpecialGroup);
+public sealed record LocalDungeonPaidCardPoolInfo(int Candidates,ulong CreationWeight,int Supported,ulong UnsupportedCreationWeight);
+
+/// <summary>Explicit normal local policy over matching PVF values, not reconstructed native server selection.
+/// All source weights, profiles and special declarations remain frozen. Unsupported draws are unavailable,
+/// never rerolled or charged. Prepare borrows the shared provider; Plan reads only the immutable snapshot.</summary>
+public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRewardCatalog
+{
+    public const string Policy="LocalNormalPaid/v1";
+    private const string Rules="normal-prepared-runs;default-profile;level1..100;grade-upper-exclusive;minimum-plus2;"
+        +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
+        +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
+        +"sha256-run-seed-level-weight-rule";
+    private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
+    private const int Budget=1024*1024,MaximumCandidates=16384;
+    private readonly PvfResourceProvider? _resources;
+    private readonly LocalPvfItemTemplates? _items;
+    private readonly object _gate=new();
+    private Snapshot? _snapshot;
+    private sealed record GoldRow(uint Amount,int Variance);
+    private sealed record Window(int Down,int Up);
+    private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,ImmutableDictionary<byte,uint> Costs,
+        ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> Pools,ImmutableArray<uint> Rarity,
+        uint CreateRateParts,ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles,
+        ImmutableDictionary<string,string> SpecialRules,ImmutableDictionary<(uint,byte),LocalDungeonDefinition> Definitions,
+        int Candidates,int Unsupported);
+    private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Paid card rewards must be prepared before listening");
+    public LocalDungeonPaidCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    {_resources=resources;_items=items;}
+    private LocalDungeonPaidCardRewardCatalog(Snapshot snapshot)=>_snapshot=snapshot;
+    public string Hash=>Current.Hash;
+    public int PoolCount=>Current.Candidates;
+    public int UnsupportedCount=>Current.Unsupported;
+    public ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles=>Current.Profiles;
+    public ImmutableDictionary<string,string> PreservedSpecialRules=>Current.SpecialRules;
+    public uint Price(byte level)=>level is >=1 and <=100&&Current.Costs.TryGetValue(level,out uint price)
+        ?price:throw new InvalidDataException("Paid card price requires reward level1..100");
+
+    public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        lock(_gate)
+        {
+            if(_snapshot is {} ready)return ready.Candidates;
+            if(_resources is null||_items is null)throw new InvalidOperationException("Synthetic paid card snapshot is already prepared");
+            var frozen=Definitions(definitions);
+            string common=_resources.ReadText(CommonPath,Budget),clear=_resources.ReadText(ClearPath,Budget);
+            string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
+            var index=_resources.ReadCommerceIndex("equipment").Entries;
+            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(LocalDungeonPaidCardEquipmentIds.Values.Length);
+            foreach(var batch in LocalDungeonPaidCardEquipmentIds.Values.Chunk(32))
+            {
+                var parsed=new List<LocalDungeonDropCandidate>(batch.Length);
+                foreach(uint id in batch)
+                {
+                    if(!index.TryGetValue(id,out string? path))throw new InvalidDataException("Paid card compatibility equipment is absent: "+id);
+                    string script=_resources.ReadText(path,Budget);
+                    RequireConventionalType(script);
+                    parsed.Add(LocalDungeonDropCatalog.ParseEquipment(id,script,_resources.Probe(path).Sha256));
+                }
+                // Unsupported candidates remain in the snapshot with their original weights.
+                // Only the centralized ordinary creation owner prepares supported templates.
+                _items.Prepare(parsed.Where(row=>row.Template is not null).Select(row=>row.Id));
+                foreach(var row in parsed)
+                    candidates.Add(row.Template is null?row:row with {Template=_items.Get(row.Id)});
+            }
+            var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen);
+            Volatile.Write(ref _snapshot,snapshot);return snapshot.Candidates;
+        }
+    }
+
+    public static LocalDungeonPaidCardRewardCatalog Parse(string common,string clear,string commonHash,string clearHash,
+        IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions)
+        =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions)));
+
+    public LocalDungeonPaidCardPoolInfo PoolInfo(byte level,int rarity)
+    {
+        if(!Current.Pools.TryGetValue((level,rarity),out var pool))throw new InvalidDataException("Paid card pool is outside prepared level or rarity");
+        ulong total=0,unsupported=0;int supported=0;
+        foreach(var row in pool)
+        {total=checked(total+row.CreationWeight);if(row.Template is null)unsupported=checked(unsupported+row.CreationWeight);else supported++;}
+        return new(pool.Length,total,supported,unsupported);
+    }
+
+    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
+    {
+        var snapshot=Current;
+        if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
+            ||run.RewardLevel is <1 or >100||run.Definition is not {} definition
+            ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||prepared!=definition)
+            throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
+        var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
+        LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>new(Policy,snapshot.Hash,0,0,[],reason);
+        if(profile.SpecialGroup!=0)return Unavailable("paid-card-special-group-unconfirmed");
+        var random=new StableDraw(run,weightedKills,snapshot.Hash);
+        if(random.Next(100000000)>=checked((ulong)profile.Probability*snapshot.CreateRateParts))
+            return Unavailable("paid-card-not-created");
+        uint roll=checked((uint)random.Next(1000000));int rarity=0;
+        while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
+        if(rarity>=snapshot.Rarity.Length||snapshot.Pools[(run.RewardLevel,rarity)].IsEmpty)
+            return Unavailable("paid-card-empty-rarity-pool");
+        var pool=snapshot.Pools[(run.RewardLevel,rarity)];ulong total=0;
+        foreach(var row in pool)total=checked(total+row.CreationWeight);
+        ulong weighted=random.Next(total);LocalDungeonDropCandidate? selected=null;
+        foreach(var row in pool)
+        {if(weighted<row.CreationWeight){selected=row;break;}weighted-=row.CreationWeight;}
+        if(selected is null)throw new InvalidDataException("Paid card weights are inconsistent");
+        if(selected.Template is not {} template)return Unavailable("paid-card-unsupported-instance:"+selected.Id.ToString(CultureInfo.InvariantCulture));
+        uint quality=checked((uint)random.Next(999999998)+1);
+        var goldRow=snapshot.Gold[run.RewardLevel];
+        int variance=checked((int)random.Next(checked((ulong)(goldRow.Variance*2+1))))-goldRow.Variance;
+        ulong gold=checked((ulong)goldRow.Amount*(uint)(100+variance))/100;
+        if(gold is 0 or >uint.MaxValue)throw new InvalidDataException("Paid card inherited gold is zero or exceeds the wallet width");
+        LocalDungeonPaidCardItemReward item=new(template,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]);
+        return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],(uint)gold,[item]);
+    }
+
+    private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
+        IEnumerable<LocalDungeonDropCandidate> candidates,ImmutableArray<LocalDungeonDefinition> definitions)
+    {
+        if(common.Length>Budget||clear.Length>Budget||!HashValid(commonHash)||!HashValid(clearHash))
+            throw new InvalidDataException("Paid card tables exceed bounds or lack original byte identities");
+        var gold=ImmutableDictionary.CreateBuilder<byte,GoldRow>();
+        string[] goldTokens=Tokens(common,"gold drop ref table");Rows(goldTokens.Length,3);
+        for(int at=0;at<goldTokens.Length;at+=3)
+        {
+            byte level=Level(goldTokens[at]);uint amount=Positive(goldTokens[at+1]);int variance=Integer(goldTokens[at+2],0,99);
+            if(!gold.TryAdd(level,new(amount,variance)))throw new InvalidDataException("Repeated paid card gold level");
+        }
+        var costs=ImmutableDictionary.CreateBuilder<byte,uint>();
+        string[] costTokens=Tokens(clear,"gold card cost table");Rows(costTokens.Length,2);
+        for(int at=0;at<costTokens.Length;at+=2)
+            if(!costs.TryAdd(Level(costTokens[at]),Positive(costTokens[at+1])))throw new InvalidDataException("Repeated paid card price level");
+        var windows=ImmutableDictionary.CreateBuilder<byte,Window>();
+        string[] rangeTokens=Tokens(clear,"item drop ref table");Rows(rangeTokens.Length,3);
+        for(int at=0;at<rangeTokens.Length;at+=3)
+            if(!windows.TryAdd(Level(rangeTokens[at]),new(Integer(rangeTokens[at+1],0,255),Integer(rangeTokens[at+2],0,255))))
+                throw new InvalidDataException("Repeated paid card window level");
+        for(byte level=1;level<=100;level++)
+            if(!gold.ContainsKey(level)||!costs.ContainsKey(level)||!windows.ContainsKey(level))
+                throw new InvalidDataException("Paid card level1..100 tables are incomplete");
+        var rarity=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(clear,"basis of rarity dicision"));
+        if(rarity.Length!=8||rarity.Any(value=>value is <0 or >1000004)||!rarity.SequenceEqual(rarity.Order())||rarity[^1]<1000000)
+            throw new InvalidDataException("Paid card rarity requires eight ordered cumulative thresholds");
+        string[] create=Tokens(clear,"gold card create rate");
+        if(create.Length!=1||!decimal.TryParse(create[0],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal createRate)
+            ||createRate is <0 or >1||createRate*10000!=decimal.Truncate(createRate*10000))
+            throw new InvalidDataException("Paid card creation rate requires a supported exact probability");
+        var profiles=ProbabilityProfiles(clear);
+        var special=ImmutableDictionary.CreateBuilder<string,string>(StringComparer.Ordinal);
+        foreach(string tag in SpecialTags)special.Add(tag,LocalGameplayResourceText.Section(clear,tag));
+        ValidateSpecialGroups(special["specific goldcard group"]);
+        var rows=candidates.Take(MaximumCandidates+1).OrderBy(row=>row.Id).ToImmutableArray();
+        if(rows.IsEmpty||rows.Length>MaximumCandidates||rows.Select(row=>row.Id).Distinct().Count()!=rows.Length)
+            throw new InvalidDataException("Paid card compatibility candidate identities or count are invalid");
+        foreach(var row in rows)
+            if(row.Id is 0 or uint.MaxValue||row.Grade is <1 or >102||row.MinimumLevel is <1 or >102||row.Rarity is <0 or >7
+                ||!HashValid(row.DefinitionHash)||row.Template is {} template&&(!LocalItemRules.ValidTemplate(template)
+                    ||template.TemplateId!=row.Id||template.Kind==LocalItemKind.Stackable||template.MinimumLevel!=row.MinimumLevel
+                    ||template.ResourceHash!=row.DefinitionHash))
+                throw new InvalidDataException("Paid card candidate metadata or ordinary qualification is invalid");
+        var pools=ImmutableDictionary.CreateBuilder<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>();
+        for(byte level=1;level<=100;level++)
+        {
+            var window=windows[level];
+            for(int r=0;r<8;r++)pools[(level,r)]=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r
+                &&row.Grade>=Math.Max(1,level-window.Down)&&row.Grade<level+window.Up&&row.MinimumLevel<=level+2).ToImmutableArray();
+        }
+        using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Append(string text)
+        {
+            byte[] bytes=Encoding.UTF8.GetBytes(text);Span<byte> length=stackalloc byte[4];BinaryPrimitives.WriteInt32LittleEndian(length,bytes.Length);
+            hash.AppendData(length);hash.AppendData(bytes);
+        }
+        Append(Policy);Append(Rules);Append(CommonPath);Append(commonHash.ToUpperInvariant());Append(common);
+        Append(ClearPath);Append(clearHash.ToUpperInvariant());Append(clear);
+        foreach(var row in rows)Append(JsonSerializer.Serialize(row));
+        foreach(var definition in definitions)Append(JsonSerializer.Serialize(definition));
+        return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),costs.ToImmutable(),pools.ToImmutable(),
+            rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
+            definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null));
+    }
+
+    private static ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> ProbabilityProfiles(string clear)
+    {
+        string[] counts=Tokens(clear,"drop prob count");
+        if(counts.Length!=1)throw new InvalidDataException("Paid card probability row count is absent");
+        int count=Integer(counts[0],1,64);string body=LocalGameplayResourceText.Section(clear,"drop prob");
+        var profiles=ImmutableDictionary.CreateBuilder<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>>(StringComparer.Ordinal);
+        int consumed=0;
+        foreach(Match match in Regex.Matches(body,@"\G\s*`([^`]+)`\s*([^`]*)(?=`|$)"))
+        {
+            string name=match.Groups[1].Value;string[] values=match.Groups[2].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(name.Length is 0 or >128||values.Length!=count*4)throw new InvalidDataException("Paid card profile rows are incomplete");
+            var rows=ImmutableArray.CreateBuilder<LocalDungeonPaidCardProbabilityRow>();int expected=1;
+            for(int at=0;at<values.Length;at+=4)
+            {
+                byte first=Level(values[at]),last=Level(values[at+1]);
+                if(first!=expected||last<first)throw new InvalidDataException("Paid card probability ranges overlap or leave a gap");
+                rows.Add(new(first,last,(uint)Integer(values[at+2],0,10000),(uint)Integer(values[at+3],0,ushort.MaxValue)));expected=last+1;
+            }
+            if(expected<=100||!profiles.TryAdd(name,rows.ToImmutable()))throw new InvalidDataException("Paid card profile is repeated or lacks level1..100");
+            consumed=match.Index+match.Length;
+        }
+        if(profiles.Count is 0 or >32||!profiles.ContainsKey("default")||!string.IsNullOrWhiteSpace(body[consumed..]))
+            throw new InvalidDataException("Paid card probability profile grammar is unsupported");
+        return profiles.ToImmutable();
+    }
+    private static void ValidateSpecialGroups(string body)
+    {
+        var seen=new HashSet<int>();
+        foreach(string group in LocalGameplayResourceText.Blocks(body,"reward group"))
+        {
+            int end=group.IndexOf('[');string[] heading=group[..(end<0?group.Length:end)].Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(heading.Length!=1||!seen.Add(Integer(heading[0],1,ushort.MaxValue)))throw new InvalidDataException("Paid card special group identity is invalid");
+            var types=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(group,"reward dungeon type list"));
+            var items=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(group,"reward item list"));
+            if(types.IsEmpty||types.Any(type=>type is <0 or >ushort.MaxValue)||items.IsEmpty||items.Length%3!=0||items.Any(value=>value<=0))
+                throw new InvalidDataException("Paid card special group declarations are malformed");
+        }
+    }
+    private static void RequireConventionalType(string script)
+    {
+        string type=LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(script,"equipment type"));
+        // An optional numeric equipment-type parameter is part of the PVF grammar.
+        var match=Regex.Match(type,@"^([^\]]+)\]`(?:\s+\d+)?$");if(match.Success)type=match.Groups[1].Value;
+        if(type is not ("weapon" or "coat" or "shoulder" or "pants" or "waist" or "shoes" or "amulet" or "wrist" or "ring" or "support" or "magic stone" or "earring"))
+            throw new InvalidDataException("Paid card compatibility equipment left its conventional type scope");
+    }
+    private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        var rows=definitions.Take(257).OrderBy(row=>row.Id).ThenBy(row=>row.MazeIndex).ToImmutableArray();
+        if(rows.IsEmpty||rows.Length>256||rows.Select(row=>(row.Id,row.MazeIndex)).Distinct().Count()!=rows.Length
+            ||rows.Any(row=>row.Id==0||!HashValid(row.ResourceHash)))
+            throw new InvalidDataException("Paid card prepared definition identities or count are invalid");
+        return rows;
+    }
+    private static readonly string[] SpecialTags=["specific goldcard group","dungeon_index specific reward rate",
+        "dungeon index privilege service reward rate","special dungeon clear reward","static table","clear reward gold",
+        "special clear reward item","cardslot specific reward table","gold card blank item","pcroom card blank item","item drop rarity control"];
+    private static string[] Tokens(string text,string tag)=>LocalGameplayResourceText.Section(text,tag).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+    private static void Rows(int length,int columns)
+    {if(length==0||length>255*columns||length%columns!=0)throw new InvalidDataException("Paid card table requires complete bounded rows");}
+    private static byte Level(string value)=>checked((byte)Integer(value,1,255));
+    private static uint Positive(string value)=>uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint result)&&result>0
+        ?result:throw new InvalidDataException("Paid card positive amount is invalid");
+    private static int Integer(string value,int minimum,int maximum)=>int.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out int result)&&result>=minimum&&result<=maximum
+        ?result:throw new InvalidDataException("Paid card integer is outside its supported range");
+    private static bool HashValid(string hash)=>hash is {Length:64}&&hash.All(Uri.IsHexDigit);
+    private sealed class StableDraw
+    {
+        private readonly byte[] _seed;private uint _counter;
+        public StableDraw(LocalDungeonState run,uint weightedKills,string hash)
+        {
+            Span<byte> input=stackalloc byte[57];run.RunId.TryWriteBytes(input[..16]);BinaryPrimitives.WriteUInt32LittleEndian(input[16..],run.Seed);
+            input[20]=run.RewardLevel;BinaryPrimitives.WriteUInt32LittleEndian(input[21..],weightedKills);Convert.FromHexString(hash).CopyTo(input[25..]);
+            _seed=SHA256.HashData(input);
+        }
+        public ulong Next(ulong upper)
+        {
+            if(upper==0)throw new InvalidDataException("Paid card sampling range is empty");
+            ulong threshold=unchecked(0UL-upper)%upper;Span<byte> input=stackalloc byte[36];_seed.CopyTo(input);
+            for(int attempt=0;attempt<16;attempt++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(input[32..],_counter++);ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
+                if(sample>=threshold)return sample%upper;
+            }
+            throw new InvalidDataException("Paid card sampling exhausted its bounded rejection attempts");
+        }
+    }
+}

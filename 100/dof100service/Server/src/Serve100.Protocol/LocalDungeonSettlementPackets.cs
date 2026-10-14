@@ -9,6 +9,7 @@ public sealed record LocalDungeonPlayResult(byte RankPoint,ImmutableArray<byte> 
 public sealed record LocalDungeonSettlementExit(byte Action,byte Option,ImmutableArray<byte> CompleteBody);
 public sealed record LocalDungeonCardSelection(byte Member,bool Automatic,ImmutableArray<byte> CompleteBody)
 {public bool Paid { get; init; }}
+public sealed record LocalDungeonCardRewardView(uint TemplateId,uint Quantity);
 
 /// <summary>Matching100 settlement grammar from fd59e68 and the pinned native
 /// 33D3250/3383D92 consumers. Opaque request fields remain in the durable receipt.</summary>
@@ -58,7 +59,7 @@ public static class LocalDungeonSettlementPackets
             .U16(character).U32(elapsedMilliseconds).U8(0).Bytes();
     public static byte[] CharacterState(byte level,uint experience,ushort sp,ushort tp)
         =>new PacketWriter(87).U8(level).U32(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
-    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0)
+    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0)
     {
         uint monsterTotal=checked(normal+champion+superChampion+boss);
         var w=new PacketWriter(freeGold==0?261:269).U32(0).U32(1).U32(0).U32(0).U8(0);
@@ -74,7 +75,9 @@ public static class LocalDungeonSettlementPackets
             w.U8(ownReward?(byte)1:(byte)0);
             if(ownReward)w.U32(0).U32(freeGold);
         }
-        w.U32(0).Raw(new byte[16]);
+        // Native033D3CEA reads the cost after the member rewards. The following
+        // two sets of eight empty kind1/2 groups remain part of the native tail.
+        w.U32(paidCost).Raw(new byte[16]);
         w.U32(0).U32(0).U8(1).U8(0).U32(monsterTotal).U32(0).U32(0).U32(0);
         w.Raw(new byte[8]).Raw(new byte[40]);
         return w.Bytes();
@@ -88,6 +91,29 @@ public static class LocalDungeonSettlementPackets
     }
     public static byte[] FreeCard(bool paidRevealed=false)=>CardOwners(true,paidRevealed);
     public static byte[] EmptyPaidCard(bool freeRevealed=false)=>CardOwners(freeRevealed,true);
+    public static byte[] PaidCardRejected(bool freeRevealed=false)
+    {
+        // Native status0/error0 still takes the failure path. ACK71 nevertheless
+        // reads every group; FF paid owners never acknowledge an unpaid reward.
+        var w=new PacketWriter(35).U8(0).U16(0);
+        for(int i=0;i<8;i++)w.U8(i==0&&freeRevealed?(byte)0:(byte)255)
+            .U8(255).U8(0).U8(0);
+        return w.Bytes();
+    }
+    public static byte[] PaidCard(bool freeRevealed,IReadOnlyList<LocalDungeonCardRewardView> rewards)
+    {
+        ArgumentNullException.ThrowIfNull(rewards);
+        // Native337D3F0/337D47E treats the count as a signed byte. Each ordinary
+        // paid row has two U32 fields; template0 is gold and FFFFFFFF is special.
+        if(rewards.Count>127 || rewards.Any(r=>r is null || r.TemplateId==uint.MaxValue || r.Quantity==0))
+            throw new ProtocolException("Paid card requires at most127 ordinary rewards with positive amounts");
+        var w=new PacketWriter(33+8*rewards.Count).U8(1)
+            .U8(freeRevealed?(byte)0:(byte)255).U8(0).U8((byte)rewards.Count);
+        foreach(var reward in rewards)w.U32(reward.TemplateId).U32(reward.Quantity);
+        w.U8(0);
+        for(int i=1;i<8;i++)w.U8(255).U8(255).U8(0).U8(0);
+        return w.Bytes();
+    }
     private static byte[] CardOwners(bool freeRevealed,bool paidRevealed)
     {
         // Native337D380..337D4E3 consumes eight complete member groups.

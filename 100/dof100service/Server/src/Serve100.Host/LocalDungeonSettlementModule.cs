@@ -56,10 +56,17 @@ public static class LocalDungeonSettlementModule
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
                 string confirmation=command is LocalDungeonBossConfirmationCommand report
                     ?$"; victim={report.Actor}; reportedOwner={report.ReportedOwnerKey}; clearDecision={(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay?"Committed":outcome.Result==LocalDungeonSettlementStatus.PendingConfirmation?"Pending":outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed?"None":"Rejected")}" : "";
-                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}{confirmation}; UI=NOT_OBSERVED");
+                await context.RecordResultAsync("LocalDungeonSettlement"+outcome.Result,$"run={outcome.Run.RunId}; reason={outcome.Reason}; freeGold={outcome.Receipt?.FreeCardReward?.Gold ?? 0}; paidCost={outcome.Receipt?.PaidCardReward?.Cost ?? 0}; paidGold={outcome.Receipt?.PaidCardReward?.Gold ?? 0}; paidItems={outcome.Receipt?.PaidCardReward?.Items.Length ?? 0}; paidUnavailable={outcome.Receipt?.PaidCardReward?.UnavailableReason}{confirmation}; UI=NOT_OBSERVED");
                 if(packet.Opcode==117)
                 {
                     await ProjectConfirmationAsync(outcome,context,packet.Sequence,token);
+                    return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
+                }
+                if(packet.Opcode==71 && outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
+                {
+                    // Native status0/error0 is a failure; its reader still
+                    // consumes eight groups. Never reveal an unpaid card.
+                    await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
                 if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
@@ -77,17 +84,36 @@ public static class LocalDungeonSettlementModule
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
                         var totals=receipt.MonsterExperienceTotals;
-                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0));
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
                     case LocalDungeonSettlementStatus.FreeCard:
-                        await Reply(71,LocalDungeonSettlementPackets.FreeCard(outcome.Settlement!.PaidCardRevealed));
+                        await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
+                            ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
+                            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
                         if(outcome.Receipt?.FreeCardReward is not null)
                             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)outcome.Assets!.Gold),[]));
                         break;
                     case LocalDungeonSettlementStatus.EmptyPaidCard:
                         await Reply(71,LocalDungeonSettlementPackets.EmptyPaidCard(outcome.Settlement!.EmptyCardRevealed));break;
+                    case LocalDungeonSettlementStatus.PaidCard:
+                        var paidReward=outcome.Receipt?.PaidCardReward??throw new ProtocolException("Paid-card reply omitted its frozen plan");
+                        var paidAssets=outcome.Assets??throw new ProtocolException("Paid-card reply omitted its committed assets");
+                        if(!LocalDungeonSettlementRules.HasPaidCardClaim(paidAssets,outcome.Run,outcome.Receipt))
+                            throw new ProtocolException("Paid-card reply has no committed entitlement");
+                        await Reply(71,LocalDungeonSettlementPackets.PaidCard(outcome.Settlement!.EmptyCardRevealed,PaidRewards(paidReward)));
+                        if(paidReward.Cost!=0 || paidReward.Gold!=0 || !paidReward.Items.IsEmpty)
+                        {
+                            // Replays project the current bag, even after the
+                            // original reward was moved/sold; no asset increment.
+                            var grantIds=paidAssets.Receipts[LocalDungeonSettlementRules.PaidCardKey(outcome.Run)].Grants.Select(g=>g.InstanceId).ToHashSet();
+                            var updates=LocalItemRules.All(paidAssets).Where(item=>item.Location==0&&grantIds.Contains(item.InstanceId))
+                                .Select(LocalAssetsModule.ItemView).ToArray();
+                            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)paidAssets.Gold),updates));
+                            await Notice(13,LocalAssetsModule.BagPacket(paidAssets));
+                        }
+                        break;
                     case LocalDungeonSettlementStatus.ChoicePreview:
                         await Reply(72,LocalDungeonSettlementPackets.Exit(2,((LocalDungeonSettlementExitCommand)command).Option));break;
                     case LocalDungeonSettlementStatus.Exited:
@@ -107,6 +133,9 @@ public static class LocalDungeonSettlementModule
                 return new("LocalDungeonSettlement"+outcome.Result);
                 ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
                 ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
+                static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
+                    =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
+                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,1))).ToArray();
         }
     }
 }

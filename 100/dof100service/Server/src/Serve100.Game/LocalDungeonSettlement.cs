@@ -40,18 +40,21 @@ public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body);
 public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMilliseconds,byte RankPoint,ImmutableArray<uint> MonsterExperienceTotals,
-    uint ClearExperienceAward=0,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]LocalDungeonCardRewardPlan? FreeCardReward=null);
+    uint ClearExperienceAward=0,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]LocalDungeonCardRewardPlan? FreeCardReward=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]LocalDungeonPaidCardRewardPlan? PaidCardReward=null);
 public sealed record LocalDungeonFreeCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,LocalDungeonCardRewardPlan Reward);
 public sealed record LocalDungeonFreeCardReceiptResult(uint Gold);
 public sealed record LocalDungeonPaidCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,string Body);
 public sealed record LocalDungeonPaidCardReceiptResult(uint Cost,uint Gold,uint ItemCount);
+public sealed record LocalDungeonPaidRewardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
+    string ResultKey,byte Member,string Body,LocalDungeonPaidCardRewardPlan Reward);
 public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus Result,LocalAccountSnapshot Account,
     LocalDungeonState Run,LocalDungeonSettlementState? Settlement,LocalAssetsSnapshot? Assets=null,
     LocalDungeonSettlementReceiptResult? Receipt=null,bool Apply=false,string? Reason=null) : IModuleOutcome
@@ -220,6 +223,7 @@ public static class LocalDungeonSettlementRules
             if(result.FreeCardReward is {} reward && (reward.Gold==0 || string.IsNullOrWhiteSpace(reward.Policy)
                 || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64} || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c))))
                 throw new InvalidDataException("Frozen free-card reward is invalid");
+            if(result.PaidCardReward is {} paid)ValidatePaidPlan(paid);
             return result;
         }
         catch(Exception error) when(error is JsonException or FormatException)
@@ -244,19 +248,54 @@ public static class LocalDungeonSettlementRules
     // The current result schema and NOTI35 builder announce paid price0 and no
     // paid reward plan. This receipt confirms that exact empty entitlement;
     // it cannot be reused for a future priced or nonempty paid reward schema.
-    public static LocalRewardReceipt PaidCardReceipt(LocalDungeonState run)
+    public static void ValidatePaidPlan(LocalDungeonPaidCardRewardPlan reward)
     {
+        if(string.IsNullOrWhiteSpace(reward.Policy) || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64}
+            || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)) || reward.Items.IsDefault || reward.Items.Length>126
+            || reward.UnavailableReason is {} reason && (string.IsNullOrWhiteSpace(reason) || reason.Length>512
+                || reward.Cost!=0 || reward.Gold!=0 || !reward.Items.IsEmpty)
+            || reward.UnavailableReason is null && (reward.Cost==0 || reward.Gold==0 && reward.Items.IsEmpty))
+            throw new InvalidDataException("Frozen paid-card reward or no-charge unsupported plan is invalid");
+        foreach(var item in reward.Items)
+        {
+            if(item.Template.Kind==LocalItemKind.Stackable || !LocalItemRules.ValidTemplate(item.Template)
+                || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault || !item.Detail.IsEmpty
+                || item.Attributes.QualitySeed is 0 or >=999999999 || item.Attributes.Durability>item.Template.MaximumDurability
+                || !LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,1,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                throw new InvalidDataException("Paid-card plan contains an unsupported ordinary item core or detail");
+        }
+    }
+    public static LocalRewardReceipt PaidCardReceipt(LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null)
+    {
+        if(result?.PaidCardReward is {} reward)
+        {
+            ValidatePaidPlan(reward);
+            var paidInput=new LocalDungeonPaidRewardReceiptInput("local100-paid-card-v2",run.Owner,run.Epoch,run.CharacterId,
+                run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}),reward);
+            return new(PaidCardKey(run),JsonSerializer.Serialize(paidInput),JsonSerializer.Serialize(
+                new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length))));
+        }
         var input=new LocalDungeonPaidCardReceiptInput("local100-zero-price-empty-paid-v1",run.Owner,run.Epoch,run.CharacterId,
             run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}));
         return new(PaidCardKey(run),JsonSerializer.Serialize(input),JsonSerializer.Serialize(new LocalDungeonPaidCardReceiptResult(0,0,0)));
     }
-    public static bool HasPaidCardClaim(LocalAssetsSnapshot assets,LocalDungeonState run)
+    public static bool HasPaidCardClaim(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementReceiptResult? result=null)
     {
         if(!assets.Receipts.TryGetValue(PaidCardKey(run),out var previous))return false;
-        var expected=PaidCardReceipt(run);
+        var expected=PaidCardReceipt(run,result);
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
-            || previous.Input!=expected.Input || previous.Result!=expected.Result || !previous.Grants.IsEmpty)
-            throw new InvalidDataException("Empty paid-card claim conflicts with its original zero-price entitlement");
+            || previous.Input!=expected.Input || previous.Result!=expected.Result || previous.Grants.IsDefault)
+            throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
+        var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;
+        if(previous.Grants.Length!=items.Length || previous.Grants.Any(g=>g.InstanceId==Guid.Empty || g.Granted!=1 || g.Location!=0)
+            || previous.Grants.Select(g=>g.InstanceId).Distinct().Count()!=items.Length)
+            throw new InvalidDataException("Paid-card committed grant identities are invalid");
+        for(int index=0;index<items.Length;index++)
+        {
+            var grant=previous.Grants[index];var template=items[index].Template;
+            if(grant.TemplateId!=template.TemplateId || grant.Slot<template.FirstBagSlot || grant.Slot>template.LastBagSlot)
+                throw new InvalidDataException("Paid-card committed grant differs from its frozen item plan");
+        }
         return true;
     }
 }
@@ -266,7 +305,7 @@ public static class LocalDungeonSettlementRules
 /// recalculation or force-clear runs during this handshake. Free gold is frozen
 /// in the result receipt and claimed in its own shared asset transaction.</summary>
 public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,ILocalAssetsStore assetsStore,ICommandExecutor next,
-    ILocalDungeonCardRewardCatalog? cardRewards=null) : ICommandExecutor
+    ILocalDungeonCardRewardCatalog? cardRewards=null,ILocalDungeonPaidCardRewardCatalog? paidCardRewards=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -363,7 +402,6 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             {
                 var entry=LocalDungeonSettlementRules.ReadEntry(account,assets,run);
                 state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,entry.BossActor);
-                state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run)};
                 key=LocalDungeonSettlementRules.ResultKey(run);
                 if(command is LocalDungeonPlayResultCommand play)
                 {
@@ -374,7 +412,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     // It must not reroll or acquire a reward after a catalog update.
                     result=replay ? LocalDungeonSettlementRules.ReadResult(assets,run,entry)
                         : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:
-                            cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)));
+                            cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
+                            paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)));
+                    if(result.PaidCardReward is {} paidPlan)LocalDungeonSettlementRules.ValidatePaidPlan(paidPlan);
+                    state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
                     if(result.RankPoint!=play.RankPoint || result.ClearExperienceAward!=0
                         || result.ElapsedMilliseconds!=entry.ElapsedMilliseconds
                         || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals))
@@ -386,6 +427,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 else
                 {
                     result=LocalDungeonSettlementRules.ReadResult(assets,run,entry);
+                    state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
                     state=state with {EmptyCardRevealed=state.EmptyCardRevealed
                         || LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                     if(command is LocalDungeonFreeCardCommand card)
@@ -432,17 +474,26 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     {
         if(command.Member!=0 || command.CompleteBody.IsDefault || command.CompleteBody.Length!=2
             || command.CompleteBody[0]!=1 || command.CompleteBody[1]!=command.Member
-            || !state.LayoutSent && !LocalDungeonSettlementRules.HasPaidCardClaim(assets,run))
+            || !state.LayoutSent && !LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result))
             throw new InvalidDataException("Empty paid card requires the local member, complete native selector and confirmed layout");
         var claimed=state with {ResultSent=true,PaidCardRevealed=true};
         CommandEffect Success(LocalAccountSnapshot owner,LocalAssetsSnapshot committed)=>new("LocalDungeonSettlement",
-            new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.EmptyPaidCard,owner,run,claimed,committed,result,true));
-        if(LocalDungeonSettlementRules.HasPaidCardClaim(assets,run))return Success(account,assets);
-        var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),LocalDungeonSettlementRules.PaidCardReceipt(run));
+            new LocalDungeonSettlementOutcome(result.PaidCardReward is null?LocalDungeonSettlementStatus.EmptyPaidCard:LocalDungeonSettlementStatus.PaidCard,
+                owner,run,claimed,committed,result,true));
+        if(LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result))return Success(account,assets);
+        var reward=result.PaidCardReward;
+        if(reward is not null)LocalDungeonSettlementRules.ValidatePaidPlan(reward);
+        if(assets.Gold<(reward?.Cost??0))throw new InvalidDataException("Paid-card price exceeds the payment-before-reward wallet");
+        ImmutableArray<LocalAssetGrant> grants=reward is null?[]:reward.Items.Select(item=>
+            new LocalAssetGrant(item.Template,1,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
+        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:(long)(reward?.Gold??0)-(reward?.Cost??0)),
+            LocalDungeonSettlementRules.PaidCardReceipt(run,result));
         var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
         try
         {
             LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
+            if(!LocalDungeonSettlementRules.HasPaidCardClaim(write.ProposedAssets,run,result))
+                throw new InvalidDataException("Prepared paid-card transaction omitted its complete committed grant receipt");
             var success=Success(write.ProposedAccount,write.ProposedAssets);
             var failure=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                 LocalDungeonSettlementStatus.PersistenceFailure,account,run,state,Reason:"Empty paid-card claim rolled back"));
