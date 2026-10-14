@@ -190,6 +190,27 @@ internal static class LocalTownResourceTests
         bridgeMap:Bridge,hendonTownDefinition:HendonTown,hendonMap:Hendon);
     internal static LocalTownRoutes HendonRoutes()=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,
         bridgeMap:Bridge,hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap,hendonAreaMaps:HendonMaps);
+    private const string WestRoom = "[town movable area]\n858 103 30 300 38 0 433 311 0 0 39 0 433 311 0 0 40 0 433 311 0 0 -1 -1\n[/town movable area]";
+    private static string WestTownDefinition => string.Join("\n", new (int Area,int Level,int Quest,string Map)[]
+    {
+        (0,17,3156,"west"),(1,17,3156,"west_post"),(2,17,3156,"magicguild"),
+        (3,17,3159,"west_d"),(4,24,3194,"west_post_d")
+    }.Select(row=>$"[area]\n{row.Area} `synthetic/{row.Map}.map`\n[permission]\n[need level]\n{row.Level}\n[need quest]\n{row.Quest}\n[/need quest]\n[/permission]\n`[normal]`\n[/area]"));
+    // Independent synthetic texts use the actual directed PVF destinations and
+    // permission IDs. They are not captured client frames or embedded PVF assets.
+    private static readonly IReadOnlyDictionary<ushort,string> WestMaps = new Dictionary<ushort,string>
+    {
+        [0]="[town movable area]\n1013 139 99 50 40 2 1469 464 100 50 40 3 10 50 90 440 39 0 507 464 100 50 40 1\n[/town movable area]\n[town movable area with animation]\n[movable area]\n[area]\n473 127 100 30\n[move town]\n38 1\n[/movable area]\n[/town movable area with animation]\n[virtual movable area]\n183 388 99 50\n[quest condition]\n3161\n[/quest condition]\n[/virtual movable area]",
+        [1]="[town movable area]\n1613 109 99 30 40 3 1936 167 90 200 40 4 1066 97 99 30 40 0\n[/town movable area]",
+        [2]="[town movable area]\n435 339 99 30 40 0\n[/town movable area]",
+        [3]="[town movable area]\n58 67 90 50 40 0 1090 155 23 170 40 7 231 318 90 50 40 1\n[/town movable area]",
+        [4]="[town movable area]\n2 205 90 220 40 1 1094 237 30 220 -1 -1\n[/town movable area]"
+    };
+    internal static LocalTownRoutes WestRoutes()=>ParseWest();
+    private static LocalTownRoutes ParseWest(string? definition=null,IReadOnlyDictionary<ushort,string>? maps=null,
+        string room=WestRoom,string hendon=HendonLocalMap)=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,room,
+        bridgeMap:Bridge,hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:hendon,hendonAreaMaps:HendonMaps,
+        westTownDefinition:definition??WestTownDefinition,westAreaMaps:maps??WestMaps);
     internal static LocalCharacter ConnectionCharacter(byte level,params ushort[] cleared)
     {
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)!;
@@ -207,6 +228,9 @@ internal static class LocalTownResourceTests
         yield return ("Town Hendon local directed routes and animated shared room preserve level and completed quest permissions", HendonQualifications);
         yield return ("Town Hendon resource preparation rejects missing maps ambiguous routes and malformed animated room entries", InvalidHendonDefinitions);
         yield return ("Town Hendon PVF startup probes every used map and retains immutable routes after provider disposal", HendonProviderStartup);
+        yield return ("Town West Coast directed routes preserve per-area completed quests without virtual gate permissions", WestQualifications);
+        yield return ("Town West Coast preparation rejects missing maps links room returns and conflicting permissions", InvalidWestDefinitions);
+        yield return ("Town West Coast PVF startup probes all supported maps once and remains immutable", WestProviderStartup);
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
@@ -328,7 +352,7 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
-    private static void AssertHendon(LocalTownRoutes routes)
+    private static void AssertHendon(LocalTownRoutes routes,bool west=false)
     {
         var qualified = ConnectionCharacter(22,3156,3186);
         LocalTownPoint HendonPoint(ushort area) => new(39,area,300,250,5);
@@ -361,7 +385,7 @@ internal static class LocalTownResourceTests
         Check.True(!routes.AllowsTransition(activeCity,HendonPoint(0),HendonPoint(1)));
         foreach (var (from,to) in new (ushort,ushort)[] { (0,0),(0,2),(0,4),(1,2),(2,0),(4,0) })
             Check.True(!routes.AllowsTransition(qualified,HendonPoint(from),HendonPoint(to)),"Only a declared directed route can pass");
-        foreach (ushort town in new ushort[] {40,41,89,5000})
+        foreach (ushort town in west ? new ushort[] {41,89,5000} : new ushort[] {40,41,89,5000})
             Check.True(!routes.AllowsTransition(qualified,HendonPoint(0),new(town,0,450,234,5)));
         Check.True(!routes.AllowsPosition(ConnectionCharacter(100,3156,3332),new(39,5,300,250,5)));
         Check.True(routes.DungeonGate(39,0) is null);
@@ -419,6 +443,98 @@ internal static class LocalTownResourceTests
         Check.Throws<InvalidDataException>(()=>Parse(HendonLocalMap,maps:extra));
         Check.Throws<InvalidDataException>(()=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,Room,bridgeMap:Bridge,
             hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap));
+        return Task.CompletedTask;
+    }
+
+    private static void AssertWest(LocalTownRoutes routes)
+    {
+        LocalTownPoint PointAt(ushort area)=>new(40,area,55,270,5);
+        var qualified=ConnectionCharacter(24,3156,3159,3194);
+        foreach(var (area,minimum,quest) in new (ushort,byte,ushort)[] {(0,17,3156),(1,17,3156),(2,17,3156),(3,17,3159),(4,24,3194)})
+        {
+            var point=PointAt(area);Check.True(routes.AllowsPosition(ConnectionCharacter(minimum,quest),point));
+            Check.True(!routes.AllowsPosition(ConnectionCharacter((byte)(minimum-1),quest),point));
+            Check.True(!routes.AllowsPosition(ConnectionCharacter(100),point));
+            var zero=qualified with {Gameplay=qualified.Gameplay with {Quests=qualified.Gameplay.Quests with
+                {Cleared=qualified.Gameplay.Quests.Cleared.SetItem(quest,0),Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest,new("synthetic",[0],ImmutableHashSet<string>.Empty))}}};
+            Check.True(!routes.AllowsPosition(zero,point));Check.True(!routes.IsRoom(40,area));
+            Check.True(routes.DungeonGate(40,area) is null);
+        }
+        var edges=new HashSet<(ushort,ushort)> {(0,1),(1,0),(0,2),(2,0),(0,3),(3,0),(1,3),(3,1),(1,4),(4,1)};
+        for(ushort from=0;from<=4;from++)for(ushort to=0;to<=4;to++)
+            Check.Equal(edges.Contains((from,to)),routes.AllowsTransition(qualified,PointAt(from),PointAt(to)));
+        var hendon=new LocalTownPoint(39,0,3362,226,5);var basic=ConnectionCharacter(17,3156);
+        Check.True(routes.AllowsTransition(basic,hendon,PointAt(0)));
+        Check.True(routes.AllowsTransition(basic,PointAt(0),hendon));
+        Check.True(!routes.AllowsTransition(basic,PointAt(0),PointAt(3)));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(23,3156,3194),PointAt(1),PointAt(4)));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(24,3156),PointAt(1),PointAt(4)));
+        var room=Point(1,873,253);
+        Check.True(routes.AllowsTransition(basic,PointAt(0),room));
+        Check.True(routes.AllowsTransition(basic,room,PointAt(0)));
+        Check.Equal(Point(1,450,234),routes.RoomEntry(40,0,17));
+        Check.True(routes.RoomEntry(40,0,16) is null);
+        foreach(ushort area in new ushort[]{1,2,3,4,5,6,7,8})Check.True(routes.RoomEntry(40,area,100) is null);
+        foreach(ushort area in new ushort[]{1,2,3,4})
+        {Check.True(!routes.AllowsTransition(qualified,PointAt(area),room));Check.True(!routes.AllowsTransition(qualified,room,PointAt(area)));}
+        foreach(ushort area in new ushort[]{5,6,7,8})Check.True(!routes.AllowsPosition(ConnectionCharacter(100,3156,3159,3194,3161),PointAt(area)));
+        Check.True(!routes.AllowsTransition(qualified,PointAt(0),new(41,0,55,270,5)));
+    }
+    private static Task WestQualifications()
+    {
+        var routes=WestRoutes();Check.Equal(13,routes.Prepare());AssertWest(routes);AssertHendon(routes,west:true);
+        var changed=new Dictionary<ushort,string>(WestMaps){[2]="[town movable area]\n435 339 99 30 40 1\n[/town movable area]"};
+        var directed=ParseWest(maps:changed);var character=ConnectionCharacter(24,3156);
+        Check.True(!directed.AllowsTransition(character,new(40,2,55,270,5),new(40,0,55,270,5)));
+        Check.True(directed.AllowsTransition(character,new(40,0,55,270,5),new(40,2,55,270,5)));
+        var conditional=new Dictionary<ushort,string>(WestMaps){[0]=WestMaps[0].Replace("40 1\n[/town movable area]","40 1\n[quest condition]\n3194\n[/quest condition]\n[/town movable area]",StringComparison.Ordinal)};
+        var gated=ParseWest(maps:conditional);
+        Check.True(!gated.AllowsTransition(character,new(40,0,55,270,5),new(40,1,55,270,5)));
+        Check.True(gated.AllowsTransition(character,new(40,1,55,270,5),new(40,0,55,270,5)));
+        return Task.CompletedTask;
+    }
+    private static Task InvalidWestDefinitions()
+    {
+        var missing=new Dictionary<ushort,string>(WestMaps);missing.Remove(2);
+        Check.Throws<InvalidDataException>(()=>ParseWest(maps:missing));
+        var extra=new Dictionary<ushort,string>(WestMaps){[7]=WestMaps[3]};Check.Throws<InvalidDataException>(()=>ParseWest(maps:extra));
+        Check.Throws<InvalidDataException>(()=>ParseWest(room:Room));
+        Check.Throws<InvalidDataException>(()=>ParseWest(hendon:HendonLocalMap.Replace("40 0","41 0",StringComparison.Ordinal)));
+        foreach(string target in new[]{"39 0","38 1"})
+        {
+            var maps=new Dictionary<ushort,string>(WestMaps){[0]=WestMaps[0].Replace(target,"41 0",StringComparison.Ordinal)};
+            Check.Throws<InvalidDataException>(()=>ParseWest(maps:maps));
+        }
+        var ambiguous=new Dictionary<ushort,string>(WestMaps){[0]=WestMaps[0].Replace("[/town movable area]","1 2 3 4 40 1\n[quest condition]\n3194\n[/quest condition]\n[/town movable area]",StringComparison.Ordinal)};
+        Check.Throws<InvalidDataException>(()=>ParseWest(maps:ambiguous));
+        Check.Throws<InvalidDataException>(()=>ParseWest(definition:WestTownDefinition.Replace("[need quest]","[need quest or]",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+    private static Task WestProviderStartup()
+    {
+        string directory=Path.Combine(Program.Work,"synthetic West Coast resources");Directory.CreateDirectory(directory);
+        var rows=new Dictionary<string,string>
+        {
+            ["list/town.lst"]="38 `Town/synthetic.twn` 39 `Town/hendon.twn` 40 `Town/west.twn`",
+            ["Town/synthetic.twn"]=Town+BridgeArea,["Town/hendon.twn"]=HendonTown+HendonLocalAreas,["Town/west.twn"]=WestTownDefinition,
+            ["map/synthetic/outdoor.map"]=Outdoor,["map/synthetic/seria_room.map"]=WestRoom,
+            ["map/synthetic/bridge.map"]=Bridge,["map/synthetic/hendon.map"]=HendonLocalMap,
+            ["map/synthetic/hendon_city.map"]=HendonMaps[1],["map/synthetic/backstreet_1.map"]=HendonMaps[2],
+            ["map/synthetic/backstreet_2.map"]=HendonMaps[3],["map/synthetic/moonlight_bar.map"]=HendonMaps[4],
+            ["map/synthetic/west.map"]=WestMaps[0],["map/synthetic/west_post.map"]=WestMaps[1],
+            ["map/synthetic/magicguild.map"]=WestMaps[2],["map/synthetic/west_d.map"]=WestMaps[3],["map/synthetic/west_post_d.map"]=WestMaps[4]
+        };
+        string path=Path.Combine(directory,"west.pvf");byte[] bytes=Archive(rows);File.WriteAllBytes(path,bytes);
+        using(var provider=new PvfResourceProvider(path))
+        {
+            var routes=new LocalTownRoutes(provider);Check.Equal(13,routes.Prepare());Check.Equal(17,routes.ResourceProbes.Length);
+            Check.True(rows.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(routes.ResourceProbes.Select(probe=>probe.Path)));
+            foreach(var probe in routes.ResourceProbes)Check.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rows[probe.Path]))),probe.Sha256);
+            provider.Dispose();AssertWest(routes);Check.Equal(13,routes.Prepare());
+        }
+        Check.Bytes(bytes,File.ReadAllBytes(path));rows.Remove("map/synthetic/magicguild.map");
+        string missing=Path.Combine(directory,"missing-guild.pvf");File.WriteAllBytes(missing,Archive(rows));
+        using(var provider=new PvfResourceProvider(missing))Check.Throws<FileNotFoundException>(()=>new LocalTownRoutes(provider).Prepare());
         return Task.CompletedTask;
     }
 
@@ -493,7 +609,7 @@ internal static class LocalTownResourceTests
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(9, routes.Prepare());AssertConnection(routes,sharedRoom:true);AssertHendon(routes);
+        var routes = new LocalTownRoutes(provider); Check.Equal(14, routes.Prepare());AssertConnection(routes,sharedRoom:true);AssertHendon(routes,west:true);AssertWest(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
         var quest=quests.Get(3156)!;Check.Equal(LocalQuestKind.ReachRange,quest.Kind);Check.Equal(1,quest.Subtype);
         Check.True(quest.Data.SequenceEqual(new[]{38,3,445,115,400,300}));Check.True(quest.Materials.IsEmpty && quest.Rewards.IsEmpty);
@@ -513,7 +629,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(12, routes.ResourceProbes.Length);
+        Check.Equal(18, routes.ResourceProbes.Length);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));
         Check.Equal((int?)2, routes.DungeonGate(38, 2));

@@ -22,6 +22,8 @@ internal static class TownTransitionTests
     private static readonly string SyntheticRoomReturn=Convert.ToHexString(ProtocolTests.Sample("synthetic_C2S_room_return.bin"));
     private static readonly string SyntheticRoomReturnRetry=Convert.ToHexString(ProtocolTests.Sample("synthetic_C2S_room_return_retry.bin"));
     private static readonly string SyntheticGrid8Position=Convert.ToHexString(ProtocolTests.Sample("synthetic_C2S_position_eight.bin"));
+    // Reported native36 body, framed synthetically against an isolated character.
+    private const string WestCoastEntryBody="280000000037000E01052700000000000000000000";
     private const string SyntheticChannelScript="[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n";
     private static readonly byte[] Bootstrap=Convert.FromHexString("002400000001");
 
@@ -36,6 +38,8 @@ internal static class TownTransitionTests
         yield return("Town transition native36 refusal preserves phase lease and permits subsequent allowed route",TownChangeRefusal);
         yield return("Town bridge real TCP saves cross-town routes quests and qualified home return across reconnect",BridgeRoundTrip);
         yield return("Town Hendon real TCP local routes shared room return and reconnect preserve complete coordinates and revision",HendonSharedRoomRoundTrip);
+        yield return("Town West Coast real TCP native entry local routes shared room and reconnect preserve actual coordinates",WestCoastRoundTrip);
+        yield return("Town West Coast real TCP quest and level refusals keep connection and other areas reconnect in place",WestCoastRefusalAndAreaReconnect);
         yield return("Town transition complete invalid saved return point never silently falls back or commits",InvalidSavedReturnPoint);
         yield return("Town transition real SQLite prepare and deferred COMMIT rollback preserve published character",Rollback);
         yield return("Town transition prepared SQLite write cancels on peer close and server stop with bounded queues",CanceledPrepare);
@@ -171,7 +175,7 @@ internal static class TownTransitionTests
             foreach(var body in new[]{TownBody(town:99,previousArea:1),TownBody(area:2,previousArea:1),
                 TownBody(previousTown:37,previousArea:1),TownBody(previousArea:9),
                 TownBody(x:ushort.MaxValue,previousArea:1),TownBody(direction:8,previousArea:1)})
-                await Refused(fixture,client,body,50);
+                await RefusedTownChange(fixture,client,body,50);
             await LocalEntryTests.Send(client,36,TownBody(area:0,x:433,y:311,previousArea:1),52);
             await ReadAreaAndTown(client,52,id,38,0,433,311,5);AssertCharacter(fixture,38,0,433,311,5,1);
         }
@@ -185,7 +189,7 @@ internal static class TownTransitionTests
                 await EnterTown(client,3,id,confirm:false);
             }
             else if(phase=="NoRoutes")await CreateReady(client,"MISSINGROUTE");
-            await Refused(fixture,client,TownBody(),53);
+            await RefusedTownChange(fixture,client,TownBody(),53);
             if(phase=="TownLoading")
             {
                 await LocalEntryTests.Send(client,120,[],55);await LocalEntryTests.ReadExpected(client,1,120,55);
@@ -195,16 +199,16 @@ internal static class TownTransitionTests
                 await ReadAreaAndTown(client,56,id,38,0,433,311,5);
             }
         }
-        static async Task Refused(Fixture fixture,Socket client,byte[] body,ushort sequence)
-        {
-            var before=fixture.State;string rows=CharacterRows(fixture.Database);int commits=fixture.Boundary.SuccessfulSaveCommits;
-            await LocalEntryTests.Send(client,36,body,sequence);var failure=await LocalEntryTests.ReadExpected(client,1,36,sequence);
-            byte[] expected=[0,0,0,body[0],body[1],body[2],body[3],body[4]];
-            Check.Equal(24,failure.Raw.Length);Check.Bytes(expected,failure.Body);await Heartbeat(client,checked((ushort)(sequence+1)));
-            Check.True(ReferenceEquals(before,fixture.State));Check.Equal(rows,CharacterRows(fixture.Database));
-            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);Check.True(fixture.Owner.Snapshot.Active);
-            Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Opcode is 23 or 24 && Sequence(t.Raw)==sequence));
-        }
+    }
+    private static async Task RefusedTownChange(Fixture fixture,Socket client,byte[] body,ushort sequence)
+    {
+        var before=fixture.State;string rows=CharacterRows(fixture.Database);int commits=fixture.Boundary.SuccessfulSaveCommits;
+        await LocalEntryTests.Send(client,36,body,sequence);var failure=await LocalEntryTests.ReadExpected(client,1,36,sequence);
+        byte[] expected=[0,0,0,body[0],body[1],body[2],body[3],body[4]];
+        Check.Equal(24,failure.Raw.Length);Check.Bytes(expected,failure.Body);await Heartbeat(client,checked((ushort)(sequence+1)));
+        Check.True(ReferenceEquals(before,fixture.State));Check.Equal(rows,CharacterRows(fixture.Database));
+        Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);Check.True(fixture.Owner.Snapshot.Active);
+        Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Opcode is 23 or 24 && Sequence(t.Raw)==sequence));
     }
     private static async Task RoomReturnRefusal()
     {
@@ -361,6 +365,140 @@ internal static class TownTransitionTests
             Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,1418,170)).Body);await Heartbeat(client,171);
             Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);AssertCharacter(fixture,39,1,450,220,2,16);
         }
+    }
+    private static async Task WestCoastRoundTrip()
+    {
+        await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.WestRoutes());ushort id;
+        using(var initial=await Open(fixture)){id=await CreateReady(initial,"WESTCOAST");}
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        // No 3186 or additional exit quest is needed for the cross-town edge.
+        SeedTownCharacter(fixture,id,24,new(39,0,1805,268,7),3156,3159,3194);
+        long revision=0;
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            AssertCharacter(fixture,38,1,450,234,5,++revision);AssertReturnPoint(fixture,new(39,0,1805,268,7));
+            await LocalEntryTests.Send(client,1418,[],180);await ReadRoomReturn(client,180,id,1805,268,town:39,direction:7);
+            AssertCharacter(fixture,39,0,1805,268,7,++revision);
+            byte[] entry=Convert.FromHexString(WestCoastEntryBody);
+            await LocalEntryTests.Send(client,36,entry,181);await ReadAreaAndTown(client,181,id,40,0,55,270,5);
+            AssertCharacter(fixture,40,0,55,270,5,++revision);
+            int commits=fixture.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client,36,entry,182);await ReadAreaAndTown(client,182,id,40,0,55,270,5);
+            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);AssertCharacter(fixture,40,0,55,270,5,revision);
+            await LocalEntryTests.Send(client,623,MotionBody(77,291,9,173),183);await Heartbeat(client,184);
+            AssertCharacter(fixture,40,0,77,291,5,++revision);AssertSpeed(fixture,173);
+            ushort sequence=185;
+            foreach(var (from,to,x,y,direction) in new (byte,byte,ushort,ushort,byte)[]
+            {
+                (0,1,450,220,2),(1,3,250,215,6),(3,1,510,230,1),(1,4,420,240,0),(4,1,560,244,1),
+                (1,0,740,280,6),(0,2,820,250,3),(2,0,870,260,4),(0,3,250,220,7),(3,0,810,300,2)
+            })
+            {
+                await LocalEntryTests.Send(client,36,TownBody(town:40,area:to,x:x,y:y,direction:direction,previousTown:40,previousArea:from),sequence);
+                await ReadAreaAndTown(client,sequence++,id,40,to,x,y,direction);
+                AssertCharacter(fixture,40,to,x,y,direction,++revision);
+            }
+            await RefusedTownChange(fixture,client,TownBody(town:40,area:4,previousTown:40),200);
+            await LocalEntryTests.Send(client,36,TownBody(x:873,y:253,previousTown:40),202);
+            await ReadAreaAndTown(client,202,id,38,1,873,253,5);AssertCharacter(fixture,38,1,873,253,5,++revision);
+            AssertReturnPoint(fixture,new(40,0,810,300,2));
+            await LocalEntryTests.Send(client,623,MotionBody(860,253,8,123),203);await Heartbeat(client,204);
+            AssertCharacter(fixture,38,1,860,253,5,++revision);AssertSpeed(fixture,123);
+        }
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,x:860,y:253,state:0);
+            AssertCharacter(fixture,38,1,860,253,5,revision);AssertReturnPoint(fixture,new(40,0,810,300,2));AssertSpeed(fixture,123);
+            await LocalEntryTests.Send(client,36,TownBody(town:40,area:0,x:810,y:300,direction:2,previousArea:1),205);
+            await ReadAreaAndTown(client,205,id,40,0,810,300,2);AssertCharacter(fixture,40,0,810,300,2,++revision);
+            await LocalEntryTests.Send(client,36,TownBody(x:873,y:253,previousTown:40),206);
+            await ReadAreaAndTown(client,206,id,38,1,873,253,5);AssertCharacter(fixture,38,1,873,253,5,++revision);
+            AssertReturnPoint(fixture,new(40,0,810,300,2));
+            await LocalEntryTests.Send(client,1418,[],207);await ReadRoomReturn(client,207,id,810,300,town:40,direction:2);
+            AssertCharacter(fixture,40,0,810,300,2,++revision);
+            int commits=fixture.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client,1418,[],208);await ReadRoomReturn(client,208,id,810,300,town:40,direction:2);
+            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);AssertCharacter(fixture,40,0,810,300,2,revision);
+        }
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            AssertCharacter(fixture,38,1,450,234,5,++revision);AssertReturnPoint(fixture,new(40,0,810,300,2));AssertSpeed(fixture,123);
+            await LocalEntryTests.Send(client,1418,[],209);await ReadRoomReturn(client,209,id,810,300,town:40,direction:2);
+            AssertCharacter(fixture,40,0,810,300,2,++revision);
+            await LocalEntryTests.Send(client,36,TownBody(town:39,area:0,x:2000,y:290,direction:6,previousTown:40),210);
+            await ReadAreaAndTown(client,210,id,39,0,2000,290,6);AssertCharacter(fixture,39,0,2000,290,6,++revision);
+            await Heartbeat(client,211);
+        }
+    }
+    private static async Task WestCoastRefusalAndAreaReconnect()
+    {
+        await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.WestRoutes());ushort id;
+        using(var initial=await Open(fixture)){id=await CreateReady(initial,"WESTGATES");}
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        // Representative TCP boundaries; the complete gate matrix belongs to resource tests.
+        foreach(var (town,area,level,cleared,targets) in new (ushort,byte,byte,ushort[],byte[])[]
+        {
+            (40,1,17,[3156],[3,4]),(40,3,17,[3159],[0,1]),
+            (40,1,23,[3156,3159,3194],[4]),(38,1,16,[3156],[0])
+        })
+        {
+            SeedTownCharacter(fixture,id,level,new(town,area,501,211,1),cleared);
+            using(var client=await Open(fixture))
+            {
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,town,area,501,211,1,state:0);
+                ushort sequence=220;
+                foreach(byte target in targets)
+                {
+                    await RefusedTownChange(fixture,client,TownBody(town:40,area:target,previousTown:town,previousArea:area),sequence);
+                    sequence+=2;
+                }
+                AssertCharacter(fixture,town,area,501,211,1,0);
+            }
+            await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        }
+        SeedTownCharacter(fixture,id,24,new(40,1,501,211,1),3156,3159,3194);
+        Socket socket=await Open(fixture);
+        try
+        {
+            await LocalEntryTests.List(socket);await EnterTown(socket,2,id,40,1,501,211,1,state:0);
+            long revision=0;ushort sequence=230;
+            foreach(var (from,to,x,y,direction,reconnect) in new (byte,byte,ushort,ushort,byte,bool)[]
+            {
+                (1,4,440,284,0,true),(4,1,560,244,1,true),(1,3,250,215,6,true),
+                (3,0,700,260,7,false),(0,2,830,240,4,true)
+            })
+            {
+                await LocalEntryTests.Send(socket,36,TownBody(town:40,area:to,x:x,y:y,direction:direction,previousTown:40,previousArea:from),sequence);
+                await ReadAreaAndTown(socket,sequence++,id,40,to,x,y,direction);
+                AssertCharacter(fixture,40,to,x,y,direction,++revision);
+                if(!reconnect)continue;
+                socket.Dispose();await Check.Eventually(()=>fixture.Server.ActiveConnections==0);socket=await Open(fixture);
+                await LocalEntryTests.List(socket);await EnterTown(socket,2,id,40,to,x,y,direction,state:0);
+                AssertCharacter(fixture,40,to,x,y,direction,revision);Check.True(fixture.State.Selected!.RoomReturnPoint==null);
+                int commits=fixture.Boundary.SuccessfulSaveCommits;
+                await LocalEntryTests.Send(socket,1418,[],sequence);
+                Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,1418,sequence)).Body);
+                await Heartbeat(socket,++sequence);AssertCharacter(fixture,40,to,x,y,direction,revision);
+                Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);sequence++;
+            }
+        }
+        finally{socket.Dispose();}
+    }
+    private static void SeedTownCharacter(Fixture fixture,ushort id,byte level,LocalTownPoint point,params ushort[] cleared)
+    {
+        Check.Equal(0,fixture.Server.ActiveConnections);
+        using var db=Database(fixture.Database);using var command=db.CreateCommand();
+        command.CommandText="UPDATE local_entry_characters SET level=$level,gameplay_json=$gameplay,town=$town,area=$area,x=$x,y=$y,direction=$direction,state=0 WHERE id=$id";
+        command.Parameters.AddWithValue("$level",level);
+        command.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(LocalTownResourceTests.ConnectionCharacter(level,cleared).Gameplay));
+        command.Parameters.AddWithValue("$town",point.Town);command.Parameters.AddWithValue("$area",point.Area);
+        command.Parameters.AddWithValue("$x",point.X);command.Parameters.AddWithValue("$y",point.Y);
+        command.Parameters.AddWithValue("$direction",point.Direction);command.Parameters.AddWithValue("$id",id);
+        Check.Equal(1,command.ExecuteNonQuery());
     }
     private static async Task InvalidSavedReturnPoint()
     {

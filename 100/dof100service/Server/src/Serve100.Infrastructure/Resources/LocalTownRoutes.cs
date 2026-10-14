@@ -5,12 +5,13 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Resource-backed town38 and local town39 routes, without inferred collision.</summary>
+/// <summary>Resource-backed town38 and local town39/40 routes, without inferred collision.</summary>
 public sealed class LocalTownRoutes : ILocalTownRoutes
 {
     private const int MaximumBytes = 1024 * 1024;
     private const ushort LocalTown = 38;
     private const ushort HendonTown = 39;
+    private const ushort WestTown = 40;
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate = new();
     private Snapshot? _snapshot;
@@ -37,7 +38,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
             && Position(snapshot, room.Town, room.Area, level, room.X, room.Y, null) ? room : null;
     }
     public LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) =>
-        town == HendonTown && area != 0 ? null : RoomEntry(town, level);
+        town is HendonTown or WestTown && area != 0 ? null : RoomEntry(town, level);
     public int? DungeonGate(ushort town, ushort area) => town == LocalTown && area == 2
         && Current().Areas.TryGetValue(new(town, area), out var value) ? value.DungeonGate : null;
 
@@ -98,6 +99,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
             if (gateArea is not null) probes = probes.Add(resources.Probe(gateArea.MapPath));
             string? bridge = null, hendon = null;
             var hendonMaps = new Dictionary<ushort, string>();
+            var westMaps = new Dictionary<ushort, string>();
             if (areas.TryGetValue(new(LocalTown, 3), out var bridgeArea))
             {
                 if (!index.Entries.TryGetValue(HendonTown, out var hendonPath))
@@ -113,8 +115,19 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
                     hendonMaps.Add(key.Area, resources.ReadText(value.MapPath, MaximumBytes));
                     probes = probes.Add(resources.Probe(value.MapPath));
                 }
+                if (index.Entries.TryGetValue(WestTown, out var westPath))
+                {
+                    westPath = ResourcePath(westPath, "town", ".twn");
+                    areas = areas.AddRange(ReadAreas(resources.ReadText(westPath, MaximumBytes), WestTown));
+                    probes = probes.Add(resources.Probe(westPath));
+                    foreach (var (key, value) in areas.Where(row => row.Key.Town == WestTown))
+                    {
+                        westMaps.Add(key.Area, resources.ReadText(value.MapPath, MaximumBytes));
+                        probes = probes.Add(resources.Probe(value.MapPath));
+                    }
+                }
             }
-            var parsed = ReadSnapshot(areas, outdoor, room, entrance, bridge, hendon, hendonMaps);
+            var parsed = ReadSnapshot(areas, outdoor, room, entrance, bridge, hendon, hendonMaps, westMaps);
             _snapshot = parsed with { Probes = probes };
             return _snapshot;
         }
@@ -123,17 +136,21 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     /// <summary>Focused parser entry for synthetic texts; production must use the PVF-backed constructor.</summary>
     public static LocalTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null,
         string? bridgeMap = null, string? hendonTownDefinition = null, string? hendonMap = null,
-        IReadOnlyDictionary<ushort, string>? hendonAreaMaps = null)
+        IReadOnlyDictionary<ushort, string>? hendonAreaMaps = null, string? westTownDefinition = null,
+        IReadOnlyDictionary<ushort, string>? westAreaMaps = null)
     {
         var areas = ReadAreas(townDefinition, LocalTown);
         if (areas.ContainsKey(new(LocalTown, 3)))
         {
             if (hendonTownDefinition is null) throw new InvalidDataException("Local bridge requires the town39 definition");
             areas = areas.AddRange(ReadAreas(hendonTownDefinition, HendonTown));
+            if (westTownDefinition is not null) areas = areas.AddRange(ReadAreas(westTownDefinition, WestTown));
+            else if (westAreaMaps is not null) throw new InvalidDataException("Local town40 maps lack their town definition");
         }
-        else if (bridgeMap is not null || hendonTownDefinition is not null || hendonMap is not null || hendonAreaMaps is not null)
+        else if (bridgeMap is not null || hendonTownDefinition is not null || hendonMap is not null || hendonAreaMaps is not null
+                 || westTownDefinition is not null || westAreaMaps is not null)
             throw new InvalidDataException("Connection resources have no local bridge area");
-        return new(ReadSnapshot(areas, outdoorMap, roomMap, entranceMap, bridgeMap, hendonMap, hendonAreaMaps));
+        return new(ReadSnapshot(areas, outdoorMap, roomMap, entranceMap, bridgeMap, hendonMap, hendonAreaMaps, westAreaMaps));
     }
 
     private static ImmutableDictionary<AreaKey, Area> ReadAreas(string text, ushort town)
@@ -176,7 +193,8 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     }
 
     private static Snapshot ReadSnapshot(ImmutableDictionary<AreaKey, Area> areas, string outdoor, string room,
-        string? entrance, string? bridge, string? hendon, IReadOnlyDictionary<ushort, string>? hendonAreaMaps)
+        string? entrance, string? bridge, string? hendon, IReadOnlyDictionary<ushort, string>? hendonAreaMaps,
+        IReadOnlyDictionary<ushort, string>? westAreaMaps)
     {
         Bounded(outdoor); Bounded(room);
         var outdoorRoutes = ReadMapRoutes(outdoor);
@@ -260,7 +278,7 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
             {
                 var from = new AreaKey(HendonTown, area);
                 var routes = ReadMapRoutes(map).AddRange(ReadAnimatedMapRoutes(map));
-                foreach (var destination in routes.Where(row => row.Town == HendonTown
+                foreach (var destination in routes.Where(row => row.Town is HendonTown or WestTown
                              || row.Town == LocalTown && row.Area == 1)
                              .Select(row => new AreaKey((ushort)row.Town, (ushort)row.Area)).Distinct())
                 {
@@ -269,6 +287,33 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
                         throw new InvalidDataException("Local town39 route lacks its matching room return or changes no area");
                     edges.Add((from, destination), RouteQuest(routes, destination));
                 }
+            }
+            if (areas.ContainsKey(new(WestTown, 0)))
+            {
+                if (westAreaMaps is null || westAreaMaps.Keys.Any(area => !areas.ContainsKey(new(WestTown, area))))
+                    throw new InvalidDataException("Local town40 maps lack matching supported area definitions");
+                foreach (var key in areas.Keys.Where(key => key.Town == WestTown))
+                {
+                    if (!westAreaMaps.TryGetValue(key.Area, out var map))
+                        throw new InvalidDataException("Local town40 area lacks its map");
+                    var routes = ReadMapRoutes(map).AddRange(ReadAnimatedMapRoutes(map));
+                    foreach (var destination in routes.Where(row => row.Town == WestTown
+                                 || row.Town == HendonTown && row.Area == 0
+                                 || row.Town == LocalTown && row.Area == 1)
+                                 .Select(row => new AreaKey((ushort)row.Town, (ushort)row.Area)).Distinct())
+                    {
+                        if (!areas.ContainsKey(destination)) continue;
+                        if (destination == key || destination == roomKey && !roomDestinations.ContainsKey(key))
+                            throw new InvalidDataException("Local town40 route lacks its matching room return or changes no area");
+                        edges.Add((key, destination), RouteQuest(routes, destination));
+                    }
+                }
+                // The cross-town pair and shared room must be independently
+                // declared. Missing evidence never authorizes a guessed return.
+                var westKey = new AreaKey(WestTown, 0);
+                if (!edges.ContainsKey((hendonKey, westKey)) || !edges.ContainsKey((westKey, hendonKey))
+                    || !edges.ContainsKey((westKey, roomKey)) || !edges.ContainsKey((roomKey, westKey)))
+                    throw new InvalidDataException("Local town40 lacks the Hendon connection or shared room return");
             }
         }
         return new(areas, edges.ToImmutable(), exit, []);
