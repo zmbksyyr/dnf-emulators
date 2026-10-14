@@ -9,7 +9,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalGameplayRulesTests
+internal static partial class LocalGameplayRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -25,6 +25,10 @@ internal static class LocalGameplayRulesTests
         yield return("Gameplay tenfold quest EXP keeps rollback and frozen claim replay without rewarding twice",()=>QuestTransaction(10));
         yield return("Gameplay readonly quest callbacks preserve SQLite facts and range completion survives reconnect",QuestReadOnlyCallbacks);
         yield return("Gameplay authoritative quest evidence deduplicates and client increments never create kills",QuestEvidence);
+        yield return("Gameplay NPC range3162 closed bounds current NPC qualification frozen proof and unsupported shapes",QuestNpcRangeRules);
+        yield return("Gameplay NPC range3162 early33 then35 saves once leaves reconnects and unlocks3163 after one reward",QuestNpcRangeLifecycle);
+        yield return("Gameplay NPC range3162 accept33 and position SQLite disposal prepare and commit failures preserve all facts",QuestNpcRangeTransactions);
+        yield return("Gameplay NPC range3162 missing NPC forged zero stale hash and invalid scene owner refuse durable changes",QuestNpcRangeRefusals);
     }
     internal sealed class SkillsCatalog : ILocalSkillCatalog
     {

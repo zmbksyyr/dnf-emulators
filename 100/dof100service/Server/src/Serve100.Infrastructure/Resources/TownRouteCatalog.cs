@@ -38,7 +38,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     private sealed record Area(AreaKey Key, string Path, Permission Permission, ImmutableArray<string> Phases,
         LocalTownPoint? Gate, int? DungeonGate);
     private sealed record Map(ImmutableDictionary<AreaKey, Permission> Routes,
-        ImmutableDictionary<AreaKey, LocalTownPoint> Returns, ImmutableArray<string> Issues, int DeclaredRoutes);
+        ImmutableDictionary<AreaKey, LocalTownPoint> Returns, ImmutableArray<string> Issues, int DeclaredRoutes,
+        ImmutableArray<TownNpcPlacements.Placement> Npcs);
     private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
@@ -443,13 +444,33 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 issues.Add($"[{tag}] is separate geometry/transfer metadata; it is not used to infer road permission or server collision");
         if (BareTagCount(text, "import script") > 0)
             issues.Add("Imported map assets are not expanded by the town36 catalog; only explicit source-map road declarations are used");
-        return new(routes.ToImmutableDictionary(), returns.ToImmutableDictionary(), issues.Distinct().ToImmutableArray(), declared);
+        return new(routes.ToImmutableDictionary(), returns.ToImmutableDictionary(), issues.Distinct().ToImmutableArray(), declared,
+            TownNpcPlacements.Read(text));
     }
 
     public bool IsRoom(ushort town, ushort area) => new AreaKey(town, area) == Home && Current().Areas.ContainsKey(Home);
     public bool AllowsPosition(ushort town, ushort area, byte level, ushort x, ushort y) => Position(Current(), new(town, area), level, x, y, null);
     public bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
         Position(Current(), new(point.Town, point.Area), character.Level, point.X, point.Y, character);
+    public bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target)
+    {
+        var snapshot = Current();
+        var key = new AreaKey(character.Town, character.Area);
+        // This host sends no NOTI589 activation. Native mode4 therefore has an
+        // empty townarea-event tree for the matched 40/3 NPC13 objective. Do
+        // not generalize that fact to mode3/by-event (where missing value0 can match).
+        bool emptyTownareaEvents = key == new AreaKey(40, 3) && target.NpcId == 13
+            && snapshot.Phases.TryGetValue(40, out var phaseRules)
+            && phaseRules.All(rule => rule.Kind == "completed quest"
+                || rule.Kind == "depend townarea event" && rule.Id is >= 1 and <= 3);
+        return key == new AreaKey(target.Town, target.Area) && target.NpcId != 0 && target.X <= short.MaxValue && target.Y <= short.MaxValue
+            && Position(snapshot, key, character.Level, character.X, character.Y, character)
+            && (PhaseExempt(key) || snapshot.Phases[key.Town].All(rule => rule.Kind is "completed quest" or "by event" or "depend townarea event"))
+            // Native event maps start empty and only NOTI589 populates them;
+            // this server has no event publisher. NPCs use the selected quest phase or base scene.
+            && EffectiveMaps(snapshot, snapshot.Areas[key], character, includeEventVariants: !emptyTownareaEvents).All(path => snapshot.Maps.TryGetValue(path, out var map)
+                && map.Npcs.Any(npc => npc.Id == target.NpcId && npc.X == target.X && npc.Y == target.Y));
+    }
     public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) => Transition(Current(), from, to, level, null);
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) => Transition(Current(), from, to, character.Level, character);
     public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind)
@@ -476,7 +497,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         && (PhaseExempt(source) || !snapshot.Phases[source.Town].Any(rule => rule.Kind is not ("completed quest" or "by event" or "depend townarea event")))
         && EffectiveMaps(snapshot, area, character).All(path => snapshot.Maps.TryGetValue(path, out var map)
             && map.Routes.TryGetValue(target, out var permission) && permission.Allows(level, character));
-    private static IEnumerable<string> EffectiveMaps(Snapshot snapshot, Area area, LocalCharacter? character)
+    private static IEnumerable<string> EffectiveMaps(Snapshot snapshot, Area area, LocalCharacter? character,
+        bool includeEventVariants = true)
     {
         if (PhaseExempt(area.Key)) return [area.Path];
         int? completed = null;
@@ -488,6 +510,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         string Variant(int index) => index < 0 || area.Phases.IsEmpty ? area.Path
             : index < area.Phases.Length ? area.Phases[index] : $"unavailable-phase/{area.Key.Town}/{area.Key.Area}/{index}";
         return completed is { } selected ? [Variant(selected)]
+            : !includeEventVariants ? [area.Path]
             : rules.Where(rule => rule.Kind is "by event" or "depend townarea event").Select(rule => Variant(rule.Index))
                 .Prepend(area.Path).Distinct(StringComparer.OrdinalIgnoreCase);
     }

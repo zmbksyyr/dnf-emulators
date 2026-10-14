@@ -256,7 +256,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status)
             {
                 var definitions=quests is null?ImmutableArray<LocalQuestDefinition>.Empty:LocalQuestTownRange.Eligible(before.Selected!,quests);
-                var arrived=LocalQuestTownRange.Advance(before.Selected!,character,definitions);
+                var arrived=LocalQuestTownRange.Advance(before.Selected!,character,definitions,towns);
                 bool rangeChanged=!ReferenceEquals(arrived,character);
                 character=arrived;
                 var next=before with {Selected=character,Characters=before.Characters.Select(c=>c.Id==character.Id?character:c).ToImmutableArray()};

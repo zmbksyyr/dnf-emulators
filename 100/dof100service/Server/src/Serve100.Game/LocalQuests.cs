@@ -15,6 +15,7 @@ public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
 public sealed record LocalQuestAwakening(byte Job,byte Grow);
+public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash);
 public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subtype,ImmutableArray<int> Data,string Hash,
     byte MinimumLevel,byte MaximumLevel,int Job,int Grow,int Awakening,string Grade,ushort Parent,
     ImmutableArray<ImmutableArray<ushort>> Required,ImmutableArray<(ushort Quest,byte Answer)> Answers,
@@ -25,6 +26,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
+    public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
 }
 public interface ILocalQuestCatalog
 {
@@ -56,6 +58,8 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Initialized)return "Gameplay is not initialized";
         if(q.UnsupportedReason is {} unsupported)return unsupported;
         if(q.Id is 0 or >=30000 || q.Kind==LocalQuestKind.Unsupported)return "Quest has no supported objective owner";
+        if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
+            return "Quest NPC range target has no frozen resource owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15) || q.Awakening>=0&&q.Awakening!=(c.Gameplay.Progression.GrowType>>4))return "Quest level or character branch does not match";
@@ -70,14 +74,14 @@ public static class LocalQuestsRules
         }
         return null;
     }
-    public static LocalCharacter Accept(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog)
+    public static LocalCharacter Accept(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,ILocalTownRoutes? towns=null)
     {
         if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing)){ValidateActive(q,existing);return c;}
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
-        return LocalQuestTownRange.Advance(c,accepted,[q]);
+        return LocalQuestTownRange.Advance(c,accepted,[q],towns);
     }
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
     {
@@ -131,11 +135,13 @@ public static class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==1)
             return LocalQuestTownRange.HasArrival(active,q)||LocalQuestTownRange.InRange(c,q)?0u:1u;
+        if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==0)
+            return LocalQuestTownRange.HasArrival(active,q)?0u:1u;
         return active.Remaining[0];
     }
     // NPC dialogue and the narrowly supported native movie-end callback are
     // explicit local policies; neither authorizes combat or arbitrary increments.
-    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false)
+    public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
         if(trigger==0x10)
@@ -182,7 +188,7 @@ public static class LocalQuestsRules
             active=active with {NpcMet=true};
         }
         else if(q.Kind==LocalQuestKind.ReachRange&&trigger==0)
-            return LocalQuestTownRange.Advance(c,c,[q]);
+            return LocalQuestTownRange.Advance(c,c,[q],towns);
         else if(q.Kind==LocalQuestKind.Seeking&&trigger is 0 or 1 || q.Kind==LocalQuestKind.QuestClear&&trigger==0)
             // These callbacks confirm authoritative inventory, child flags or
             // saved position; rebuilding an equal profile is not a progress write.
@@ -571,7 +577,7 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -605,12 +611,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             {
                 if(inDungeon&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!);
-                character=LocalQuestsRules.Accept(selected,before,q,quests);
+                character=LocalQuestsRules.Accept(selected,before,q,quests,towns);
                 if(inDungeon&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
-            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger);status=LocalGameplayStatus.Progressed;}
+            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);status=LocalGameplayStatus.Progressed;}
             else
             {
                 var complete=(LocalQuestCompleteCommand)command;

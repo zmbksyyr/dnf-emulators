@@ -30,6 +30,20 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             try
             {
                 var quest=Parse(id,text);
+                if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0)
+                {
+                    var towns=resources.ReadIndex("town",1024*1024);
+                    if(!towns.Entries.TryGetValue(40,out string? path))throw new InvalidDataException("Quest3162 town40 is missing from the town index");
+                    string townPath=LocalGameplayResourceText.Path(path,"town");
+                    string town=resources.ReadText(townPath,1024*1024);
+                    var target=TownNpcPlacements.FreezeQuest3162Target(town,resources.Probe(townPath).Sha256,mapPath=>
+                        (resources.ReadText(mapPath,1024*1024),resources.Probe(mapPath).Sha256));
+                    string hidden=resources.ReadText(TownNpcPlacements.HiddenNpcPath,1024*1024);
+                    string npc=resources.ReadText(TownNpcPlacements.Quest3162NpcPath,1024*1024);
+                    string hiddenHash=resources.Probe(TownNpcPlacements.HiddenNpcPath).Sha256,npcHash=resources.Probe(TownNpcPlacements.Quest3162NpcPath).Sha256;
+                    TownNpcPlacements.ValidateQuest3162Visibility(hidden,npc,npcHash);
+                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash+"\n"+hiddenHash+"\n"+npcHash)};
+                }
                 if(quest.Kind==LocalQuestKind.Cinematic)
                 {
                     var movies=resources.ReadIndex("cinematic",1024*1024);
@@ -41,6 +55,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                 rows.Add(id,quest);policies.Add(id,ExperiencePolicy(text));
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
+            catch(FileNotFoundException ex) when(id==3162){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
         _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
     }
@@ -84,7 +99,15 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                 if(kind==LocalQuestKind.Seeking&&subtype is not (-1 or 0) || kind==LocalQuestKind.SeekAndMeetNpc&&subtype!=-1 || length<2||length%2!=0||length/2>31||data.Any(n=>n<=0))throw new InvalidDataException("Invalid collection objective");
                 materials=Enumerable.Range(0,length/2).Select(i=>new LocalQuestItemRequirement((uint)data[i*2],(uint)data[i*2+1])).ToImmutableArray();break;
             case LocalQuestKind.QuestClear: if(subtype!=2||data.Length>511||data.Any(n=>n is <=0 or >=30000)||data.Distinct().Count()!=data.Length)throw new InvalidDataException("Invalid quest-clear children");children=data.Select(n=>(ushort)n).ToImmutableArray();break;
-            case LocalQuestKind.ReachRange: if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");break;
+            case LocalQuestKind.ReachRange:
+                if(subtype==0)
+                {
+                    if(id!=3162||grade!="epic"||!data.SequenceEqual(new[]{13,350,250}))
+                        throw new InvalidDataException("Only the matched quest3162 NPC13 range objective is supported");
+                }
+                else if(subtype!=1||data.Length!=6||data[0]<=0||data.Skip(1).Any(n=>n<0)||data[4]==0||data[5]==0)
+                    throw new InvalidDataException("Only saved town/area rectangular reach objectives are supported");
+                break;
             case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
             case LocalQuestKind.Cinematic:
                 if(id!=3158||subtype!=-1||data.Length!=1||data[0]!=121||grade!="epic"
@@ -104,6 +127,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         if(required.Any(g=>g.IsEmpty))throw new InvalidDataException("Empty prerequisite group would broaden eligibility");
         if(kind==LocalQuestKind.Cinematic&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3156))
             throw new InvalidDataException("Supported cinematic3158 requires the original quest3156 prerequisite");
+        if(kind==LocalQuestKind.ReachRange&&subtype==0&&(required.Length!=1||required[0].Length!=1||required[0][0]!=3161))
+            throw new InvalidDataException("Supported NPC range3162 requires the original quest3161 prerequisite");
         var answers=ImmutableArray.CreateBuilder<(ushort,byte)>();
         foreach(string block in LocalGameplayResourceText.Blocks(text,"pre required quest answer"))
         {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}

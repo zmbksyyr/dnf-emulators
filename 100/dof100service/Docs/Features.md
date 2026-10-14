@@ -20,6 +20,7 @@
 | ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收扩容后格位、余额及重连 |
 | SKILLS-QUESTS | 普通SP技能、快捷栏、有限任务/成长及当前副本已完成战斗目标领取 | LocalSkills/LocalQuests；[技能](Modules/Skills.md)、[任务](Modules/Quests.md) | 实际资源、最终资格、材料与奖励事务、永久领取收据；副本领取核对当前实例事件并覆盖回滚、真实TCP和重连 | NOT_OBSERVED |
 | QUEST-TOWN-RANGE | 城镇范围任务先行回调、合法移动持久到达及离开/重连后领取 | LocalQuestTownRange/LocalEntry/LocalQuests；[合同](Modules/Quests.md#城镇范围到达与先行回调) | 原生33单任务增量、位置和进度共同事务、旧hash/owner拒绝及真实TCP/SQLite恢复 | NOT_OBSERVED；3160门前达标、完成提示及后继任务由用户验收 |
+| QUEST-NPC-RANGE-3162 | 接取「接受考验」、靠近当前场景诺顿后保存到达、正常领取解锁3163 | LocalQuestTownRange/LocalQuestCatalog/TownRouteCatalog；[范围](Modules/Quests.md#3162的npc范围条件) | 独立33向量、闭区间与阶段资格、实际PVF绑定、SQLite失败回滚及重连防重 | NOT_OBSERVED；任务文字与NPC13条件存在原资源错配，接取与完成画面由用户验收 |
 | DUNGEON-REVIVAL | 疲劳、全普通房间数据、自身死亡、复活币和真实回城确认 | LocalDungeon/LocalRevival；[合同](Modules/Revival.md) | 共同扣费、独立字节、实际十秒时钟、真实TCP恢复 | NOT_OBSERVED |
 | DUNGEON-LOCAL-COMBAT | 本地委托怪物死亡、经验/任务共同提交、清房过门与Boss结算 | LocalDungeonCombat/LocalDungeonSettlement；[合同](Modules/Dungeon.md) | 独立字节、完整永久收据、隔离SQLite、合成真实TCP全流程；实际资源由Full另核 | NOT_OBSERVED；合成TCP不代表原生刷图UI通过 |
 | DUNGEON-ORDINARY-DROPS | 本服有限池普通装备/金币地面资格、完整43拾取、永久防重及实际资产入库 | LocalDungeonDrops/LocalDungeonDropCatalog；[规则与边界](Modules/Dungeon.md#普通装备与金币掉落) | 独立38/39/43向量、SQLite失败恢复和合成真实TCP；实际PVF由Full另核 | NOT_OBSERVED；落地显示、拾取反馈和重连背包由用户验收 |

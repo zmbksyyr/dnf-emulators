@@ -18,6 +18,7 @@ public interface ILocalTownRoutes
         AllowsTransition(from, to, character.Level);
     bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
     bool RecordsRoomReturnFrom(ushort town, ushort area) => true;
+    bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => false;
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);

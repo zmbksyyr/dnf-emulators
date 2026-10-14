@@ -44,6 +44,8 @@ internal static class Program
                 .Concat(Group(nameof(LocalDungeonPaidCardProtocolTests),LocalDungeonPaidCardProtocolTests.Cases()))
                 .Concat(Group(nameof(QuestCallbackReplayTests),QuestCallbackReplayTests.Cases()))
                 .Concat(Group(nameof(QuestCinematicTests),QuestCinematicTests.Cases()))
+                .Concat(Group(nameof(QuestNpcRangeResourceTests),QuestNpcRangeResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(QuestNpcRangeResourceTests),QuestNpcRangeResourceTests.FullCases()):[])
                 .Concat(Group(nameof(SharedMaterialStorageTests),SharedMaterialStorageTests.Cases()))
                 .Concat(Group(nameof(SharedMaterialRulesTests),SharedMaterialRulesTests.Cases()))
                 .Concat(Group(nameof(SharedMaterialSourcesTests),SharedMaterialSourcesTests.Cases()))

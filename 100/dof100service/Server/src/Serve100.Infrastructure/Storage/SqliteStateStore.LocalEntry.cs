@@ -127,7 +127,7 @@ public sealed partial class SqliteStateStore
                     var motion=persisted with {Town=selected.Town,Area=selected.Area,X=selected.X,Y=selected.Y,
                         Direction=selected.Direction,State=selected.State,WireTail=selected.WireTail,
                         RoomReturnPoint=selected.RoomReturnPoint,Revision=selected.Revision};
-                    var qualified=LocalQuestTownRange.Advance(persisted,motion,arrivalDefinitions);
+                    var qualified=LocalQuestTownRange.RevalidateSavedDestination(persisted,motion,arrivalDefinitions);
                     if(ReferenceEquals(qualified,motion)||JsonSerializer.Serialize(qualified)!=JsonSerializer.Serialize(selected))
                         throw new ArgumentException("Town motion may only append arrival facts proven by its actual destination");
                 }

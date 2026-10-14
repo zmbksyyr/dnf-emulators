@@ -47,7 +47,18 @@ public static class LocalQuestTownRange
 
     /// <summary>Preserve the destination profile and record at most one canonical arrival per active range objective.</summary>
     public static LocalCharacter Advance(LocalCharacter previous, LocalCharacter destination,
-        IReadOnlyList<LocalQuestDefinition> definitions)
+        IReadOnlyList<LocalQuestDefinition> definitions, ILocalTownRoutes? towns = null) =>
+        AdvanceCore(previous, destination, definitions, q => InRange(destination, q)
+            && (q.Subtype != 0 || towns?.HasNpc(destination, q.NpcRangeTarget!) == true));
+
+    /// <summary>Storage rechecks the exact frozen geometry after fencing the original profile.
+    /// Game has already qualified the NPC in the immutable current scene; this does not grant scene permission.</summary>
+    public static LocalCharacter RevalidateSavedDestination(LocalCharacter previous, LocalCharacter destination,
+        IReadOnlyList<LocalQuestDefinition> definitions) =>
+        AdvanceCore(previous, destination, definitions, q => Contains(q, destination.Town, destination.Area, destination.X, destination.Y));
+
+    private static LocalCharacter AdvanceCore(LocalCharacter previous, LocalCharacter destination,
+        IReadOnlyList<LocalQuestDefinition> definitions, Func<LocalQuestDefinition, bool> inRange)
     {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(destination);
@@ -60,7 +71,7 @@ public static class LocalQuestTownRange
         {
             if (!Supported(definition) || !active.TryGetValue(definition.Id, out var objective)
                 || !Matches(objective, definition) || HasArrival(objective, definition)
-                || !InRange(destination, definition)) continue;
+                || !inRange(definition)) continue;
             if (previous.Gameplay.Quests.Active.TryGetValue(definition.Id, out var oldObjective)
                 && (!Matches(oldObjective, definition) || HasArrival(oldObjective, definition))) continue;
             string receipt = Receipt(definition, destination);
@@ -75,18 +86,31 @@ public static class LocalQuestTownRange
 
     private static bool Supported(LocalQuestDefinition? q) => q is not null
         && q.UnsupportedReason is null && q.Id is > 0 and < 30000
-        && q.Kind == LocalQuestKind.ReachRange && q.Subtype == 1 && !q.Data.IsDefault && q.Data.Length == 6
-        && q.Data[0] is > 0 and <= byte.MaxValue && q.Data[1] is >= 0 and <= byte.MaxValue
-        && q.Data[2] is >= 0 and <= short.MaxValue && q.Data[3] is >= 0 and <= short.MaxValue
-        && q.Data[4] > 0 && q.Data[5] > 0 && SafeHash(q.Hash);
+        && q.Kind == LocalQuestKind.ReachRange && SafeHash(q.Hash)
+        && (SupportedNpcObjective(q) || q.Subtype == 1 && !q.Data.IsDefault && q.Data.Length == 6
+            && q.Data[0] is > 0 and <= byte.MaxValue && q.Data[1] is >= 0 and <= byte.MaxValue
+            && q.Data[2] is >= 0 and <= short.MaxValue && q.Data[3] is >= 0 and <= short.MaxValue
+            && q.Data[4] > 0 && q.Data[5] > 0);
+    public static bool SupportedNpcObjective(LocalQuestDefinition? q) => q is not null
+        && q.UnsupportedReason is null && q.Id == 3162 && q.Kind == LocalQuestKind.ReachRange
+        && q.Subtype == 0 && !q.Data.IsDefault && q.Data.Length == 3 && q.Data[0] == 13 && q.Data[1] == 350 && q.Data[2] == 250
+        && SafeHash(q.Hash) && q.NpcRangeTarget is { NpcId: 13, Town: 40, Area: 3 } target
+        && target.X <= short.MaxValue && target.Y <= short.MaxValue && SafeHash(target.ResourceHash);
     private static bool Matches(LocalActiveQuest? active, LocalQuestDefinition? q) => Supported(q) && active is not null
         && string.Equals(active.ObjectiveHash, q!.Hash, StringComparison.Ordinal)
         && !active.Remaining.IsDefault && active.Remaining.Length == 1 && active.Remaining[0] <= 1
         && active.Receipts is not null;
-    private static bool Contains(LocalQuestDefinition q, ushort town, ushort area, ushort x, ushort y) =>
-        town == q.Data[0] && area == q.Data[1] && x <= short.MaxValue && y <= short.MaxValue
-        && x >= q.Data[2] && y >= q.Data[3]
-        && x < (long)q.Data[2] + q.Data[4] && y < (long)q.Data[3] + q.Data[5];
+    private static bool Contains(LocalQuestDefinition q, ushort town, ushort area, ushort x, ushort y)
+    {
+        if (x > short.MaxValue || y > short.MaxValue) return false;
+        if (q.Subtype == 0 && q.NpcRangeTarget is { } npc)
+            return town == npc.Town && area == npc.Area
+                && Math.Abs((long)x - npc.X) <= (long)q.Data[1] + 40
+                && Math.Abs((long)y - npc.Y) <= (long)q.Data[2] + 40;
+        return town == q.Data[0] && area == q.Data[1]
+            && x >= q.Data[2] && y >= q.Data[3]
+            && x < (long)q.Data[2] + q.Data[4] && y < (long)q.Data[3] + q.Data[5];
+    }
     private static bool SafeHash(string? hash) => !string.IsNullOrEmpty(hash) && hash.Length <= MaximumHashLength
         && hash.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '-' or '_' or '.');
     private static bool CanonicalNumber(string text, out ushort value) =>
