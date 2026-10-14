@@ -9,7 +9,7 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Gran selector permissions remain ordinary worldmap rows. A supported
 /// quest maze requires an accepted server-qualified quest in the same dungeon.</summary>
-public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null) : ILocalDungeonCatalog
+public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
     private readonly object _gate=new();
@@ -18,6 +18,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         ImmutableDictionary<ushort,SkyBranch> Sky)
     {
         public ImmutableDictionary<uint,LocalDungeonDefinition> PassOrdinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -26,7 +27,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
     {
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
-            .Concat(snapshot.PassOrdinary.Values).ToImmutableArray();
+            .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).ToImmutableArray();
     }
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
@@ -35,15 +36,26 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
-        if(gate!=185)return Available(gate,character.Level);
         var snapshot=Current();
-        var ids=ImmutableArray.CreateBuilder<uint>();
-        if(snapshot.Sky.Any(row=>row.Value.Dungeon.Id==11&&QualifiedSky(snapshot,row.Key,character)))ids.Add(11);
-        foreach(uint id in snapshot.PassOrdinary.Keys.Order())if(PassAllowed(snapshot,id,character))ids.Add(id);
-        return ids.ToImmutable();
+        var ids=Available(gate,character.Level).ToBuilder();
+        if(gate==185)
+        {
+            if(snapshot.Sky.Any(row=>row.Value.Dungeon.Id==11&&QualifiedSky(snapshot,row.Key,character)))ids.Add(11);
+            foreach(uint id in snapshot.PassOrdinary.Keys.Order())if(PassAllowed(snapshot,id,character))ids.Add(id);
+        }
+        ids.AddRange(snapshot.Advancement.Where(row=>row.Gate==gate&&QualifiedAdvancement(row,character)).Select(row=>row.Dungeon.Id));
+        return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
     {
+        var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
+        if(advancement.Length!=0)
+        {
+            if(eligibleQuests.IsDefault||questHint!=0&&(questHint>ushort.MaxValue||!eligibleQuests.Contains((ushort)questHint)))
+                throw new InvalidDataException("Advancement maze hint is not a current server-qualified quest");
+            return advancement.Where(row=>(questHint==0||questHint==row.Quest.Id)&&eligibleQuests.Contains(row.Quest.Id)&&QualifiedAdvancement(row,character))
+                .OrderByDescending(row=>questHint==row.Quest.Id).ThenBy(row=>row.Quest.Id).Select(row=>row.Dungeon).FirstOrDefault();
+        }
         if(gate==185)
         {
             if(id is not (11 or 12 or 13))return null;
@@ -128,7 +140,8 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
                     ordinary.Add(id,prepared.Ordinary);sky=sky.AddRange(prepared.Quests);
                 }
             }
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable()};return _snapshot;
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),
+                Advancement=quests is null?[]:BuildAdvancement(worlds,dungeons,maps,monsters)};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
@@ -275,14 +288,22 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             hash.AppendData(BitConverter.GetBytes(map));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(mapText)));
             var actors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();long[] teams=Numbers(Section(mapText,"monster team",optional:true));
             foreach(Match row in Matches(Block(mapText,"monster",optional:true),
-                "(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s+`([^`]+)`\\s+`([^`]+)`"))
+                "(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s+`([^`]+)`\\s+`([^`]+)`(?:\\s+`([^`]+)`)?"))
             {
                 uint code=checked((uint)Number(row.Groups[1].Value));
                 if(!knownMonster(code))throw new InvalidDataException("Dungeon actor code is not in the server monster index");
                 long level=Number(row.Groups[3].Value)+(Number(row.Groups[2].Value)==0?0:basis);
-                byte type=row.Groups[10].Value.Trim('[',']') switch {"boss"=>3,"champion"=>1,"super champion"=>2,_=>0};
+                string tag=row.Groups[10].Value.Trim('[',']');bool dummy=tag=="dummy";
+                if(dummy)
+                {
+                    tag=row.Groups[11].Value.Trim('[',']');
+                    if(tag is not ("normal" or "boss" or "champion" or "super champion"))
+                        throw new InvalidDataException("Dummy monster lacks its native classification tail");
+                }
+                else if(row.Groups[11].Success)throw new InvalidDataException("Monster has an unsupported trailing classification");
+                byte type=tag switch {"boss"=>3,"champion"=>1,"super champion"=>2,_=>0};
                 bool blocks=actors.Count>=teams.Length||teams[actors.Count]!=0;
-                actors.Add(new(code,Width(level<=0?basis:level),type,blocks));
+                actors.Add(new(code,Width(level<=0?basis:level),type,blocks){Dummy=dummy});
             }
             if(actors.Count>byte.MaxValue||maze>byte.MaxValue)throw new InvalidDataException("Dungeon projection exceeds native width");
             int x=checked((int)group.Key.X),y=checked((int)group.Key.Y);
@@ -298,7 +319,11 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
-            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected)};
+            {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
+                Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
+                DisableDrops=Match(text,@"^\[disable drop item\]").Success,
+                DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
+                DisableExperience=Match(text,@"^\[no experience monster and result\]").Success};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");

@@ -1,5 +1,11 @@
 # 客户端资源路径兼容
 
+## 100级经验读取
+
+`ExperienceCompatibility` 恢复固定启动器替换的两个原生 U64 经验读取调用（RVA `374A40E`、`33FB3EB`，目标 `4FB40F0`），与服务端100级累计经验及对应角色状态包配套。固定启动器完成标记、两个入口完整签名、原生读取函数、关联stub及其分配归属全部通过后，才暂停本次启动的匹配客户端并恢复调用。写入失败回滚两个入口和页面权限；无法证明回滚成功时沿用归属核对后的停止策略。
+
+自动自测覆盖入口、权限、分配绑定和失败回滚，不附加游戏。证据来自匹配映像原始字节与汇编；REA/Ghidra因本机运行环境不满足未成功，不能声称已有Ghidra结果。100级经验显示、升级与重连由用户游戏内验收（NOT_OBSERVED）。
+
 本模块将本工作区原 `ClientCompatibility/TexturePaths100` 中已使用的贴图、音乐兼容源码纳入 S9A1，并增加 SoundPacks 音效兼容。历史目录保留，不同步。沿用仓库的[来源与第三方通知](../../THIRD_PARTY_NOTICES.md)，此迁入不赋予额外许可。
 
 客户端工作目录可被配套组件改到 `AntiCheatExpert/InGame/x64`。旧工具覆盖 ImagePacks2 与 Music，但音效管理器仍保留相对 SoundPacks 归档名；重新打开归档或读取音效时会找错目录。新工具分别覆盖音效目录初始化、归档 CreateFileW 和 CRT 宽字符 fopen 调用，使用固定客户端绝对前缀。仅 SoundPacks 相对前缀会被补全，绝对路径及其他资源路径直接委托原函数。原参数、调用约定、解码、音量及前后台静音逻辑均保留。
@@ -25,7 +31,7 @@ python ClientTools/ResourceCompatibility/Test-MusicAbsolutePath.py --report Work
 python ClientTools/ResourceCompatibility/Test-SoundAbsolutePath.py --report Work/AudioSfx/sound-wrapper-tests.json
 ```
 
-统一入口将完整候选安装到客户端 `LocalTools/SourceBuilds/<BuildId>`，核对文件清单后原子更新 `LocalTools/source-tools.local.json`。此前版本保留，旧指针备份为 `source-tools.previous.local.json`；回滚时关闭本客户端，将备份指针恢复到当前指针。由[共享选择脚本](../Resource-Launcher.ps1)校验清单并选取成对工具；固定旧包仍支持 `LocalTools/DNF100Launcher.exe` 与 `LocalTools/ResourceCompatibility/sound-v1`。正常启动入口要求贴图、音乐、音效三个补丁均安装后才报告 RESOURCE_STARTUP_READY；此标记证明安装，不能代替游戏内声音验收。
+统一入口将完整候选安装到客户端 `LocalTools/SourceBuilds/<BuildId>`，核对文件清单后原子更新 `LocalTools/source-tools.local.json`。此前版本保留，旧指针备份为 `source-tools.previous.local.json`；回滚时关闭本客户端，将备份指针恢复到当前指针。由[共享选择脚本](../Resource-Launcher.ps1)校验清单并选取成对工具；固定旧包仍支持 `LocalTools/DNF100Launcher.exe` 与 `LocalTools/ResourceCompatibility/sound-v1`。正常启动入口要求贴图、音乐、音效兼容及原生64位经验读取恢复均完成后才报告 RESOURCE_STARTUP_READY；此标记证明安装，不能代替游戏内验收。
 
 工具只跟踪本次代理新建的匹配客户端，不附加已有游戏。首次音效索引读取失败可能留下缺失元数据，改路径不会重新生成这些条目，部署后须从正常入口重新启动一次。即使是新进程，签名轮询也不等于证明赶上全部首次加载；用户仍需验收菜单、攻击、技能音效、切回前台及副本回城音乐。音效不恢复时保留 texture-path-latest.log 和插件只读音频诊断，继续核对初始化时序，不直接调用未知重初始化函数。
 

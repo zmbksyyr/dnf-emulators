@@ -57,8 +57,8 @@ public static class LocalDungeonSettlementPackets
     public static byte[] PlayResult(ushort character,uint elapsedMilliseconds,byte rankPoint)
         =>new PacketWriter(16).U8(0).U32(elapsedMilliseconds).U8(0).U8(rankPoint).U8(1).U8(1)
             .U16(character).U32(elapsedMilliseconds).U8(0).Bytes();
-    public static byte[] CharacterState(byte level,uint experience,ushort sp,ushort tp)
-        =>new PacketWriter(87).U8(level).U32(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
+    public static byte[] CharacterState(byte level,ulong experience,ushort sp,ushort tp)
+        =>new PacketWriter(91).U8(level).U64(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0)
     {
         uint monsterTotal=checked(normal+champion+superChampion+boss);

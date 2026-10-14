@@ -597,12 +597,12 @@ internal static class QuestDungeonCompletionTests
         Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(body));
         for(int id=0;id<30000;id++)Check.Equal(cleared.Contains((ushort)id)?(byte)1:(byte)0,body[id+4]);
     }
-    private static async Task TcpClaim(Socket client,ushort sequence,ushort id,uint award,uint total,(ushort Id,uint Remaining)[] active,ushort[] cleared)
+    private static async Task TcpClaim(Socket client,ushort sequence,ushort id,uint award,ulong total,(ushort Id,uint Remaining)[] active,ushort[] cleared)
     {
         byte[] ack=new byte[11];ack[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(ack.AsSpan(1),id);BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(4),award);
         Check.Bytes(ack,(await LocalEntryTests.ReadExpected(client,1,34,sequence)).Body);await TcpProjection(client,sequence,active,cleared);
-        var growth=await LocalEntryTests.ReadExpected(client,0,37,sequence);Check.Equal(87,growth.Body.Length);
-        Check.Equal(total,BinaryPrimitives.ReadUInt32LittleEndian(growth.Body.AsSpan(1)));
+        var growth=await LocalEntryTests.ReadExpected(client,0,37,sequence);Check.Equal(91,growth.Body.Length);
+        Check.Equal(total,BinaryPrimitives.ReadUInt64LittleEndian(growth.Body.AsSpan(1)));
         foreach(ushort opcode in new ushort[]{13,14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
     }
     private sealed class ChainDungeons(LocalDungeonDefinition definition) : ILocalDungeonCatalog

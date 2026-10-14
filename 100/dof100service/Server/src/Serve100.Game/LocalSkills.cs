@@ -3,30 +3,61 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalSkillRequirement(ushort Id,byte Level);
+public sealed record LocalSkillQuestDiscount(ushort QuestId,ImmutableArray<int> Amounts);
+public sealed record LocalSkillQuestEffect(byte Job,ushort Id,bool SpDiscount,bool MaximumRefund);
 public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLevel,int Interval,
     ImmutableArray<int> Maximum,ImmutableArray<int> GrowMaximum,ImmutableArray<int> Fitness,
     ImmutableArray<int> SecondFitness,ImmutableArray<int> SecondMaximum,ImmutableArray<int> Costs,
     ImmutableArray<LocalSkillRequirement> Prerequisites,byte FreeLevel,string SourceHash,bool OrdinarySp=true)
 {
+    public LocalSkillQuestDiscount? QuestDiscount { get; init; }
+    public ImmutableDictionary<int,bool> ThirdAwakeningRequirements { get; init; }=ImmutableDictionary<int,bool>.Empty;
     public int Cap(byte level,byte growType)
     {
         int grow=growType&15,stage=growType>>4;
-        // Ordinary SP purchase eligibility uses the branch level caps. Fitness
-        // classifies skills and must not override an explicit growtype cap (282).
-        int max=Indexed(Maximum,grow);
-        if(!GrowMaximum.IsEmpty)max=Math.Min(max,Indexed(GrowMaximum,grow));
-        if(!SecondMaximum.IsEmpty)max=Math.Min(max,Indexed(SecondMaximum,stage));
+        if(grow>5 || stage>3)return 0;
+        // Native100 accepts either the ordinary branch cap or the current
+        // awakening cap. The catalog normalizes awakening caps to grow*3+stage-1.
+        int maximum=Indexed(Maximum,grow);
+        int primary=GrowMaximum.IsEmpty?maximum:Indexed(GrowMaximum,grow);
+        int secondary=stage==0 || SecondMaximum.IsEmpty?0:SecondMaximum[grow*3+stage-1];
+        int max=Math.Min(maximum,Math.Max(primary,secondary));
         return level<RequiredLevel ? 0 : Math.Min(byte.MaxValue,Math.Min(max,Interval==0 ? max : 1+(level-RequiredLevel)/Interval));
     }
     private static int Indexed(ImmutableArray<int> values,int index)=>values.Length==1 ? values[0] : index<values.Length ? values[index] : 0;
     public int Cost(int rank)=>rank>0 && !Costs.IsDefaultOrEmpty ? Costs[Math.Min(rank-1,Costs.Length-1)]
         : throw new InvalidDataException("Skill rank or cost is invalid");
+    public int Cost(int rank,LocalQuestState quests)
+    {
+        int cost=Cost(rank);
+        if(QuestDiscount is {} discount && quests.Cleared.GetValueOrDefault(discount.QuestId)>0)
+            cost=Math.Max(0,cost-discount.Amounts[Math.Min(rank-1,discount.Amounts.Length-1)]);
+        return cost;
+    }
+    public bool Available(LocalGameplayProfile profile)
+    {
+        // Local policy derived from this PVF's three observed requirement shapes:
+        // phase 1 is quest 6413 (also cleared by 12313); phase 2 is saved stage 3.
+        // The native parser is verified; its consumer-to-phase mapping is not.
+        if(ThirdAwakeningRequirements.IsEmpty)return true;
+        if(!SupportedThirdAwakeningRequirements())return false;
+        return ThirdAwakeningRequirements.All(p=>(p.Key==1
+            ?profile.Quests.Cleared.GetValueOrDefault((ushort)6413)>0
+            :profile.Progression.GrowType>>4==3)==p.Value);
+    }
+    public bool SupportedThirdAwakeningRequirements()=>ThirdAwakeningRequirements.Count==0
+        || ThirdAwakeningRequirements.Count==1 && ThirdAwakeningRequirements.ContainsKey(2)
+        || ThirdAwakeningRequirements.Count==2 && ThirdAwakeningRequirements.GetValueOrDefault(1)
+            && ThirdAwakeningRequirements.TryGetValue(2,out bool final) && !final;
 }
 public interface ILocalSkillCatalog
 {
     LocalSkillDefinition? Get(byte job,ushort id);
     ImmutableArray<LocalLearnedSkill> Initial(byte job);
+    bool SupportsBranch(byte job,byte grow)=>false;
+    ImmutableArray<LocalSkillRequirement> AdvancementGrants(byte job,byte level,byte growType)=>[];
 }
+public sealed record LocalAdvancementSkillGrant(ushort Id,byte Level,byte RequiredLevel,byte Awakening);
 public sealed record LocalSkillTrainingEntry(ushort Id,byte Levels,bool Refund);
 public sealed record LocalSkillTrainingRequest(byte Tree,byte Mode,ImmutableArray<LocalSkillTrainingEntry> Entries);
 public sealed record LocalSkillTrainingPlan(ImmutableArray<LocalLearnedSkill> Skills,ushort Sp,ushort Tp,
@@ -36,6 +67,73 @@ public sealed class LocalSkillRuleException(string message,ushort code) : Invali
 
 public static class LocalSkillsRules
 {
+    // The caller validates profession/quest eligibility and persists this result
+    // together with the advancement fact. Existing ranks, slots and points remain
+    // authoritative; changing profession never implicitly resets a skill build.
+    public static LocalGameplayProfile Advance(byte job,byte level,LocalGameplayProfile profile,byte growType,ILocalSkillCatalog catalog)
+    {
+        if(!profile.Initialized || job>15 || level==0 || growType>0x35 || (growType&15)>5)
+            throw new LocalSkillRuleException("Invalid skill advancement profile",7);
+        Validate(profile.Skills);
+        var rows=profile.Skills.ToList();var used=rows.Select(s=>s.Slot).ToHashSet();
+        foreach(var grant in catalog.AdvancementGrants(job,level,growType))
+        {
+            var definition=catalog.Get(job,grant.Id)??throw new LocalSkillRuleException("Advancement skill is absent from character job",21);
+            if(grant.Id==0 || grant.Level==0)throw new InvalidDataException("Invalid advancement skill grant");
+            int index=rows.FindIndex(s=>s.Id==grant.Id);
+            if(index>=0)
+            {
+                if(rows[index].Level<grant.Level)rows[index]=rows[index] with {Level=grant.Level};
+            }
+            else
+            {
+                ushort slot=Allocate(used,definition.Active);used.Add(slot);rows.Add(new(grant.Id,grant.Level,slot));
+            }
+        }
+        var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
+        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType}};
+    }
+    public static LocalGameplayProfile ApplyQuestEffects(byte job,byte level,LocalGameplayProfile before,LocalGameplayProfile after,
+        ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog)
+    {
+        if(!before.Initialized || !after.Initialized || effects.IsDefault)throw new InvalidDataException("Uninitialized quest skill effect");
+        Validate(before.Skills);Validate(after.Skills);
+        if(effects.Any(e=>e.Job>15 || e.Id==0 || !e.SpDiscount && !e.MaximumRefund)
+            || effects.Select(e=>(e.Job,e.Id)).Distinct().Count()!=effects.Length)throw new InvalidDataException("Invalid quest skill effect list");
+        long sp=after.Progression.Sp;
+        var grants=catalog.AdvancementGrants(job,level,after.Progression.GrowType).ToDictionary(g=>g.Id,g=>g.Level);
+        var rows=after.Skills.ToList();
+        foreach(var effect in effects.Where(e=>e.Job==job))
+        {
+            var saved=before.Skills.SingleOrDefault(s=>s.Id==effect.Id);
+            if(saved is null)continue;
+            var definition=catalog.Get(job,effect.Id)??throw new LocalSkillRuleException("Quest skill is absent from character job",21);
+            ValidateDefinition(definition);
+            int at=rows.FindIndex(s=>s.Id==effect.Id);
+            if(at<0)throw new InvalidDataException("Quest skill disappeared before effect planning");
+            int free=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(effect.Id));
+            int cap=definition.Available(after)?definition.Cap(level,after.Progression.GrowType):0;
+            int retained=effect.MaximumRefund?Math.Min(rows[at].Level,Math.Max(free,cap)):rows[at].Level;
+            if(!definition.OrdinarySp && (retained<saved.Level || effect.SpDiscount))
+                throw new LocalSkillRuleException("Quest refund requires a supported SP skill",7);
+            for(int rank=Math.Min(saved.Level,free)+1;rank<=saved.Level;rank++)
+            {
+                int paid=definition.Cost(rank,before.Quests);
+                if(rank>retained)sp=checked(sp+paid);
+                else if(effect.SpDiscount)
+                {
+                    int nextCost=definition.Cost(rank,after.Quests);
+                    if(nextCost>paid)throw new InvalidDataException("Quest discount increased a paid skill cost");
+                    sp=checked(sp+paid-nextCost);
+                }
+            }
+            if(retained==0)rows.RemoveAt(at);
+            else if(retained<rows[at].Level)rows[at]=rows[at] with {Level=(byte)retained};
+        }
+        if(sp>ushort.MaxValue)throw new LocalSkillRuleException("Quest refund exceeds SP wire capacity",18);
+        var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
+        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp}};
+    }
     public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
         ILocalSkillCatalog catalog,int contextIndex=-1,byte mode=0)
     {
@@ -67,6 +165,7 @@ public static class LocalSkillsRules
             throw new LocalSkillRuleException("Alternate trees/modes or invalid training batch are unsupported",7);
         Validate(profile.Skills);
         long sp=profile.Progression.Sp;
+        var grants=catalog.AdvancementGrants(job,level,profile.Progression.GrowType).ToDictionary(g=>g.Id,g=>g.Level);
         var next=profile.Skills.ToList();var changed=ImmutableArray.CreateBuilder<LocalLearnedSkill>();
         var reserved=profile.Skills.Select(s=>s.Slot).ToHashSet();
         foreach(var entry in request.Entries)
@@ -78,13 +177,15 @@ public static class LocalSkillsRules
             int before=previous?.Level ?? 0,rank=entry.Refund ? before-entry.Levels : before+entry.Levels;
             if(entry.Refund)
             {
-                if(previous is null || rank<definition.FreeLevel)throw new LocalSkillRuleException("Refund would remove a free grant or unpurchased rank",18);
-                for(int i=rank+1;i<=before;i++)sp=checked(sp+definition.Cost(i));
+                int freeLevel=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(entry.Id));
+                if(previous is null || rank<freeLevel)throw new LocalSkillRuleException("Refund would remove a free grant or unpurchased rank",18);
+                for(int i=rank+1;i<=before;i++)sp=checked(sp+definition.Cost(i,profile.Quests));
             }
             else
             {
+                if(!definition.Available(profile))throw new LocalSkillRuleException("Third awakening skill requirement is not met",217);
                 if(rank>definition.Cap(level,profile.Progression.GrowType))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",217);
-                for(int i=before+1;i<=rank;i++)sp=checked(sp-definition.Cost(i));
+                for(int i=before+1;i<=rank;i++)sp=checked(sp-definition.Cost(i,profile.Quests));
             }
             ushort slot=previous?.Slot ?? Allocate(reserved,definition.Active);reserved.Add(slot);
             var row=new LocalLearnedSkill(entry.Id,checked((byte)rank),slot);
@@ -116,6 +217,9 @@ public static class LocalSkillsRules
             || d.Maximum.Any(n=>n<0) || d.Costs.Any(n=>n<0) || d.GrowMaximum.IsDefault || d.SecondMaximum.IsDefault
             || d.Fitness.IsDefault || d.SecondFitness.IsDefault || d.Prerequisites.IsDefault
             || d.GrowMaximum.Any(n=>n<0) || d.SecondMaximum.Any(n=>n<0)
-            || d.Prerequisites.Any(p=>p.Id==0 || p.Level==0))throw new InvalidDataException("Unsupported PVF skill definition");
+            || !d.SecondMaximum.IsEmpty && d.SecondMaximum.Length!=18
+            || d.Prerequisites.Any(p=>p.Id==0 || p.Level==0)
+            || d.QuestDiscount is {} discount && (discount.QuestId==0 || discount.Amounts.IsDefaultOrEmpty || discount.Amounts.Any(n=>n<0))
+            || !d.SupportedThirdAwakeningRequirements())throw new InvalidDataException("Unsupported PVF skill definition");
     }
 }

@@ -14,6 +14,9 @@ internal static partial class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
+        yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
+        yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
         yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);
         yield return("Gameplay learned skill slot SQLite disposal SQL rollback and replacement owner restore one set",SkillSlotTransaction);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
@@ -121,7 +124,7 @@ internal static partial class LocalGameplayRulesTests
     {
         var stats=new LocalCharacterStats(ImmutableDictionary<string,long>.Empty.Add("hp_max",1000));
         var change=LocalProgressionRules.AddExperience(0,1,stats,Profile().Progression,250,new ProgressionCatalog());
-        Check.Equal((byte)3,change.Level);Check.Equal((ushort)110,change.Progression.Sp);Check.Equal(250U,change.Progression.Experience);Check.Equal(1003L,change.Stats.Get("hp_max"));
+        Check.Equal((byte)3,change.Level);Check.Equal((ushort)110,change.Progression.Sp);Check.Equal(250UL,change.Progression.Experience);Check.Equal(1003L,change.Stats.Get("hp_max"));
         var before=new DateTimeOffset(2026,10,10,21,59,59,TimeSpan.Zero);var after=before.AddSeconds(1);
         Check.Equal(20261010L,LocalProgressionRules.DayKey(before));Check.Equal(20261011L,LocalProgressionRules.DayKey(after));
         var exhausted=Profile().Progression with {Fatigue=0,FatigueDay=20261010};
@@ -143,10 +146,10 @@ internal static partial class LocalGameplayRulesTests
         // floors to 457, then tenfold becomes 4570, rather than rounding 4577.71.
         var levels=LocalDungeonExperienceCatalog.Parse("1 229");
         Check.Equal(4570U,new LocalExperienceEventPolicy(10).Apply(LocalDungeonExperienceCatalog.Reward(levels,1,1,0,1.999m)));
-        var capped=Profile().Progression with {Experience=uint.MaxValue-5};
+        var capped=Profile().Progression with {Experience=ulong.MaxValue-5};
         var change=LocalProgressionRules.AddExperience(0,LocalProgressionRules.MaximumLevel,new(ImmutableDictionary<string,long>.Empty),
             capped,10,new ProgressionCatalog());
-        Check.Equal(uint.MaxValue,change.Progression.Experience);Check.Equal(LocalProgressionRules.MaximumLevel,change.Level);
+        Check.Equal(ulong.MaxValue,change.Progression.Experience);Check.Equal(LocalProgressionRules.MaximumLevel,change.Level);
         Check.Equal(capped.Sp,change.Progression.Sp);return Task.CompletedTask;
     }
     private static Task Wire()
@@ -297,7 +300,7 @@ internal static partial class LocalGameplayRulesTests
         var executor=new LocalSkillsExecutor(seeded.Store,new SkillsCatalog(),new ProgressionCatalog(),new FoundationExecutor(),()=>new DateTimeOffset(2026,10,11,0,0,0,TimeSpan.Zero));
         var outcome=Commit(await executor.ExecuteAsync(new LocalGameplayInitializeCommand(),Context(account,assets),default));
         Check.Equal(LocalGameplayStatus.Initialized,outcome.Result);Check.Equal((ushort)13,outcome.Account.Selected!.Gameplay.Progression.Sp);Check.Equal(account.Selected.Level,outcome.Account.Selected.Level);
-        Check.True(oldStats.Values.All(p=>outcome.Account.Selected.Stats.Values[p.Key]==p.Value));Check.Equal(0U,outcome.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(oldStats.Values.All(p=>outcome.Account.Selected.Stats.Values[p.Key]==p.Value));Check.Equal(0UL,outcome.Account.Selected.Gameplay.Progression.Experience);
         long revision=outcome.Account.Selected.Revision;
         var again=await executor.ExecuteAsync(new LocalGameplayInitializeCommand(),Context(outcome.Account,outcome.Assets),default);Check.True(again.Prepared is null);Check.Equal(LocalGameplayStatus.Unchanged,((LocalGameplayOutcome)again.Outcome!).Result);
         await seeded.Store.ReleaseOwnerAsync(account.OwnerGuid,default);LocalAccountSnapshot reconnect;
@@ -417,18 +420,18 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(LocalQuestReply.Suppressed,((LocalGameplayOutcome)afterFailureReplay.Outcome!).QuestReply);
         var afterFailure=await store.ReadAssetsAsync(account,default);Check.Equal(assets.Revision,afterFailure.Revision);Check.Equal(2U,afterFailure.Items.Single().Count);Check.Equal(0,afterFailure.Receipts.Count);
         var savedAfterFailure=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.Equal((byte)1,savedAfterFailure.Selected!.Level);Check.True(savedAfterFailure.Selected.Gameplay.Quests.Active.ContainsKey(100));
-        Check.Equal(0U,savedAfterFailure.Selected.Gameplay.Progression.Experience);
+        Check.Equal(0UL,savedAfterFailure.Selected.Gameplay.Progression.Experience);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString())){db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER synthetic_quest_failure";sql.ExecuteNonQuery();}
         var complete=Commit(await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default));Check.Equal(LocalGameplayStatus.Completed,complete.Result);
         Check.True(!complete.QuestReplay!.SuppressedIds.Contains(100));
         Check.True(!complete.StateChanges.OfType<LocalQuestAcceptReplay>().Single().SuppressedIds.Contains(100));
         Check.Equal(expectedLevel,complete.Account.Selected!.Level);Check.Equal(expectedSp,complete.Account.Selected.Gameplay.Progression.Sp);Check.Equal((byte)1,complete.Account.Selected.Gameplay.Quests.Cleared[100]);
-        Check.Equal(expectedAward,complete.ExperienceAward);Check.Equal(expectedAward,complete.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(expectedAward,complete.ExperienceAward);Check.Equal((ulong)expectedAward,complete.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(1U,complete.Assets!.Items.Single().Count);Check.True(complete.Assets.Items.Single().InstanceId!=Guid.Empty);Check.True(complete.Assets.Items.Single().InstanceId!=original);
         Check.Equal(complete.Account.Selected.Revision,complete.Assets.Receipts["quest:100"].Revision);Check.Equal(1,complete.Assets.Receipts["quest:100"].Grants.Length);
         var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(complete.Account,complete.Assets),default);Check.True(replay.Prepared is null);Check.Equal(expectedAward,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);
         var replayed=(LocalGameplayOutcome)replay.Outcome!;Check.Equal(complete.Account.Selected.Revision,replayed.Account.Selected!.Revision);
-        Check.Equal(expectedAward,replayed.Account.Selected.Gameplay.Progression.Experience);Check.True(LocalItemRules.SameAssets(complete.Assets!,replayed.Assets!));
+        Check.Equal((ulong)expectedAward,replayed.Account.Selected.Gameplay.Progression.Experience);Check.True(LocalItemRules.SameAssets(complete.Assets!,replayed.Assets!));
         if(experienceMultiplier==10)
         {
             var ordinaryExecutor=new LocalQuestsExecutor(store,new QuestCatalog(q),new ProgressionCatalog(),id=>id==123?item:null,new FoundationExecutor());

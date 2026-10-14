@@ -4,12 +4,13 @@ public interface ILocalProgressionCatalog
 {
     long ThresholdForNext(byte level);
     ushort SkillPointsAtLevel(byte level);
+    ushort TraitPointsAtLevel(byte level)=>0;
     LocalCharacterStats Growth(byte job,byte level,byte growType,LocalCharacterStats saved);
 }
 public sealed record LocalProgressionChange(byte Level,LocalCharacterStats Stats,LocalProgressionState Progression);
 public static class LocalProgressionRules
 {
-    public const byte MaximumLevel=90;
+    public const byte MaximumLevel=100;
     // Explicit inherited local policy, independently testable at the UTC+8 06:00 boundary.
     public static long DayKey(DateTimeOffset now)=>long.Parse(now.ToOffset(TimeSpan.FromHours(8)).AddHours(-6).ToString("yyyyMMdd",System.Globalization.CultureInfo.InvariantCulture),System.Globalization.CultureInfo.InvariantCulture);
     public static LocalProgressionState RefreshFatigue(LocalProgressionState before,DateTimeOffset now)
@@ -30,11 +31,19 @@ public static class LocalProgressionRules
     {
         if(job>15 || level is 0 or >MaximumLevel || before.GrowType>0x3f || (before.GrowType&15)>5)
             throw new InvalidDataException("Unsupported character progression inputs");
-        uint experience=(uint)Math.Min(uint.MaxValue,(ulong)before.Experience+amount);byte nextLevel=level;long sp=before.Sp;
-        while(nextLevel<MaximumLevel && experience>=catalog.ThresholdForNext(nextLevel))
-        {nextLevel++;sp=checked(sp+catalog.SkillPointsAtLevel(nextLevel));}
-        if(sp>ushort.MaxValue)throw new InvalidDataException("Level-up SP exceeds native U16");
+        ulong experience=before.Experience>ulong.MaxValue-amount?ulong.MaxValue:before.Experience+amount;
+        byte nextLevel=level;long sp=before.Sp,tp=before.Tp;
+        while(nextLevel<MaximumLevel)
+        {
+            long threshold=catalog.ThresholdForNext(nextLevel);
+            if(threshold<0)throw new InvalidDataException("Invalid experience threshold");
+            if(experience<(ulong)threshold)break;
+            nextLevel++;
+            sp=checked(sp+catalog.SkillPointsAtLevel(nextLevel));
+            tp=checked(tp+catalog.TraitPointsAtLevel(nextLevel));
+        }
+        if(sp>ushort.MaxValue || tp>ushort.MaxValue)throw new InvalidDataException("Level-up SP/TP exceeds native U16");
         var nextStats=nextLevel==level ? stats : catalog.Growth(job,nextLevel,before.GrowType,stats);
-        return new(nextLevel,nextStats,before with {Experience=experience,Sp=(ushort)sp});
+        return new(nextLevel,nextStats,before with {Experience=experience,Sp=(ushort)sp,Tp=(ushort)tp});
     }
 }

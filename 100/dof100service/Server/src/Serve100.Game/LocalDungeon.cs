@@ -2,11 +2,20 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
 public enum LocalDungeonPhase { Idle, Selecting, Loading, Ready }
-public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true);
+public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true)
+{
+    // A hostile map APC shares the run's combat owner, while its native spawn
+    // uses the AIC script row and category5/8 rather than the monster catalog.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? AiScriptIndex {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Dummy {get;init;}
+}
 public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
@@ -21,6 +30,13 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public decimal ExperienceMultiplier { get; init; }=1;
     public string ResourceHash { get; init; }="";
     public ImmutableHashSet<ushort> QuestConnections { get; init; }=ImmutableHashSet<ushort>.Empty;
+    public byte Difficulty { get; init; }
+    public bool DisableDrops { get; init; }
+    public bool DisableClearReward { get; init; }
+    public bool DisableExperience { get; init; }
+    // Local reward-owner scope, independent of the PVF disable flags. The
+    // ordinary finite equipment pools do not qualify high-level quest runs.
+    public bool UsesOrdinaryRewards { get; init; }=true;
 }
 public interface ILocalDungeonCatalog
 {
@@ -29,6 +45,7 @@ public interface ILocalDungeonCatalog
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
         =>Get(gate,id,character.Level);
+    bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>Connection-owned network identities. Roster/town/run resets deliberately
 /// do not replace this module state; a new GameSession begins a new key space.</summary>
@@ -94,7 +111,8 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     }
 }
 public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
-public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand;
+public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
+{ public byte Difficulty { get; init; } }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand;
 public static class LocalDungeonNavigation
@@ -193,7 +211,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(!current || !enter.NormalOptions || !run.Permissions.Contains(enter.Dungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
                 if(loading)
-                    return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon
+                    return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon&&run.Definition.Difficulty==enter.Difficulty
                         ? Result(LocalDungeonStatus.EntryReplay,run)
                         : Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
                 if(towns.DungeonGate(character.Town,character.Area)!=run.Gate
@@ -202,7 +220,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 uint hint=enter.QuestHint==uint.MaxValue?0:enter.QuestHint;
                 var eligible=quests is null?ImmutableArray<ushort>.Empty:character.Gameplay.Quests.Active.Keys
                     .Where(id=>character.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0
-                        &&quests.Get(id) is {} quest&&quest.DestinationDungeons.Contains(checked((int)enter.Dungeon))
+                        &&quests.Get(id) is {} quest&&catalog.IsQuestDestination(run.Gate,enter.Dungeon,quest)
                         &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests)).Order().ToImmutableArray();
                 if(hint>ushort.MaxValue)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The quest hint exceeds the supported quest identity range");
@@ -215,6 +233,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
+                if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
                 (ushort First,LocalDungeonActorSpace Next) allocation;

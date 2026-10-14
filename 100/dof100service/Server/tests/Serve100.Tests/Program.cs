@@ -34,6 +34,12 @@ internal static class Program
             }
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
             var tests=Group(nameof(BuildIdentity),BuildIdentity.Cases()).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
+                .Concat(Group(nameof(Level100ProgressionTests),Level100ProgressionTests.Cases()))
+                .Concat(Group(nameof(Level100ProtocolTests),Level100ProtocolTests.Cases()))
+                .Concat(Group(nameof(Level100ResourceTests),Level100ResourceTests.Cases()))
+                .Concat(Group(nameof(Level100RewardBoundaryTests),Level100RewardBoundaryTests.Cases()))
+                .Concat(Group(nameof(QuestAdvancementTests),QuestAdvancementTests.Cases()))
+                .Concat(Group(nameof(DungeonAdvancementTests),DungeonAdvancementTests.Cases()))
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
                 .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
                 .Concat(Group(nameof(TownTransitionTests),TownTransitionTests.Cases())).Concat(Group(nameof(TownProtocolTests),TownProtocolTests.Cases())).Concat(Group(nameof(LocalTownResourceTests),LocalTownResourceTests.Cases()))

@@ -9,7 +9,7 @@ public sealed partial record LocalGameplayProfile(ImmutableArray<LocalLearnedSki
     public static LocalGameplayProfile Empty { get; }=new([],LocalProgressionState.Empty,LocalQuestState.Empty);
 }
 public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
-public sealed record LocalProgressionState(uint Experience,ushort Sp,ushort Tp,byte GrowType,
+public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,byte GrowType,
     ushort Fatigue,ushort FatigueLimit,long FatigueDay,uint Hp,uint Mp)
 {
     public static LocalProgressionState Empty { get; }=new(0,0,0,0,156,156,0,0,0);

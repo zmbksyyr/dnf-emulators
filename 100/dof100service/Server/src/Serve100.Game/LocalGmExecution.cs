@@ -156,7 +156,6 @@ public static class LocalGmQuestRules
         if(!character.Gameplay.Initialized||quest.Id is 0 or >=30000||quest.Hash is not {Length:64}||!quest.Hash.All(Uri.IsHexDigit))
             throw new InvalidDataException("Quest has no valid prepared identity");
         if(quest.Job>=0&&quest.Job!=character.Job||quest.Grow>=0&&quest.Grow!=(character.Gameplay.Progression.GrowType&15)
-            ||quest.Awakening>=0&&quest.Awakening!=(character.Gameplay.Progression.GrowType>>4)
             ||!quest.Targets.IsEmpty&&!quest.Targets.Any(t=>t.Matches(character))||quest.NonTargets.Any(t=>t.Matches(character)))
             throw new InvalidDataException("Quest character branch does not match");
     }

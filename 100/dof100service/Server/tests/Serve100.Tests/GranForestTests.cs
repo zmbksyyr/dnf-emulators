@@ -92,7 +92,7 @@ internal static partial class GranForestTests
         Check.Equal((ushort)403,BinaryPrimitives.ReadUInt16LittleEndian(map.AsSpan(46)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(map.AsSpan(48)));
         Check.Equal((byte)3,map[53]);Check.Bytes([0,0,0,255],map[61..]);
         Check.Bytes([1,3,7,0],LocalDungeonPackets.EntryAccepted(7));Check.Bytes([0,4,0,0],LocalDungeonPackets.EntryRejected());
-        Check.Equal(87,LocalDungeonPackets.Loaded(1,0).Length);
+        Check.Equal(91,LocalDungeonPackets.Loaded(1,0).Length);
         Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(EntryBody())));
         var special=EntryBody();special[4]=1;Check.True(!LocalDungeonPackets.NormalOptions(RequestParser.Enter(special)));
         Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadLoaded(new byte[7]));
@@ -357,7 +357,7 @@ internal static partial class GranForestTests
         await LocalEntryTests.Send(socket,120,[],24);await LocalEntryTests.ReadExpected(socket,1,120,24);
         Check.Equal(seed,f.Owner.Snapshot.Get<LocalDungeonState>()!.Seed);
         await LocalEntryTests.Send(socket,37,new byte[8],25);
-        await LocalEntryTests.ReadExpected(socket,1,37,25);Check.Equal(87,(await LocalEntryTests.ReadExpected(socket,0,37,25)).Body.Length);
+        await LocalEntryTests.ReadExpected(socket,1,37,25);Check.Equal(91,(await LocalEntryTests.ReadExpected(socket,0,37,25)).Body.Length);
         foreach(ushort opcode in new ushort[]{30,120,36,3})await LocalEntryTests.ReadExpected(socket,0,opcode,25);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[16],26);await LocalEntryTests.ReadExpected(socket,1,37,26);
@@ -414,7 +414,10 @@ internal static partial class GranForestTests
             await LocalEntryTests.Send(socket,16,input.Item1,input.Item2);
             Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,input.Item2)).Body);
             Check.Equal(LocalDungeonPhase.Selecting,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
-            Check.Equal(before,f.Account);Check.Equal(0,catalog.Selections.Count);
+            Check.Equal(before,f.Account);
+            // A supported nonzero difficulty now needs the frozen definition
+            // before rejection; this catalog lookup does not publish a run.
+            Check.Equal(input.Item2==21?0:1,catalog.Selections.Count);
         }
         // C120 is an ordered barrier for C35, which has no success ACK.
         await LocalEntryTests.Send(socket,35,LocalEntryTests.Position(1100,260),23);
@@ -424,7 +427,7 @@ internal static partial class GranForestTests
         Check.Equal(before.Selected.Revision+1,moved.Selected.Revision);
         Check.Equal(before.Selected.Gameplay.Progression.Fatigue,moved.Selected.Gameplay.Progression.Fatigue);
         await Selector(socket,25);await LocalEntryTests.Send(socket,16,body,26);await EntryReplies(socket,26,id);
-        var selected=catalog.Selections.Single();Check.Equal(0U,selected.Hint);Check.True(selected.Eligible.IsEmpty);
+        var selected=catalog.Selections.Last();Check.Equal(0U,selected.Hint);Check.True(selected.Eligible.IsEmpty);
         var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;
         Check.Equal((byte)0,run.Definition!.MazeIndex);Check.True(run.Definition.QuestConnections.IsEmpty);
         Check.True(f.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.True(f.Account.Selected.Gameplay.Quests.Cleared.IsEmpty);

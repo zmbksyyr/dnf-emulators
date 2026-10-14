@@ -2,6 +2,10 @@
 
 实现：[LocalDungeonPackets](../../Server/src/Serve100.Protocol/LocalDungeonPackets.cs)；状态规则与范围见[Dungeon模块](../Modules/Dungeon.md)。所有整数小端，长度不含帧头。以下是匹配100客户端与当前固定启动器的线上格式，不能直接推广到未打补丁客户端。
 
+NOTI37正文为91字节：level:U8、累计EXP:U64、独立保留值:U32、SP:U16两份、TP:U16两份及70字节条件尾。SP偏移13/15，TP偏移17/19。原生RVA033FB3EB读取U64，当前资源兼容工具恢复该点的原生读法；旧87字节U32正文不再混用。NOTI28偏移4为真实难度U8，觉醒副本采用PVF明确指定难度，不能固定写0。
+
+觉醒地图的敌对APC保留原 `[ai character]` 行号（`AiScriptIndex`），NOTI29类别普通为5、Boss为8；业务分类仍为普通0/Boss3。RVA05270131与03B6E8A6确认APC的Boss类别8，不能把AIC模板放进普通monster索引。地图monster行的 `[dummy]` 与 `[boss]` 是独立标记；0528AC2D写dummy字段后继续读取类型。NOTI29按原普通monster行号及Type3发送，03B74377/03B6F5C7再从地图资源读取dummy属性，无额外线上dummy字段。
+
 ## 客户端请求
 
 莱诺参与的C39统计行仍使用原14字节格式：原生03CE3020..3060从对象virtual+88取得首U16类别（特定玩家子类另取+F0），03CE308D..3093从virtual+F8取得第二U16网络actor，03CE318A..31C1写出两字段；后两项U64/U16保持计数原义，不据此推断伤害或最终击杀者。实际无归属报告为ownerFFFF、N2，包含F111类别及前房生成的莱诺actor。本服仅接受已加载房间生成身份与正计数都匹配的已支持同伴参与报告（莱诺及石巨人塔2012/6114，模板和脚本行见模块约束），按既有NOTI38/37与任务包序回复；来源政策、跨房与永久凭据约束见[地图同伴参与的怪物击杀](../Modules/Dungeon.md#地图同伴参与的怪物击杀)。没有修改C39字节或将FFFF伪装为玩家ID。该字段依据复用研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E` 的原始字节与汇编；REA环境缺少JDK21，本轮没有新反编译或客户端动态验收。

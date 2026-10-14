@@ -134,22 +134,36 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         {var values=LocalGameplayResourceText.Integers(block);if(values.Length%2!=0||values.IsEmpty)throw new InvalidDataException("Invalid prerequisite answer pairs");for(int i=0;i<values.Length;i+=2){if(values[i+1] is <0 or >=255)throw new InvalidDataException("Answer branch out of range");answers.Add((IdValue(values[i]),(byte)values[i+1]));}}
         var collisions=LocalGameplayResourceText.Blocks(text,"collision quest").SelectMany(b=>LocalGameplayResourceText.Integers(b)).Select(IdValue).ToImmutableArray();
         int job=Job(LocalGameplayResourceText.Section(text,"job")),grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=Scalar("main quest",0);
-        if(grow is <-1 or >5 || awakening is <-1 or >3 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
+        // Native grow number indexes the selected branch in the class-change UI.
+        // It is not the high-nibble awakening stage.
+        if(grow is <-1 or >5 || awakening is <-1 or >5 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
         var targets=Targets(text,"target character");var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
         int chain=Scalar("job change quest",0);
+        if(chain is not (0 or 2 or 3 or 4))throw new InvalidDataException("Legacy or unknown class-change quest chain is unsupported");
         if(reward=="awakening type")
         {
             var rewardData=LocalGameplayResourceText.Integers(rewardText);
-            if(grade!="epic"||kind!=LocalQuestKind.ClearMap||rewardData.Length!=1||rewardData[0]!=1||!nonTargets.IsEmpty)throw new InvalidDataException("Unsupported advancement reward shape");
-            if(chain==2&&job>=0&&job is not (9 or 10)&&grow is >=1 and <=5&&awakening==0&&targets.IsEmpty)award=new((byte)job,(byte)grow);
-            else if(chain==0&&job==-1&&grow==-1&&awakening==-1&&targets.Length==1&&targets[0] is {Job:9 or 10,Grow:0,Awakening:-1} target)award=new((byte)target.Job,0);
-            else throw new InvalidDataException("Only exact PVF first-awakening branches are supported");
+            if(grade is not ("epic" or "achievement" or "realization")||kind is not (LocalQuestKind.ClearMap or LocalQuestKind.Seeking or LocalQuestKind.MeetNpc)
+                ||rewardData.Length!=1||rewardData[0] is <1 or >3||!nonTargets.IsEmpty||chain!=0&&chain!=rewardData[0]+1)
+                throw new InvalidDataException("Unsupported advancement reward shape");
+            byte stage=(byte)rewardData[0];
+            if(chain==0)
+            {
+                if(stage!=1||grade!="epic"||kind!=LocalQuestKind.ClearMap||job!=-1||grow!=-1||targets.Length!=1||targets[0] is not {Job:9 or 10,Grow:0,Awakening:-1})
+                    throw new InvalidDataException("Unsupported unchained advancement reward");
+                award=new(targets[0].Job,0,stage);
+            }
+            else
+            {
+                if(job<0&&targets.IsEmpty||stage<3&&grow<0&&targets.IsEmpty&&job is not (9 or 10))
+                    throw new InvalidDataException("Advancement reward has no character qualification");
+                award=new(job,grow,stage);
+            }
         }
         else
         {
-            if(chain!=0)throw new InvalidDataException("Class change or later awakening is unsupported");
             if(reward=="item")
             {
                 (rewards,rewardRows)=ItemRewards(rewardText);
@@ -157,7 +171,27 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons};
+            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,
+                CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+    }
+    private static ImmutableArray<LocalSkillQuestEffect> SkillEffects(string text)
+    {
+        var rows=ImmutableArray.CreateBuilder<LocalSkillQuestEffect>();
+        foreach(string block in LocalGameplayResourceText.Blocks(text,"check skill on clear"))
+        {
+            var matches=Regex.Matches(block,@"\G\s*(?<job>\d+)\s+(?<skill>\d+)\s+`(?<effect>sp discount|maximum refund)`\s*");
+            if(matches.Count==0||matches[^1].Index+matches[^1].Length!=block.Length)
+                throw new InvalidDataException("Unsupported quest skill effect syntax");
+            foreach(Match match in matches)
+            {
+                if(!byte.TryParse(match.Groups["job"].Value,out byte job)||job>15||!ushort.TryParse(match.Groups["skill"].Value,out ushort id)||id==0)
+                    throw new InvalidDataException("Quest skill effect target is out of range");
+                bool discount=match.Groups["effect"].Value=="sp discount";
+                if(rows.Any(row=>row.Job==job&&row.Id==id))throw new InvalidDataException("Duplicate quest skill effect target");
+                rows.Add(new(job,id,discount,!discount));
+            }
+        }
+        return rows.ToImmutable();
     }
     // Native100/fd59e68 QuestItemRewards: template [job] job grow count;
     // unconditioned rows are template count, and only0 0 is a gold placeholder.

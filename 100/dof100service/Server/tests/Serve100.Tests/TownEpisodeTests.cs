@@ -1,0 +1,93 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class TownEpisodeTests
+{
+    internal const string EnterBody="52000000007F01F0000516000000040052E2F50500";
+    internal const string ReturnBody="16000000049102F200055200000000006001000000";
+    internal static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Town episode native NPC target body16 preserves kind0 without ordinary route fallback",Wire);
+        yield return("Town episode NPC pair composes accepted quest destination level fixed arrival and postcompletion return",Routes);
+    }
+    internal static LocalTownRoutes Catalog(bool brokenNpc=false,bool missingSource=false)
+    {
+        var towns=new Dictionary<ushort,string>
+        {
+            [38]="[area]\n0 `synthetic/out.map`\n[/area]\n[area]\n1 `synthetic/home.map`\n`[gate]` 450 234\n[/area]\n",
+            [22]="[area]\n4 `synthetic/jelva.map`\n[permission]\n[need level]\n85\n[need quest]\n3779\n[/need quest]\n[/permission]\n[/area]\n",
+            [82]="[area]\n0 `synthetic/episode.map`\n[permission]\n[need level]\n95\n[off quest]\n6423\n[/off quest]\n[in progress quest]\n6420\n[/in progress quest]\n[/permission]\n[/area]\n"
+        };
+        var maps=new Dictionary<string,string>
+        {
+            ["synthetic/out.map"]="[town movable area]\n0 0 20 20 38 1\n[/town movable area]\n",
+            ["synthetic/home.map"]="[town movable area]\n858 103 30 300 38 0 433 311 0 0 -1 -1\n[/town movable area]\n",
+            ["synthetic/jelva.map"]=missingSource?"":"[NPC]\n352 `[left]` 657 212 0\n[/NPC]\n",
+            ["synthetic/episode.map"]="[NPC]\n100000338 `[right]` 383 210 0\n[/NPC]\n"
+        };
+        var npcs=new Dictionary<uint,string>
+        {
+            [352]="[role]\n`[move town]` 100000338\n[/role]\n[npc role data]\n`[move town]`\n[in progress quest]\n6420\n[/in progress quest]\n[open quest]\n6420 6421 6422\n[/open quest]\n[close quest]\n6423\n[/close quest]\n[/npc role data]\n",
+            [100000338]="[role]\n`[move town]` "+(brokenNpc?"353":"352")+"\n[/role]\n"
+        };
+        return LocalTownRoutes.ParseCatalog(towns,maps,npcDefinitions:npcs);
+    }
+    private static Task Wire()
+    {
+        var enter=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(EnterBody));
+        Check.Equal(82u,enter.Town);Check.Equal((ushort)383,enter.X);Check.Equal((ushort)240,enter.Y);
+        Check.Equal(100000338u,enter.CanonicalTargetNpcId);Check.Equal((byte)0,enter.CanonicalSeriaWarpKind);
+        var leave=LocalEntryPackets.ReadTownChangeRequest(Convert.FromHexString(ReturnBody));
+        Check.Equal(22u,leave.Town);Check.Equal((byte)4,leave.Area);Check.Equal(352u,leave.CanonicalTargetNpcId);
+        foreach(int at in new[]{15,20})
+        {
+            byte[] body=Convert.FromHexString(EnterBody);body[at]=1;
+            Check.Equal(0u,LocalEntryPackets.ReadTownChangeRequest(body).CanonicalTargetNpcId);
+        }
+        Check.True(!LocalTownRules.ValidChangeFields(new(82,0,383,240,5,22,4){TransitionKind=5,TargetNpcId=100000338}));
+        return Task.CompletedTask;
+    }
+    private static Task Routes()
+    {
+        var routes=Catalog();var sourcePoint=new LocalTownPoint(22,4,640,230,5);var to=new LocalTownPoint(82,0,383,240,5);
+        var c=TownRouteCatalogTests.Character(100,3779) with {Town=22,Area=4,X=640,Y=230};
+        Check.True(!routes.AllowsNpcWarp(c,sourcePoint,to,100000338));
+        var started=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(6420,new("SYNTHETIC",[1],ImmutableHashSet<string>.Empty))}}};
+        Check.True(routes.AllowsNpcWarp(started,sourcePoint,to,100000338));
+        var completed=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(6420,1)}}};
+        Check.True(routes.AllowsNpcWarp(completed,sourcePoint,to,100000338));
+        Check.True(!routes.AllowsTransition(completed,sourcePoint,to));
+        Check.True(!routes.AllowsNpcWarp(completed,sourcePoint,to,352));
+        Check.True(!routes.AllowsNpcWarp(completed,sourcePoint,to with {X=384},100000338));
+        Check.True(!routes.AllowsNpcWarp(completed,sourcePoint with {Area=3},to,100000338));
+        Check.True(!routes.AllowsNpcWarp(completed with {Level=94},sourcePoint,to,100000338));
+        Check.True(!Catalog(brokenNpc:true).AllowsNpcWarp(completed,sourcePoint,to,100000338));
+        Check.True(!Catalog(missingSource:true).AllowsNpcWarp(completed,sourcePoint,to,100000338));
+        var finished=completed with {Gameplay=completed.Gameplay with {Quests=completed.Gameplay.Quests with
+            {Cleared=completed.Gameplay.Quests.Cleared.Add(6423,1)}}};
+        Check.True(!routes.AllowsNpcWarp(finished,sourcePoint,to,100000338));
+        var inside=finished with {Town=82,Area=0,X=383,Y=240};
+        Check.True(routes.AllowsNpcWarp(inside,to,new(22,4,657,242,5),352));
+        Check.True(!routes.AllowsPosition(inside,to));
+        var noOutsidePermission=inside with {Gameplay=inside.Gameplay with {Quests=inside.Gameplay.Quests with
+            {Cleared=inside.Gameplay.Quests.Cleared.Remove(3779)}}};
+        Check.True(!routes.AllowsNpcWarp(noOutsidePermission,to,new(22,4,657,242,5),352));
+        return Task.CompletedTask;
+    }
+    internal static void Actual(LocalTownRoutes routes)
+    {
+        var sourcePoint=new LocalTownPoint(22,4,657,242,5);var to=new LocalTownPoint(82,0,383,240,5);
+        var c=TownRouteCatalogTests.Character(100,3779,6420) with {Town=22,Area=4,X=657,Y=242};
+        Check.True(routes.AllowsNpcWarp(c,sourcePoint,to,100000338),"Actual NPC352 must enter episode via NPC100000338");
+        Check.True(!routes.AllowsTransition(c,sourcePoint,to));
+        var finished=c with {Town=82,Area=0,X=383,Y=240,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Cleared=c.Gameplay.Quests.Cleared.Add(6423,1)}}};
+        Check.True(!routes.AllowsPosition(finished,to));
+        Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint,352),"Actual completed episode must allow its explicit return NPC");
+    }
+}

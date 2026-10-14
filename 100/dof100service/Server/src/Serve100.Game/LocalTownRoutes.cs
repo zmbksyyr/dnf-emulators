@@ -4,6 +4,7 @@ public sealed record LocalTownPoint(ushort Town, ushort Area, ushort X, ushort Y
 public sealed record LocalSceneTransition(ushort CharacterId, LocalTownPoint From, LocalTownPoint To, bool RoomReturn)
 {
     public byte TransitionKind { get; init; }
+    public uint TargetNpcId { get; init; }
 }
 
 /// <summary>Resource-backed local routes; unknown resources never grant a route.</summary>
@@ -17,6 +18,7 @@ public interface ILocalTownRoutes
     bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         AllowsTransition(from, to, character.Level);
     bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
+    bool AllowsNpcWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, uint targetNpcId) => false;
     bool RecordsRoomReturnFrom(ushort town, ushort area) => true;
     bool HasNpc(LocalCharacter character, LocalQuestNpcRangeTarget target) => false;
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
@@ -30,6 +32,7 @@ public sealed record LocalTownChangeCommand(uint Town, byte Area, ushort X, usho
     uint PreviousTown, byte PreviousArea) : SessionCommand
 {
     public byte TransitionKind { get; init; }
+    public uint TargetNpcId { get; init; }
 }
 public sealed record LocalRoomReturnCommand : SessionCommand;
 public sealed record LocalMotionCommand(ushort X, ushort Y, byte GridDirection, ushort Speed,
@@ -44,13 +47,15 @@ public static class LocalTownRules
         && (motion.VisualState == 6 || motion.StateParameter == 0);
     public static bool ValidChangeFields(LocalTownChangeCommand command) => command.Town <= byte.MaxValue
         && command.PreviousTown <= byte.MaxValue && command.X <= short.MaxValue && command.Y <= short.MaxValue
-        && command.Direction <= 7 && command.TransitionKind is 0 or 5 or 6;
+        && command.Direction <= 7 && command.TransitionKind is 0 or 5 or 6
+        && (command.TargetNpcId==0 || command.TransitionKind==0);
     public static bool SameArea(LocalTownPoint left, LocalTownPoint right) => left.Town == right.Town && left.Area == right.Area;
     public static bool Replay(LocalAccountSnapshot state, LocalTownPoint destination, LocalTownPoint origin, bool roomReturn,
-        byte transitionKind=0)
+        byte transitionKind=0,uint targetNpcId=0)
         => state.Selected is { } selected && state.LastSceneTransition is { } previous
         && previous.CharacterId == selected.Id && previous.RoomReturn == roomReturn
         && previous.TransitionKind == transitionKind
+        && previous.TargetNpcId == targetNpcId
         && previous.To == destination && previous.From.Town == origin.Town && previous.From.Area == origin.Area
         && selected.Town == previous.To.Town && selected.Area == previous.To.Area;
 }

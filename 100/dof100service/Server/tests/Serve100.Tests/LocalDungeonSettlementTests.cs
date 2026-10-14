@@ -21,10 +21,12 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
+        yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
         yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
         yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
         yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
         yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
+        yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
         yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",RetryTcp);
@@ -54,7 +56,7 @@ internal static class LocalDungeonSettlementTests
         Check.Bytes([1,1,147,1],LocalDungeonSettlementPackets.BossConfirmed(403));Check.Bytes([1,0,147,1],LocalDungeonSettlementPackets.ObjectConfirmed(403));
         Check.Bytes([0,0],LocalDungeonSettlementPackets.ConfirmationRejected());Check.Bytes([0],LocalDungeonSettlementPackets.Entry());
         Check.Bytes(Convert.FromHexString("00443322110017010134124433221100"),LocalDungeonSettlementPackets.PlayResult(0x1234,0x11223344,23));
-        var expectedProfile=new byte[87];Convert.FromHexString("0264000000000000000700070003000300").CopyTo(expectedProfile,0);
+        var expectedProfile=new byte[91];Convert.FromHexString("026400000000000000000000000700070003000300").CopyTo(expectedProfile,0);
         Check.Bytes(expectedProfile,LocalDungeonSettlementPackets.CharacterState(2,100,7,3));
         // Independent fixed offsets documented by the native consumer, not another builder.
         var expectedReward=new byte[261];expectedReward[4]=1;expectedReward[139]=1;expectedReward[195]=1;
@@ -138,7 +140,7 @@ internal static class LocalDungeonSettlementTests
             return actual;
         }
     }
-    private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,uint initialExperience=0,
+    private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,ulong initialExperience=0,
         ILocalQuestCatalog? quests=null,Guid? owner=null,CancellationToken token=default,ILocalAssetCarryPolicy? carryPolicy=null)
     {
         string path=System.IO.Path.Combine(Program.Work,"settlement-"+name+"-"+Guid.NewGuid().ToString("N")+".sqlite");
@@ -183,6 +185,24 @@ internal static class LocalDungeonSettlementTests
         var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),rewards,paidRewards);
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
+    }
+    private static async Task RestrictedRewards()
+    {
+        var f=await Seed("advancement-no-rewards");
+        f.Run=f.Run with {Definition=f.Run.Definition! with {DisableExperience=true,DisableDrops=true,DisableClearReward=true,UsesOrdinaryRewards=false}};
+        var free=new CardRewards();var paid=new PaidRewards();
+        await Kill(f,402);await Kill(f,403);
+        Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(0,free.Calls.Count);Check.Equal(0,paid.Calls.Count);
+        Check.Equal(LocalDungeonSettlementStatus.Layout,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(LocalDungeonSettlementStatus.EmptyPaidCard,(await Execute(f,Paid(),rewards:free,paidRewards:paid)).Result);
+        Check.Equal(0L,f.Assets.Gold);
+        var ordinary=await RewardFixture("advancement-forbidden-plan",new CardRewards());
+        ordinary.Run=ordinary.Run with {Definition=ordinary.Run.Definition! with {UsesOrdinaryRewards=false}};
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(ordinary,Free())).Result);
     }
     private static async Task Storage()
     {
@@ -309,6 +329,18 @@ internal static class LocalDungeonSettlementTests
         using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=$id";
         command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.Parameters.AddWithValue("$id",f.Account.Selected!.Id);
         Check.Equal(1,command.ExecuteNonQuery());
+    }
+    private static async Task DummyBossCleanup()
+    {
+        var f=await Seed("dummy-apc-boss",new(0,0,901,[new(63821,50,3){Dummy=true},new(2005,50,3){AiScriptIndex=1}]));
+        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Dummy cannot replace the real boss dependency");
+        await Kill(f,403);Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
+        await Cleanup(f,402);Check.True(f.Run.DungeonCleared);
+        var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402);
+        Check.Equal((ushort)403,proof.CleanupBossActor);Check.Equal(0U,proof.ExperienceAward);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);
+        var only=await Seed("dummy-no-real-boss",new(0,0,901,[new(107009972,100,3){Dummy=true}]));
+        CombatRejected(await Combat(only,Death(402,ushort.MaxValue)),"A cinematic dummy needs its separate proven event source");
     }
     private static async Task BossCleanup()
     {
@@ -769,7 +801,7 @@ internal static class LocalDungeonSettlementTests
             BinaryPrimitives.WriteUInt16LittleEndian(expectedDrop.AsSpan(127),ushort.MaxValue);
             BinaryPrimitives.WriteUInt16LittleEndian(expectedDrop.AsSpan(129),player);expectedDrop[133]=255;
             Check.Bytes(expectedDrop,(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);
-            var ordinaryExperience=new byte[87];Convert.FromHexString("0128000000000000000700070003000300").CopyTo(ordinaryExperience,0);
+            var ordinaryExperience=new byte[91];Convert.FromHexString("012800000000000000000000000700070003000300").CopyTo(ordinaryExperience,0);
             Check.Bytes(ordinaryExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);sequence++;
             Check.True(owner.Snapshot.Get<LocalDungeonState>()!.DeadActors.Contains(402));
             Check.Equal(40U,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Experience);
@@ -787,10 +819,10 @@ internal static class LocalDungeonSettlementTests
             Check.Equal((ushort)403,owner.Snapshot.Get<LocalDungeonPendingConfirmationState>()!.Confirmations.Single().Actor);
             await LocalEntryTests.Send(client,39,Death(403,player).CompleteBody.ToArray(),sequence);
             Check.Bytes([147,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);
-            var expectedExperience=new byte[87];expectedExperience[0]=2;
-            BinaryPrimitives.WriteUInt32LittleEndian(expectedExperience.AsSpan(1),120);
-            foreach(int offset in new[]{9,11})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),11);
-            foreach(int offset in new[]{13,15})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),3);
+            var expectedExperience=new byte[91];expectedExperience[0]=2;
+            BinaryPrimitives.WriteUInt64LittleEndian(expectedExperience.AsSpan(1),120);
+            foreach(int offset in new[]{13,15})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),11);
+            foreach(int offset in new[]{17,19})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),3);
             Check.Bytes(expectedExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);sequence++;
             await LocalEntryTests.Send(client,39,Death(404,ushort.MaxValue).CompleteBody.ToArray(),sequence);
             Check.Bytes([148,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);sequence++;
@@ -1156,10 +1188,10 @@ internal static class LocalDungeonSettlementTests
     private static async Task FreeGoldWeight()
     {
         var room=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3),new(13,1,1),new(14,1,2),new(15,1,0)]);
-        var f=await Seed("free-cleanup-weight",room,uint.MaxValue);await Kill(f,403);
+        var f=await Seed("free-cleanup-weight",room,ulong.MaxValue);await Kill(f,403);
         foreach(ushort actor in new ushort[]{402,404,405})await Kill(f,actor);
         await Cleanup(f,406);
-        Check.Equal(uint.MaxValue,f.Account.Selected!.Gameplay.Progression.Experience);Check.True(f.Run.DungeonCleared);
+        Check.Equal(ulong.MaxValue,f.Account.Selected!.Gameplay.Progression.Experience);Check.True(f.Run.DungeonCleared);
         foreach(ushort actor in new ushort[]{402,403,404,405})
             Check.Equal(0U,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,actor).ExperienceAward);
         Check.Equal((ushort)403,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,406).CleanupBossActor);
@@ -1167,7 +1199,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(1,catalog.Calls.Count);Check.Equal((f.Run.RunId,9U),catalog.Calls[0]);Check.Equal(0L,f.Assets.Gold);
         await Execute(f,new LocalDungeonCardLayoutCommand(),rewards:catalog);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:catalog)).Result);Check.Equal(37L,f.Assets.Gold);
-        Check.Equal(uint.MaxValue,f.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(ulong.MaxValue,f.Account.Selected.Gameplay.Progression.Experience);
     }
     private static async Task EmptyPaid()
     {
@@ -1813,7 +1845,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(account.Selected.Gameplay.Progression.Fatigue,f.Account.Selected.Gameplay.Progression.Fatigue);
         Check.Equal(account.Selected.Gameplay.Progression.FatigueDay,f.Account.Selected.Gameplay.Progression.FatigueDay);
         Check.Equal(assets.Gold,f.Assets.Gold);Check.Equal(assets.Coin,f.Assets.Coin);Check.Equal(assets.Cera,f.Assets.Cera);
-        long returnedRevision=f.Account.Selected.Revision;uint experience=f.Account.Selected.Gameplay.Progression.Experience;
+        long returnedRevision=f.Account.Selected.Revision;ulong experience=f.Account.Selected.Gameplay.Progression.Experience;
         Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(2))).Result);
         Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(3))).Result);
         Check.Equal(returnedRevision,f.Account.Selected.Revision);Check.Equal(experience,f.Account.Selected.Gameplay.Progression.Experience);

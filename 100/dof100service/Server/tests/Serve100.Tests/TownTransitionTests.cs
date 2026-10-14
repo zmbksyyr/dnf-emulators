@@ -31,6 +31,7 @@ internal static partial class TownTransitionTests
     {
         foreach(var test in CatalogCases()) yield return test;
         foreach(var test in RangeCases()) yield return test;
+        yield return("Town episode real TCP NPC entry refusal replay reconnect and completed-quest return",EpisodeNpcRoundTrip);
         yield return("Town transition synthetic1418 complete frames CRC and mailbox distinction",IndependentFrames);
         yield return("Town transition real TCP room exit motion and area return commit actual coordinates",RoundTrip);
         yield return("Town transition synthetic native35 grid8 and grid9 save XY speed without replacing scene direction",NativePositionAxis);

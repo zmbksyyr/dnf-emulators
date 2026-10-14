@@ -15,6 +15,10 @@ public sealed record LocalTownChangeRequest(uint Town, byte Area, ushort X, usho
     // and kind5/6. Retain the historical DTO and unrelated six-byte tails.
     public byte CanonicalSeriaWarpKind => OpaqueTail.Length==6 && OpaqueTail.AsSpan(0,5).IndexOfAnyExcept((byte)0)<0
         && OpaqueTail[5] is 5 or 6 ? OpaqueTail[5] : (byte)0;
+    // NPC confirmation window 0x543 writes target NPC U32 at body16;
+    // previousArea's high byte and transfer kind remain zero.
+    public uint CanonicalTargetNpcId => OpaqueTail.Length==6 && OpaqueTail[0]==0 && OpaqueTail[5]==0
+        ?System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(OpaqueTail.AsSpan(1,4)):0;
 }
 public sealed record LocalPositionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed);
 public sealed record LocalMotionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed,
@@ -34,7 +38,7 @@ public sealed record LocalStatsView(uint HpMax, uint MpMax, ushort Strength, ush
 /// </summary>
 public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte Level, byte GrowType,
     uint Created, byte[] Stats, bool TutorialDone, byte Town=38, byte Area=1, ushort X=450,
-    ushort Y=234, byte Direction=5, byte AreaState=3, uint Experience=0,
+    ushort Y=234, byte Direction=5, byte AreaState=3, ulong Experience=0,
     ushort FatigueUsed=0, ushort FatigueLimit=156, LocalWeaponView? Weapon=null)
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
@@ -351,7 +355,7 @@ public static class LocalEntryPackets
     public static byte[] Mode1(LocalCharacterView character,bool full=false)
     {
         Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(0).U8(0).Raw(new byte[16])
-            .U16(character.Id).U32(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
+            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
         EquipmentRows(writer,full?Equipment(character):[]);
         // Binding retains the existing actor; full creates the saved weapon.
         writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255);
@@ -363,7 +367,7 @@ public static class LocalEntryPackets
     public static byte[] Mode3(LocalCharacterView character)
     {
         Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(0).U8(0).Raw(new byte[8])
-            .U16(character.Id).U32(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
+            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
         EquipmentRows(writer,Equipment(character));
         return writer.U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)

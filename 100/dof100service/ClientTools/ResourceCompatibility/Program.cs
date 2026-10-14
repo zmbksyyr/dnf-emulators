@@ -43,7 +43,7 @@ internal static class Program
         }
         catch (Exception error)
         {
-            string reason = "贴图、音乐与音效资源兼容启动失败：" + error.Message;
+            string reason = "客户端资源及经验兼容启动失败：" + error.Message;
             try { Log("ERROR " + error); } catch { }
             Console.Error.WriteLine(reason);
             if (logPath.Length != 0) Console.Error.WriteLine("日志：" + logPath);
@@ -208,7 +208,8 @@ internal static class Program
                         () => { target.Verify(false); return target.Exited; },
                         () => SoundPathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => NpkCompatibility.TryInstall(target, ResourceRoot(options.Client)),
-                        () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)));
+                        () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
+                        () => ExperienceCompatibility.TryInstall(target));
                     if (!live)
                         Log($"OWNED_CLIENT_EXITED_DURING_RESOURCE_WAIT pid={target.Identity.Pid} createdFileTime={target.Identity.Created} exitFileTime={target.Exited}; 保留持有句柄用于后代归属校验，继续等待存活客户端。");
                 }

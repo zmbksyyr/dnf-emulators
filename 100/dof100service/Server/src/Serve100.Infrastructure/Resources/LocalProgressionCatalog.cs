@@ -10,6 +10,7 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
     private readonly object _gate=new();
     private ImmutableArray<long> _thresholds;
     private ImmutableDictionary<byte,ushort>? _sp;
+    private ImmutableDictionary<byte,ushort>? _tp;
     private readonly Dictionary<byte,LocalGrowthTable> _growth=[];
     public int Prepare(IEnumerable<byte> jobs)
     {
@@ -28,14 +29,16 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
     private void Tables()
     {
         if(!_thresholds.IsDefault)return;
-        var thresholds=ParseThresholds(resources.ReadText("character/exptable.tbl",1024*1024));
-        var points=ParseSkillPoints(resources.ReadText("etc/sptable.etc",1024*1024));
-        _thresholds=thresholds;_sp=points;
+        var thresholds=ValidateThresholds(resources.ReadExperienceThresholds(1024*1024));
+        var points=ParsePointTables(resources.ReadText("etc/sptable.etc",1024*1024));
+        _thresholds=thresholds;_sp=points.Sp;_tp=points.Tp;
     }
     public long ThresholdForNext(byte level)
     {lock(_gate){if(_thresholds.IsDefault)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return level is 0 || level>_thresholds.Length ? long.MaxValue : _thresholds[level-1];}}
     public ushort SkillPointsAtLevel(byte level)
     {lock(_gate){if(_sp is null)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return _sp.TryGetValue(level,out ushort points)?points:throw new InvalidDataException("PVF SP award is absent for level");}}
+    public ushort TraitPointsAtLevel(byte level)
+    {lock(_gate){if(_tp is null)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return level is >0 and <50 ? (ushort)0 : _tp.TryGetValue(level,out ushort points)?points:throw new InvalidDataException("PVF TP award is absent for level");}}
     public LocalCharacterStats Growth(byte job,byte level,byte growType,LocalCharacterStats saved)
     {
         lock(_gate)
@@ -52,20 +55,39 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
     }
     public static ImmutableArray<long> ParseThresholds(string text)
     {
-        var rows=Regex.Matches(text,@"(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])").Select(m=>
+        var rows=Regex.Matches(text,@"\S+").Select(m=>
             long.TryParse(m.Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out long n) && n>=0
-            ? n : throw new InvalidDataException("Invalid PVF experience threshold")).Take(LocalProgressionRules.MaximumLevel).ToImmutableArray();
-        if(rows.IsEmpty || rows.Zip(rows.Skip(1)).Any(pair=>pair.First>pair.Second))throw new InvalidDataException("PVF experience table is empty or not monotonic");return rows;
+            ? n : throw new InvalidDataException("Invalid PVF experience threshold")).ToImmutableArray();
+        return ValidateThresholds(rows);
+    }
+    internal static ImmutableArray<long> ValidateThresholds(ImmutableArray<long> rows)
+    {
+        if(rows.IsDefault || rows.Length<LocalProgressionRules.MaximumLevel || rows.Any(n=>n<0)
+            || rows.Zip(rows.Skip(1)).Any(pair=>pair.First>pair.Second))
+            throw new InvalidDataException("PVF experience table is incomplete or not monotonic");
+        return rows.Take(LocalProgressionRules.MaximumLevel).ToImmutableArray();
     }
     public static ImmutableDictionary<byte,ushort> ParseSkillPoints(string text)
+        =>ParsePoints(text,"sp table");
+    internal static (ImmutableDictionary<byte,ushort> Sp,ImmutableDictionary<byte,ushort> Tp) ParsePointTables(string text)
     {
-        var values=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"sp table"));
-        if(values.IsDefaultOrEmpty || values.Length%2!=0)throw new InvalidDataException("SP table requires complete level/award pairs");
+        var sp=ParseSkillPoints(text);var tp=ParsePoints(text,"tp table");
+        for(int level=1;level<=LocalProgressionRules.MaximumLevel;level++)
+        {
+            if(!sp.ContainsKey((byte)level))throw new InvalidDataException("PVF SP award is absent for supported level");
+            if(level>=50 && !tp.ContainsKey((byte)level))throw new InvalidDataException("PVF TP award is absent for supported level");
+        }
+        return(sp,tp);
+    }
+    private static ImmutableDictionary<byte,ushort> ParsePoints(string text,string tag)
+    {
+        var values=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,tag));
+        if(values.IsDefaultOrEmpty || values.Length%2!=0)throw new InvalidDataException(tag+" requires complete level/award pairs");
         var rows=ImmutableDictionary.CreateBuilder<byte,ushort>();
         for(int i=0;i<values.Length;i+=2)
         {
             if(values[i] is <=0 or >byte.MaxValue || values[i+1] is <0 or >ushort.MaxValue
-                || !rows.TryAdd((byte)values[i],(ushort)values[i+1]))throw new InvalidDataException("Invalid or duplicate SP table row");
+                || !rows.TryAdd((byte)values[i],(ushort)values[i+1]))throw new InvalidDataException("Invalid or duplicate "+tag+" row");
         }
         return rows.ToImmutable();
     }

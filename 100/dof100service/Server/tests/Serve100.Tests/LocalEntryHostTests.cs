@@ -52,6 +52,7 @@ internal static class LocalEntryHostTests
         byte[] boundedScript=LocalEntryModule.ReadChannelScript(channelScript);Check.True(boundedScript.Length>0);
         using var resources=new PvfResourceProvider(pvf,profile);
         var resourceProbe=resources.Probe(effective.PvfProbe);
+        Level100ResourceTests.ActualResources(resources);
         var templates=new LocalCharacterTemplates(resources);int prepared=templates.Prepare();
         var template=templates.Get(0) ?? throw new InvalidDataException("Actual matching PVF has no job0 template");
         var actualStarterQuests=LocalGameplayRulesTests.ActualStarterQuests(resources,template);
@@ -66,6 +67,7 @@ internal static class LocalEntryHostTests
             Check.Equal(initial.Sources.Single(s=>s.Id==expected.Id).Active,definition.Active);
         }
         CheckOrdinarySkillPurchases(resources,skillCatalog,initial);
+        LocalGameplayRulesTests.ActualAdvancementSkills(resources,skillCatalog);
         var questIndex=resources.ReadIndex("quest",1024*1024);
         Check.Equal("list/quest.lst",questIndex.SourcePath);
         var independentQuestIndex=new Dictionary<long,string>();
@@ -138,7 +140,7 @@ internal static class LocalEntryHostTests
             foreach(var pair in template.Stats.Values)Check.Equal(pair.Value,saved.Get(pair.Key));
             var gameplay=JsonSerializer.Deserialize<LocalGameplayProfile>(Text(database,"SELECT gameplay_json FROM local_entry_characters"))!;
             Check.True(gameplay.Initialized);Check.Equal(initial.Sp,gameplay.Progression.Sp);Check.Equal((ushort)0,gameplay.Progression.Tp);
-            Check.Equal(0U,gameplay.Progression.Experience);Check.Equal((byte)0,gameplay.Progression.GrowType);
+            Check.Equal(0UL,gameplay.Progression.Experience);Check.Equal((byte)0,gameplay.Progression.GrowType);
             Check.Equal(initial.Skills.Length,gameplay.Skills.Length);foreach(var skill in initial.Skills)Check.Equal(skill,gameplay.Skills.Single(s=>s.Id==skill.Id));
             Check.Equal(0L,Scalar(database,"SELECT gold FROM local_entry_characters"));Check.Equal(0L,Scalar(database,"SELECT coin FROM local_entry_characters"));
             Check.Equal(152L,Scalar(database,"SELECT personal_capacity FROM local_entry_characters"));
@@ -520,10 +522,10 @@ internal static class LocalEntryHostTests
     private static string HashBytes(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes));
     private static void AssertInitialActor(byte[] body,ushort id,LocalCharacterTemplate template,InitialSkills initial)
     {
-        var actor=LocalEntryTests.WalkActor(body,1);Check.Equal(id,actor.Id);Check.Equal(0U,actor.Experience);Check.Equal(0,actor.Wear.Count);
+        var actor=LocalEntryTests.WalkActor(body,1);Check.Equal(id,actor.Id);Check.Equal(0UL,actor.Experience);Check.Equal(0,actor.Wear.Count);
         Check.Equal((uint)template.Stats.Get("hp_max"),BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));
         Check.Equal((uint)template.Stats.Get("mp_max"),BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));
-        var r=new InitialCursor(body);r.Byte(1);r.Word(1);r.Byte(0);r.Byte(0);r.Zero(16);r.Word(id);r.Dword(0);
+        var r=new InitialCursor(body);r.Byte(1);r.Word(1);r.Byte(0);r.Byte(0);r.Zero(16);r.Word(id);r.Qword(0);
         r.Dword(92);Check.Bytes(actor.Stats,r.Raw(92));r.Byte(0);r.Byte(0);r.Dword(0);
         r.Word(id);r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
         for(int tree=0;tree<2;tree++)
@@ -595,7 +597,7 @@ internal static class LocalEntryHostTests
             Check.True(index.Entries.TryGetValue(id,out string? path),"Projected quest must exist in the actual PVF index");
             var q=LocalQuestCatalog.Parse(id,resources.ReadText(path!,1024*1024));
             Check.True(q.UnsupportedReason is null && q.Kind!=LocalQuestKind.Unsupported);
-            Check.True(q.MinimumLevel<=1 && q.MaximumLevel>=1 && q.Job is -1 or 0 && q.Grow is -1 or 0 && q.Awakening is -1 or 0);
+            Check.True(q.MinimumLevel<=1 && q.MaximumLevel>=1 && q.Job is -1 or 0 && q.Grow is -1 or 0);
             Check.Equal((ushort)0,q.Parent);Check.True(q.Required.IsEmpty && q.Answers.IsEmpty);
             bool Matches(LocalQuestTarget t)=>(t.Job<0||t.Job==0)&&(t.Grow<0||t.Grow==0)&&(t.Awakening<0||t.Awakening==0);
             Check.True(q.Targets.IsEmpty || q.Targets.Any(Matches));Check.True(!q.NonTargets.Any(Matches));
@@ -608,7 +610,9 @@ internal static class LocalEntryHostTests
         public byte[] Raw(int count)
         {if(count<0 || count>body.Length-Offset)throw new InvalidDataException("Truncated initial field at "+Offset);byte[] bytes=body.AsSpan(Offset,count).ToArray();Offset+=count;return bytes;}
         public byte U8()=>Raw(1)[0];public ushort U16()=>BinaryPrimitives.ReadUInt16LittleEndian(Raw(2));public uint U32()=>BinaryPrimitives.ReadUInt32LittleEndian(Raw(4));
+        public ulong U64()=>BinaryPrimitives.ReadUInt64LittleEndian(Raw(8));
         public void Byte(byte expected)=>Check.Equal(expected,U8());public void Word(ushort expected)=>Check.Equal(expected,U16());public void Dword(uint expected)=>Check.Equal(expected,U32());
+        public void Qword(ulong expected)=>Check.Equal(expected,U64());
         public void Zero(int count)=>Check.True(Raw(count).All(b=>b==0),"Nonzero reserved initial bytes");
         public void End(){if(Offset!=body.Length)throw new InvalidDataException("Unread initial body bytes at "+Offset);}
     }
@@ -624,8 +628,8 @@ internal static class LocalEntryHostTests
         var mode1=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)1,mode1.Body[0]);
         LocalEntryTests.AssertEmptyActorBody(mode0.Body,0,id,"HOSTENTRY");
         AssertInitialActor(mode1.Body,id,template,initial);
-        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(27)));
-        Check.Equal(checked((uint)template.Stats.Get("hp_max")),BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));
+        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));
+        Check.Equal(checked((uint)template.Stats.Get("hp_max")),BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
         // ReadExpected checks the expected sequence and native marker16 header
         // or independent bitwise CRC before decoding each actual TCP frame. Expectations come from the
         // original complete pair and fixed native builder, not the Next writer.
@@ -688,7 +692,7 @@ internal static class LocalEntryHostTests
     {
         Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
         var mode3=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)3,mode3.Body[0]);
-        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode3.Body.AsSpan(19)));
+        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode3.Body.AsSpan(23)));
         LocalEntryTests.AssertEmptyActorBody(mode3.Body,3,id,hp:checked((uint)template.Stats.Get("hp_max")),mp:checked((uint)template.Stats.Get("mp_max")));
     }
     private static async Task HeartbeatBarrier(Socket socket,ushort sequence)
