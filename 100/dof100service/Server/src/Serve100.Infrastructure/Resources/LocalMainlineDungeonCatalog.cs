@@ -74,6 +74,16 @@ internal sealed class LocalMainlineDungeonCatalog
                 for(int at=0;at+1<values.Length;at+=2)if(values[at]>0)mainline.Add((uint)values[at]);
             }
         }
+        // Mainline parents can connect a maze through a non-epic child (3511).
+        // Include the prepared dependency closure; never promote arbitrary side quests.
+        var pending=new Queue<ushort>(mainlineQuests);
+        while(pending.TryDequeue(out ushort id))
+        {
+            if(quests.Get(id) is not {} quest)continue;
+            mainline.UnionWith(quest.DestinationDungeons.Select(value=>(uint)value));
+            foreach(ushort dependency in quest.Children.Concat(quest.Required.SelectMany(group=>group)).Concat(quest.Answers.Select(answer=>answer.Quest)))
+                if(mainlineQuests.Add(dependency))pending.Enqueue(dependency);
+        }
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
         var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));

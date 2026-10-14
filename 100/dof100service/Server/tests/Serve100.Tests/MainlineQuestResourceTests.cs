@@ -27,7 +27,7 @@ internal static class MainlineQuestResourceTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return ("Mainline quest repeated identical job and dungeon metadata preserve restrictions and reject conflicting declarations",RepeatedMetadata);
+        yield return ("Mainline quest repeated identical job dungeon and parent metadata preserve restrictions and reject conflicting declarations",RepeatedMetadata);
     }
 
     // Reuse the mainline resource case's already prepared quest catalog.
@@ -64,6 +64,17 @@ internal static class MainlineQuestResourceTests
             "\n[level]\n44 255"})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3320,Quest+conflict));
         Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3320,restricted+"\n[job]\n`[all]`"));
+        string child=Quest+"\n[main quest]\n3492\n";
+        Check.Equal((ushort)3492,LocalQuestCatalog.Parse(3511,child+"[main quest]\n3492\n").Parent);
+        foreach(string declaration in new[]{"3494","3492 3494","","-1","30000"})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3511,child+"[main quest]\n"+declaration+"\n"));
+        string movie=Quest.Replace("`[epic]`","`[sub]`").Replace("`[clear map]`","`[look cinematic]`")
+            .Replace("92120","2123").Replace("141 -1","163 -1")+"\n[main quest]\n3494\n";
+        Check.Equal(LocalQuestKind.Cinematic,LocalQuestCatalog.Parse(3817,movie).Kind);
+        foreach(string invalid in new[]{movie.Replace("3494","3492"),movie.Replace("2123","2124"),
+            movie.Replace("163 -1","164 -1"),movie.Replace("`[sub]`","`[normal]`")})
+            Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3817,invalid));
+        Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3819,movie));
         return Task.CompletedTask;
     }
 }

@@ -133,7 +133,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                 break;
             case LocalQuestKind.ClearCondition: if(!(subtype==6&&data.Length==2&&data[0]>0&&data[1]==-1||subtype==11&&data.Length==3&&data[0]>0&&data[1]==-1&&(data[2]==-1||data[2] is >0 and <=511)))throw new InvalidDataException("Clear condition difficulty/runtime is unsupported");break;
             case LocalQuestKind.Cinematic:
-                if(subtype!=-1||grade!="epic"||data.Length!=1||data[0]<=0)
+                bool mainlineChild=id==3817&&grade=="sub"&&Scalar("main quest",0)==3494&&data.SequenceEqual(new[]{2123});
+                if(subtype!=-1||grade!="epic"&&!mainlineChild||data.Length!=1||data[0]<=0)
                     throw new InvalidDataException("Town cinematic requires one positive movie ID");
                 string areaGuide=LocalGameplayResourceText.Section(text,"go area guide"),npcGuide=LocalGameplayResourceText.Section(text,"go guide");
                 if(areaGuide.Length==0&&npcGuide.Length==0)break;
@@ -159,6 +160,8 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1]!=-1))
             throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
+        if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
+            throw new InvalidDataException("Mainline cinematic child differs from its frozen dungeon destination");
         if(cinematicTarget is not null&&!destinationDungeons.IsEmpty)
             throw new InvalidDataException("Town cinematic cannot authorize a dungeon movie callback");
         if(kind==LocalQuestKind.Cinematic&&cinematicTarget is null&&destinationDungeons.IsEmpty)
@@ -178,7 +181,12 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         // resolve to the same restriction; conflicting jobs never become all.
         var jobs=LocalGameplayResourceText.Blocks(text,"job").Select(Job).Distinct().ToArray();
         if(jobs.Length>1)throw new InvalidDataException("Conflicting quest job declarations");
-        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=Scalar("main quest",0);
+        // Child3511 repeats the same main quest. Every declaration must name
+        // one identical parent; an empty or conflicting declaration is invalid.
+        var parents=LocalGameplayResourceText.Blocks(text,"main quest").Select(LocalGameplayResourceText.Integers).ToArray();
+        if(parents.Any(row=>row.Length!=1)||parents.Select(row=>row[0]).Distinct().Count()>1)
+            throw new InvalidDataException("Conflicting or malformed quest parent declarations");
+        int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=parents.Length==0?0:parents[0][0];
         if(grow is <-1 or >5 || awakening is <-1 or >5 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
         var targets=Targets(text,"target character");var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
