@@ -25,11 +25,24 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
     {
         definition=definition.Replace("\r","");
+        string? emblemTarget=id switch {>=2500000 and <=2500004=>"`[A socket]`",>=2510000 and <=2510004=>"`[B socket]`",
+            >=2520000 and <=2520004=>"`[C socket]`",>=2530000 and <=2530004=>"`[D socket]`",_=>null};
+        bool emblem=emblemTarget is not null;
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
-            if(Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
+            if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
+                && Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
         uint minimum=Integer(CommerceResourceTexts.Section(definition,"minimum level"),1,255,fallback:1);
         ushort jobs=Jobs(CommerceResourceTexts.Section(definition,"usable job"));
+        // This admits purchase/storage of the pinned Daphne shop's ordinary
+        // emblem core. Its enchant/socket resource effects remain unapplied.
+        if(emblem && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[avatar emblem]` 0"
+            || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[trade delete]`"
+            || CommerceResourceTexts.Section(definition,"avatar emblem target type").Trim()!=emblemTarget))
+            throw new InvalidDataException("Shop emblem requires its exact pinned ordinary core and permission shape");
         int sharedSubtype=id switch {3033 or 3034 or 3035 or 3036=>4,3037=>2,3262=>8,
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
@@ -66,6 +79,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
                 throw new InvalidDataException("Stackable subtype requires an unsupported use/detail owner");
             (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch
             {"waste"=>(65,120),"material"=>(121,176),"material expert job"=>(233,288),"quest"=>(177,232),
+                "avatar emblem" when emblem=>(289,360),
                 _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
             first=(ushort)start;last=(ushort)end;
             kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);

@@ -12,6 +12,7 @@ public static class LocalAssetsPackets
     private static readonly ushort[] OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     private static readonly uint[] SharedMaterialTemplates=[3033,3034,3035,3036,3037,3262,10100115,10100116,10099773,10099774,10099775,10158124];
     private static bool BagPosition(LocalBagItemView row)=>row.Slot is >=3 and <=344
+        ||row.Slot is >=345 and <=360&&!row.Equipment&&(row.TemplateId is >=2500000 and <=2500004 or >=2510000 and <=2510004 or >=2520000 and <=2520004 or >=2530000 and <=2530004)
         ||row.Slot is >=363 and <=374&&!row.Equipment&&row.TemplateId==SharedMaterialTemplates[row.Slot-363];
     public static EquipmentMoveRequest ReadMove(ReadOnlySpan<byte> body)=>RequestParser.Move(body);
     // Native33B21E0 success reads U8/U16/U32/U8/U16 after the common result byte.
@@ -31,7 +32,7 @@ public static class LocalAssetsPackets
     }
     public static byte[] OrdinaryBag(uint gold,uint coin,IReadOnlyList<LocalBagItemView> items,ushort expansion=0)
     {
-        if(expansion is not (0 or 8 or 16 or 24) || items.Count>354 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>!BagPosition(x)))
+        if(expansion is not (0 or 8 or 16 or 24) || items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory capacity or slot mismatch");
         var writer=new PacketWriter(5+(items.Count+2)*119).U8(0).U16(expansion).U16(checked((ushort)(items.Count+2)));
         // Native checkout reads gold as signed32; the durable uint32 balance remains unchanged.
@@ -42,7 +43,7 @@ public static class LocalAssetsPackets
     // Values are absolute; pickup retries never increment the client's wallet.
     public static byte[] OrdinaryBagUpdate(uint? gold,IReadOnlyList<LocalBagItemView> items)
     {
-        if(items.Count>354 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count
+        if(items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count
             || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory update capacity or slot mismatch");
         var writer=new PacketWriter(3+(items.Count+(gold is null?0:1))*119)

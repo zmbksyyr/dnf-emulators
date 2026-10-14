@@ -5,7 +5,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Preheated PVF shop/NPC edges and ordinary recovery products. No handler interprets resource tokens.</summary>
-public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
+public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
 {
     private readonly CommerceResourceTexts _resources;
     private readonly Dictionary<(ushort Town,ushort Area,uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
@@ -57,6 +57,7 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
                 }
             }
         }
+        PrepareEmblemShop(supported,npcCatalog);
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -118,7 +119,12 @@ public sealed class LocalCommerceCatalog : ILocalCommerceCatalog
     }
     private void Ready(){if(!_prepared)throw new InvalidOperationException("Commerce catalog must be prepared before accepting requests");}
     public void RequireNpc(LocalCharacter character,uint npc)
-    {Ready();if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");}
+    {
+        Ready();
+        if(character.Town==40&&character.Area==3&&npc==30)
+        {RequireEmblemArea(character);return;}
+        if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");
+    }
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
     {RequireNpc(character,npc);return _npc.GetValueOrDefault((character.Town,character.Area,npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
     public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)

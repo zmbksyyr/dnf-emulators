@@ -17,6 +17,14 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         if (npc == 0 || shop == 0 || item is <= 0 or > uint.MaxValue)
             throw new InvalidDataException("Invalid NPC purchase identity");
         RequireNpcInCurrentArea(c, npc);
+        return ResolveProduct(c.Job,npc,shop,item);
+    }
+
+    // Startup callers have already frozen and checked the scene placement.
+    // This method still proves NPC role, shop binding, job category and price.
+    public Offer ResolveProduct(byte job,uint npc,uint shop,long item)
+    {
+        if(npc==0||shop==0||item is <=0 or >uint.MaxValue)throw new InvalidDataException("Invalid NPC product identity");
         string npcScript = resources.Text(resources.Resolve("npc", npc));
         var roles = Regex.Matches(CommerceResourceTexts.Block(npcScript, "role"), @"`\[item shop\]`\s+(\d+)", RegexOptions.IgnoreCase);
         if (!roles.Any(m => uint.TryParse(m.Groups[1].Value, out uint id) && id == shop))
@@ -24,7 +32,7 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         string script = resources.Text(resources.Resolve("itemshop", shop));
         if (OneInteger(CommerceResourceTexts.Section(script, "NPC")) != npc)
             throw new InvalidDataException("Shop NPC binding differs from current PVF");
-        if (!ParseProducts(script, c.Job).Contains(item))
+        if (!ParseProducts(script, job).Contains(item))
             throw new InvalidDataException("Item is not offered in the character's shop category");
         string? path = resources.TryResolve("equipment", item);
         bool equipment = path != null;
