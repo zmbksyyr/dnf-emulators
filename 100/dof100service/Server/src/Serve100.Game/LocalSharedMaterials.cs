@@ -11,6 +11,10 @@ public static class LocalSharedMaterialRules
         int index=Templates.IndexOf(template);slot=index<0?(ushort)0:checked((ushort)(363+index));return index>=0;
     }
     public static bool IsShared(LocalItemAsset row)=>row.Location==0&&TrySlot(row.Template.TemplateId,out ushort slot)&&row.Slot==slot;
+    // Permanent receipts retain historical ordinary bag destinations after an
+    // import; new shared grants use the matched fixed slot. Both are real grants.
+    public static bool GrantSlot(LocalItemTemplate template,ushort slot)=>slot>=template.FirstBagSlot&&slot<=template.LastBagSlot
+        ||template.Kind==LocalItemKind.Stackable&&TrySlot(template.TemplateId,out ushort fixedSlot)&&slot==fixedSlot;
     public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.OrdinaryNew(row)
         &&row.Attributes.QualitySeed==0&&row.Attributes.Durability==0;
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template&&a.Attributes==b.Attributes

@@ -102,7 +102,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 if(prior.Result!=JsonSerializer.Serialize(expectedResult)||prior.Grants.IsDefault
                     ||request.Operation!=LocalGmOperation.Item&&!prior.Grants.IsEmpty
                     ||request.Operation==LocalGmOperation.Item&&(prior.Grants.Any(g=>g.InstanceId==Guid.Empty||g.TemplateId!=request.Id
-                        ||g.Granted==0||g.Location!=0||g.Slot<grant!.Template.FirstBagSlot||g.Slot>grant.Template.LastBagSlot)
+                        ||g.Granted==0||g.Location!=0||!LocalSharedMaterialRules.GrantSlot(grant!.Template,g.Slot))
                         ||prior.Grants.Select(g=>g.InstanceId).Distinct().Count()!=prior.Grants.Length
                         ||prior.Grants.Aggregate(0UL,(sum,g)=>checked(sum+g.Granted))!=request.Count))
                     throw new InvalidDataException("GM audit result differs from the committed intent");

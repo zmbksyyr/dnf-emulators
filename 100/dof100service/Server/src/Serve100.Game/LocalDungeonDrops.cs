@@ -119,7 +119,7 @@ public static class LocalDungeonDropRules
         if(receipt.Grants.Length!=1 || receipt.Grants[0] is not {} granted
             || granted.InstanceId==Guid.Empty || granted.TemplateId!=drop.Reward.Template.TemplateId
             || granted.Location!=0 || granted.Slot!=result.DestinationSlot || granted.Granted!=1
-            || granted.Slot<drop.Reward.Template.FirstBagSlot || granted.Slot>drop.Reward.Template.LastBagSlot)
+            ||!LocalSharedMaterialRules.GrantSlot(drop.Reward.Template,granted.Slot))
             throw new InvalidDataException("Pickup receipt lacks its actual committed inventory identity");
         return granted;
     }

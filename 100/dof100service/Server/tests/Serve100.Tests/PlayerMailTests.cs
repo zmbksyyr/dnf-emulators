@@ -284,10 +284,12 @@ internal static class PlayerMailTests
     {
         string path=Path.Combine(Program.Work,"player-mail-v6-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
-        Sql(path,"ALTER TABLE local_entry_characters DROP COLUMN bag_expansion;UPDATE next_schema_modules SET version=6 WHERE module='local-entry';");
+        // Reconstruct an actual v6 fixture, including removal of the later v8
+        // table; merely lowering its marker creates an intentionally invalid catalog.
+        Sql(path,"DROP TABLE local_shared_material_assets;ALTER TABLE local_entry_characters DROP COLUMN bag_expansion;UPDATE next_schema_modules SET version=6 WHERE module='local-entry';");
         await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();using var read=db.CreateCommand();
-        read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";Check.Equal(7L,Convert.ToInt64(read.ExecuteScalar()));
+        read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,Convert.ToInt64(read.ExecuteScalar()));
         read.CommandText="SELECT COUNT(*) FROM pragma_table_info('local_entry_characters') WHERE name='bag_expansion' AND dflt_value='24'";Check.Equal(1L,Convert.ToInt64(read.ExecuteScalar()));
     }
     private static Task Resources()
