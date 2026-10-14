@@ -169,8 +169,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 }
                 var dungeonMarker = Match(body, @"`\[dungeon gate\]`\s*(-?\d+)");
                 int? dungeon = dungeonMarker.Success ? Number(dungeonMarker.Groups[1].Value) : null;
-                if (dungeon is not null && key != new AreaKey(38, 2))
-                    gaps.Add(key, path, "Dungeon gate is a selector category; its dungeon owner is not implemented by town36");
+                if (dungeon is < 0)
+                    gaps.Add(key, path, "Negative dungeon selector category stays unavailable");
                 if (!declared.TryAdd(key, new(key, mapPath, permission, variantPaths, gate, dungeon)))
                     throw new InvalidDataException("Town area is duplicated");
                 foreach (var rule in phaseRules)
@@ -544,7 +544,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     public int? DungeonGate(ushort town, ushort area)
     {
         if(!Current().Areas.TryGetValue(new(town,area),out var value))return null;
-        return (town,area,value.DungeonGate) switch {(38,2,2)=>2,(40,7,185)=>185,_=>null};
+        return value.DungeonGate is >=0 ? value.DungeonGate : null;
     }
 
     private static Dictionary<string, List<string>> Fields(string text)

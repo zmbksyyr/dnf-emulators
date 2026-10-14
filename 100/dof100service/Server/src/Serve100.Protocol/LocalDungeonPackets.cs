@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Protocol;
 
-public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type);
+public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type,byte? AicScriptIndex=null);
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
     IReadOnlyList<LocalDungeonWireMonster> Monsters,ushort ActorBase=402,bool CreateRoom=true)
@@ -56,6 +56,11 @@ public static class LocalDungeonPackets
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
     {
+        foreach(var monster in run.Monsters)
+            if(monster.AicScriptIndex is {} index
+                ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (5 or 8)
+                :monster.Type>3)
+                throw new ProtocolException("Dungeon actor lacks a supported native category or AIC script index");
         foreach(var companion in run.Companions)
             if(companion.Code==0 || companion.Level==0 || companion.Type!=5 || companion.ScriptIndex>=64)
                 throw new ProtocolException("Dungeon companion lacks a supported native template, level, category or script index");
@@ -71,7 +76,7 @@ public static class LocalDungeonPackets
             var m=run.Monsters[i];
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(0).U32((uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.Type).U8(0).U8(0).U32(0).U8(0);
+            w.U16(0).U32(m.AicScriptIndex is {} index?index:(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.Type).U8(0).U8(0).U32(0).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {
@@ -83,7 +88,9 @@ public static class LocalDungeonPackets
         }
         return w.Raw(new byte[3]).U8(255).Bytes();
     }
-    public static byte[] Loaded(byte level,uint experience,ushort sp=0,ushort tp=0)=>new PacketWriter(87).U8(level).U32(experience).U32(0)
+    // Native33FB3EB reads U64; the following native U32 remains independent.
+    // Requires the resource compatibility tool to replace the launcher's U32 shim.
+    public static byte[] Loaded(byte level,ulong experience,ushort sp=0,ushort tp=0)=>new PacketWriter(91).U8(level).U64(experience).U32(0)
         .U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
     public static byte[] State(ushort actor)=>new PacketWriter(4).U8(1).U16(actor).U8(1).Bytes();
 }

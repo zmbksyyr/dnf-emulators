@@ -16,6 +16,8 @@ public sealed record LocalQuestItemRequirement(uint Template,uint Count);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
 public sealed record LocalQuestAwakening(byte Job,byte Grow);
 public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash);
+public sealed record LocalQuestTownCinematicTarget(uint Movie,ushort Town,ushort Area);
+public sealed record LocalQuestDungeonCinematicTarget(uint Movie,uint Map,string ResourceHash);
 public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subtype,ImmutableArray<int> Data,string Hash,
     byte MinimumLevel,byte MaximumLevel,int Job,int Grow,int Awakening,string Grade,ushort Parent,
     ImmutableArray<ImmutableArray<ushort>> Required,ImmutableArray<(ushort Quest,byte Answer)> Answers,
@@ -24,9 +26,12 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     LocalQuestAwakening? AwakeningAward,string? UnsupportedReason=null)
 {
     public bool CanAbandon {get;init;}=true;
+    public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
+    public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
+    public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
 }
 public interface ILocalQuestCatalog
 {
@@ -149,6 +154,8 @@ public static class LocalQuestsRules
     public static LocalCharacter Trigger(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,byte trigger,byte increment,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null,bool hasExplicitTrigger=false,ILocalTownRoutes? towns=null)
     {
         if(increment!=0)throw new InvalidDataException("Client increments cannot create quest progress");
+        if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
+            return LocalQuestCinematic.Trigger(c,assets,q,trigger,run,account,hasExplicitTrigger);
         if(trigger==0x10)
         {
             if(run is null)
@@ -175,11 +182,11 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
         if(q.Kind==LocalQuestKind.Cinematic)
         {
-            if(q.Id!=3158||q.Subtype!=-1||q.Data.Length!=1||q.Data[0]!=121||run is not null
-                ||c.Town!=39||c.Area!=0||trigger!=0||hasExplicitTrigger)
+            if(!SupportedCinematic(q)||run is not null
+                ||c.Town!=q.TownCinematicTarget!.Town||c.Area!=q.TownCinematicTarget.Area||trigger!=0||hasExplicitTrigger)
                 throw new InvalidDataException("Cinematic callback does not match the supported movie and town");
             if(active.Remaining[0]==0)return c;
-            active=active with {Remaining=[0],Receipts=active.Receipts.Add("cinematic:121")};
+            active=active with {Remaining=[0],Receipts=active.Receipts.Add($"cinematic:{q.Data[0]}")};
         }
         else if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
         {
@@ -205,6 +212,8 @@ public static class LocalQuestsRules
         or LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.ClearCondition;
     public static void RequireDungeonObjective(LocalQuestDefinition q,LocalDungeonState run,ILocalQuestCatalog? catalog=null)
     {
+        if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
+        {LocalQuestCinematic.RequireDefinition(q,run);return;}
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||q.AwakeningAward is not null||run.Definition is not {} definition)
             throw new InvalidDataException("Only ordinary server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         bool matches=q.Kind switch
@@ -223,6 +232,8 @@ public static class LocalQuestsRules
     }
     public static void RequireCompletedDungeonObjective(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
+        if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
+        {LocalQuestCinematic.RequireCompleted(c,assets,q,run,account);return;}
         if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
         {
             RequireCompletedDungeonTerminal(c,assets,q,catalog,run,account);
@@ -526,7 +537,7 @@ public static class LocalQuestsRules
                 for(int i=0;i<next.Length;i++)
                 {
                     var row=q.Data.AsSpan(i*stride,stride);int code=row[2],kind=q.Kind==LocalQuestKind.HuntEnemy?row[3]:1;
-                    if((row[0]==-1||row[0]==evidence.Dungeon)&&code==evidence.MonsterCode&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
+                    if((row[0]==-1||row[0]==evidence.Dungeon)&&(code>0&&code==evidence.MonsterCode||q.Kind==LocalQuestKind.HuntMonster&&code==-5&&evidence.MonsterKind==1&&evidence.MonsterCode>0)&&kind==evidence.MonsterKind&&next[i]>0){next[i]--;changed=true;}
                 }
             }
             // [clear map] names a room map, whereas hunt/clear-condition rows
@@ -572,13 +583,17 @@ public static class LocalQuestsRules
     private static LocalCharacter Set(LocalCharacter c,ushort id,LocalActiveQuest active)=>c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(id,active)}}};
     private static ImmutableDictionary<uint,ulong> Held(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(r=>r.Location==0).GroupBy(r=>r.Template.TemplateId).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
     private static ImmutableDictionary<uint,ulong> Requirements(ImmutableArray<LocalQuestItemRequirement> rows)=>rows.GroupBy(r=>r.Template).ToImmutableDictionary(g=>g.Key,g=>g.Aggregate(0UL,(n,r)=>checked(n+r.Count)));
+    private static bool SupportedCinematic(LocalQuestDefinition q)=>q.Subtype==-1&&q.Data.Length==1
+        &&q.TownCinematicTarget is {} target&&q.Data[0]>0&&target.Movie==q.Data[0]&&q.DestinationDungeons.IsEmpty;
     internal static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)
     {
         int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
-        if(q.Kind==LocalQuestKind.Cinematic&&(q.Id!=3158||q.Subtype!=-1||q.Data.Length!=1||q.Data[0]!=121
-            ||active.Remaining[0]>1||(active.Remaining[0]==0)!=active.Receipts.Contains("cinematic:121")))
+        if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
+        {LocalQuestCinematic.ValidateActive(q,active);return;}
+        if(q.Kind==LocalQuestKind.Cinematic&&(!SupportedCinematic(q)
+            ||active.Remaining[0]>1||(active.Remaining[0]==0)!=active.Receipts.Contains($"cinematic:{q.Data[0]}")))
             throw new InvalidDataException("Saved cinematic progress has no matching movie callback fact");
     }
 }
@@ -616,17 +631,26 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
-                if(inDungeon&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
+                if(inDungeon&&q.DungeonCinematicTarget is null&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns);
-                if(inDungeon&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
+                if(inDungeon&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
-            else if(command is LocalQuestTriggerCommand trigger){character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);status=LocalGameplayStatus.Progressed;}
+            else if(command is LocalQuestTriggerCommand trigger)
+            {
+                character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
+                if(q.DungeonCinematicTarget is not null&&!ReferenceEquals(character,selected))
+                    next=LocalQuestCinematic.Record(account,before,character,q,run!);
+                status=LocalGameplayStatus.Progressed;
+            }
             else
             {
                 var complete=(LocalQuestCompleteCommand)command;
+                if(q.DungeonCinematicTarget is not null)
+                    LocalQuestCinematic.RequireCompleted(selected,before,q,inDungeon?run:null,account,
+                        claimed:selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(complete.Selection!=ushort.MaxValue || complete.Multiplier!=1 || complete.Tail!=ushort.MaxValue)throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
                 string key="quest:"+id;string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
@@ -681,14 +705,16 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
                         grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
                     }
-                    uint previous=character.Gameplay.Progression.Experience;byte level=character.Level;
+                    ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
                         quests.ExperienceReward(claimed,level),progression);
                     character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=character.Gameplay with {Progression=growth.Progression}};
-                    claims.Add((claimed,grants.ToImmutable(),checked(character.Gameplay.Progression.Experience-previous)));
+                    claims.Add((claimed,grants.ToImmutable(),checked((uint)(character.Gameplay.Progression.Experience-previous))));
                 }
-                experience=checked(character.Gameplay.Progression.Experience-selected.Gameplay.Progression.Experience);
+                // A joint claim can grant two full UInt32 awards. Preserve both
+                // durable additions; only the parent ACK's combined display is U32.
+                experience=(uint)Math.Min(uint.MaxValue,character.Gameplay.Progression.Experience-selected.Gameplay.Progression.Experience);
                 foreach(var claim in claims)
                 {
                     string result=JsonSerializer.Serialize(new LocalQuestCompletionReceipt(claim.Quest.Id,claim.Quest.Hash,

@@ -1,5 +1,7 @@
 # 本地账号与角色协议
 
+当前actor Mode1的累计经验位于body偏移23，Mode3位于偏移15，均为U64；技能树、属性块及条件尾按完整宽度顺延。原生消费者与NOTI37的U64读取由匹配客户端原始字节及独立向量核对。后端必须与包含经验兼容的资源工具成对使用，恢复启动器旧EXP32 shim覆盖的两处原生读取；安装证明和游戏内经验条验收分别记录。存储兼容旧U32 JSON数值，不改历史任务/死亡单笔U32奖励收据。
+
 入口：Host/LocalEntryModule.cs、Protocol/LocalEntryPackets.cs、Protocol/ChannelProtection.cs（均在Server/src对应项目）。语义见[Entry](../Modules/Entry.md)。下表为Game C2S class1的包体，帧头不计入长度；名称GB18030块使用U32字节长度前缀，按PacketReader.Block读取。
 
 | opcode | 包体与用途 | 边界 |

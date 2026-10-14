@@ -25,8 +25,8 @@ internal static class LocalWeaponTests
         var view=new LocalCharacterView(1,"WEAPON",0,3,0,1,stats,true,Weapon:new(Template,Quality,51));
         byte[] expected=Convert.FromHexString("0C4433221167452301003300"+new string('0',88));
         Check.Equal(56,expected.Length);
-        foreach(var pair in new[]{(Body:LocalEntryPackets.Mode1(view,true),Mode:(byte)1,Offset:125),
-            (Body:LocalEntryPackets.Mode3(view),Mode:(byte)3,Offset:117)})
+        foreach(var pair in new[]{(Body:LocalEntryPackets.Mode1(view,true),Mode:(byte)1,Offset:129),
+            (Body:LocalEntryPackets.Mode3(view),Mode:(byte)3,Offset:121)})
         {
             Check.Bytes(expected,pair.Body[pair.Offset..(pair.Offset+56)]);
             var parsed=LocalEntryTests.WalkActor(pair.Body,pair.Mode);Check.Equal(1,parsed.Wear.Count);Check.Equal(Template,parsed.Wear[12]);

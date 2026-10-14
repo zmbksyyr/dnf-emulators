@@ -26,7 +26,7 @@ public static class LocalGameplayInitialization
         if(before.Initialized)return before;
         long Read(string name,long fallback)=>saved.Values.TryGetValue(name,out long value)?value:fallback;
         uint hpMax=checked((uint)saved.Get("hp_max")),mpMax=checked((uint)saved.Get("mp_max"));
-        var state=new LocalProgressionState(checked((uint)Read("exp",0)),checked((ushort)Read("sp",progression.SkillPointsAtLevel(1))),
+        var state=new LocalProgressionState(checked((ulong)Read("exp",0)),checked((ushort)Read("sp",progression.SkillPointsAtLevel(1))),
             checked((ushort)Read("tp",0)),checked((byte)Read("grow_type",0)),checked((ushort)Read("fatigue",156)),
             checked((ushort)Read("fatigue_limit",156)),Read("fatigue_day",LocalProgressionRules.DayKey(now)),
             checked((uint)Read("hp",hpMax)),checked((uint)Read("mp",mpMax)));

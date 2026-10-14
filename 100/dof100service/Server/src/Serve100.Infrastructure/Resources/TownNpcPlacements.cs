@@ -70,43 +70,50 @@ internal static class TownNpcPlacements
     }
 
     internal static void ValidateQuest3162Visibility(string hiddenText, string npcText, string npcHash)
+        => ValidateVisibility(hiddenText, npcText, npcHash, 13, Quest3162NpcHash);
+
+    internal static void ValidateVisibility(string hiddenText, string npcText, string npcHash, uint npcId, string expectedHash)
     {
         if (hiddenText.Length > 1024 * 1024 || npcText.Length > 1024 * 1024)
-            throw new InvalidDataException("Quest3162 NPC visibility text exceeds its parser budget");
+            throw new InvalidDataException("NPC range visibility text exceeds its parser budget");
         var hidden = Regex.Match(hiddenText,
             @"\A\s*\[hidden npc\]\s*(?<ids>.*?)\s*\[/hidden npc\]\s*\[npc visibility quest sequence\]\s*(?<sequence>.*?)\s*\[/npc visibility quest sequence\]\s*\z",
             RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
-        if (!hidden.Success) throw new InvalidDataException("Quest3162 hidden-NPC declarations have unsupported boundaries or fields");
+        if (!hidden.Success) throw new InvalidDataException("NPC range hidden-NPC declarations have unsupported boundaries or fields");
         var ids = LocalGameplayResourceText.Integers(hidden.Groups["ids"].Value);
         var sequence = LocalGameplayResourceText.Integers(hidden.Groups["sequence"].Value);
         if (ids.Any(id => id <= 0) || sequence.Length % 3 != 0
             || sequence.Chunk(3).Any(row => row[0] is <= 0 or >= 30000 || row[1] is <= 0 or >= 30000 || row[2] is <= 0 or > 255))
-            throw new InvalidDataException("Quest3162 hidden-NPC list or visibility sequence is malformed");
-        if (ids.Contains(13)) throw new InvalidDataException("Quest3162 NPC13 is hidden by the resource default");
-        if (sequence.Contains(13)) throw new InvalidDataException("Quest3162 NPC13 participates in an unsupported visibility sequence");
-        if (!npcHash.Equals(Quest3162NpcHash, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(npcText)
+            throw new InvalidDataException("NPC range hidden-NPC list or visibility sequence is malformed");
+        if (ids.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} is hidden by the resource default");
+        if (sequence.Contains(checked((int)npcId))) throw new InvalidDataException($"NPC range target {npcId} participates in an unsupported visibility sequence");
+        if (!npcHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(npcText)
             || Regex.IsMatch(npcText, @"^[ \t]*\[/?upgrade\]", RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout))
-            throw new InvalidDataException("Quest3162 NPC13 upgrade/visibility script differs from the confirmed resource");
+            throw new InvalidDataException($"NPC range target {npcId} upgrade/visibility script differs from the confirmed resource");
     }
 
     internal static LocalQuestNpcRangeTarget FreezeQuest3162Target(string townText, string townHash,
         Func<string, (string Text, string Hash)> readMap)
+        => FreezeTarget(townText, townHash, readMap, 13, 40, 3);
+
+    internal static LocalQuestNpcRangeTarget FreezeTarget(string townText, string townHash,
+        Func<string, (string Text, string Hash)> readMap, uint npcId, ushort town, ushort area)
     {
-        if (townText.Length > 1024 * 1024) throw new InvalidDataException("Quest3162 town text exceeds its parser budget");
+        if (townText.Length > 1024 * 1024) throw new InvalidDataException("NPC range town text exceeds its parser budget");
         var areas = Regex.Matches(townText, @"^[ \t]*\[area\]\s*(.*?)^[ \t]*\[/area\]",
             RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
-        var selected = areas.Select(area => area.Groups[1].Value).Where(body =>
-            Regex.IsMatch(body, @"\A\s*3\s", RegexOptions.CultureInvariant, Timeout)).ToArray();
+        var selected = areas.Select(match => match.Groups[1].Value).Where(body =>
+            Regex.IsMatch(body, @"\A\s*" + area.ToString(CultureInfo.InvariantCulture) + @"\s", RegexOptions.CultureInvariant, Timeout)).ToArray();
         if (selected.Length != 1 || Regex.IsMatch(selected[0], @"^[ \t]*\[/?area\]", RegexOptions.Multiline | RegexOptions.IgnoreCase, Timeout))
-            throw new InvalidDataException("Quest3162 requires one complete town40 area3 declaration");
-        var header = Regex.Match(selected[0], @"\A\s*3\s+`([^`]+\.map)`(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
-        if (!header.Success) throw new InvalidDataException("Quest3162 town40 area3 has no valid base-map reference");
+            throw new InvalidDataException($"NPC range requires one complete town{town} area{area} declaration");
+        var header = Regex.Match(selected[0], @"\A\s*" + area.ToString(CultureInfo.InvariantCulture) + @"\s+`([^`]+\.map)`(?=\s|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout);
+        if (!header.Success) throw new InvalidDataException($"NPC range town{town} area{area} has no valid base-map reference");
         string path = LocalGameplayResourceText.Path(header.Groups[1].Value, "map");
         var map = readMap(path);
-        var placements = Read(map.Text).Where(npc => npc.Id == 13).ToArray();
-        if (placements.Length != 1) throw new InvalidDataException("Quest3162 town40 area3 requires one unconditional NPC13 placement");
+        var placements = Read(map.Text).Where(npc => npc.Id == npcId).ToArray();
+        if (placements.Length != 1) throw new InvalidDataException($"NPC range town{town} area{area} requires one unconditional NPC{npcId} placement");
         var target = placements[0];
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"40/3\n{townHash}\n{path.ToLowerInvariant()}\n{map.Hash}")));
-        return new(13, 40, 3, target.X, target.Y, hash);
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{town}/{area}\n{townHash}\n{path.ToLowerInvariant()}\n{map.Hash}")));
+        return new(npcId, town, area, target.X, target.Y, hash);
     }
 }

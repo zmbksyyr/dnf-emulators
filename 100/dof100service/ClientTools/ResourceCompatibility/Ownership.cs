@@ -12,7 +12,10 @@ internal sealed class OwnedProcess : IDisposable
     internal bool NpkPatched;
     internal bool MusicPatched;
     internal bool SoundPatched;
-    internal bool Patched => NpkPatched && MusicPatched && SoundPatched;
+    internal bool ExperiencePatched;
+    internal bool ExperienceIdentityVerified;
+    internal bool ExperienceWaitingLogged;
+    internal bool Patched => NpkPatched && MusicPatched && SoundPatched && ExperiencePatched;
     internal bool IsClient;
     internal bool WaitingLogged;
     internal bool MusicWaitingLogged;

@@ -157,6 +157,18 @@ public sealed class PvfResourceProvider : IResourceProvider
         using var read = Acquire();
         return Text(read.Archive, Entry(read.Archive, resourcePath, maximumBytes));
     }
+    internal ImmutableArray<long> ReadExperienceThresholds(int maximumBytes)
+    {
+        Budget(maximumBytes);
+        using var read=Acquire();var archive=read.Archive;
+        int index=Entry(archive,"character/exptable.tbl",maximumBytes);
+        byte[] raw=Raw(archive,index);
+        var rows=archive.Items[index].DataType==1
+            ? PvfArchive.DecodeExperienceThresholds(raw)
+            : LocalProgressionCatalog.ParseThresholds(archive.DecodeText(raw,archive.Items[index].DataType));
+        SourceCurrent(archive);
+        return rows;
+    }
     // The matching100 commerce directory and equipment index exceed the ordinary
     // caller budget. Only startup catalog owners use these exact, bounded paths.
     // Public Read/ReadText/ReadIndex retain their1MiB admission contract.

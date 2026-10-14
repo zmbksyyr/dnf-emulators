@@ -137,6 +137,7 @@ internal static class SelfTests
         Check(payload.AsSpan().IndexOf(BitConverter.GetBytes(0x140000000L + NpkCompatibility.NpkCreateFileIat)) >= 0, "绑定实时 IAT 槽而非缓存其目标");
         MusicSelfTests.Run(Check, Refuses);
         SoundSelfTests.Run(Check, Refuses);
+        ExperienceSelfTests.Run(Check, Refuses);
         Refuses(() => NpkCompatibility.Bind(new byte[8], 0x1111111111111111, 1), "缺失 stub 标记被拒绝");
         Refuses(() => Program.Parse(["--client-dir", "relative", "--delegate-launcher", @"C:\p\launcher.exe", "--project", @"C:\p"]), "CLI 非绝对路径被拒绝");
         Refuses(() => Program.Parse(["--client-dir", @"C:\c", "--delegate-launcher", @"C:\c\DNF.exe", "--project", @"C:\p"]), "委托 DNF.exe 被拒绝");

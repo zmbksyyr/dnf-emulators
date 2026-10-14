@@ -92,7 +92,7 @@ internal static partial class GranForestTests
         Check.Equal((ushort)403,BinaryPrimitives.ReadUInt16LittleEndian(map.AsSpan(46)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(map.AsSpan(48)));
         Check.Equal((byte)3,map[53]);Check.Bytes([0,0,0,255],map[61..]);
         Check.Bytes([1,3,7,0],LocalDungeonPackets.EntryAccepted(7));Check.Bytes([0,4,0,0],LocalDungeonPackets.EntryRejected());
-        Check.Equal(87,LocalDungeonPackets.Loaded(1,0).Length);
+        Check.Equal(91,LocalDungeonPackets.Loaded(1,0).Length);
         Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(EntryBody())));
         var special=EntryBody();special[4]=1;Check.True(!LocalDungeonPackets.NormalOptions(RequestParser.Enter(special)));
         Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadLoaded(new byte[7]));
@@ -357,7 +357,7 @@ internal static partial class GranForestTests
         await LocalEntryTests.Send(socket,120,[],24);await LocalEntryTests.ReadExpected(socket,1,120,24);
         Check.Equal(seed,f.Owner.Snapshot.Get<LocalDungeonState>()!.Seed);
         await LocalEntryTests.Send(socket,37,new byte[8],25);
-        await LocalEntryTests.ReadExpected(socket,1,37,25);Check.Equal(87,(await LocalEntryTests.ReadExpected(socket,0,37,25)).Body.Length);
+        await LocalEntryTests.ReadExpected(socket,1,37,25);Check.Equal(91,(await LocalEntryTests.ReadExpected(socket,0,37,25)).Body.Length);
         foreach(ushort opcode in new ushort[]{30,120,36,3})await LocalEntryTests.ReadExpected(socket,0,opcode,25);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[16],26);await LocalEntryTests.ReadExpected(socket,1,37,26);

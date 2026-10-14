@@ -6,8 +6,15 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public enum LocalDungeonPhase { Idle, Selecting, Loading, Ready }
-public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true);
-public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
+public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool BlocksRoom=true)
+{
+    // Enemy AICs share combat ownership, but retain their map AIC-vector index.
+    public byte? AicScriptIndex {get;init;}
+}
+public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex)
+{
+    public bool CreditsPlayerKills {get;init;}
+}
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
     public ImmutableHashSet<uint> MapAliases { get; init; }=ImmutableHashSet<uint>.Empty;
@@ -110,7 +117,9 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         if(rooms.Length>256 || rooms.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
-                ||r.Companions.Select(c=>c.ScriptIndex).Distinct().Count()!=r.Companions.Length)
+                ||r.Monsters.Any(m=>m.AicScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
+                ||r.Monsters.Where(m=>m.AicScriptIndex is not null).Select(m=>m.AicScriptIndex!.Value)
+                    .Concat(r.Companions.Select(c=>c.ScriptIndex)).GroupBy(index=>index).Any(group=>group.Count()!=1))
             || rooms.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)
             throw new InvalidDataException("Dungeon actor identity space is exhausted");
         return rooms;

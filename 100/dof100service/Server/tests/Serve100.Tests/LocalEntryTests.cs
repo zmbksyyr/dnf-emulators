@@ -214,7 +214,7 @@ internal static class LocalEntryTests
         Check.Equal(stats,ReadActorStats(expected));
         var character=new LocalCharacterView(513,"测试",0,1,0,1,expected,true,Experience:0x12345678);
         byte[][] bodies=[LocalEntryPackets.Mode0(character),LocalEntryPackets.Mode1(character),LocalEntryPackets.Mode3(character)];
-        byte[] modes=[0,1,3];int[] lengths=[459,163,172];
+        byte[] modes=[0,1,3];int[] lengths=[459,167,176];
         for(int i=0;i<bodies.Length;i++)
         {
             Check.Equal(lengths[i],bodies[i].Length);var actor=WalkActor(bodies[i],modes[i]);
@@ -228,7 +228,7 @@ internal static class LocalEntryTests
         var full=WalkActor(LocalEntryPackets.Mode1(character,true),1);Check.Equal((ushort)0,full.BindingId);
         byte[] corrupt=(byte[])bodies[0].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(78),31);
         Check.Throws<InvalidDataException>(()=>WalkActor(corrupt,0));
-        corrupt=(byte[])bodies[2].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(19),93);
+        corrupt=(byte[])bodies[2].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(23),93);
         Check.Throws<InvalidDataException>(()=>WalkActor(corrupt,3));
         await using var fixture=await Fixture.Create();using var client=await Open(fixture);
         await List(client);ushort id=await Create(client,"测试",2);await EnterTown(client,3,id);
@@ -439,9 +439,9 @@ internal static class LocalEntryTests
             (468,(byte)3,3,"92DEB84B0B9ACFF1F56D82E301564D9F207EBDB0ED14CE44B8C34F48211E34AC")})
         {
             var row=retry.RootElement.EnumerateArray().Single(x=>x.GetProperty("pcap_packets").EnumerateArray().Any(n=>n.GetInt32()==packet));
-            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode);
+            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode,legacyExperience32:true);
             Check.Equal((ushort)14,actor.Id);Check.Equal(count,actor.Wear.Count);Check.Equal(0x6C98U,actor.Wear[12]);
-            if(mode==3){Check.Equal(326178U,actor.Experience);Check.Equal(17900U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));}
+            if(mode==3){Check.Equal(326178UL,actor.Experience);Check.Equal(17900U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));}
         }
         return Task.CompletedTask;
     }
@@ -457,7 +457,7 @@ internal static class LocalEntryTests
     }
     private static Encoding ActorText()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
-    internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,uint Experience,
+    internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,ulong Experience,
         byte[] Stats,ushort BindingId,IReadOnlyDictionary<byte,uint> Wear);
     internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null)
     {
@@ -465,15 +465,17 @@ internal static class LocalEntryTests
         if(mode==0){if(name!=null)Check.Equal(name,actor.Name);Check.Equal(14,actor.Wear.Count);foreach(var item in actor.Wear.Values)Check.Equal(uint.MaxValue,item);}
         else{Check.Equal(0,actor.Wear.Count);if(hp.HasValue)Check.Equal(hp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));if(mp.HasValue)Check.Equal(mp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     }
-    internal static ActorFields WalkActor(byte[] body,byte mode)
+    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false)
     {
         // Independent bounded consumer. Layout sources are fixed fae508c
         // CharacterPackets.Mode0/1/3 and NativeEquipmentFields.CreateRow;
         // original retry pcap176/250/468 anchor real conditional wear fields.
         // Native patched blocks: 0374F2E8=71, 0374DAE7=16,
-        // 0375209B=8; U32 stat lengths are at body27/body19 respectively.
+        // 0375209B=8. Restored native374A40E consumes U64 experience; stat
+        // lengths are at body31/body23. Only pinned old captures explicitly
+        // select the former launcher's U32 experience at body27/body19.
         var r=new ActorCursor(body);r.Byte(mode);r.Word(1);r.Byte(0);r.Byte(0);
-        string? name=null;int nameBytes=0;byte job=0,level=0;uint experience=0;byte[] stats=[];ushort binding=0;
+        string? name=null;int nameBytes=0;byte job=0,level=0;ulong experience=0;byte[] stats=[];ushort binding=0;
         var wear=new Dictionary<byte,uint>();ushort id;
         if(mode==0)
         {
@@ -496,7 +498,8 @@ internal static class LocalEntryTests
         else
         {
             if(mode is not 1 and not 3)throw new InvalidDataException("Unsupported actor mode");
-            r.Zero(mode==1?16:8);id=r.U16();experience=r.U32();Check.Equal(mode==1?27:19,r.Offset);
+            r.Zero(mode==1?16:8);id=r.U16();experience=legacyExperience32?r.U32():r.U64();
+            Check.Equal((mode==1?31:23)-(legacyExperience32?4:0),r.Offset);
             stats=r.Block(92);Check.Equal(92,stats.Length);_=ReadActorStats(stats);r.Byte(0);int count=r.U8();
             for(int i=0;i<count;i++)ReadWear(r,wear);r.Dword(0);
             if(mode==1)
@@ -989,7 +992,7 @@ internal static class LocalEntryTests
         Check.Equal(19,flags.Raw.Length);Check.Bytes([0,0,0],flags.Body);
         var mode0=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode0.Body,0,id);
         var mode1=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode1.Body,1,id,hp:100,mp:80);
-        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(27)));Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));
+        Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
         var complete=await ReadExpected(socket,0,LocalEntryPackets.SceneCompleteOpcode,sequence);Check.Equal(16,complete.Raw.Length);Check.Bytes([],complete.Body);
         var display=await ReadExpected(socket,0,LocalEntryPackets.ActorDisplayOpcode,sequence);Check.Equal(26,display.Raw.Length);Check.Equal(id,ReadActorRemove(display.Body));
         var scene=await ReadExpected(socket,0,120,sequence);Check.Equal(18,scene.Raw.Length);Check.Bytes([0,0],scene.Body);

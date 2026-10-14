@@ -23,7 +23,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
         +"sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
-    private const int Budget=1024*1024,MaximumCandidates=16384;
+    private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;
     private readonly object _gate=new();
@@ -239,8 +239,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     }
     private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var rows=definitions.Take(257).OrderBy(row=>row.Id).ThenBy(row=>row.MazeIndex).ToImmutableArray();
-        if(rows.IsEmpty||rows.Length>256||rows.Select(row=>(row.Id,row.MazeIndex)).Distinct().Count()!=rows.Length
+        var rows=definitions.Take(MaximumDefinitions+1).OrderBy(row=>row.Id).ThenBy(row=>row.MazeIndex).ToImmutableArray();
+        if(rows.IsEmpty||rows.Length>MaximumDefinitions||rows.Select(row=>(row.Id,row.MazeIndex)).Distinct().Count()!=rows.Length
             ||rows.Any(row=>row.Id==0||!HashValid(row.ResourceHash)))
             throw new InvalidDataException("Paid card prepared definition identities or count are invalid");
         return rows;

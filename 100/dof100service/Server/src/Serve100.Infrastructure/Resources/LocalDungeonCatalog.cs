@@ -18,6 +18,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         ImmutableDictionary<ushort,SkyBranch> Sky)
     {
         public ImmutableDictionary<uint,LocalDungeonDefinition> PassOrdinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
+        public LocalMainlineDungeonCatalog? Mainline {get;init;}
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -26,8 +27,9 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
     {
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
-            .Concat(snapshot.PassOrdinary.Values).ToImmutableArray();
+            .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Mainline?.Definitions??[]).ToImmutableArray();
     }
+    public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
@@ -35,15 +37,17 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
-        if(gate!=185)return Available(gate,character.Level);
         var snapshot=Current();
+        var mainline=snapshot.Mainline?.Available(gate,character)??[];
+        if(gate!=185)return Available(gate,character.Level).Concat(mainline).Distinct().Order().ToImmutableArray();
         var ids=ImmutableArray.CreateBuilder<uint>();
         if(snapshot.Sky.Any(row=>row.Value.Dungeon.Id==11&&QualifiedSky(snapshot,row.Key,character)))ids.Add(11);
         foreach(uint id in snapshot.PassOrdinary.Keys.Order())if(PassAllowed(snapshot,id,character))ids.Add(id);
-        return ids.ToImmutable();
+        return ids.Concat(mainline).Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
     {
+        if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests);
         if(gate==185)
         {
             if(id is not (11 or 12 or 13))return null;
@@ -128,7 +132,9 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
                     ordinary.Add(id,prepared.Ordinary);sky=sky.AddRange(prepared.Quests);
                 }
             }
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable()};return _snapshot;
+            var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys).ToHashSet();
+            var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
@@ -140,7 +146,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         if(blocks.Length!=1||Matches(main,@"^\[dungeon\]").Count()!=1||Matches(main,@"^\[/dungeon\]").Count()!=1)
             throw new InvalidDataException("Sky worldmap requires one complete main dungeon block");
         string body=blocks[0].Groups[1].Value;
-        var tokens=Regex.Matches(body,@"\G\s*(?<token>\[in progress\]|-?\d+)\s*",
+        var tokens=Regex.Matches(body,@"\G\s*(?<token>\[in progress\]|\[is clear quest\]|-?\d+)\s*",
             RegexOptions.IgnoreCase|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         if(tokens.Count==0||tokens[^1].Index+tokens[^1].Length!=body.Length)
             throw new InvalidDataException("Sky worldmap contains unsupported selector syntax");
@@ -150,9 +156,10 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         while(at<tokens.Count)
         {
             long dungeon=Integer();bool inProgress=at<tokens.Count&&tokens[at].Groups["token"].Value.Equals("[in progress]",StringComparison.OrdinalIgnoreCase);
-            if(inProgress)at++;
+            bool explicitClear=at<tokens.Count&&tokens[at].Groups["token"].Value.Equals("[is clear quest]",StringComparison.OrdinalIgnoreCase);
+            if(inProgress||explicitClear)at++;
             long quest=Integer();
-            if(dungeon is <=0 or >int.MaxValue||quest is < -1 or 0 or >=30000||inProgress&&quest==-1)
+            if(dungeon is <=0 or >int.MaxValue||quest is < -1 or 0 or >=30000||(inProgress||explicitClear)&&quest==-1)
                 throw new InvalidDataException("Sky selector dungeon or quest qualification is out of range");
             rows.Add(new((uint)dungeon,(int)quest,inProgress));
         }
@@ -242,7 +249,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             {PassOrdinary=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty.Add(id,prepared.Ordinary)}};
     }
     // Pure parser shares the production grammar with independent synthetic tests.
-    public static LocalDungeonDefinition? ParseDefinition(uint id,string text,Func<uint,string> readMap,Func<uint,bool> knownMonster,int? mazeIndex=null)
+    public static LocalDungeonDefinition? ParseDefinition(uint id,string text,Func<uint,string> readMap,Func<uint,bool> knownMonster,int? mazeIndex=null,bool mainline=false,Func<uint,bool>? knownAic=null)
     {
         var mazes=Regex.Split(text,@"(?im)^\[maze info\]\s*$").Skip(1).ToArray();
         int maze=mazeIndex??Array.FindIndex(mazes,m=>!m.Contains("[quest connection]",StringComparison.OrdinalIgnoreCase));
@@ -250,7 +257,10 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         if(maze>=mazes.Length)throw new InvalidDataException("Requested maze is absent from the server resource");
         string selected=mazes[maze];
         long[] start=Numbers(Block(selected,"start map")),boss=Numbers(Block(selected,"boss map"));
-        if(start.Length!=2||boss.Length!=2||id is 0 or >int.MaxValue)throw new InvalidDataException("Invalid ordinary maze identity");
+        if((mainline?(start.Length<2||start.Length%2!=0||boss.Length<2||boss.Length%2!=0):(start.Length!=2||boss.Length!=2))
+            ||id is 0 or >int.MaxValue)throw new InvalidDataException("Invalid ordinary maze identity");
+        // Explicit local deterministic placement policy: use the first listed start/boss pair.
+        // Additional native random candidates are not additional simultaneous bosses.
         var specs=Matches(Block(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)")
             .Select(m=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)Number(m.Groups[4].Value)))).ToArray();
         var groups=specs.Where(row=>row.Kind!="layered").GroupBy(row=>(row.X,row.Y)).ToArray();
@@ -274,17 +284,29 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             uint map=specification.Map;string mapText=readMap(map);
             hash.AppendData(BitConverter.GetBytes(map));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(mapText)));
             var actors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();long[] teams=Numbers(Section(mapText,"monster team",optional:true));
-            foreach(Match row in Matches(Block(mapText,"monster",optional:true),
-                "(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s+`([^`]+)`\\s+`([^`]+)`"))
+            string monsterBody=Block(mapText,"monster",optional:true);
+            string numericRow="(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s+";
+            // Map-owned modifiers precede rank and do not change the network category.
+            // Only the zero-effect champion form is implemented; unknown effects fail closed.
+            string nativeTail=@"`\[fixed\]`\s+(?:`\[NPC\]`\s+(?<npc>\d+)\s+)?(?:`\[dummy\]`\s+)?(?:`\[displayhuntdummy\]`\s+)?"
+                +@"(?:`(?<rank>\[(?:normal|boss)\])`|`(?<rank>\[(?:champion|super champion)\])`\s+0(?=\s|\z))\s*";
+            var monsterRows=Matches(monsterBody,mainline?@"\G\s*"+numericRow+nativeTail
+                :numericRow+"`([^`]+)`\\s+`([^`]+)`").ToArray();
+            if(mainline&&!string.IsNullOrWhiteSpace(monsterBody[(monsterRows.Length==0?0:monsterRows[^1].Index+monsterRows[^1].Length)..]))
+                throw new InvalidDataException("Mainline monster placement has unsupported conditional syntax");
+            foreach(Match row in monsterRows)
             {
+                if(mainline&&row.Groups["npc"].Success&&!int.TryParse(row.Groups["npc"].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                    throw new InvalidDataException("Map monster NPC reference exceeds native integer width");
                 uint code=checked((uint)Number(row.Groups[1].Value));
                 if(!knownMonster(code))throw new InvalidDataException("Dungeon actor code is not in the server monster index");
                 long level=Number(row.Groups[3].Value)+(Number(row.Groups[2].Value)==0?0:basis);
-                byte type=row.Groups[10].Value.Trim('[',']') switch {"boss"=>3,"champion"=>1,"super champion"=>2,_=>0};
+                byte type=(mainline?row.Groups["rank"]:row.Groups[10]).Value.Trim('[',']') switch {"boss"=>3,"champion"=>1,"super champion"=>2,_=>0};
                 bool blocks=actors.Count>=teams.Length||teams[actors.Count]!=0;
                 actors.Add(new(code,Width(level<=0?basis:level),type,blocks));
             }
-            if(actors.Count>byte.MaxValue||maze>byte.MaxValue)throw new InvalidDataException("Dungeon projection exceeds native width");
+            var companions=mainline?MainlineCompanions(mapText,basis,actors,knownAic):SkyCompanions(id,maze,map,mapText,basis);
+            if(actors.Count+companions.Length>byte.MaxValue||maze>byte.MaxValue)throw new InvalidDataException("Dungeon projection exceeds native width");
             int x=checked((int)group.Key.X),y=checked((int)group.Key.Y);
             if(x>=width||y>=height)throw new InvalidDataException("Room leaves the ordinary maze grid");
             int at=(y*width+x)*stride;char gate=grid[at];
@@ -292,8 +314,8 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
-                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText),NpcTemplates=UnconditionalNpcs(mapText),
-                    Companions=SkyCompanions(id,maze,map,mapText,basis)});
+                {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(mapText),
+                    Companions=companions});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
@@ -302,6 +324,36 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");
+    private static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,
+        ImmutableArray<LocalDungeonMonster>.Builder actors,Func<uint,bool>? knownAic)
+    {
+        if(!Match(text,@"^\[ai character\]").Success)return [];
+        var blocks=Matches(text,@"^\[ai character\]\s*(.*?)^\[/ai character\]").ToArray();
+        if(blocks.Length!=1||Matches(text,@"^\[ai character\]").Count()!=1||Matches(text,@"^\[/ai character\]").Count()!=1)
+            throw new InvalidDataException("Mainline AIC requires one complete placement block");
+        var body=blocks[0].Groups[1].Value;
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var rows=Matches(body,@"\G\s*(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+`\[(character|monster)\]`\s+`\[(normal|boss)\]`\s+(-?\d+)\s+(-?\d+)\s*").ToArray();
+        if(rows.Length is 0 or >64||rows[^1].Index+rows[^1].Length!=body.Length)
+            throw new InvalidDataException("Mainline AIC has unsupported placement semantics");
+        if(basis is <1 or >255)throw new InvalidDataException("Mainline AIC level is invalid");
+        var companions=ImmutableArray.CreateBuilder<LocalDungeonCompanion>();
+        for(int index=0;index<rows.Length;index++)
+        {
+            var row=rows[index];
+            if(!uint.TryParse(row.Groups[1].Value,out uint code)||code==0||knownAic?.Invoke(code)!=true
+                ||Enumerable.Range(2,3).Any(group=>!int.TryParse(row.Groups[group].Value,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
+                ||Enumerable.Range(7,2).Any(group=>!byte.TryParse(row.Groups[group].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
+                throw new InvalidDataException("Mainline AIC identity, coordinates or native byte fields are invalid");
+            // Native map parser stores team separately from category. The two trailing
+            // bytes remain map-owned: creation reads this original 128-byte AIC row.
+            bool enemy=row.Groups[5].Value=="monster",boss=row.Groups[6].Value=="boss";
+            if(enemy)actors.Add(new(code,(byte)basis,boss?(byte)3:(byte)0){AicScriptIndex=(byte)index});
+            else if(boss)throw new InvalidDataException("Friendly boss AIC semantics are not supported");
+            else companions.Add(new(code,(byte)basis,5,(byte)index){CreditsPlayerKills=true});
+        }
+        return companions.ToImmutable();
+    }
     private static long Number(string value)=>long.Parse(value,CultureInfo.InvariantCulture);
     private static long[] Numbers(string value)=>Matches(value,@"-?\d+").Select(m=>Number(m.Value)).ToArray();
     private static long Scalar(string value,string tag,long fallback)
@@ -344,7 +396,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
             throw new InvalidDataException("Unsupported quest-maze connection qualification");
         return values.Skip(1).Chunk(2).Select(row=>(ushort)row[0]).ToImmutableHashSet();
     }
-    private static ImmutableArray<uint> PassiveObjects(string map)
+    private static ImmutableArray<uint> PassiveObjects(string map,bool allowZero=false)
     {
         bool declared=Match(map,@"^\[passive object\]").Success;
         string[] tokens=Block(map,"passive object",optional:!declared).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
@@ -353,7 +405,7 @@ public sealed class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQues
         var codes=ImmutableArray.CreateBuilder<uint>(tokens.Length/4);
         for(int at=0;at<tokens.Length;at+=4)
         {
-            if(!uint.TryParse(tokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint code)||code==0
+            if(!uint.TryParse(tokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint code)||code==0&&!allowZero
                 ||!int.TryParse(tokens[at+1],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)
                 ||!int.TryParse(tokens[at+2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _)
                 ||!int.TryParse(tokens[at+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))

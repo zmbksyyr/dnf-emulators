@@ -32,6 +32,64 @@ internal static class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
         yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
+        yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
+    }
+    private static async Task HighExperienceTcp()
+    {
+        await using var f=await Fixture.Create(progressionCatalog:new HighProgression());using var created=await f.Open();
+        await LocalEntryTests.List(created);ushort id=await LocalEntryTests.Create(created,"HIGHEXP",2);
+        await SelectTown(f,created,id,3);created.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        // Only seed this fixture's own database through the production store.
+        // All subsequent kills, rollbacks, projections and replacement owners
+        // use native-shaped inputs over the same actual TCP server.
+        LocalAccountSnapshot seed;
+        using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();seed=login.Proposed;}
+        using(var select=await f.Store.PrepareSaveAsync(seed,seed with {Phase=LocalEntryPhase.TownReady,Selected=seed.Characters.Single()},false,default))
+        {select.Commit();seed=select.Proposed;}
+        var assets=await f.Store.ReadAssetsAsync(seed,default);
+        var character=seed.Selected! with {Level=99,Gameplay=seed.Selected!.Gameplay with
+            {Progression=seed.Selected.Gameplay.Progression with {Experience=5317313721UL,Sp=10,Tp=3}}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(seed,assets,character,assets,default))
+        {write.Commit();seed=write.ProposedAccount;}
+        await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,default);
+        using var socket=await f.Open();await LocalEntryTests.List(socket);var initial=await SelectTown(f,socket,id,6);
+        var player=initial.Last(p=>p.Opcode==2&&p.Body[0]==1).Body;
+        Check.Equal(5317313721UL,BinaryPrimitives.ReadUInt64LittleEndian(player.AsSpan(23)));
+        await Entrance(f,socket,9);await Enter(f,socket,id,11);
+        ushort actor=LocalDungeonNavigation.ActorBase(f.Run);byte[] death=Death(actor,id);
+        string before=CharacterFacts(f.Database);var run=f.Run;
+        Sql("CREATE TRIGGER fail_high_exp BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'synthetic high EXP failure'); END;");
+        await RejectDeath(f,socket,death,14);await Barrier(socket,15);
+        Check.Equal(before,CharacterFacts(f.Database));Check.Equal(run,f.Run);Check.Equal(5317313721UL,f.Character.Gameplay.Progression.Experience);
+        Sql("DROP TRIGGER fail_high_exp");
+        await LocalEntryTests.Send(socket,39,death,16);await DeathNotice(socket,16,actor);
+        var notice=await LocalEntryTests.ReadExpected(socket,0,37,16);
+        // Independently frozen B/Q/I/H/H/H/H header; 70 native conditional
+        // tail bytes remain zero. No production packet builder makes this vector.
+        var expected=new byte[91];Convert.FromHexString("64C3C4EF3C01000000000000001801180104000400").CopyTo(expected,0);
+        Check.Bytes(expected,notice.Body);await Barrier(socket,17);
+        Check.Equal((byte)100,f.Character.Level);Check.Equal(5317313731UL,f.Character.Gameplay.Progression.Experience);
+        Check.Equal((ushort)280,f.Character.Gameplay.Progression.Sp);Check.Equal((ushort)4,f.Character.Gameplay.Progression.Tp);
+        string committed=CharacterFacts(f.Database),durable=Durable();long revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,39,death,18);await DeathNotice(socket,18,actor);await Barrier(socket,19);
+        Check.Equal(committed,CharacterFacts(f.Database));Check.Equal(revision,f.Character.Revision);
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var recovered=await f.Open();await LocalEntryTests.List(recovered);var projection=await SelectTown(f,recovered,id,20);
+        var mode1=projection.Last(p=>p.Opcode==2&&p.Body[0]==1).Body;
+        Check.Equal(5317313731UL,BinaryPrimitives.ReadUInt64LittleEndian(mode1.AsSpan(23)));
+        Check.Equal((byte)100,f.Character.Level);Check.Equal((ushort)280,f.Character.Gameplay.Progression.Sp);Check.Equal((ushort)4,f.Character.Gameplay.Progression.Tp);
+        Check.Equal(durable,Durable());Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
+        void Sql(string sql)
+        {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Database,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();}
+        string Durable()=>SqlFacts(f.Database,"SELECT level,json_extract(gameplay_json,'$.Progression.Experience'),json_extract(gameplay_json,'$.Progression.Sp'),json_extract(gameplay_json,'$.Progression.Tp'),receipts_json FROM local_entry_characters");
+    }
+    private sealed class HighProgression : ILocalProgressionCatalog
+    {
+        private readonly LocalGameplayRulesTests.ProgressionCatalog _low=new();
+        public long ThresholdForNext(byte level)=>level==99?5317313722:_low.ThresholdForNext(level);
+        public ushort SkillPointsAtLevel(byte level)=>level==100?(ushort)270:_low.SkillPointsAtLevel(level);
+        public ushort TraitPointsAtLevel(byte level)=>level==100?(ushort)1:(ushort)0;
+        public LocalCharacterStats Growth(byte job,byte level,byte grow,LocalCharacterStats saved)=>_low.Growth(job,level,grow,saved);
     }
     private static async Task SkillSlotDrag()
     {
@@ -221,7 +279,7 @@ internal static class GameplayFullFlowTests
         ushort actor=LocalDungeonNavigation.ActorBase(f.Run);
         await LocalEntryTests.Send(socket,39,Death(actor,id),11);await DeathNotice(socket,11,actor);
         var level=await LocalEntryTests.ReadExpected(socket,0,37,11);
-        var expected=new byte[87];Convert.FromHexString("0269000000000000001100110003000300").CopyTo(expected,0);
+        var expected=new byte[91];Convert.FromHexString("026900000000000000000000001100110003000300").CopyTo(expected,0);
         Check.Bytes(expected,level.Body);Check.Equal((byte)2,f.Character.Level);
         Check.Equal(105U,f.Character.Gameplay.Progression.Experience);Check.Equal((ushort)17,f.Character.Gameplay.Progression.Sp);
         Check.Equal((ushort)3,f.Character.Gameplay.Progression.Tp);Check.True(f.Run.ClearedRooms.Contains((2,1)));
@@ -480,14 +538,14 @@ internal static class GameplayFullFlowTests
     private static async Task Kill(Fixture f,Socket socket,byte[] body,ushort seq,uint experience,bool progressed)
     {
         await LocalEntryTests.Send(socket,39,body,seq);await DeathNotice(socket,seq,checked((ushort)BinaryPrimitives.ReadUInt32LittleEndian(body)));
-        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(87,exp.Body.Length);Check.Equal(experience,BinaryPrimitives.ReadUInt32LittleEndian(exp.Body.AsSpan(1)));
+        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(91,exp.Body.Length);Check.Equal((ulong)experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));
         if(progressed)await QuestProjection(socket,seq,FirstQuest,0,false);
         Check.Equal(experience,f.Character.Gameplay.Progression.Experience);
     }
     private static async Task Settlement(Socket socket,byte[] body,ushort seq,uint experience)
     {
         await LocalEntryTests.Send(socket,46,body,seq);Check.Equal(16,(await LocalEntryTests.ReadExpected(socket,0,34,seq)).Body.Length);
-        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(experience,BinaryPrimitives.ReadUInt32LittleEndian(exp.Body.AsSpan(1)));
+        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal((ulong)experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));
         Check.Equal(261,(await LocalEntryTests.ReadExpected(socket,0,35,seq)).Body.Length);Check.Equal(10,(await LocalEntryTests.ReadExpected(socket,0,36,seq)).Body.Length);
     }
     private static async Task CardsAndExit(Fixture f,Socket socket,ushort seq)
@@ -515,7 +573,7 @@ internal static class GameplayFullFlowTests
         if(inDungeon)
         {
             var experience=await LocalEntryTests.ReadExpected(socket,0,37,seq);
-            var expected=new byte[87];Convert.FromHexString("0318010000000000001700170000000000").CopyTo(expected,0);
+            var expected=new byte[91];Convert.FromHexString("031801000000000000000000001700170000000000").CopyTo(expected,0);
             Check.Bytes(expected,experience.Body);
         }
         else
@@ -617,7 +675,7 @@ internal static class GameplayFullFlowTests
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {public string Hash=>GameplayFullFlowTests.Hash;public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>type==3?20U:10U;}
-    private sealed class InitialProgressionTemplates(ILocalCharacterTemplates inner,uint experience,ushort tp) : ILocalCharacterTemplates
+    private sealed class InitialProgressionTemplates(ILocalCharacterTemplates inner,ulong experience,ushort tp) : ILocalCharacterTemplates
     {
         public LocalCharacterTemplate? Get(byte job)=>inner.Get(job) is not {} template?null:template with
             {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {Experience=experience,Tp=tp}}};
@@ -638,7 +696,7 @@ internal static class GameplayFullFlowTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(uint initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -647,7 +705,7 @@ internal static class GameplayFullFlowTests
                 LocalQuestCatalog.Parse(FirstQuest,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)
                     +"[dungeon info]\n3 -1\n[/dungeon info]\n[reward type]\n`[item]`\n[reward int data]\n10165055 1\n[/reward int data]\n"),
                 LocalQuestCatalog.Parse(NextQuest,LocalGameplayRulesTests.MeetNpc+"[pre required quest]\n3145\n[/pre required quest]\n"));
-            var skills=skillCatalog??new LocalGameplayRulesTests.SkillsCatalog();var progress=new LocalGameplayRulesTests.ProgressionCatalog();
+            var skills=skillCatalog??new LocalGameplayRulesTests.SkillsCatalog();var progress=progressionCatalog??new LocalGameplayRulesTests.ProgressionCatalog();
             var templates=new InitialProgressionTemplates(new LocalGameplayCharacterTemplates(new LocalEntryTests.SyntheticTemplates(),skills,progress),initialExperience,initialTp);
             var towns=LocalTownRoutes.Parse("[area]\n0 `synthetic/outdoor.map`\n[need level]\n1\n`[normal]`\n[/area]\n[area]\n1 `synthetic/seria_room.map`\n[need level]\n1\n`[gate]` 450 234\n[/area]\n[area]\n2 `synthetic/entrance.map`\n[need level]\n1\n`[dungeon gate]` 2\n[/area]",
                 "[town movable area]\n10 196 90 142 38 2 622 196 0 0 38 1\n[/town movable area]",

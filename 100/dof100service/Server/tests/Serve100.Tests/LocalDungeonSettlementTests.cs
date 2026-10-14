@@ -54,7 +54,7 @@ internal static class LocalDungeonSettlementTests
         Check.Bytes([1,1,147,1],LocalDungeonSettlementPackets.BossConfirmed(403));Check.Bytes([1,0,147,1],LocalDungeonSettlementPackets.ObjectConfirmed(403));
         Check.Bytes([0,0],LocalDungeonSettlementPackets.ConfirmationRejected());Check.Bytes([0],LocalDungeonSettlementPackets.Entry());
         Check.Bytes(Convert.FromHexString("00443322110017010134124433221100"),LocalDungeonSettlementPackets.PlayResult(0x1234,0x11223344,23));
-        var expectedProfile=new byte[87];Convert.FromHexString("0264000000000000000700070003000300").CopyTo(expectedProfile,0);
+        var expectedProfile=new byte[91];Convert.FromHexString("026400000000000000000000000700070003000300").CopyTo(expectedProfile,0);
         Check.Bytes(expectedProfile,LocalDungeonSettlementPackets.CharacterState(2,100,7,3));
         // Independent fixed offsets documented by the native consumer, not another builder.
         var expectedReward=new byte[261];expectedReward[4]=1;expectedReward[139]=1;expectedReward[195]=1;
@@ -64,7 +64,9 @@ internal static class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(197),100);
         var reward=LocalDungeonSettlementPackets.ClearReward(10,20,30,40);Check.Bytes(expectedReward,reward);
         Check.Bytes(GoldRewardVector(10,20,30,40,0x11223344),LocalDungeonSettlementPackets.ClearReward(10,20,30,40,0x11223344));
-        Check.Throws<OverflowException>(()=>LocalDungeonSettlementPackets.ClearReward(uint.MaxValue,1,0,0));
+        var saturatedReward=new byte[261];saturatedReward[4]=1;saturatedReward[139]=1;saturatedReward[195]=1;saturatedReward[143]=1;
+        Convert.FromHexString("FFFFFFFF").CopyTo(saturatedReward,197);
+        Check.Bytes(saturatedReward,LocalDungeonSettlementPackets.ClearReward(uint.MaxValue,1,0,0));
         Check.Bytes(Convert.FromHexString("019000FFFFFFFFFFFFFFFFFFFFFFFFFFFF"),LocalDungeonSettlementPackets.CardLayout(144));
         Check.Bytes(EmptyCardVector(true,false),LocalDungeonSettlementPackets.FreeCard());
         Check.Bytes(EmptyCardVector(true,true),LocalDungeonSettlementPackets.FreeCard(true));
@@ -138,7 +140,7 @@ internal static class LocalDungeonSettlementTests
             return actual;
         }
     }
-    private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,uint initialExperience=0,
+    private static async Task<Fixture> Seed(string name,LocalDungeonRoom? room=null,ulong initialExperience=0,
         ILocalQuestCatalog? quests=null,Guid? owner=null,CancellationToken token=default,ILocalAssetCarryPolicy? carryPolicy=null)
     {
         string path=System.IO.Path.Combine(Program.Work,"settlement-"+name+"-"+Guid.NewGuid().ToString("N")+".sqlite");
@@ -190,7 +192,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,Play())).Result);
         Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,(await Execute(f,Boss())).Result);
         await Kill(f,403);Check.True(!f.Run.DungeonCleared);Check.Equal(LocalDungeonSettlementStatus.PendingConfirmation,(await Execute(f,Boss())).Result);
-        await Kill(f,402);Check.True(f.Run.DungeonCleared);Check.Equal(100U,f.Account.Selected!.Gameplay.Progression.Experience);
+        await Kill(f,402);Check.True(f.Run.DungeonCleared);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);
         Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss())).Result);
         long enteredRevision=f.Account.Selected!.Revision;
         Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Boss())).Result);Check.Equal(enteredRevision,f.Account.Selected.Revision);
@@ -204,11 +206,11 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.Layout,(await Execute(f,new LocalDungeonCardLayoutCommand())).Result);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,new LocalDungeonFreeCardCommand())).Result);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,new LocalDungeonFreeCardCommand())).Result);
-        Check.Equal(completedRevision,f.Account.Selected.Revision);Check.Equal(100U,f.Account.Selected.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
+        Check.Equal(completedRevision,f.Account.Selected.Revision);Check.Equal(100UL,f.Account.Selected.Gameplay.Progression.Experience);Check.Equal((byte)2,f.Account.Selected.Level);
         Check.Equal(0L,f.Assets.Gold);Check.Equal(0,LocalItemRules.All(f.Assets).Length);
         var durable=await new SqliteStateStore(f.Path).ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         var assets=await new SqliteStateStore(f.Path).ReadAssetsAsync(durable,default);
-        Check.Equal(4,assets.Receipts.Count);Check.Equal(completedRevision,durable.Selected!.Revision);Check.Equal(100U,durable.Selected.Gameplay.Progression.Experience);
+        Check.Equal(4,assets.Receipts.Count);Check.Equal(completedRevision,durable.Selected!.Revision);Check.Equal(100UL,durable.Selected.Gameplay.Progression.Experience);
         var entry=assets.Receipts[LocalDungeonSettlementRules.EntryKey(f.Run)];var result=assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)];
         Check.True(entry.Revision>0 && result.Revision>entry.Revision);Check.True(entry.Grants.IsEmpty && result.Grants.IsEmpty);
         Check.Equal(0U,JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(result.Result)!.ClearExperienceAward);
@@ -315,7 +317,7 @@ internal static class LocalDungeonSettlementTests
         await PendingConfirmationChecks();
         var f=await Seed("boss-cleanup",CleanupRoom(),20,CleanupQuests());await ObjectConfirmationChecks(f);await Kill(f,403);
         var character=f.Account.Selected!;long bossRevision=character.Revision;
-        Check.Equal(100U,character.Gameplay.Progression.Experience);Check.Equal((byte)2,character.Level);
+        Check.Equal(100UL,character.Gameplay.Progression.Experience);Check.Equal((byte)2,character.Level);
         Check.Equal((ushort)11,character.Gameplay.Progression.Sp);
         var bossReceipt=f.Assets.Receipts[LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,403)];
         using(var input=JsonDocument.Parse(bossReceipt.Input))
@@ -361,14 +363,14 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(LocalDungeonSettlementStatus.Completed,(await Execute(f,Play())).Result);
         long settledRevision=f.Account.Selected.Revision;
         f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);f.Assets=await cold.ReadAssetsAsync(f.Account,default);
-        Check.Equal(6,f.Assets.Receipts.Count);Check.Equal(100U,f.Account.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(6,f.Assets.Receipts.Count);Check.Equal(100UL,f.Account.Selected!.Gameplay.Progression.Experience);
         var settled=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result)!;
         Check.True(settled.MonsterExperienceTotals.SequenceEqual(new uint[]{0,0,0,80}));Check.Equal(0U,settled.ClearExperienceAward);
         Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Execute(f,Boss())).Result);
         Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Execute(f,Play())).Result);Check.Equal(settledRevision,f.Account.Selected.Revision);
         await cold.ReleaseOwnerAsync(f.Account.OwnerGuid,default);
         using(var login=await cold.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}
-        Check.Equal(100U,f.Account.Characters.Single().Gameplay.Progression.Experience);f.Run=LocalDungeonState.Empty;
+        Check.Equal(100UL,f.Account.Characters.Single().Gameplay.Progression.Experience);f.Run=LocalDungeonState.Empty;
         Check.Equal(LocalDungeonSettlementStatus.LeaseLost,(await Execute(f,Boss())).Result);
     }
     private static async Task PendingConfirmationChecks()
@@ -418,7 +420,7 @@ internal static class LocalDungeonSettlementTests
         await ReadOnly(new LocalDungeonTryConfirmPendingCommand(),LocalDungeonSettlementStatus.ConfirmationSkipped);
         await Kill(f,402);Check.True(f.Run.DungeonCleared);Check.Equal(revision+3,f.Account.Selected.Revision);
         Check.True(f.Run.MonsterExperienceTotals.SequenceEqual(new uint[]{20,0,0,160}));
-        Check.Equal(180U,f.Account.Selected.Gameplay.Progression.Experience);Check.True(f.Settlement is null);
+        Check.Equal(180UL,f.Account.Selected.Gameplay.Progression.Experience);Check.True(f.Settlement is null);
         Check.Equal(3,f.Assets.Receipts.Count);Check.True(ReferenceEquals(pending,f.Pending));
         // A late ordinary report consumes its committed death without deciding
         // settlement. A fabricated or missing permanent receipt still fails.
@@ -443,7 +445,7 @@ internal static class LocalDungeonSettlementTests
         finally{Sql(f.Path,"DROP TRIGGER pending_entry_rollback");}
         var entered=await Execute(f,new LocalDungeonTryConfirmPendingCommand());Check.Equal(LocalDungeonSettlementStatus.Entered,entered.Result);
         Check.Equal((ushort)403,entered.ConfirmationActor);Check.Equal(LocalDungeonPendingConfirmationState.Empty,f.Pending);
-        Check.Equal(before.Selected!.Revision+1,f.Account.Selected.Revision);Check.Equal(180U,f.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(before.Selected!.Revision+1,f.Account.Selected.Revision);Check.Equal(180UL,f.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(4,f.Assets.Receipts.Count);Check.Equal((ushort)403,f.Settlement!.BossActor);
         var entry=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptInput>(f.Assets.Receipts[LocalDungeonSettlementRules.EntryKey(f.Run)].Input)!;
         Check.Bytes(first.CompleteBody.ToArray(),Convert.FromBase64String(entry.Body));
@@ -452,7 +454,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(before.Selected.Revision+1,f.Account.Selected.Revision);
         var cold=new SqliteStateStore(f.Path);var durable=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         var assets=await cold.ReadAssetsAsync(durable,default);
-        Check.Equal(f.Account.Selected.Revision,durable.Selected!.Revision);Check.Equal(180U,durable.Selected.Gameplay.Progression.Experience);
+        Check.Equal(f.Account.Selected.Revision,durable.Selected!.Revision);Check.Equal(180UL,durable.Selected.Gameplay.Progression.Experience);
         Check.Equal(4,assets.Receipts.Count);Check.Equal(JsonSerializer.Serialize(f.Assets.Receipts),JsonSerializer.Serialize(assets.Receipts));
         async Task ReadOnly(SessionCommand command,LocalDungeonSettlementStatus expected)
         {
@@ -498,7 +500,7 @@ internal static class LocalDungeonSettlementTests
         }
         finally{f.Account=account;f.Run=run;Sql(f.Path,"DROP TRIGGER object_confirmation_no_write");}
         Check.True(ReferenceEquals(assets,f.Assets));Check.True(ReferenceEquals(settlement,f.Settlement));
-        Check.True(run.DeadActors.IsEmpty&&run.GroundDrops.IsEmpty&&!run.DungeonCleared);Check.Equal(20U,account.Selected.Gameplay.Progression.Experience);
+        Check.True(run.DeadActors.IsEmpty&&run.GroundDrops.IsEmpty&&!run.DungeonCleared);Check.Equal(20UL,account.Selected.Gameplay.Progression.Experience);
         Check.True(account.Selected.Gameplay.Quests.Active.Values.All(q=>q.Remaining.Single()==1&&q.Receipts.IsEmpty));
         async Task CheckRequest(LocalDungeonBossConfirmationCommand request,LocalDungeonSettlementStatus expected)
         {
@@ -586,7 +588,7 @@ internal static class LocalDungeonSettlementTests
         Check.True(ReferenceEquals(uninstalled,unknown.Run));Check.True(!unknown.Run.DungeonCleared);
         cold=new SqliteStateStore(unknown.Path);saved=await cold.ReadLocalEntryAsync(unknown.Account.OwnerGuid,unknown.Account.Epoch,default);
         assets=await cold.ReadAssetsAsync(saved,default);Check.Equal(unknown.Account.Selected!.Revision+1,saved.Selected!.Revision);
-        Check.Equal(80U,saved.Selected.Gameplay.Progression.Experience);Check.Equal(4,assets.Receipts.Count);
+        Check.Equal(80UL,saved.Selected.Gameplay.Progression.Experience);Check.Equal(4,assets.Receipts.Count);
         Check.True(JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(assets.Receipts[LocalDungeonCombatRules.DeathKey(unknown.Run,unknown.Run.Room!,405)].Result)!.DungeonCleared);
         unknown.Account=saved;unknown.Assets=assets;unknown.Run=LocalDungeonState.Empty;
         CombatRejected(await Combat(unknown,Death(405,ushort.MaxValue)),"Committed cleanup cannot restore an inactive run");
@@ -769,10 +771,10 @@ internal static class LocalDungeonSettlementTests
             BinaryPrimitives.WriteUInt16LittleEndian(expectedDrop.AsSpan(127),ushort.MaxValue);
             BinaryPrimitives.WriteUInt16LittleEndian(expectedDrop.AsSpan(129),player);expectedDrop[133]=255;
             Check.Bytes(expectedDrop,(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);
-            var ordinaryExperience=new byte[87];Convert.FromHexString("0128000000000000000700070003000300").CopyTo(ordinaryExperience,0);
+            var ordinaryExperience=new byte[91];Convert.FromHexString("012800000000000000000000000700070003000300").CopyTo(ordinaryExperience,0);
             Check.Bytes(ordinaryExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);sequence++;
             Check.True(owner.Snapshot.Get<LocalDungeonState>()!.DeadActors.Contains(402));
-            Check.Equal(40U,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Experience);
+            Check.Equal(40UL,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Experience);
             Check.Equal(1,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts.Count);
             // Early Boss117 acknowledges the object without inventing a death,
             // clear or formal settlement. A real120 reply proves no31 was sent.
@@ -787,10 +789,10 @@ internal static class LocalDungeonSettlementTests
             Check.Equal((ushort)403,owner.Snapshot.Get<LocalDungeonPendingConfirmationState>()!.Confirmations.Single().Actor);
             await LocalEntryTests.Send(client,39,Death(403,player).CompleteBody.ToArray(),sequence);
             Check.Bytes([147,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);
-            var expectedExperience=new byte[87];expectedExperience[0]=2;
-            BinaryPrimitives.WriteUInt32LittleEndian(expectedExperience.AsSpan(1),120);
-            foreach(int offset in new[]{9,11})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),11);
-            foreach(int offset in new[]{13,15})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),3);
+            var expectedExperience=new byte[91];expectedExperience[0]=2;
+            BinaryPrimitives.WriteUInt64LittleEndian(expectedExperience.AsSpan(1),120);
+            foreach(int offset in new[]{13,15})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),11);
+            foreach(int offset in new[]{17,19})BinaryPrimitives.WriteUInt16LittleEndian(expectedExperience.AsSpan(offset),3);
             Check.Bytes(expectedExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);sequence++;
             await LocalEntryTests.Send(client,39,Death(404,ushort.MaxValue).CompleteBody.ToArray(),sequence);
             Check.Bytes([148,1,0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence)).Body);sequence++;
@@ -811,7 +813,7 @@ internal static class LocalDungeonSettlementTests
                 Check.True(ReferenceEquals(awaiting,owner.Snapshot.Get<LocalDungeonPendingConfirmationState>()));
                 Check.True(awaiting.Current(committedAccount,committedRun));Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>() is null);
                 Check.Equal(beforeFinal.Get<LocalAccountSnapshot>()!.Selected!.Revision+1,committedAccount.Selected!.Revision);
-                Check.Equal(120U,committedAccount.Selected.Gameplay.Progression.Experience);
+                Check.Equal(120UL,committedAccount.Selected.Gameplay.Progression.Experience);
                 var confirmedStore=new SqliteStateStore(f.Path);var confirmedAccount=await confirmedStore.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
                 var confirmedAssets=await confirmedStore.ReadAssetsAsync(confirmedAccount,deadline.Token);
                 Check.Equal(committedAccount.Selected.Revision,confirmedAccount.Selected!.Revision);Check.Equal(4,confirmedAssets.Receipts.Count);
@@ -909,7 +911,7 @@ internal static class LocalDungeonSettlementTests
             Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(11)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(130)));
             foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             var restoredPlayer=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
-            Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120U,restoredPlayer.Experience);
+            Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
             foreach(ushort opcode in new ushort[]{13,13,105,14,14,97,99})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             Check.Bytes(Convert.FromHexString("0E00000008131204080B10031204080B1003"),(await LocalEntryTests.ReadExpected(client,0,19,sequence)).Body);
             Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(client,0,561,sequence)).Body);
@@ -923,7 +925,7 @@ internal static class LocalDungeonSettlementTests
             Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
             var cold=new SqliteStateStore(f.Path);var durable=await cold.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
             var assets=await cold.ReadAssetsAsync(durable,deadline.Token);
-            Check.Equal(120U,durable.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,durable.Selected.Level);
+            Check.Equal(120UL,durable.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)2,durable.Selected.Level);
             Check.Equal(6,assets.Receipts.Count);Check.Equal(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision,durable.Selected.Revision);
             async Task ConfirmationBarrier()
             {
@@ -984,9 +986,9 @@ internal static class LocalDungeonSettlementTests
         using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,planned,default);
         write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;
     }
-    private static async Task<Fixture> RewardFixture(string name,CardRewards rewards)
+    private static async Task<Fixture> RewardFixture(string name,CardRewards rewards,ulong initialExperience=0)
     {
-        var f=await Seed(name);await Kill(f,402);await Kill(f,403);
+        var f=await Seed(name,initialExperience:initialExperience);await Kill(f,402);await Kill(f,403);
         await Execute(f,Boss(),rewards:rewards);await Execute(f,Play(),rewards:rewards);
         await Execute(f,new LocalDungeonCardLayoutCommand(),rewards:rewards);return f;
     }
@@ -1039,7 +1041,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(frozen,f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result);
         var cold=new SqliteStateStore(f.Path);var saved=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         var savedAssets=await cold.ReadAssetsAsync(saved,default);
-        Check.Equal(11L,savedAssets.Gold);Check.Equal(100U,saved.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(11L,savedAssets.Gold);Check.Equal(100UL,saved.Selected!.Gameplay.Progression.Experience);
         f.Account=saved;f.Assets=savedAssets;
         // Durable entitlement must survive loss of both result/layout flags.
         // A newer catalog cannot reopen a claimed result or award its new plan.
@@ -1156,10 +1158,10 @@ internal static class LocalDungeonSettlementTests
     private static async Task FreeGoldWeight()
     {
         var room=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3),new(13,1,1),new(14,1,2),new(15,1,0)]);
-        var f=await Seed("free-cleanup-weight",room,uint.MaxValue);await Kill(f,403);
+        var f=await Seed("free-cleanup-weight",room,ulong.MaxValue);await Kill(f,403);
         foreach(ushort actor in new ushort[]{402,404,405})await Kill(f,actor);
         await Cleanup(f,406);
-        Check.Equal(uint.MaxValue,f.Account.Selected!.Gameplay.Progression.Experience);Check.True(f.Run.DungeonCleared);
+        Check.Equal(ulong.MaxValue,f.Account.Selected!.Gameplay.Progression.Experience);Check.True(f.Run.DungeonCleared);
         foreach(ushort actor in new ushort[]{402,403,404,405})
             Check.Equal(0U,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,actor).ExperienceAward);
         Check.Equal((ushort)403,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,room,406).CleanupBossActor);
@@ -1167,7 +1169,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(1,catalog.Calls.Count);Check.Equal((f.Run.RunId,9U),catalog.Calls[0]);Check.Equal(0L,f.Assets.Gold);
         await Execute(f,new LocalDungeonCardLayoutCommand(),rewards:catalog);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:catalog)).Result);Check.Equal(37L,f.Assets.Gold);
-        Check.Equal(uint.MaxValue,f.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(ulong.MaxValue,f.Account.Selected.Gameplay.Progression.Experience);
     }
     private static async Task EmptyPaid()
     {
@@ -1665,18 +1667,20 @@ internal static class LocalDungeonSettlementTests
                 new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
                     new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)),rewards);
             await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort seq=1;
-            foreach(var (actor,experience) in new (ushort,uint)[]{(402,20),(403,100)})
+            foreach(var (actor,experience) in new (ushort,ulong)[]{(402,20),(403,100)})
             {
                 await LocalEntryTests.Send(client,39,Death(actor,f.Account.Selected!.Id).CompleteBody.ToArray(),seq);
                 Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,seq)).Body);
-                Check.Equal(experience,BinaryPrimitives.ReadUInt32LittleEndian((await LocalEntryTests.ReadExpected(client,0,37,seq)).Body.AsSpan(1)));seq++;
+                var growth=await LocalEntryTests.ReadExpected(client,0,37,seq);Check.Equal(91,growth.Body.Length);
+                Check.Equal(experience,BinaryPrimitives.ReadUInt64LittleEndian(growth.Body.AsSpan(1)));seq++;
             }
             await LocalEntryTests.Send(client,117,Boss().CompleteBody.ToArray(),seq);
             Check.Bytes([1,1,147,1],(await LocalEntryTests.ReadExpected(client,0,115,seq)).Body);
             Check.Bytes([0],(await LocalEntryTests.ReadExpected(client,0,31,seq)).Body);seq++;
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
             Check.Equal(16,(await LocalEntryTests.ReadExpected(client,0,34,seq)).Body.Length);
-            Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian((await LocalEntryTests.ReadExpected(client,0,37,seq)).Body.AsSpan(1)));
+            var resultGrowth=await LocalEntryTests.ReadExpected(client,0,37,seq);Check.Equal(91,resultGrowth.Body.Length);
+            Check.Equal(100UL,BinaryPrimitives.ReadUInt64LittleEndian(resultGrowth.Body.AsSpan(1)));
             Check.Bytes(GoldRewardVector(20,0,0,80,37),(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body);
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
             Check.Equal(0L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(1,rewards.Calls.Count);
@@ -1717,7 +1721,7 @@ internal static class LocalDungeonSettlementTests
             var saved=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);var assets=await f.Store.ReadAssetsAsync(saved,deadline.Token);
             Check.Equal(37L,assets.Gold);Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
             Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-empty-paid-card:",StringComparison.Ordinal)));
-            Check.Equal(100U,saved.Selected!.Gameplay.Progression.Experience);
+            Check.Equal(100UL,saved.Selected!.Gameplay.Progression.Experience);
         }
         finally
         {
@@ -1759,12 +1763,12 @@ internal static class LocalDungeonSettlementTests
         // A new store has no online state. It reads the actual receipt after unknown COMMIT.
         var coldStore=new SqliteStateStore(f.Path);var recovered=await coldStore.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         var coldAssets=await coldStore.ReadAssetsAsync(recovered,default);Check.True(coldAssets.Receipts.ContainsKey(LocalDungeonSettlementRules.ResultKey(f.Run)));
-        Check.Equal(100U,recovered.Selected!.Gameplay.Progression.Experience);Check.Equal(f.Account.Selected!.Revision+1,recovered.Selected.Revision);
+        Check.Equal(100UL,recovered.Selected!.Gameplay.Progression.Experience);Check.Equal(f.Account.Selected!.Revision+1,recovered.Selected.Revision);
         f.Account=recovered;f.Assets=coldAssets;f.Run=LocalDungeonState.Empty;
         Check.Equal(LocalDungeonSettlementStatus.LeaseLost,(await Execute(f,Play())).Result);
         await coldStore.ReleaseOwnerAsync(recovered.OwnerGuid,default);
         using(var login=await coldStore.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}
-        Check.Equal(100U,f.Account.Characters[0].Gameplay.Progression.Experience);
+        Check.Equal(100UL,f.Account.Characters[0].Gameplay.Progression.Experience);
         Check.Equal(LocalDungeonSettlementStatus.LeaseLost,(await Execute(f,Boss())).Result);
     }
     private static LocalDungeonSettlementExitCommand ExitCommand(byte option,byte trailer=0,byte action=1)=>new(action,option,ImmutableArray.Create(action,option,trailer));
@@ -1813,7 +1817,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(account.Selected.Gameplay.Progression.Fatigue,f.Account.Selected.Gameplay.Progression.Fatigue);
         Check.Equal(account.Selected.Gameplay.Progression.FatigueDay,f.Account.Selected.Gameplay.Progression.FatigueDay);
         Check.Equal(assets.Gold,f.Assets.Gold);Check.Equal(assets.Coin,f.Assets.Coin);Check.Equal(assets.Cera,f.Assets.Cera);
-        long returnedRevision=f.Account.Selected.Revision;uint experience=f.Account.Selected.Gameplay.Progression.Experience;
+        long returnedRevision=f.Account.Selected.Revision;ulong experience=f.Account.Selected.Gameplay.Progression.Experience;
         Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(2))).Result);
         Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(3))).Result);
         Check.Equal(returnedRevision,f.Account.Selected.Revision);Check.Equal(experience,f.Account.Selected.Gameplay.Progression.Experience);
@@ -1892,11 +1896,11 @@ internal static class LocalDungeonSettlementTests
             Check.True(unknown.Settlement!.ExitOption is null);Check.True(unknown.Recovery is null);
             var cold=new SqliteStateStore(unknown.Path);var saved=await cold.ReadLocalEntryAsync(unknown.Account.OwnerGuid,unknown.Account.Epoch,default);
             var savedAssets=await cold.ReadAssetsAsync(saved,default);
-            Check.Equal(100U,saved.Selected!.Gameplay.Progression.Experience);Check.Equal(unknown.Account.Selected!.Revision+1,saved.Selected.Revision);
+            Check.Equal(100UL,saved.Selected!.Gameplay.Progression.Experience);Check.Equal(unknown.Account.Selected!.Revision+1,saved.Selected.Revision);
             Check.Equal(unknown.Assets.Receipts.Count,savedAssets.Receipts.Count);
             unknown.Account=saved;unknown.Assets=savedAssets;unknown.Run=LocalDungeonState.Empty;unknown.Settlement=null;
             Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(unknown,ExitCommand(option))).Result);
-            Check.Equal(100U,unknown.Account.Selected.Gameplay.Progression.Experience);
+            Check.Equal(100UL,unknown.Account.Selected.Gameplay.Progression.Experience);
         }
     }
     private sealed class ExitCatalog(LocalDungeonDefinition definition) : ILocalDungeonCatalog

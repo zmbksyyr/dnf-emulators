@@ -2,6 +2,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -467,6 +468,36 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
 
         public static string DecodeScript(byte[] raw, Func<int, string> resolveString)
             => DecodeScript(raw, resolveString, false);
+
+        // character/exptable.tbl uses scalar Type0 values followed by Type9
+        // high/low word pairs. Type9 has no generic script-text interpretation:
+        // pairing it here must never consume a neighbouring tag/string token.
+        internal static ImmutableArray<long> DecodeExperienceThresholds(byte[] raw)
+        {
+            if(raw.Length==0 || raw.Length%5!=0)throw new InvalidDataException("Truncated or empty PVF experience table");
+            var rows=ImmutableArray.CreateBuilder<long>();
+            for(int at=0;at<raw.Length;at+=5)
+            {
+                long threshold;
+                if(raw[at]==0)
+                {
+                    threshold=BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(at+1));
+                    if(threshold<0)throw new InvalidDataException("Negative PVF experience threshold");
+                }
+                else if(raw[at]==9)
+                {
+                    if(at+10>raw.Length || raw[at+5]!=9)throw new InvalidDataException("Incomplete PVF experience high/low word pair");
+                    ulong high=BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(at+1));
+                    ulong low=BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(at+6));
+                    ulong value=(high<<32)|low;
+                    if(value>long.MaxValue)throw new InvalidDataException("PVF experience threshold exceeds supported Int64 capacity");
+                    threshold=(long)value;at+=5;
+                }
+                else throw new InvalidDataException("Unexpected PVF experience table token");
+                rows.Add(threshold);
+            }
+            return rows.ToImmutable();
+        }
 
         internal static string DecodeScriptBounded(byte[] raw,Func<int,string> resolveString,int maximumCharacters)
             =>DecodeScript(raw,resolveString,false,maximumCharacters);

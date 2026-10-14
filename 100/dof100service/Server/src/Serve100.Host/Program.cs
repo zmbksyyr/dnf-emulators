@@ -251,7 +251,7 @@ public static class Program
         if(delegatedCombat)
         {
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
-                executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>());
+                executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get);
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor);
@@ -294,7 +294,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int count=templates!.Prepare();
             int townCount=towns!.Prepare();
             int questCount=quests!.Prepare();
-            int dungeonCount=dungeons!.Available(2,byte.MaxValue).Length;
+            int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
+                ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
+            if(dungeons is LocalDungeonCatalog coverage)
+                foreach(var issue in coverage.UnavailableMainlineMazes)
+                    log.LogWarning("LocalMainlineMazeUnavailable Dungeon={Dungeon} Maze={Maze} Reason={Reason}",issue.Dungeon,issue.Maze,issue.Reason);
             dungeonExperience?.Prepare();
             if(dungeonCards is not null)
             {
@@ -335,7 +339,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 log.LogWarning("LocalTownRoutingGap Town={Town} Area={Area} Path={Path} Reason={Reason}",gap.Town,gap.Area,gap.Path,gap.Reason);
             log.LogInformation("LocalTownRoutesReady Towns={Towns} DeclaredAreas={Declared} PreparedAreas={Count} RouteDeclarations={Routes} Gaps={Gaps} SeriaWarp=QualifiedXuiMenu CollisionGeometry=PENDING",
                 towns.TownCount,towns.DeclaredAreaCount,townCount,towns.DeclaredRouteCount,towns.CatalogGaps.Length);
-            log.LogInformation("LocalDungeonCatalogReady Gate=2 OrdinaryDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
+            log.LogInformation("LocalDungeonCatalogReady PreparedDefinitions={Count} Scope=OrdinaryRooms CombatSource={Source} ClientUI=NOT_OBSERVED",dungeonCount,dungeonExperience is null?"Disabled":"ClientDelegated");
             log.LogInformation("LocalGameplayCatalogReady Skills={Skills} Quests={Quests} Commerce={Commerce} Items={Items} ClientUI=NOT_OBSERVED",skillCount,questCount,commerceCount,itemCount);
         }
         await server.StartAsync(cancellationToken);

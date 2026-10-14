@@ -1,0 +1,147 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+public sealed record LocalDungeonResourceIssue(uint Dungeon,int Maze,string Reason);
+
+/// <summary>Resource-owned mainline admission. Worldmap conditions, accepted quest hashes and
+/// complete maze resources are independent requirements; a client hint grants none of them.</summary>
+internal sealed class LocalMainlineDungeonCatalog
+{
+    private const int Budget=1024*1024;
+    private readonly ILocalQuestCatalog _quests;
+    private readonly ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>> _gates;
+    private readonly ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> _dungeons;
+    private readonly ImmutableDictionary<ushort,string> _questHashes;
+    private readonly ImmutableDictionary<(uint,ushort),string> _blocked;
+    internal ImmutableArray<LocalDungeonDefinition> Definitions {get;}
+    internal ImmutableArray<LocalDungeonResourceIssue> Issues {get;}
+    private LocalMainlineDungeonCatalog(ILocalQuestCatalog quests,
+        ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>> gates,
+        ImmutableArray<LocalDungeonDefinition> definitions,ImmutableArray<LocalDungeonResourceIssue> issues,
+        ImmutableDictionary<(uint,ushort),string> blocked)
+    {
+        _quests=quests;_gates=gates;Definitions=definitions;Issues=issues;_blocked=blocked;
+        _dungeons=definitions.GroupBy(d=>d.Id).ToImmutableDictionary(g=>g.Key,g=>g.OrderBy(d=>d.MazeIndex).ToImmutableArray());
+        _questHashes=quests.All.ToImmutableDictionary(q=>q.Id,q=>q.Hash);
+    }
+    internal bool Contains(int gate,uint id)=>_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id);
+    private bool Qualified(ushort id,LocalCharacter character)=>_quests.Get(id) is {} quest
+        &&_questHashes.GetValueOrDefault(id)==quest.Hash&&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,_quests);
+    private bool GateAllowed(int gate,uint id,LocalCharacter character)=>character.Gameplay.Initialized
+        &&_gates.TryGetValue(gate,out var rows)&&rows.Any(row=>row.Dungeon==id&&(row.InProgress
+            ?Qualified((ushort)row.Quest,character):row.Quest==-1||character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)row.Quest)!=0));
+    internal ImmutableArray<uint> Available(int gate,LocalCharacter character)=>!_gates.TryGetValue(gate,out var rows)?[]:
+        rows.Select(row=>row.Dungeon).Distinct().Where(id=>GateAllowed(gate,id,character)&&_dungeons.TryGetValue(id,out var mazes)
+            &&mazes.Any(d=>character.Level>=d.MinimumLevel&&(d.QuestConnections.IsEmpty||d.QuestConnections.Any(q=>Qualified(q,character)))))
+        .Order().ToImmutableArray();
+    internal LocalDungeonDefinition? Get(int gate,uint id,LocalCharacter character,uint hint,ImmutableArray<ushort> eligible)
+    {
+        if(!GateAllowed(gate,id,character)||!_dungeons.TryGetValue(id,out var mazes))return null;
+        if(eligible.IsDefault||hint!=0&&(hint>ushort.MaxValue||!eligible.Contains((ushort)hint)))
+            throw new InvalidDataException("Mainline maze hint has no server-qualified accepted quest");
+        var candidates=(hint==0?eligible.Distinct().Order():Enumerable.Repeat((ushort)hint,1)).Where(q=>Qualified(q,character));
+        foreach(ushort quest in candidates)
+        {
+            if(_blocked.TryGetValue((id,quest),out string? reason))throw new InvalidDataException("Mainline quest maze unavailable: "+reason);
+            var branch=mazes.FirstOrDefault(d=>d.QuestConnections.Contains(quest)&&character.Level>=d.MinimumLevel);
+            if(branch is not null)return branch;
+        }
+        return mazes.FirstOrDefault(d=>d.QuestConnections.IsEmpty&&character.Level>=d.MinimumLevel);
+    }
+    internal static LocalMainlineDungeonCatalog Prepare(PvfResourceProvider resources,ILocalQuestCatalog quests,HashSet<uint> legacy)
+    {
+        var worlds=resources.ReadIndex("worldmap",Budget);var dungeons=resources.ReadIndex("dungeon",Budget);
+        var maps=resources.ReadIndex("map",Budget);var monsters=resources.ReadIndex("monster",Budget);
+        var aics=resources.ReadIndex("aicharacter",Budget);
+        var mainline=quests.All.Where(q=>q.Grade=="epic").SelectMany(q=>q.DestinationDungeons).Select(id=>(uint)id).ToHashSet();
+        var mainlineQuests=quests.All.Where(q=>q.Grade=="epic").Select(q=>q.Id).ToHashSet();
+        // Unsupported() deliberately clears executable metadata. Read only its original grade
+        // and destination declarations for coverage reporting, never to grant quest acceptance.
+        var questIndex=resources.ReadIndex("quest",Budget);
+        foreach(var quest in quests.All.Where(q=>q.UnsupportedReason is not null))
+        {
+            if(!questIndex.Entries.TryGetValue(quest.Id,out string? path))continue;
+            string script=resources.ReadText(path,Budget);
+            if(!Regex.IsMatch(script,@"(?m)^\[grade\]\s*`\[epic\]`"))continue;
+            mainlineQuests.Add(quest.Id);
+            foreach(Match block in Regex.Matches(script,@"(?ms)^\[dungeon info\]\s*(.*?)^\[/dungeon info\]"))
+            {
+                var values=Regex.Matches(block.Groups[1].Value,@"-?\d+").Select(m=>int.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
+                for(int at=0;at+1<values.Length;at+=2)if(values[at]>0)mainline.Add((uint)values[at]);
+            }
+        }
+        mainline.ExceptWith(legacy);
+        if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
+        var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
+        return Parse(worldTexts,mainline,mainlineQuests,quests,
+            id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
+            id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
+            id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+    }
+    internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
+        IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null)
+    {
+        var wanted=ids.ToHashSet();var gates=ImmutableDictionary.CreateBuilder<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>();
+        var issues=ImmutableArray.CreateBuilder<LocalDungeonResourceIssue>();
+        foreach(var (gate,text) in worlds.OrderBy(row=>row.Key))
+        {
+            if(!Regex.IsMatch(text,@"(?m)^\[dungeon\]"))continue;
+            if(Regex.IsMatch(text.Split("[extra map]",StringSplitOptions.None)[0],@"(?ms)^\[dungeon\]\s*^\[/dungeon\]"))continue;
+            try
+            {
+                var rows=LocalDungeonCatalog.ParseSkySelector(text).Where(row=>wanted.Contains(row.Dungeon)).ToImmutableArray();
+                if(!rows.IsEmpty)gates.Add(gate,rows);
+            }
+            catch(InvalidDataException e){issues.Add(new(0,-1,"worldmap"+gate+": "+e.Message));}
+        }
+        var definitions=ImmutableArray.CreateBuilder<LocalDungeonDefinition>();var blocked=ImmutableDictionary.CreateBuilder<(uint,ushort),string>();
+        var selected=gates.Values.SelectMany(rows=>rows).Select(row=>row.Dungeon).ToHashSet();
+        foreach(uint id in wanted.Except(selected).Order())issues.Add(new(id,-1,"Mainline dungeon has no main worldmap selector"));
+        foreach(uint id in gates.Values.SelectMany(rows=>rows).Select(row=>row.Dungeon).Distinct().Order())
+        {
+            string text;
+            try{text=readDungeon(id);}catch(InvalidDataException e){issues.Add(new(id,-1,e.Message));continue;}
+            var mazes=Regex.Split(text,@"(?im)^\[maze info\]\s*$").Skip(1).ToArray();bool ordinary=false;
+            for(int maze=0;maze<mazes.Length;maze++)
+            {
+                string connection=Regex.Match(mazes[maze],@"(?ms)^\[quest connection\]\s*(.*?)(?=^\[|\z)").Groups[1].Value;
+                var values=Regex.Matches(connection,@"-?\d+").Select(m=>int.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
+                var linked=values.Skip(1).Where((_,at)=>at%2==0).Where(q=>q is >0 and <30000&&mainlineQuests.Contains((ushort)q)).Select(q=>(ushort)q).ToArray();
+                if(values.Length==0&&ordinary||values.Length>0&&linked.Length==0)continue;
+                try
+                {
+                    foreach(ushort q in linked)if(quests.Get(q) is not {} task||task.UnsupportedReason is not null)
+                        throw new InvalidDataException("Quest"+q+": "+(quests.Get(q)?.UnsupportedReason??"quest is unprepared"));
+                    var definition=LocalDungeonCatalog.ParseDefinition(id,text,readMap,knownMonster,maze,mainline:true,knownAic:knownAic)
+                        ??throw new InvalidDataException("Mainline maze is missing");
+                    RequireReachable(definition);
+                    if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
+                        throw new InvalidDataException("Mainline monster level is outside prepared rewards");
+                    if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");
+                    definitions.Add(definition);if(values.Length==0)ordinary=true;
+                }
+                catch(Exception e) when(e is InvalidDataException or FileNotFoundException or KeyNotFoundException or OverflowException)
+                {
+                    issues.Add(new(id,maze,e.Message));foreach(ushort q in linked)blocked[(id,q)]=e.Message;
+                }
+            }
+        }
+        return new(quests,gates.ToImmutable(),definitions.ToImmutable(),issues.ToImmutable(),blocked.ToImmutable());
+    }
+    private static void RequireReachable(LocalDungeonDefinition definition)
+    {
+        var rooms=LocalDungeonNavigation.OrderedRooms(definition).ToDictionary(r=>((int)r.X,(int)r.Y));
+        var visited=new HashSet<(int,int)>{(definition.Start.X,definition.Start.Y)};var queue=new Queue<LocalDungeonRoom>();queue.Enqueue(definition.Start);
+        while(queue.TryDequeue(out var room))
+            foreach(var (x,y,exit,entry) in new[]{(1,0,1,4),(0,-1,2,8),(-1,0,4,1),(0,1,8,2)})
+            {
+                var key=(room.X+x,room.Y+y);
+                if((room.Gates&exit)!=0&&rooms.TryGetValue(key,out var target)&&(target.Gates&entry)!=0&&visited.Add(key))queue.Enqueue(target);
+            }
+        if(visited.Count!=rooms.Count)throw new InvalidDataException("Mainline maze contains rooms unreachable through reciprocal gates");
+    }
+}

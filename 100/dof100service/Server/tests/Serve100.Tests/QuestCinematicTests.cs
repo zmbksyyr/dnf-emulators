@@ -72,7 +72,8 @@ internal static class QuestCinematicTests
         var q=Cinematic;Check.Equal(LocalQuestKind.Cinematic,q.Kind);Check.Equal(-1,q.Subtype);
         Check.True(q.Data.SequenceEqual(new[]{121}));Check.Equal((byte)17,q.MinimumLevel);Check.Equal((byte)255,q.MaximumLevel);
         Check.True(q.Required.Single().SequenceEqual(new ushort[]{3156}));Check.True(q.Rewards.IsEmpty);
-        foreach(var invalid in new (ushort Id,string Text)[]{(3187,CinematicText),(3158,CinematicText.Replace("121","122",StringComparison.Ordinal)),
+        foreach(var invalid in new (ushort Id,string Text)[]{(3158,CinematicText.Replace("121","0",StringComparison.Ordinal)),
+            (3158,CinematicText.Replace("39 0 2000 240","39 -1 2000 240",StringComparison.Ordinal)),
             (3158,CinematicText.Replace("121","121 122",StringComparison.Ordinal)),
             (3158,System.Text.RegularExpressions.Regex.Replace(CinematicText,@"(\[sub type\]\s*)-1","${1}0"))})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(invalid.Id,invalid.Text));
@@ -265,11 +266,11 @@ internal static class QuestCinematicTests
         =>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
             .Add(typeof(LocalAccountSnapshot),account).Add(typeof(LocalAssetsSnapshot),assets).Add(typeof(LocalQuestAcceptReplay),replay)));
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         public required SqliteStateStore Store {get;init;}
         public required string File {get;init;}
-        public ILocalQuestCatalog Catalog {get;}=QuestCinematicTests.Catalog;
+        public ILocalQuestCatalog Catalog {get;init;}=QuestCinematicTests.Catalog;
         public required LocalAccountSnapshot Account {get;set;}
         public required LocalAssetsSnapshot Assets {get;set;}
         public LocalQuestAcceptReplay Replay {get;set;}=LocalQuestAcceptReplay.Empty;
@@ -321,7 +322,7 @@ internal static class QuestCinematicTests
             using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
             using var rows=sql.ExecuteReader();Check.True(rows.Read());var facts=new object[rows.FieldCount];rows.GetValues(facts);return JsonSerializer.Serialize(facts);
         }
-        public static async Task<Fixture> Create(string name,Guid? owner=null)
+        public static async Task<Fixture> Create(string name,Guid? owner=null,ILocalQuestCatalog? catalog=null)
         {
             string file=Path.Combine(Program.Work,"quest-cinematic-"+name+"-"+Guid.NewGuid().ToString("N")+".db");
             var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -332,7 +333,7 @@ internal static class QuestCinematicTests
             using(var create=await store.PrepareCreateAsync(account,"Cinema",template,1,default)){create.Commit();account=create.Proposed;}
             using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
             {select.Commit();account=select.Proposed;}
-            var fixture=new Fixture{Store=store,File=file,Account=account,Assets=await store.ReadAssetsAsync(account,default)};
+            var fixture=new Fixture{Store=store,File=file,Account=account,Assets=await store.ReadAssetsAsync(account,default),Catalog=catalog??QuestCinematicTests.Catalog};
             await fixture.Save(account.Selected! with {Level=22});await fixture.Position(39,0,2000,240);return fixture;
         }
     }

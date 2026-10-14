@@ -131,7 +131,7 @@ internal static class QuestDungeonCompletionTests
         }
         var durable=await f.Store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         var assets=await f.Store.ReadAssetsAsync(durable,default);
-        Check.Equal(revision,durable.Selected!.Revision);Check.Equal(25U,durable.Selected.Gameplay.Progression.Experience);
+        Check.Equal(revision,durable.Selected!.Revision);Check.Equal(25UL,durable.Selected.Gameplay.Progression.Experience);
         Check.Equal(0U,durable.Selected.Gameplay.Quests.Active[3145].Remaining[0]);
         Check.True(assets.Items.IsEmpty);Check.True(!assets.Receipts.ContainsKey("quest:3145"));
     }
@@ -166,7 +166,7 @@ internal static class QuestDungeonCompletionTests
         Check.Equal(LocalGameplayStatus.Completed,completed.Result);Check.Equal(250U,completed.ExperienceAward);
         Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[3145]);Check.True(!f.Account.Selected.Gameplay.Quests.Active.ContainsKey(3145));
         Check.Equal((byte)3,f.Account.Selected.Level);Check.Equal((ushort)23,f.Account.Selected.Gameplay.Progression.Sp);
-        Check.Equal(275U,f.Account.Selected.Gameplay.Progression.Experience);Check.Equal(beforeRevision+1,f.Account.Selected.Revision);
+        Check.Equal(275UL,f.Account.Selected.Gameplay.Progression.Experience);Check.Equal(beforeRevision+1,f.Account.Selected.Revision);
         var granted=f.Assets.Items.Single();Check.Equal(123U,granted.Template.TemplateId);Check.Equal(1U,granted.Count);Check.True(granted.InstanceId!=Guid.Empty);
         var receipt=f.Assets.Receipts["quest:3145"];Check.Equal(granted.InstanceId,receipt.Grants.Single().InstanceId);
         Check.Equal(f.Account.Selected.Revision,receipt.Revision);
@@ -204,7 +204,7 @@ internal static class QuestDungeonCompletionTests
         try {Rejected(await f.Execute(new LocalQuestCompleteCommand(3145)),LocalGameplayStatus.PersistenceFailure);}
         finally {Sql(f.File,"DROP TRIGGER quest_claim_failure");}
         var durable=await f.Store.ReadLocalEntryAsync(before.OwnerGuid,before.Epoch,default);
-        Check.Equal(before.Selected!.Revision,durable.Selected!.Revision);Check.Equal(25U,durable.Selected.Gameplay.Progression.Experience);
+        Check.Equal(before.Selected!.Revision,durable.Selected!.Revision);Check.Equal(25UL,durable.Selected.Gameplay.Progression.Experience);
         Check.Equal(0U,durable.Selected.Gameplay.Quests.Active[3145].Remaining[0]);Check.True(durable.Selected.Gameplay.Quests.Cleared.IsEmpty);
         Check.True(LocalItemRules.SameAssets(assets,await f.Store.ReadAssetsAsync(durable,default)));
         // The newly permitted scene uses the ordinary asset planner's capacity.
@@ -225,7 +225,7 @@ internal static class QuestDungeonCompletionTests
         var replay=await f.Execute(new LocalQuestCompleteCommand(3145));Check.True(replay.Prepared is null);
         var replayed=Outcome(replay);var selected=replayed.Account.Selected!;
         Check.Equal(committed.Account.Selected!.Revision,selected.Revision);
-        Check.Equal(275U,selected.Gameplay.Progression.Experience);
+        Check.Equal(275UL,selected.Gameplay.Progression.Experience);
         Check.Equal(committed.Assets!.Items.Single().InstanceId,replayed.Assets!.Items.Single().InstanceId);
         Check.Equal(2,replayed.Assets!.Receipts.Count);
     }
@@ -247,7 +247,7 @@ internal static class QuestDungeonCompletionTests
         var reopened=new SqliteStateStore(file);await reopened.InitializeLocalEntryAsync(default);
         var durable=await reopened.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
         var saved=await reopened.ReadAssetsAsync(durable,default);
-        Check.Equal(275U,durable.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)1,durable.Selected.Gameplay.Quests.Cleared[3145]);
+        Check.Equal(275UL,durable.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)1,durable.Selected.Gameplay.Quests.Cleared[3145]);
         Check.Equal(saved.Items.Single().InstanceId,saved.Receipts["quest:3145"].Grants.Single().InstanceId);
         await f.Reconnect();var replay=await f.Execute(new LocalQuestCompleteCommand(3145));
         Check.True(replay.Prepared is null);Check.Equal(250U,Outcome(replay).ExperienceAward);
@@ -281,7 +281,7 @@ internal static class QuestDungeonCompletionTests
         await f.Death(13099,ushort.MaxValue);
         var account=f.Account;var assets=f.Assets;long revision=account.Selected!.Revision;
         string passiveKey=LocalDungeonCombatRules.PassiveKey(f.Run,f.Run.Room!,13099);
-        Check.True(assets.Receipts.ContainsKey(passiveKey));Check.Equal(0U,account.Selected.Gameplay.Progression.Experience);
+        Check.True(assets.Receipts.ContainsKey(passiveKey));Check.Equal(0UL,account.Selected.Gameplay.Progression.Experience);
         // Even an UPDATE attempt would fail: native 0x10 only confirms the
         // first kind-3 target and never creates a second progress transaction.
         Sql(f.File,"CREATE TRIGGER quest_readonly BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'callback must be read only'); END");
@@ -340,7 +340,7 @@ internal static class QuestDungeonCompletionTests
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireCompletedDungeonObjective(empty.Account.Selected,
             empty.Assets with {Receipts=empty.Assets.Receipts.Remove(LocalDungeonCombatRules.RoomKey(empty.Run,room))},Terminal,empty.Catalog,empty.Run,empty.Account));
         await empty.Reconnect();empty.Adopt(Commit(await empty.Execute(new LocalQuestCompleteCommand(3146))));
-        Check.True(empty.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(250U,empty.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(empty.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(250UL,empty.Account.Selected.Gameplay.Progression.Experience);
         var delayed=await Fixture.Chain("latefirst");delayed.Adopt(Commit(await delayed.Execute(new LocalQuestAcceptCommand(3157))));
         await delayed.Death(13099,ushort.MaxValue);var origin=delayed.Run;
         string passiveSource=LocalDungeonCombatRules.PassiveKey(origin,origin.Room!,13099);
@@ -386,7 +386,7 @@ internal static class QuestDungeonCompletionTests
         delayed.Adopt(Commit(await delayed.Execute(new LocalQuestAcceptCommand(3054))));
         Check.Equal(1U,delayed.Account.Selected!.Gameplay.Quests.Active[3054].Remaining[0]);
         await delayed.Kill();delayed.Adopt(Commit(await delayed.Execute(new LocalQuestCompleteCommand(3146))));
-        Check.True(delayed.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275U,delayed.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(delayed.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275UL,delayed.Account.Selected.Gameplay.Progression.Experience);
     }
     private static async Task ParentTransaction()
     {
@@ -405,11 +405,11 @@ internal static class QuestDungeonCompletionTests
         try{Rejected(await f.Execute(new LocalQuestCompleteCommand(3146)),LocalGameplayStatus.PersistenceFailure);}
         finally{Sql(f.File,"DROP TRIGGER parent_claim_failure");}
         await f.Reload();Check.Equal(account.Selected!.Revision,f.Account.Selected!.Revision);
-        Check.Equal(25U,f.Account.Selected.Gameplay.Progression.Experience);Check.True(f.Account.Selected.Gameplay.Quests.Active.ContainsKey(3054));
+        Check.Equal(25UL,f.Account.Selected.Gameplay.Progression.Experience);Check.True(f.Account.Selected.Gameplay.Quests.Active.ContainsKey(3054));
         Check.True(f.Account.Selected.Gameplay.Quests.Active.ContainsKey(3146));Check.True(f.Assets.Items.IsEmpty);
         Check.True(LocalItemRules.SameAssets(assets,f.Assets));
         var completed=Commit(await f.Execute(new LocalQuestCompleteCommand(3146)));f.Adopt(completed);
-        Check.Equal(250U,completed.ExperienceAward);Check.Equal(275U,f.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(250U,completed.ExperienceAward);Check.Equal(275UL,f.Account.Selected.Gameplay.Progression.Experience);
         Check.True(f.Account.Selected.Gameplay.Quests.Active.IsEmpty);
         foreach(ushort id in new ushort[]{3157,3054,3146})Check.Equal((byte)1,f.Account.Selected.Gameplay.Quests.Cleared[id]);
         var parent=f.Assets.Receipts["quest:3146"];var terminal=f.Assets.Receipts["quest:3054"];
@@ -435,7 +435,7 @@ internal static class QuestDungeonCompletionTests
         using(prepared.Prepared!)
         {Exception? observed=null;try{prepared.Prepared!.Commit();}catch(Exception error){observed=error;}Check.True(ReferenceEquals(cause,observed));}
         await uncertain.Reconnect();var restored=Outcome(await uncertain.Execute(new LocalQuestCompleteCommand(3146)));
-        Check.True(restored.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275U,restored.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(restored.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275UL,restored.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(restored.Assets!.Receipts["quest:3146"].Revision,restored.Assets.Receipts["quest:3054"].Revision);
         await TownClaim();
     }
@@ -482,7 +482,7 @@ internal static class QuestDungeonCompletionTests
         var confirmation=await town.Execute(new LocalQuestTriggerCommand(3146,0,0));Check.True(confirmation.Prepared is null);
         Check.Equal(LocalGameplayStatus.Progressed,Outcome(confirmation).Result);
         town.Adopt(Commit(await town.Execute(new LocalQuestCompleteCommand(3146))));
-        Check.True(town.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275U,town.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(town.Account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(275UL,town.Account.Selected.Gameplay.Progression.Experience);
         var townResult=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(town.Assets.Receipts["quest:3146"].Result)!;
         Check.Equal(completedRun,townResult.DungeonRunId);Check.Equal((ushort)3054,townResult.TerminalQuestId);
         Check.Equal(town.Assets.Receipts["quest:3146"].Revision,town.Assets.Receipts["quest:3054"].Revision);
@@ -546,7 +546,8 @@ internal static class QuestDungeonCompletionTests
         await LocalEntryTests.Send(client,39,DeathBody(LocalDungeonNavigation.ActorBase(f.Run),companion?ushort.MaxValue:f.Account.Selected!.Id,companion?(ushort)402:(ushort)0),108);
         ushort actor=LocalDungeonNavigation.ActorBase(f.Run);
         Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,108)).Body);
-        Check.Equal(25U,BinaryPrimitives.ReadUInt32LittleEndian((await LocalEntryTests.ReadExpected(client,0,37,108)).Body.AsSpan(1)));
+        var experience=await LocalEntryTests.ReadExpected(client,0,37,108);Check.Equal(91,experience.Body.Length);
+        Check.Equal(25UL,BinaryPrimitives.ReadUInt64LittleEndian(experience.Body.AsSpan(1)));
         if(companion)
         {
             var cleared=owner.Snapshot.Get<LocalDungeonState>()!;Check.True(cleared.Room!.Companions.IsEmpty);
@@ -597,12 +598,12 @@ internal static class QuestDungeonCompletionTests
         Check.Equal(30000U,BinaryPrimitives.ReadUInt32LittleEndian(body));
         for(int id=0;id<30000;id++)Check.Equal(cleared.Contains((ushort)id)?(byte)1:(byte)0,body[id+4]);
     }
-    private static async Task TcpClaim(Socket client,ushort sequence,ushort id,uint award,uint total,(ushort Id,uint Remaining)[] active,ushort[] cleared)
+    private static async Task TcpClaim(Socket client,ushort sequence,ushort id,uint award,ulong total,(ushort Id,uint Remaining)[] active,ushort[] cleared)
     {
         byte[] ack=new byte[11];ack[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(ack.AsSpan(1),id);BinaryPrimitives.WriteUInt32LittleEndian(ack.AsSpan(4),award);
         Check.Bytes(ack,(await LocalEntryTests.ReadExpected(client,1,34,sequence)).Body);await TcpProjection(client,sequence,active,cleared);
-        var growth=await LocalEntryTests.ReadExpected(client,0,37,sequence);Check.Equal(87,growth.Body.Length);
-        Check.Equal(total,BinaryPrimitives.ReadUInt32LittleEndian(growth.Body.AsSpan(1)));
+        var growth=await LocalEntryTests.ReadExpected(client,0,37,sequence);Check.Equal(91,growth.Body.Length);
+        Check.Equal(total,BinaryPrimitives.ReadUInt64LittleEndian(growth.Body.AsSpan(1)));
         foreach(ushort opcode in new ushort[]{13,14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
     }
     private sealed class ChainDungeons(LocalDungeonDefinition definition) : ILocalDungeonCatalog

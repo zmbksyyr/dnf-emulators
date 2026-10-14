@@ -125,7 +125,7 @@ internal static class SoundSelfTests
         check(Program.TryPatchLiveTarget(() => 0, () => installed++, () => installed++, () => installed++) && installed == 3,
             "Sound三个资源安装阶段全部执行后才允许成功");
         using var handle = new NativeHandle();
-        var target = new OwnedProcess(new Identity(1, 0, 1, @"C:\client\DNF.exe"), handle, null);
+        var target = new OwnedProcess(new Identity(1, 0, 1, @"C:\client\DNF.exe"), handle, null) { ExperiencePatched = true };
         for (int mask = 0; mask < 8; mask++)
         {
             target.NpkPatched = (mask & 1) != 0; target.MusicPatched = (mask & 2) != 0; target.SoundPatched = (mask & 4) != 0;

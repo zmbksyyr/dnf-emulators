@@ -71,6 +71,12 @@ public static class LocalDungeonCombatModule
                     // full actor/skill projection belongs to town/bootstrap.
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests));
                 }
+                if(outcome.QuestItemsChanged)
+                {
+                    bodies.Add((13,LocalAssetsModule.BagPacket(outcome.Assets!)));
+                    if(outcome.Result==LocalDungeonCombatStatus.Replay)
+                        bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests));
+                }
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);

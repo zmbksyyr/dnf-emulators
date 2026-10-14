@@ -134,7 +134,7 @@ internal static partial class LocalGameplayRulesTests
         string earlyFacts=NpcRangeFacts(f.File);
         var early=await f.Quests.ExecuteAsync(new LocalQuestTriggerCommand(3162,0,0),Context(f.Account,f.Assets),default);
         Check.True(early.Prepared is null);Check.Equal(1u,((LocalGameplayOutcome)early.Outcome!).Remaining);Check.Equal(earlyFacts,NpcRangeFacts(f.File));
-        long before=f.Account.Selected!.Revision;uint experience=f.Account.Selected.Gameplay.Progression.Experience;
+        long before=f.Account.Selected!.Revision;ulong experience=f.Account.Selected.Gameplay.Progression.Experience;
         await f.Move(599,124);
         Check.Equal(before+1,f.Account.Selected!.Revision);Check.True(NpcArrived(f.Account.Selected));
         Check.Equal(1,f.Account.Selected.Gameplay.Quests.Active[3162].Receipts.Count);

@@ -44,7 +44,7 @@ internal static class DungeonDropIntegrationTests
         Sql(f.Database,"CREATE TRIGGER synthetic_drop_death_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic death failure'); END;");
         await LocalEntryTests.Send(socket,39,itemDeath,20);
         Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);
-        Check.Equal(before,f.Account);Check.Equal(revision,f.Character.Revision);Check.Equal(0U,f.Character.Gameplay.Progression.Experience);
+        Check.Equal(before,f.Account);Check.Equal(revision,f.Character.Revision);Check.Equal(0UL,f.Character.Gameplay.Progression.Experience);
         Check.True(f.Run.DeadActors.IsEmpty&&f.Run.GroundDrops.IsEmpty);Check.Equal(1,f.Run.NextGroundSlot);
         Check.Equal(0,(await f.Store.ReadAssetsAsync(f.Account,f.Token)).Receipts.Count);
         Check.True(!f.Sink.Traces.Any(t=>t.Outcome=="Sent"&&t.Class==0&&t.Opcode==38&&t.Payload?.Sequence==20));
@@ -101,7 +101,7 @@ internal static class DungeonDropIntegrationTests
         var durable=await reopened.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,f.Token);
         var durableAssets=await reopened.ReadAssetsAsync(durable,f.Token);
         Check.Equal(17L,durableAssets.Gold);Check.Equal(uid,durableAssets.Items.Single().InstanceId);
-        Check.Equal(4,durableAssets.Receipts.Count);Check.Equal(20U,durable.Selected!.Gameplay.Progression.Experience);
+        Check.Equal(4,durableAssets.Receipts.Count);Check.Equal(20UL,durable.Selected!.Gameplay.Progression.Experience);
         Check.Equal(1L,Scalar(f.Database,"SELECT COUNT(*) FROM local_item_assets"));
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnect=await f.Open();await LocalEntryTests.List(reconnect,50);var initialized=await SelectTown(f,reconnect,id,51);
@@ -135,7 +135,7 @@ internal static class DungeonDropIntegrationTests
         var reopened=new SqliteStateStore(f.Database);await reopened.InitializeLocalEntryAsync(f.Token);
         var assets=await reopened.ReadAssetsAsync(f.Account,f.Token);
         Check.True(assets.Items.IsEmpty&&assets.Weapons.IsEmpty);Check.Equal(0L,assets.Gold);Check.Equal(1,assets.Receipts.Count);
-        Check.Equal(10U,f.Character.Gameplay.Progression.Experience);Check.Equal(1,f.Drops.Calls);
+        Check.Equal(10UL,f.Character.Gameplay.Progression.Experience);Check.Equal(1,f.Drops.Calls);
         var receipt=assets.Receipts[LocalDungeonCombatRules.DeathKey(run,run.Room!,402)];
         var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
         Check.Equal(f.Drops.Hash,frozen.DropRuleHash);var drop=frozen.Drops.Single();Check.Equal(ItemReward,drop.Reward);Check.Equal((ushort)1,drop.SceneSlot);
@@ -144,11 +144,11 @@ internal static class DungeonDropIntegrationTests
         await LocalEntryTests.Send(reconnect,43,ItemPickup,34);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,43,34)).Body);await Barrier(reconnect,35);
     }
 
-    private static async Task<byte[]> Kill(Socket socket,byte[] body,ushort seq,uint experience)
+    private static async Task<byte[]> Kill(Socket socket,byte[] body,ushort seq,ulong experience)
     {
         await LocalEntryTests.Send(socket,39,body,seq);byte[] notice=(await LocalEntryTests.ReadExpected(socket,0,38,seq)).Body;
-        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(87,exp.Body.Length);
-        Check.Equal(experience,BinaryPrimitives.ReadUInt32LittleEndian(exp.Body.AsSpan(1)));return notice;
+        var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(91,exp.Body.Length);
+        Check.Equal(experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));return notice;
     }
     private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false)
     {

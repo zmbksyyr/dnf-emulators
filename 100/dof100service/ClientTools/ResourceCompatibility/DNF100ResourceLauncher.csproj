@@ -9,7 +9,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>DNF100ResourceLauncher</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <!-- Keep local build caches excluded when BaseIntermediateOutputPath/BaseOutputPath move elsewhere. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**;Work/**;artifacts/**</DefaultItemExcludes>
     <DelegateLauncherSHA256 Condition="'$(DelegateLauncherSHA256)' == ''">82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31</DelegateLauncherSHA256>

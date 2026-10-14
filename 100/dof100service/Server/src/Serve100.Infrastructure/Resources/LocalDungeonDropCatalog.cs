@@ -20,8 +20,8 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 {
     public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
-    public const byte MinimumPoolLevel=3,MaximumPoolLevel=22;
-    private const int Budget=1024*1024,MaximumCandidates=1024;
+    public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
+    private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;
     private readonly object _gate=new();
@@ -48,27 +48,32 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
             var frozen=Definitions(definitions);
-            Levels(frozen); // Reject unsupported expansion before resource I/O.
+            var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
             var index=_resources.ReadCommerceIndex("equipment").Entries;
-            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(CompatibilityEquipmentIds.Length+Level21EquipmentIds.Count+Level22EquipmentIds.Count);
+            // Reuse the complete conventional-equipment export, not paid-card
+            // probabilities. Low-level-only preparation retains its legacy input.
+            var ids=levels.Any(level=>level>22)?LocalDungeonPaidCardEquipmentIds.Values
+                :CompatibilityEquipmentIds.Concat(Level21EquipmentIds).Concat(Level22EquipmentIds).ToImmutableArray();
+            var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>(ids.Length);
             // Small batches reuse the provider's bounded text cache between
             // centralized template preparation and metadata/hash verification.
-            foreach(uint[] batch in CompatibilityEquipmentIds.Concat(Level21EquipmentIds).Concat(Level22EquipmentIds).Chunk(32))
+            foreach(uint[] batch in ids.Chunk(32))
             {
-                _items.Prepare(batch);
+                var parsed=new List<LocalDungeonDropCandidate>(batch.Length);
                 foreach(uint id in batch)
                 {
                     if(!index.TryGetValue(id,out string? path))throw new InvalidDataException("Compatibility equipment is absent from current PVF: "+id);
                     string script=_resources.ReadText(path,Budget);
                     string hash=_resources.Probe(path).Sha256;
-                    // Get never loads. Unsupported detail retains its creation weight and produces no item if selected.
-                    var candidate=ParseEquipment(id,script,hash);
-                    // The shared inventory parser cannot override this drop owner's narrower detail policy.
-                    if(candidate.Template is not null)candidate=candidate with {Template=_items.Get(id)};
-                    candidates.Add(candidate);
+                    parsed.Add(ParseEquipment(id,script,hash));
                 }
+                // Unsupported detail retains its weight without preparing an
+                // inventory instance. Get never loads or widens this drop policy.
+                _items.Prepare(parsed.Where(row=>row.Template is not null).Select(row=>row.Id));
+                foreach(var row in parsed)
+                    candidates.Add(row.Template is null?row:row with {Template=_items.Get(row.Id)});
             }
             _snapshot=Create(common,ground,candidates.ToImmutable(),frozen);
             return _snapshot.Candidates;
@@ -191,7 +196,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                     && row.Grade>=Math.Max(1,level-window.Down) && row.Grade<level+window.Up
                     && row.MinimumLevel<=level+2
                     && (level>=21 || !Level21EquipmentIds.Contains(row.Id))
-                    && (level>=22 || !Level22EquipmentIds.Contains(row.Id))).ToImmutableArray();
+                    && (level>=22 || !Level22EquipmentIds.Contains(row.Id))
+                    && (level>=23 || !ExtendedEquipmentIds.Contains(row.Id))).ToImmutableArray();
         }
         var eligible=pools.Values.SelectMany(pool=>pool).DistinctBy(row=>row.Id).ToArray();
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -279,8 +285,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     }
     private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var rows=definitions.Take(257).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
-        if(rows.IsEmpty || rows.Length>256 || rows.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count()!=rows.Length)
+        var rows=definitions.Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
+        if(rows.IsEmpty || rows.Length>MaximumDefinitions || rows.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count()!=rows.Length)
             throw new InvalidDataException("Drop definition identities or preparation capacity are invalid");
         foreach(var row in rows)
             if(!HashValid(row.ResourceHash))throw new InvalidDataException("Drop definition resource identity is absent");
@@ -346,8 +352,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     // metadata and revalidated against every current candidate definition.
     // C54B5AE9...8348 resource export: grade1..<21, minimum<=20, rarity0..3,
     // creation>0. Only IDs are retained. Every current script is revalidated.
-    // Adding supported levels requires updating this entire pool, not truncating
-    // the live equipment index or silently renormalizing unknown candidates.
+    // This legacy level3..20 policy remains unchanged when higher levels prepare.
     private static readonly uint[] CompatibilityEquipmentIds=
     [
         10058,10059,10400,10401,10402,10403,10405,10407,10411,10412,
@@ -436,4 +441,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         414030065,414030066,414030067,414030069,414030070,416010054,416010055,416010056,416010058,416010059,
         416020054,416020055,416020056,416020058,416020059,416030054,416030055,416030056,416030058,416030059,
     ];
+    // The matching full export covers grade1..102/minimum<=102 and all source
+    // rarity/creation weights, sufficient for ground levels23..100. Keep the
+    // original level3..22 pool membership even where newly exported IDs would
+    // otherwise fit a lower-level window. No runtime full-index scan is needed.
+    private static readonly ImmutableHashSet<uint> ExtendedEquipmentIds=LocalDungeonPaidCardEquipmentIds.Values
+        .Except(CompatibilityEquipmentIds).Except(Level21EquipmentIds).Except(Level22EquipmentIds).ToImmutableHashSet();
 }

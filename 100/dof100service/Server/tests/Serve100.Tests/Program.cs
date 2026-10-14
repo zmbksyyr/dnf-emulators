@@ -44,9 +44,18 @@ internal static class Program
                 .Concat(Group(nameof(LocalDungeonPaidCardProtocolTests),LocalDungeonPaidCardProtocolTests.Cases()))
                 .Concat(Group(nameof(QuestCallbackReplayTests),QuestCallbackReplayTests.Cases()))
                 .Concat(Group(nameof(QuestCinematicTests),QuestCinematicTests.Cases()))
+                .Concat(Group(nameof(MainlineCinematicTests),MainlineCinematicTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(MainlineCinematicTests),MainlineCinematicTests.FullCases()):[])
                 .Concat(Group(nameof(QuestNpcRangeResourceTests),QuestNpcRangeResourceTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestNpcRangeResourceTests),QuestNpcRangeResourceTests.FullCases()):[])
                 .Concat(Group(nameof(SkyQuestDungeonResourceTests),SkyQuestDungeonResourceTests.Cases()))
+                .Concat(Group(nameof(MainlineDungeonResourceTests),MainlineDungeonResourceTests.Cases()))
+                .Concat(Group(nameof(MainlineQuestResourceTests),MainlineQuestResourceTests.Cases()))
+                .Concat(Group(nameof(MainlineApcTests),MainlineApcTests.Cases()))
+                .Concat(Group(nameof(MainlineNpcRangeTests),MainlineNpcRangeTests.Cases()))
+                .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
+                .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(MainlineDungeonResourceTests),MainlineDungeonResourceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(SkyQuestDungeonResourceTests),SkyQuestDungeonResourceTests.FullCases()):[])
                 .Concat(Group(nameof(DungeonCompanionProtocolTests),DungeonCompanionProtocolTests.Cases()))
                 .Concat(Group(nameof(SharedMaterialStorageTests),SharedMaterialStorageTests.Cases()))
@@ -70,6 +79,11 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
+            tests=tests.Concat(Group(nameof(Level100ProtocolTests),Level100ProtocolTests.Cases()))
+                .Concat(Group(nameof(Level100ResourceTests),Level100ResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[])
+                .Concat(Group(nameof(Level100ProgressionTests),Level100ProgressionTests.Cases()))
+                .Concat(Group(nameof(Level100RewardBoundaryTests),Level100RewardBoundaryTests.Cases())).ToArray();
             var selected=TestSelection.Select(tests,options);
             if(options.List)
             {

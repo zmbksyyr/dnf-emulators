@@ -19,6 +19,7 @@ internal static class TownRouteCatalogTests
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
+        yield return ("Town catalog dungeon selectors follow readable PVF areas while area levels and quest permissions remain enforced", DungeonSelectors);
     }
 
     private static LocalTownPoint Point(ushort town, ushort area, ushort x = 100, ushort y = 200, byte direction = 5) =>
@@ -128,6 +129,26 @@ internal static class TownRouteCatalogTests
         Check.True(!routes.AllowsPosition(active, Point(88, 1)), "Active with zero remaining is not cleared");
         Check.True(!routes.AllowsPosition(Character(100, 509, 510), Point(88, 5)) && !routes.AllowsPosition(active, Point(88, 6)));
         Gap(routes, 88, 5, "off"); Gap(routes, 88, 6, "progress");
+        return Task.CompletedTask;
+    }
+
+    private static Task DungeonSelectors()
+    {
+        var f = new CatalogFixture();
+        foreach (var (town, area, gate) in new (ushort, ushort, int)[] { (38, 2, 2), (40, 7, 185), (88, 54, 202), (120, 3, 322) })
+            f.Add(town, area, $"selector_{gate}", Ordinary(), Permission("[need level]\n17\n" + Quests("need quest", 501)), $"`[dungeon gate]` {gate}");
+        f.Add(120, 4, "selector_missing_map", marker: "`[dungeon gate]` 203");
+        f.Add(120, 5, "selector_negative", Ordinary(), marker: "`[dungeon gate]` -1");
+        var routes = f.Parse();
+        foreach (var (town, area, gate) in new (ushort, ushort, int)[] { (38, 2, 2), (40, 7, 185), (88, 54, 202), (120, 3, 322) })
+        {
+            Check.Equal((int?)gate, routes.DungeonGate(town, area));
+            Check.True(routes.AllowsPosition(Character(17, 501), Point(town, area)));
+            Check.True(!routes.AllowsPosition(Character(16, 501), Point(town, area)));
+            Check.True(!routes.AllowsPosition(Character(100), Point(town, area)));
+        }
+        foreach (var (town, area) in new (ushort, ushort)[] { (38, 0), (120, 4), (120, 5), (120, 6), (121, 0) })
+            Check.True(routes.DungeonGate(town, area) is null);
         return Task.CompletedTask;
     }
 

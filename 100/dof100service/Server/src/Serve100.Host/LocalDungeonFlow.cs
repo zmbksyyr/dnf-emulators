@@ -34,7 +34,7 @@ internal static class LocalDungeonFlow
                 var definition=outcome.Run.Definition!;
                 var room=definition.Start;
                 var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
-                    room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
+                    room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.AicScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5,m.AicScriptIndex)).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
                     {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray()};
                 await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor));
                 await Reply(16,LocalDungeonPackets.EntryAccepted(actor.Id));
@@ -51,7 +51,7 @@ internal static class LocalDungeonFlow
                 var next=outcome.Run.Room!;var dungeon=outcome.Run.Definition!;
                 await Reply(45,LocalEntryPackets.Ack());
                 await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type)).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.AicScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5,m.AicScriptIndex)).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
                     {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray()}));
                 await Notice(36,LocalEntryPackets.Fatigue(actor));break;
             case LocalDungeonStatus.RoomReplay:await Reply(45,LocalEntryPackets.Ack());break;

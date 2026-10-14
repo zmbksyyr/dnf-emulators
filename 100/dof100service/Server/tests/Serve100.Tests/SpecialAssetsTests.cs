@@ -80,8 +80,9 @@ internal static class SpecialAssetsTests
     private static Task Actor()
     {
         var pet=new LocalCreatureView(200,0xF1234567,"PET",5,90,80,1,2,3,1,true);
-        var character=new LocalCharacterView(1,"TEST",0,1,0,0,new byte[92],true){Pet=pet,Skills=[new(3,7,2),new(0,5,1)]};
-        byte[] body=LocalEntryPackets.Mode1(character,true);var reader=new PacketReader(body);reader.Raw(21);Check.Equal((ushort)1,reader.U16());reader.U32();
+        var character=new LocalCharacterView(1,"TEST",0,1,0,0,new byte[92],true){Experience=0x0102030405060708UL,Pet=pet,Skills=[new(3,7,2),new(0,5,1)]};
+        byte[] body=LocalEntryPackets.Mode1(character,true);var reader=new PacketReader(body);reader.Raw(21);Check.Equal((ushort)1,reader.U16());
+        Check.Bytes(Convert.FromHexString("0807060504030201"),reader.Raw(8).ToArray());
         Check.Equal(92u,reader.U32());reader.Raw(92);Check.Equal((byte)0,reader.U8());Check.Equal((byte)0,reader.U8());Check.Equal(0u,reader.U32());
         Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());Check.Equal(200u,reader.U32());Check.Equal(0xF1234567u,reader.U32());Check.Equal((byte)255,reader.U8());
         // Independent native vector sorted by skill id in each tree, not by the shortcut slot.

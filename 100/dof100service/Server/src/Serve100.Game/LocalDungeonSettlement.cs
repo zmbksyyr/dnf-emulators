@@ -176,7 +176,7 @@ public static class LocalDungeonSettlementRules
             offset=checked(offset+candidate.Monsters.Length+candidate.Companions.Length);
         }
         if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
-            || totals.Sum(n=>(decimal)n)>uint.MaxValue || !totals.Select(n=>checked((uint)n)).SequenceEqual(run.MonsterExperienceTotals))
+            || !totals.Select(n=>(uint)Math.Min(uint.MaxValue,n)).SequenceEqual(run.MonsterExperienceTotals))
             throw new InvalidDataException("Settlement totals or clear qualification lack matching permanent death receipts");
         return new(Version,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
             bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan()));

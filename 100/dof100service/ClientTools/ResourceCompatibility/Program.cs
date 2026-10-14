@@ -208,7 +208,8 @@ internal static class Program
                         () => { target.Verify(false); return target.Exited; },
                         () => SoundPathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => NpkCompatibility.TryInstall(target, ResourceRoot(options.Client)),
-                        () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)));
+                        () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
+                        () => ExperienceCompatibility.TryInstall(target));
                     if (!live)
                         Log($"OWNED_CLIENT_EXITED_DURING_RESOURCE_WAIT pid={target.Identity.Pid} createdFileTime={target.Identity.Created} exitFileTime={target.Exited}; 保留持有句柄用于后代归属校验，继续等待存活客户端。");
                 }
