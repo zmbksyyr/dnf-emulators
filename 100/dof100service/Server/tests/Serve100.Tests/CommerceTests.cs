@@ -62,6 +62,9 @@ internal static partial class CommerceTests
           ["itemshop"]=new Dictionary<long,string>{{2,"itemshop/local.shp"}},["equipment"]=new Dictionary<long,string>(),["stackable"]=new Dictionary<long,string>{{10,"stackable/local.stk"}} };
         if(cashServices)
         {
+            texts["etc/(r)cerashop.etc"]+="\n"+CashMaterialResourceTests.Catalog+"\n";
+            texts["stackable/mould.stk"]=CashMaterialResourceTests.Definition;
+            ((Dictionary<long,string>)indices["stackable"])[490704427]="stackable/mould.stk";
             texts["etc/(r)cerashop.etc"]+="\n"+CashDisguiseResourceTests.Catalog+"\n";
             texts["etc/chn_cerashop_multibonus.etc"]=CashDisguiseResourceTests.Bonuses;
             foreach(var (id,definition) in CashDisguiseResourceTests.Definitions())

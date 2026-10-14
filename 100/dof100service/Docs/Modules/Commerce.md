@@ -107,3 +107,5 @@ ImmediateReplay 还绑定当前场景；副本作用域包含 run、maze、房�
 [DungeonCommerceTests](../../Server/tests/Serve100.Tests/DungeonCommerceTests.cs) 使用合成资源、真实 combat/结算资格与独立 SQLite，覆盖副本商人资格拒绝、场景缓存隔离、买卖资产与 run/结算事实保留、SQL回滚和材料购买；full 的 GranForest 资源用例复用已打开的真实 PVF，核对地图76146、德利拉商店绑定及商品费用。公共合成数据不读取玩家库，原生UI结果仍需游戏内验收。
 
 [CommerceTests](../../Server/tests/Serve100.Tests/CommerceTests.cs) 及 [CommerceIntegrationTests](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.cs) 覆盖独立字节向量、闭合目录条件、真实文件 SQLite 金币/CERA跨栈与回滚、装备分解来源/产物共同回滚、真实TCP17→171与额外14/完整13、商城53和邮件流程。玩家邮件和邮箱管理测试见 [Mailbox](Mailbox.md)。公共用例不读取实际 PVF 或玩家库；统一集成报告绑定最终源码摘要与 BuildId，不能套用旧报告。实际资源预热与原始兼容回放分开登记，原生UI与购买/领取/提示文字均为 NOT_OBSERVED。
+
+商城材料另接入 SKU105499 林纳斯的秘传模具：严格匹配 `[item]` 资源中的模板490704427、1个、2590点券，按普通账号绑定材料进入背包121..176；复用购买事务、容量校验和重连持久化。仅开放材料取得，武器幻化使用效果尚未接入。SKU100817 自动修理属于 `[selectable character premium]` 的7天契约服务，目前没有期限与修理效果的持久化实现，继续拒绝且不扣费。
