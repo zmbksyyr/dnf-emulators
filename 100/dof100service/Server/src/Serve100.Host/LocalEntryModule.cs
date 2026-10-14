@@ -119,7 +119,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryPackets.TownChangeOpcode:
                     var townChange=LocalEntryPackets.ReadTownChangeRequest(packet.Body);
                     command=new LocalTownChangeCommand(townChange.Town,townChange.Area,townChange.X,townChange.Y,
-                        townChange.Direction,townChange.PreviousTown,townChange.PreviousArea);break;
+                        townChange.Direction,townChange.PreviousTown,townChange.PreviousArea)
+                        {TransitionKind=townChange.CanonicalSeriaWarpKind};break;
                 case LocalEntryPackets.RoomReturnOpcode:
                     LocalEntryPackets.ReadRoomReturnRequest(packet.Body);command=new LocalRoomReturnCommand();break;
                 case LocalEntryPackets.MotionOpcode:

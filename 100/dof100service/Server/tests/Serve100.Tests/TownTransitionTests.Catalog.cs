@@ -8,6 +8,7 @@ internal static partial class TownTransitionTests
     {
         yield return ("Town catalog real TCP Sky Castle high-town roads and nonzero room source survive repeat and reconnect", CatalogRoadsAndRoom);
         yield return ("Town catalog real TCP missing quest and ordinary gate refusals preserve connection and durable position", CatalogRefusals);
+        yield return ("Town catalog real TCP Wuling menu return and reconnect preserve the prior high-town complete origin", CatalogWulingReturn);
     }
 
     private static async Task CatalogRoadsAndRoom()
@@ -83,6 +84,43 @@ internal static partial class TownTransitionTests
             await LocalEntryTests.Send(client, 36, TownBody(town: 40, area: 3, x: 550, y: 210, direction: 1, previousTown: 115), 330);
             await ReadAreaAndTown(client, 330, id, 40, 3, 550, 210, 1); AssertCharacter(f, 40, 3, 550, 210, 1, 2);
             await Heartbeat(client, 331);
+        }
+    }
+
+    private static async Task CatalogWulingReturn()
+    {
+        await using var f = await Fixture.Create(townRoutes: TownRouteCatalogTests.CatalogWarpRoutes()); ushort id;
+        using (var initial = await Open(f)) { id = await CreateReady(initial, "CATALOGWARP"); }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        var origin = new LocalTownPoint(115, 54, 812, 347, 7);
+        SeedTownCharacter(f, id, 17, origin, 3161, 8927);
+        using (var client = await Open(f))
+        {
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+            AssertCharacter(f, 38, 1, 450, 234, 5, 1); AssertReturnPoint(f, origin);
+            await RefusedTownChange(f, client, WarpBody(38, 0, 598, 241, 5), 350);
+            await RefusedTownChange(f, client, TownBody(town: 117, area: 1, x: 898, y: 255, previousArea: 1), 352);
+            await LocalEntryTests.Send(client, 36, WarpBody(117, 1, 898, 255, 5), 354);
+            await ReadAreaAndTown(client, 354, id, 117, 1, 898, 255, 5); AssertCharacter(f, 117, 1, 898, 255, 5, 2);
+            AssertReturnPoint(f, origin);
+            await LocalEntryTests.Send(client, 36, TownBody(previousTown: 117, previousArea: 1), 355);
+            await ReadAreaAndTown(client, 355, id, 38, 1, 450, 234, 5); AssertCharacter(f, 38, 1, 450, 234, 5, 3);
+            AssertReturnPoint(f, origin);
+            await LocalEntryTests.Send(client, 1418, [], 356); await ReadRoomReturn(client, 356, id, origin.X, origin.Y, town: origin.Town, area: origin.Area, direction: origin.Direction);
+            AssertCharacter(f, 115, 54, 812, 347, 7, 4); AssertReturnPoint(f, origin);
+            await LocalEntryTests.Send(client, 36, TownBody(previousTown: 115, previousArea: 54), 357);
+            await ReadAreaAndTown(client, 357, id, 38, 1, 450, 234, 5);
+            await LocalEntryTests.Send(client, 36, WarpBody(117, 1, 800, 250, 5), 358);
+            await ReadAreaAndTown(client, 358, id, 117, 1, 800, 250, 5); AssertCharacter(f, 117, 1, 800, 250, 5, 6);
+            AssertReturnPoint(f, origin); await Heartbeat(client, 359);
+        }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        using (var client = await Open(f))
+        {
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+            AssertCharacter(f, 38, 1, 450, 234, 5, 7); AssertReturnPoint(f, origin);
+            await LocalEntryTests.Send(client, 1418, [], 360); await ReadRoomReturn(client, 360, id, origin.X, origin.Y, town: origin.Town, area: origin.Area, direction: origin.Direction);
+            AssertCharacter(f, 115, 54, 812, 347, 7, 8); AssertReturnPoint(f, origin); await Heartbeat(client, 361);
         }
     }
 }

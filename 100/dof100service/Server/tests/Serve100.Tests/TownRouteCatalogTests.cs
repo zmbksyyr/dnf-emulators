@@ -18,6 +18,7 @@ internal static class TownRouteCatalogTests
         yield return ("Town catalog missing maps unknown destinations and conflicting roads remain isolated gaps", CatalogIsolation);
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
+        yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
     }
 
     private static LocalTownPoint Point(ushort town, ushort area, ushort x = 100, ushort y = 200, byte direction = 5) =>
@@ -63,7 +64,7 @@ internal static class TownRouteCatalogTests
             if (map is not null) Maps[Path(name)] = map;
         }
         internal void Rules(ushort town, string rules) => Towns[town] = rules + Towns[town];
-        internal LocalTownRoutes Parse() => LocalTownRoutes.ParseCatalog(Towns, Maps);
+        internal LocalTownRoutes Parse(string? xui = null) => LocalTownRoutes.ParseCatalog(Towns, Maps, xui: xui);
     }
 
     private static void Gap(LocalTownRoutes routes, ushort town, ushort area, string name) =>
@@ -265,12 +266,57 @@ internal static class TownRouteCatalogTests
         return f.Parse();
     }
 
+    private const string CatalogWarpXui = """
+        <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:23" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn6" townIndex="NUM:117" areaIndex="NUM:1" requireLevel="NUM:0" clearQuest="NUM:8927" townXPos="NUM:758" townYPos="NUM:228" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
+        </CONTROL></ROOT>
+        """;
+
+    internal static LocalTownRoutes CatalogWarpRoutes(bool menu = true)
+    {
+        var f = new CatalogFixture();
+        f.Maps[CatalogFixture.Path("seria_room")] = Ordinary("858 103 30 300 38 0 433 311 0 0 39 0 1769 269 0 0 115 54 777 333 0 0 -1 -1")
+            + "[town movable area with animation]\n[movable area]\n[area]\n363 327 150 40\n[is seria room warp]\n1\n[/movable area]\n[/town movable area with animation]\n";
+        f.Add(39, 0, "menu_hendon", Ordinary() + Animated(38, 1),
+            Permission("[need level]\n17\n" + Quests("need quest", 3156) + Quests("need quest or", 8101, 8102)));
+        f.Add(115, 54, "menu_origin", Ordinary() + Animated(38, 1), Permission("[need level]\n17\n" + Quests("need quest", 3161)));
+        f.Add(117, 0, "menu_teaching_gate", Ordinary(), marker: "`[gate]` 474 234");
+        f.Add(117, 1, "menu_teaching", Ordinary("340 341 100 50 117 2", "1045 163 50 100 38 1"), Permission("[need level]\n17\n"));
+        f.Add(117, 2, "menu_teaching_inner", Ordinary("0 0 1 1 117 1"), Permission("[need level]\n17\n"));
+        f.Add(117, 3, "menu_teaching_dungeon", Ordinary(), Permission("[need level]\n95\n"), "`[dungeon gate]` 202");
+        return f.Parse(menu ? CatalogWarpXui : null);
+    }
+
+    private static Task CatalogMenuQualifications()
+    {
+        var routes = CatalogWarpRoutes(); var source = Point(38, 1, 866, 228); var hendon = Point(39, 0, 1769, 269);
+        var actor = Character(23, 3156, 10100, 8927, 8101);
+        Check.True(routes.AllowsSeriaWarp(actor, source, hendon, 5));
+        Check.True(routes.AllowsSeriaWarp(Character(23, 3156, 10100, 8927, 8102), source, hendon, 5));
+        foreach (var denied in new[] { Character(23, 10100, 8927, 8101), Character(23, 3156, 10100, 8927), Character(22, 3156, 10100, 8927, 8101) })
+            Check.True(!routes.AllowsSeriaWarp(denied, source, hendon, 5), "Catalog target AND/OR and menu level all remain required");
+        Check.True(routes.AllowsTransition(Character(22, 3156, 8101), source, hendon), "Ordinary room return does not require menu level or menu quest");
+        Check.True(!CatalogWarpRoutes(menu: false).AllowsSeriaWarp(actor, source, hendon, 5), "An ordinary room return cannot supply missing XUI menu authority");
+        var wuling = Point(117, 1, 898, 255);
+        Check.True(routes.AllowsSeriaWarp(actor, source, wuling, 5));
+        Check.True(!routes.AllowsTransition(actor, source, wuling) && !routes.AllowsSeriaWarp(actor, source, wuling, 0));
+        Check.True(!routes.AllowsSeriaWarp(actor, source, Point(38, 0, 598, 241), 5));
+        Check.True(routes.AllowsSeriaWarp(actor, source, Point(38, 0, 598, 241), 6));
+        Check.True(routes.AllowsPosition(Character(17), Point(117, 2)) && routes.AllowsTransition(Character(17), wuling, Point(117, 2)), "All declared teaching areas keep their own ordinary graph");
+        Check.True(routes.AllowsTransition(actor, wuling, source));
+        Check.Equal(routes.RoomEntryPoint, routes.RoomEntry(actor with { Town = 117, Area = 1 }));
+        Check.True(!routes.RecordsRoomReturnFrom(117, 1) && routes.RecordsRoomReturnFrom(115, 54));
+        return Task.CompletedTask;
+    }
+
     // Called by the existing full-resource case after its single owner prepares
     // the catalog; no second production PVF load is hidden inside this helper.
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(600, routes.ResourceProbes.Length);
+        Check.Equal(601, routes.ResourceProbes.Length);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");

@@ -1,7 +1,10 @@
 namespace Serve100.Game;
 
 public sealed record LocalTownPoint(ushort Town, ushort Area, ushort X, ushort Y, byte Direction);
-public sealed record LocalSceneTransition(ushort CharacterId, LocalTownPoint From, LocalTownPoint To, bool RoomReturn);
+public sealed record LocalSceneTransition(ushort CharacterId, LocalTownPoint From, LocalTownPoint To, bool RoomReturn)
+{
+    public byte TransitionKind { get; init; }
+}
 
 /// <summary>Resource-backed local routes; unknown resources never grant a route.</summary>
 public interface ILocalTownRoutes
@@ -13,6 +16,8 @@ public interface ILocalTownRoutes
         AllowsPosition(point.Town, point.Area, character.Level, point.X, point.Y);
     bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         AllowsTransition(from, to, character.Level);
+    bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
+    bool RecordsRoomReturnFrom(ushort town, ushort area) => true;
     LocalTownPoint? RoomExit(ushort town, ushort area, byte level);
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);
@@ -21,7 +26,10 @@ public interface ILocalTownRoutes
 }
 
 public sealed record LocalTownChangeCommand(uint Town, byte Area, ushort X, ushort Y, byte Direction,
-    uint PreviousTown, byte PreviousArea) : SessionCommand;
+    uint PreviousTown, byte PreviousArea) : SessionCommand
+{
+    public byte TransitionKind { get; init; }
+}
 public sealed record LocalRoomReturnCommand : SessionCommand;
 public sealed record LocalMotionCommand(ushort X, ushort Y, byte GridDirection, ushort Speed,
     byte VisualState, ushort StateParameter) : SessionCommand;
@@ -35,11 +43,13 @@ public static class LocalTownRules
         && (motion.VisualState == 6 || motion.StateParameter == 0);
     public static bool ValidChangeFields(LocalTownChangeCommand command) => command.Town <= byte.MaxValue
         && command.PreviousTown <= byte.MaxValue && command.X <= short.MaxValue && command.Y <= short.MaxValue
-        && command.Direction <= 7;
+        && command.Direction <= 7 && command.TransitionKind is 0 or 5 or 6;
     public static bool SameArea(LocalTownPoint left, LocalTownPoint right) => left.Town == right.Town && left.Area == right.Area;
-    public static bool Replay(LocalAccountSnapshot state, LocalTownPoint destination, LocalTownPoint origin, bool roomReturn)
+    public static bool Replay(LocalAccountSnapshot state, LocalTownPoint destination, LocalTownPoint origin, bool roomReturn,
+        byte transitionKind=0)
         => state.Selected is { } selected && state.LastSceneTransition is { } previous
         && previous.CharacterId == selected.Id && previous.RoomReturn == roomReturn
+        && previous.TransitionKind == transitionKind
         && previous.To == destination && previous.From.Town == origin.Town && previous.From.Area == origin.Area
         && selected.Town == previous.To.Town && selected.Area == previous.To.Area;
 }

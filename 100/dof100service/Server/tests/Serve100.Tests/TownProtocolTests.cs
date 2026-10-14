@@ -24,6 +24,7 @@ internal static class TownProtocolTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Town source-derived request21 preserves opaque6 and signed identifier boundaries",TownChangeBoundaries);
+        yield return("Town native Seria Warp seq483 and497 bodies distinguish canonical kind5 and6 from opaque legacy tails",SeriaWarpRequestVectors);
         yield return("Town native36 rejection consumes resultU8 errorU16 and destinationU32U8 without launcher widening",TownChangeFailureView);
         yield return("Town synthetic complete1418 request and response retain independent CRC and no-match selector",RoomReturnVectors);
         yield return("Town source-derived1418 rejection uses legacyU8 error and one nativeU16 launcher expansion",RoomReturnFailureView);
@@ -70,6 +71,49 @@ internal static class TownProtocolTests
         var widths=LocalEntryPackets.ReadTownChangeRequest(changed);
         Check.Equal(byte.MaxValue,widths.Area);Check.Equal(byte.MaxValue,widths.PreviousArea);
         Check.Equal(ushort.MaxValue,widths.X);Check.Equal(ushort.MaxValue,widths.Y);Check.Equal(byte.MaxValue,widths.Direction);
+        return Task.CompletedTask;
+    }
+
+    private static Task SeriaWarpRequestVectors()
+    {
+        // Original observed body bytes: run635b7e4174e44c4ba980da2aa423aa53,
+        // native seq483 (Five Tombs) and497 (Hendon training entrance).
+        // The private complete capture remains outside Git. These envelopes
+        // are independently synthesized, retaining the observed sequence.
+        foreach(var (hex,sequence,town,area,x,y) in new (string,ushort,uint,byte,ushort,ushort)[]
+        {
+            ("75000000018203FF00052600000001000000000005",483,117,1,898,255),
+            ("2700000000E9060D01052600000001000000000005",497,39,0,1769,269)
+        })
+        {
+            byte[] body=Convert.FromHexString(hex),raw=new byte[34];raw[0]=1;
+            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(1),36);
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(3),raw.Length);
+            BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(11),sequence);body.CopyTo(raw,13);
+            BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(7),IndependentCrc(raw.AsSpan(11)));
+            var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ClientToServer);
+            Check.Equal((byte)1,packet.Class);Check.Equal((ushort)36,packet.Opcode);Check.Equal(sequence,packet.Sequence);
+            Check.Bytes(body,packet.Body);var request=LocalEntryPackets.ReadTownChangeRequest(packet.Body);
+            Check.Equal(town,request.Town);Check.Equal(area,request.Area);Check.Equal(x,request.X);Check.Equal(y,request.Y);
+            Check.Equal((byte)5,request.Direction);Check.Equal(38u,request.PreviousTown);Check.Equal((byte)1,request.PreviousArea);
+            Check.Bytes([0,0,0,0,0,5],request.OpaqueTail);Check.Equal((byte)5,request.CanonicalSeriaWarpKind);
+        }
+        Check.Equal((byte)6,LocalEntryPackets.ReadTownChangeRequest(SourceTownChange).CanonicalSeriaWarpKind);
+        foreach(byte kind in new byte[]{0,4,7,255})
+        {
+            byte[] body=(byte[])SourceTownChange.Clone();body[20]=kind;
+            var request=LocalEntryPackets.ReadTownChangeRequest(body);
+            Check.Equal((byte)0,request.CanonicalSeriaWarpKind);Check.Equal(kind,request.OpaqueTail[5]);
+        }
+        // Previous area's native U16 high byte and the opaque U32 retain their
+        // bytes. A recognizable final flag cannot normalize an unknown prefix.
+        foreach(int offset in new[]{15,16,17,18,19})
+        {
+            byte[] body=(byte[])SourceTownChange.Clone();body[offset]=1;
+            var request=LocalEntryPackets.ReadTownChangeRequest(body);
+            Check.Equal((byte)0,request.CanonicalSeriaWarpKind);Check.Equal((byte)1,request.OpaqueTail[offset-15]);
+            Check.Equal((byte)6,request.OpaqueTail[5]);
+        }
         return Task.CompletedTask;
     }
 

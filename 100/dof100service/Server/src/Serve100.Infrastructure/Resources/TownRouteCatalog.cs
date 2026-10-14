@@ -13,6 +13,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     private const int MaximumMaps = 4096;
     private static readonly AreaKey Home = new(38, 1);
     private static readonly AreaKey Outdoor = new(38, 0);
+    private static readonly AreaKey TeachingRoomReturn = new(117, 1);
     private static readonly ImmutableHashSet<ushort> PhaseExemptAreaZero =
         ImmutableHashSet.Create<ushort>(19, 32, 51, 57, 59, 65, 129, 67, 81, 119, 124, 83, 126, 93, 94, 85, 47, 98);
     private readonly PvfResourceProvider? _resources;
@@ -42,7 +43,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
         int Towns, int DeclaredAreas, int DeclaredRoutes, ImmutableArray<ResourceProbe> Probes,
-        ImmutableArray<TownRoutingGap> Gaps);
+        ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps);
     private sealed class Gaps
     {
         private readonly HashSet<(ushort, ushort, string, string)> _seen = [];
@@ -66,7 +67,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint RoomEntryPoint => Current().RoomPoint;
 
     public static TownRouteCatalog Parse(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps)
+        IReadOnlyDictionary<string, string> maps, string? xui = null)
     {
         ArgumentNullException.ThrowIfNull(townDefinitions);
         ArgumentNullException.ThrowIfNull(maps);
@@ -80,7 +81,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 throw new InvalidDataException("Town map has conflicting case-insensitive definitions");
         }
         return new(Build(townDefinitions.Select(row => (row.Key, $"town/synthetic-{row.Key}.twn", row.Value)),
-            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), []));
+            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui));
     }
 
     private Snapshot Current()
@@ -107,13 +108,15 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 probes.Add(resources.Probe(path));
                 return text;
             }
-            _snapshot = Build(definitions, ReadMap, probes);
+            string xui = resources.ReadText(SeriaWarpCatalog.ResourcePath, MaximumBytes);
+            probes.Add(resources.Probe(SeriaWarpCatalog.ResourcePath));
+            _snapshot = Build(definitions, ReadMap, probes, xui);
             return _snapshot;
         }
     }
 
     private static Snapshot Build(IEnumerable<(ushort Town, string Path, string Text)> townDefinitions,
-        Func<string, string> readMap, List<ResourceProbe> probes)
+        Func<string, string> readMap, List<ResourceProbe> probes, string? xui)
     {
         var gaps = new Gaps();
         var declared = new Dictionary<AreaKey, Area>();
@@ -188,9 +191,16 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         if (mapPaths.Length > MaximumMaps) throw new InvalidDataException("Town map catalog exceeds its entry capacity");
         var maps = new Dictionary<string, Map>(StringComparer.OrdinalIgnoreCase);
         var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? roomText = null;
         foreach (string path in mapPaths.Order(StringComparer.OrdinalIgnoreCase))
         {
-            try { maps.Add(path, ReadMap(readMap(path), path.Equals(room.Path, StringComparison.OrdinalIgnoreCase))); }
+            try
+            {
+                string text = readMap(path);
+                bool homeMap = path.Equals(room.Path, StringComparison.OrdinalIgnoreCase);
+                if (homeMap) roomText = text;
+                maps.Add(path, ReadMap(text, homeMap));
+            }
             catch (FileNotFoundException) { missing.Add(path); }
         }
         foreach (var key in new[] { Outdoor, Home })
@@ -219,10 +229,12 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
             throw new InvalidDataException("Town38 room has no ordinary explicit outdoor return tuple");
         foreach (var area in declared.Values)
             foreach (string path in area.Phases.Prepend(area.Path).Distinct(StringComparer.OrdinalIgnoreCase))
-                if (maps.TryGetValue(path, out var map) && map.Routes.ContainsKey(Home) && !returns.ContainsKey(area.Key))
+                if (maps.TryGetValue(path, out var map) && map.Routes.ContainsKey(Home) && !returns.ContainsKey(area.Key)
+                    && area.Key != TeachingRoomReturn)
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
+        var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
-            returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze());
+            returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps);
     }
 
     private static ImmutableArray<PhaseRule> ReadPhases(string text, AreaKey key, string path, Gaps gaps)
@@ -440,6 +452,14 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         Position(Current(), new(point.Town, point.Area), character.Level, point.X, point.Y, character);
     public bool AllowsTransition(LocalTownPoint from, LocalTownPoint to, byte level) => Transition(Current(), from, to, level, null);
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) => Transition(Current(), from, to, character.Level, character);
+    public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind)
+    {
+        var snapshot = Current();
+        return Position(snapshot, new(from.Town, from.Area), character.Level, from.X, from.Y, character)
+            && Position(snapshot, new(to.Town, to.Area), character.Level, to.X, to.Y, character)
+            && SeriaWarpCatalog.Allows(snapshot.Warps, character, from, to, kind);
+    }
+    public bool RecordsRoomReturnFrom(ushort town, ushort area) => new AreaKey(town, area) != TeachingRoomReturn;
     private static bool Position(Snapshot snapshot, AreaKey key, byte level, ushort x, ushort y, LocalCharacter? character) =>
         x <= short.MaxValue && y <= short.MaxValue && snapshot.Areas.TryGetValue(key, out var area)
         && area.Permission.Allows(level, character) && EffectiveMaps(snapshot, area, character).All(path => snapshot.Maps.ContainsKey(path));
@@ -452,7 +472,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
     }
     private static bool Road(Snapshot snapshot, AreaKey source, AreaKey target, byte level, LocalCharacter? character) =>
         snapshot.Areas.TryGetValue(source, out var area) && snapshot.Areas.ContainsKey(target)
-        && (target != Home || snapshot.RoomReturns.ContainsKey(source))
+        && (target != Home || RoomReturnSource(snapshot, source))
         && (PhaseExempt(source) || !snapshot.Phases[source.Town].Any(rule => rule.Kind is not ("completed quest" or "by event" or "depend townarea event")))
         && EffectiveMaps(snapshot, area, character).All(path => snapshot.Maps.TryGetValue(path, out var map)
             && map.Routes.TryGetValue(target, out var permission) && permission.Allows(level, character));
@@ -472,6 +492,8 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
                 .Prepend(area.Path).Distinct(StringComparer.OrdinalIgnoreCase);
     }
     private static bool PhaseExempt(AreaKey key) => key == Home || key.Area == 0 && PhaseExemptAreaZero.Contains(key.Town);
+    private static bool RoomReturnSource(Snapshot snapshot, AreaKey source) =>
+        source == TeachingRoomReturn || snapshot.RoomReturns.ContainsKey(source);
     public LocalTownPoint? RoomEntry(ushort town, byte level) => RoomEntry(town, 0, level);
     public LocalTownPoint? RoomEntry(ushort town, ushort area, byte level)
     {
@@ -479,7 +501,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
         if (!snapshot.Areas.TryGetValue(source, out var outdoor) || level < outdoor.Permission.Level
             || !snapshot.Areas[Home].Permission.Allows(level, null)) return null;
         if (town == 38 && area is 0 or 2 or 3) return snapshot.RoomPoint;
-        return snapshot.RoomReturns.ContainsKey(source) && Road(snapshot, source, Home, level, null) ? snapshot.RoomPoint : null;
+        return RoomReturnSource(snapshot, source) && Road(snapshot, source, Home, level, null) ? snapshot.RoomPoint : null;
     }
     public LocalTownPoint? RoomEntry(LocalCharacter character)
     {
@@ -488,7 +510,7 @@ internal sealed class TownRouteCatalog : ILocalTownRoutes
             || !Position(snapshot, Home, character.Level, snapshot.RoomPoint.X, snapshot.RoomPoint.Y, character)) return null;
         if (source.Town == 38 && source.Area is 0 or 2 or 3) return snapshot.RoomPoint;
         return Position(snapshot, source, character.Level, character.X, character.Y, character)
-            && snapshot.RoomReturns.ContainsKey(source) && Road(snapshot, source, Home, character.Level, character) ? snapshot.RoomPoint : null;
+            && RoomReturnSource(snapshot, source) && Road(snapshot, source, Home, character.Level, character) ? snapshot.RoomPoint : null;
     }
     public LocalTownPoint? RoomExit(ushort town, ushort area, byte level)
     {

@@ -9,7 +9,13 @@ public sealed record LocalExitRequest(byte Reason);
 public sealed record LocalPingRequest(byte[] Opaque, uint Tick);
 public sealed record LocalQuestAcceptRequest(ushort QuestId);
 public sealed record LocalTownChangeRequest(uint Town, byte Area, ushort X, ushort Y, byte Direction,
-    uint PreviousTown, byte PreviousArea, byte[] OpaqueTail);
+    uint PreviousTown, byte PreviousArea, byte[] OpaqueTail)
+{
+    // The matched WarpGate producer writes previousArea U16, an opaque U32=0
+    // and kind5/6. Retain the historical DTO and unrelated six-byte tails.
+    public byte CanonicalSeriaWarpKind => OpaqueTail.Length==6 && OpaqueTail.AsSpan(0,5).IndexOfAnyExcept((byte)0)<0
+        && OpaqueTail[5] is 5 or 6 ? OpaqueTail[5] : (byte)0;
+}
 public sealed record LocalPositionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed);
 public sealed record LocalMotionRequest(ushort X, ushort Y, byte GridDirection, ushort Speed,
     byte VisualState, ushort StateParameter);
@@ -90,8 +96,8 @@ public static class LocalEntryPackets
         // range. Town/coordinate/phase/door rules belong to the Game owner.
         if(town>int.MaxValue || previousTown>int.MaxValue)
             throw new ProtocolException("Town request exceeds the fixed fae signed identifier boundary");
-        // PENDING: fae consumes none of these six bytes. Preserve them in the
-        // DTO and original frame without inventing route selector meanings.
+        // Retain the six bytes for ordinary sources. CanonicalSeriaWarpKind
+        // separately recognizes the matched WarpGate producer's zero prefix.
         byte[] opaque=reader.Raw(6).ToArray();reader.End();
         return new(town,area,x,y,direction,previousTown,previousArea,opaque);
     }

@@ -115,7 +115,7 @@ public sealed partial class SqliteStateStore
                         && next.Phase==LocalEntryPhase.Selected
                         && !(persisted.Town==38 && persisted.Area==1)
                         && selected.Town==38 && selected.Area==1 && selected.State==0
-                        && selected.RoomReturnPoint==LocalTownRules.Point(persisted)
+                        && selected.RoomReturnPoint==(persisted.Town==117 && persisted.Area==1?persisted.RoomReturnPoint:LocalTownRules.Point(persisted))
                         && JsonSerializer.Serialize(selected with {Town=persisted.Town,Area=persisted.Area,X=persisted.X,Y=persisted.Y,
                             Direction=persisted.Direction,State=persisted.State,RoomReturnPoint=persisted.RoomReturnPoint,Revision=persisted.Revision})
                             ==JsonSerializer.Serialize(persisted);

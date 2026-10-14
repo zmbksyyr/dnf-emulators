@@ -41,6 +41,8 @@ internal static partial class TownTransitionTests
         yield return("Town Hendon real TCP local routes shared room return and reconnect preserve complete coordinates and revision",HendonSharedRoomRoundTrip);
         yield return("Town West Coast real TCP native entry local routes shared room and reconnect preserve actual coordinates",WestCoastRoundTrip);
         yield return("Town West Coast real TCP quest and level refusals keep connection and other areas reconnect in place",WestCoastRefusalAndAreaReconnect);
+        yield return("Town Seria Warp real TCP refusal cannot bypass menu quests through ordinary edges and opaque legacy tails remain compatible",SeriaWarpEligibility);
+        yield return("Town Seria Warp real TCP three destinations preserve menu bounds and Five Tombs return point across reconnect",SeriaWarpRoundTrip);
         yield return("Town transition complete invalid saved return point never silently falls back or commits",InvalidSavedReturnPoint);
         yield return("Town transition real SQLite prepare and deferred COMMIT rollback preserve published character",Rollback);
         yield return("Town transition prepared SQLite write cancels on peer close and server stop with bounded queues",CanceledPrepare);
@@ -845,6 +847,100 @@ internal static partial class TownTransitionTests
         await LocalEntryTests.Send(second,1418,[],143);await ReadRoomReturn(second,143,id,500,350);
         AssertCharacter(fixture,38,0,500,350,5,4);
     }
+    private static async Task SeriaWarpEligibility()
+    {
+        await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.SeriaWarpRoutes());ushort id;
+        using(var initial=await Open(fixture)){id=await CreateReady(initial,"WARPREFUSAL");}
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        // 3156 permits the existing ordinary room->Hendon edge. The two menu
+        // quests remain absent, exposing an accidental ordinary-edge fallback.
+        SeedTownCharacter(fixture,id,22,new(38,0,650,210,7),3156);
+        using var client=await Open(fixture);await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+        AssertCharacter(fixture,38,1,450,234,5,1);AssertReturnPoint(fixture,new(38,0,650,210,7));
+        await RefusedTownChange(fixture,client,Convert.FromHexString("2700000000E9060D01052600000001000000000005"),220);
+        await RefusedTownChange(fixture,client,Convert.FromHexString("75000000018203FF00052600000001000000000005"),222);
+        await RefusedTownChange(fixture,client,WarpBody(39,0,1769,269,6),224);
+        await RefusedTownChange(fixture,client,WarpBody(117,1,898,255,0),226);
+        AssertReturnPoint(fixture,new(38,0,650,210,7));
+        // This is the pre-existing ordinary route contract: an unknown opaque
+        // prefix is retained and does not become a canonical menu request just
+        // because its last byte is5. No new quest is attached to ordinary roads.
+        byte[] legacy=WarpBody(39,0,1769,269,5);legacy[16]=7;
+        await LocalEntryTests.Send(client,36,legacy,228);await ReadAreaAndTown(client,228,id,39,0,1769,269,5);
+        AssertCharacter(fixture,39,0,1769,269,5,2);await Heartbeat(client,229);
+        Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Class==1 && t.Opcode==36 && Sequence(t.Raw)==228));
+    }
+
+    private static async Task SeriaWarpRoundTrip()
+    {
+        await using var fixture=await Fixture.Create(townRoutes:LocalTownResourceTests.SeriaWarpRoutes());ushort id;
+        using(var initial=await Open(fixture)){id=await CreateReady(initial,"WARPRETURN");}
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        SeedTownCharacter(fixture,id,22,new(38,0,650,210,7),3156,10100,8927);
+        long revision=1;
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            AssertCharacter(fixture,38,1,450,234,5,revision);AssertReturnPoint(fixture,new(38,0,650,210,7));
+            await RefusedTownChange(fixture,client,WarpBody(39,0,1736,245,5),240);
+            await RefusedTownChange(fixture,client,WarpBody(117,1,958,228,5),242);
+            // A valid ordinary 38/1->38/0 edge cannot accept the wrong menu kind.
+            await RefusedTownChange(fixture,client,WarpBody(38,0,598,241,5),244);
+
+            // Original observed seq497 body, framed synthetically for this
+            // isolated character; the complete private capture is not reused.
+            await LocalEntryTests.Send(client,36,Convert.FromHexString("2700000000E9060D01052600000001000000000005"),497);
+            await ReadAreaAndTown(client,497,id,39,0,1769,269,5);AssertCharacter(fixture,39,0,1769,269,5,++revision);
+            await LocalEntryTests.Send(client,36,TownBody(previousTown:39),246);await ReadAreaAndTown(client,246,id,38,1,450,234,5);
+            AssertCharacter(fixture,38,1,450,234,5,++revision);AssertReturnPoint(fixture,new(39,0,1769,269,5));
+
+            await LocalEntryTests.Send(client,36,WarpBody(38,0,598,241,6),248);await ReadAreaAndTown(client,248,id,38,0,598,241,5);
+            AssertCharacter(fixture,38,0,598,241,5,++revision);
+            await LocalEntryTests.Send(client,36,TownBody(),249);await ReadAreaAndTown(client,249,id,38,1,450,234,5);
+            AssertCharacter(fixture,38,1,450,234,5,++revision);AssertReturnPoint(fixture,new(38,0,598,241,5));
+
+            await LocalEntryTests.Send(client,36,Convert.FromHexString("75000000018203FF00052600000001000000000005"),483);
+            await ReadAreaAndTown(client,483,id,117,1,898,255,5);AssertCharacter(fixture,117,1,898,255,5,++revision);
+            AssertReturnPoint(fixture,new(38,0,598,241,5));
+            // Replay identity includes the menu kind. Changing5 to0 cannot
+            // replay a prior approved scene, while an exact retry stays read-only.
+            await RefusedTownChange(fixture,client,WarpBody(117,1,898,255,0),257);
+            int commits=fixture.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client,36,WarpBody(117,1,898,255,5),259);await ReadAreaAndTown(client,259,id,117,1,898,255,5);
+            Check.Equal(commits,fixture.Boundary.SuccessfulSaveCommits);AssertCharacter(fixture,117,1,898,255,5,revision);
+            await LocalEntryTests.Send(client,36,TownBody(previousTown:117,previousArea:1),250);
+            await ReadAreaAndTown(client,250,id,38,1,450,234,5);AssertCharacter(fixture,38,1,450,234,5,++revision);
+            // Five Tombs is a special outbound destination; returning from it
+            // must not replace the earlier complete outdoor return point.
+            AssertReturnPoint(fixture,new(38,0,598,241,5));
+            await LocalEntryTests.Send(client,1418,[],251);await ReadRoomReturn(client,251,id,598,241);
+            AssertCharacter(fixture,38,0,598,241,5,++revision);AssertReturnPoint(fixture,new(38,0,598,241,5));
+            await LocalEntryTests.Send(client,36,TownBody(),252);await ReadAreaAndTown(client,252,id,38,1,450,234,5);
+            AssertCharacter(fixture,38,1,450,234,5,++revision);
+            await LocalEntryTests.Send(client,36,WarpBody(117,1,800,250,5),253);await ReadAreaAndTown(client,253,id,117,1,800,250,5);
+            AssertCharacter(fixture,117,1,800,250,5,++revision);AssertReturnPoint(fixture,new(38,0,598,241,5));
+            await Heartbeat(client,254);
+            Check.Equal(0,fixture.Sink.Traces.Count(t=>t.Outcome=="Sent" && t.Class==1 && t.Opcode==36
+                && Sequence(t.Raw) is 497 or 248 or 483 or 253));
+        }
+        await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
+        using(var client=await Open(fixture))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            // The new owner loads the saved117/1 position and enters its shared
+            // room gate. The old outdoor tuple survives that select transaction.
+            AssertCharacter(fixture,38,1,450,234,5,++revision);AssertReturnPoint(fixture,new(38,0,598,241,5));
+            await LocalEntryTests.Send(client,1418,[],255);await ReadRoomReturn(client,255,id,598,241);
+            AssertCharacter(fixture,38,0,598,241,5,++revision);AssertReturnPoint(fixture,new(38,0,598,241,5));
+            await Heartbeat(client,256);
+        }
+    }
+
+    private static byte[] WarpBody(uint town,byte area,ushort x,ushort y,byte kind)
+    {
+        byte[] body=TownBody(town,area,x,y,previousArea:1);body[20]=kind;return body;
+    }
+
     private sealed class SyntheticRoutes(bool homeEntry=false) : ILocalTownRoutes
     {
         // A test resource graph, not a claim about every PVF area/quest gate.

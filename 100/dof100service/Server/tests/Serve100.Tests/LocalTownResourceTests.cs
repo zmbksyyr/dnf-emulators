@@ -207,6 +207,50 @@ internal static class LocalTownResourceTests
         [4]="[town movable area]\n2 205 90 220 40 1 1094 237 30 220 -1 -1\n[/town movable area]"
     };
     internal static LocalTownRoutes WestRoutes()=>ParseWest();
+    private const string WarpSource = "\n[town movable area with animation]\n[movable area]\n[area]\n363 327 150 40\n[is seria room warp]\n1\n[/movable area]\n[/town movable area with animation]";
+    private const string TeachingTownDefinition = """
+        [area]
+        0 `synthetic/teaching_gate.map` `[gate]` 474 234
+        [/area]
+        [area]
+        1 `synthetic/teaching.map`
+        [permission]
+        [need level]
+        17
+        [/permission]
+        `[normal]`
+        [/area]
+        [area]
+        2 `synthetic/teaching_inner.map`
+        [permission]
+        [need level]
+        17
+        [/permission]
+        `[normal]`
+        [/area]
+        [area]
+        3 `synthetic/teaching_dungeon.map`
+        [permission]
+        [need level]
+        95
+        [/permission]
+        `[dungeon gate]` 202
+        [/area]
+        [disable save point]
+        """;
+    private const string TeachingMap = "[town movable area]\n340 341 100 50 117 2 1045 163 50 100 38 1\n[/town movable area]";
+    private const string WarpXui = """
+        <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn6" townIndex="NUM:117" areaIndex="NUM:1" requireLevel="NUM:0" clearQuest="NUM:8927" townXPos="NUM:758" townYPos="NUM:228" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
+        </CONTROL></ROOT>
+        """;
+    internal static LocalTownRoutes SeriaWarpRoutes()=>ParseSeriaWarp();
+    private static LocalTownRoutes ParseSeriaWarp(string xui=WarpXui,string? room=null,
+        string teaching=TeachingTownDefinition,string map=TeachingMap)=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,room??Room+WarpSource,
+        bridgeMap:Bridge,hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:HendonLocalMap,hendonAreaMaps:HendonMaps,
+        xui:xui,teachingTownDefinition:teaching,teachingMap:map);
     private static LocalTownRoutes ParseWest(string? definition=null,IReadOnlyDictionary<ushort,string>? maps=null,
         string room=WestRoom,string hendon=HendonLocalMap)=>LocalTownRoutes.Parse(Town+BridgeArea,Outdoor,room,
         bridgeMap:Bridge,hendonTownDefinition:HendonTown+HendonLocalAreas,hendonMap:hendon,hendonAreaMaps:HendonMaps,
@@ -232,12 +276,136 @@ internal static class LocalTownResourceTests
         yield return ("Town West Coast directed routes preserve per-area completed quests without virtual gate permissions", WestQualifications);
         yield return ("Town West Coast preparation rejects missing maps links room returns and conflicting permissions", InvalidWestDefinitions);
         yield return ("Town West Coast PVF startup probes all supported maps once and remains immutable", WestProviderStartup);
+        yield return ("Seria warp XUI qualification rectangles and Wuling return stay separate from ordinary roads", SeriaWarpQualifications);
+        yield return ("Seria warp resource parser rejects missing duplicate malformed and unsupported controls", InvalidSeriaWarpDefinitions);
     }
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
         yield return ("Actual readonly town PVF index maps and ordinary room route preparation", ActualResources);
     }
     private static LocalTownPoint Point(ushort area, ushort x, ushort y, byte direction = 5) => new(38, area, x, y, direction);
+
+    private static Task SeriaWarpQualifications()
+    {
+        AssertSeriaWarps(SeriaWarpRoutes());
+        var levelGate=ParseSeriaWarp(WarpXui.Replace("requireLevel=\"NUM:0\"","requireLevel=\"NUM:23\"",StringComparison.Ordinal));
+        var actor=ConnectionCharacter(22,3156,10100,8927);
+        Check.True(!levelGate.AllowsSeriaWarp(actor,Point(1,866,228),new(117,1,898,255,5),5));
+        Check.True(levelGate.AllowsSeriaWarp(actor with {Level=23},Point(1,866,228),new(117,1,898,255,5),5));
+        Check.True(!HendonRoutes().AllowsSeriaWarp(actor,Point(1,866,228),new(39,0,1769,269,5),5),"No XUI never grants a menu warp");
+        AssertSeriaWarps(ParseSeriaWarp(WarpXui+'\0'));
+        return Task.CompletedTask;
+    }
+    private static void AssertSeriaWarps(LocalTownRoutes routes)
+    {
+        AssertSeriaWarpMenuRules(routes);
+        // Only the historical focused parser deliberately selects117/1.
+        foreach(ushort area in new ushort[]{0,2,3,4})
+        {Check.True(!routes.AllowsPosition(117,area,100,100,100));Check.True(routes.DungeonGate(117,area) is null);Check.True(routes.RoomEntry(117,area,100) is null);}
+    }
+    private static void AssertCatalogSeriaWarps(LocalTownRoutes routes)
+    {
+        AssertSeriaWarpMenuRules(routes);
+        Check.True(routes.TownCount>0,"Provider preparation uses the complete catalog");
+        // These fixture maps were not supplied. Their refusal is tied to each
+        // missing resource, rather than a whitelist of teaching areas.
+        foreach(var (area,path) in new (ushort,string)[]{(0,"teaching_gate"),(2,"teaching_inner"),(3,"teaching_dungeon")})
+        {
+            Check.True(routes.CatalogGaps.Any(gap=>gap.Town==117 && gap.Area==area
+                && gap.Path.Equals("map/synthetic/"+path+".map",StringComparison.OrdinalIgnoreCase)));
+            Check.True(!routes.AllowsPosition(ConnectionCharacter(100),new(117,area,100,100,5)));
+        }
+    }
+    private static void AssertSeriaWarpMenuRules(LocalTownRoutes routes)
+    {
+        var actor=ConnectionCharacter(22,3156,10100,8927);
+        var source=Point(1,866,228);
+        foreach(var (town,area,x,y,kind,quest) in new (ushort,ushort,ushort,ushort,byte,ushort)[]
+            {(39,0,1737,245,5,10100),(38,0,570,172,6,0),(117,1,758,228,5,8927)})
+        {
+            var first=new LocalTownPoint(town,area,x,y,5);
+            var last=first with {X=(ushort)(x+199),Y=(ushort)(y+79)};
+            Check.True(routes.AllowsSeriaWarp(actor,source,first,kind));Check.True(routes.AllowsSeriaWarp(actor,source,last,kind));
+            foreach(var outside in new[]{first with {X=(ushort)(x-1)},first with {Y=(ushort)(y-1)},first with {X=(ushort)(x+200)},first with {Y=(ushort)(y+80)}})
+                Check.True(!routes.AllowsSeriaWarp(actor,source,outside,kind),"Warp destination uses the XUI rectangle, including exclusive upper edges");
+            foreach(byte wrong in new byte[]{0,1,4,kind==5?(byte)6:(byte)5,7,255})
+                Check.True(!routes.AllowsSeriaWarp(actor,source,first,wrong));
+            Check.True(!routes.AllowsSeriaWarp(actor,Point(0,866,228),first,kind));
+            Check.True(!routes.AllowsSeriaWarp(actor,source with {Direction=8},first,kind));
+            Check.True(!routes.AllowsSeriaWarp(actor,source,first with {Direction=8},kind));
+            if(quest==0)continue;
+            var denied=actor with {Gameplay=actor.Gameplay with {Quests=actor.Gameplay.Quests with
+                {Cleared=actor.Gameplay.Quests.Cleared.SetItem(quest,0),Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest,new("synthetic",[0],ImmutableHashSet<string>.Empty))}}};
+            Check.True(!routes.AllowsSeriaWarp(denied,source,first,kind),"Zero clearflag and an unclaimed completed objective never grant warp");
+            var nonzero=denied with {Gameplay=denied.Gameplay with {Quests=denied.Gameplay.Quests with {Cleared=denied.Gameplay.Quests.Cleared.SetItem(quest,2)}}};
+            Check.True(routes.AllowsSeriaWarp(nonzero,source,first,kind));
+        }
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(16,3156,10100,8927),source,new(117,1,898,255,5),5));
+        Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(17,3156,10100,8927),source,new(117,1,898,255,5),5));
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(22,10100,8927),source,new(39,0,1769,269,5),5),"Menu quest does not replace target-area quest3156");
+        Check.True(routes.AllowsTransition(ConnectionCharacter(22,3156),source,new(39,0,1769,269,5)),"The existing ordinary room exit does not inherit menu quest10100");
+        Check.True(!routes.AllowsSeriaWarp(actor,source with {X=32768},new(117,1,898,255,5),5));
+        foreach(var unsupported in new[]{new LocalTownPoint(39,2,355,204,5),new LocalTownPoint(117,2,758,228,5),new LocalTownPoint(38,5,530,237,5)})
+            Check.True(!routes.AllowsSeriaWarp(actor with {Level=100},source,unsupported,5));
+        Check.True(!routes.AllowsTransition(actor,source,new(117,1,898,255,5)),"Menu does not add an ordinary road");
+        Check.True(routes.AllowsTransition(actor,new(117,1,1045,163,5),Point(1,450,234)));
+        Check.True(!routes.AllowsTransition(actor,new(117,1,1045,163,5),Point(0,570,172)));
+        Check.Equal(Point(1,450,234),routes.RoomEntry(117,1,17));Check.True(routes.RoomEntry(117,1,16) is null);
+        Check.True(!routes.IsRoom(117,1) && !routes.RecordsRoomReturnFrom(117,1));
+        Check.True(routes.RecordsRoomReturnFrom(38,0) && routes.RecordsRoomReturnFrom(39,0));
+    }
+    private static void AssertActualSeriaWarps(LocalTownRoutes routes)
+    {
+        // Full catalog uses all declared areas; focused synthetic exclusions
+        // in AssertSeriaWarps are not a production whitelist.
+        AssertSeriaWarpMenuRules(routes);
+        var actor=ConnectionCharacter(22,3156,10100,8927);
+        var source=Point(1,866,228);var wuling=new LocalTownPoint(117,1,898,255,5);
+        Check.True(routes.AllowsSeriaWarp(actor,source,new(39,0,1769,269,5),5));
+        Check.True(routes.AllowsSeriaWarp(actor,source,new(38,0,598,241,5),6));
+        Check.True(routes.AllowsSeriaWarp(actor,source,wuling,5));
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(22,10100,8927),source,new(39,0,1769,269,5),5));
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(16,3156,10100,8927),source,wuling,5));
+        Check.True(!routes.AllowsSeriaWarp(actor,source,wuling,0) && !routes.AllowsSeriaWarp(actor,source,new(38,0,598,241,5),5));
+        Check.True(!routes.AllowsTransition(actor,source,wuling),"Menu availability does not create an ordinary room exit");
+        var wulingActor=actor with {Town=117,Area=1,X=898,Y=255};
+        Check.True(routes.AllowsTransition(wulingActor,wuling,Point(1,450,234)));
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(wulingActor));
+        Check.True(!routes.IsRoom(117,1) && !routes.RecordsRoomReturnFrom(117,1));
+    }
+    private static Task InvalidSeriaWarpDefinitions()
+    {
+        foreach(string bad in new[]{WarpXui.Replace("TeleportBtn2","MissingBtn2",StringComparison.Ordinal),
+            WarpXui.Replace("</CONTROL>","<CNButton ID=\"STR:TeleportBtn2\" /></CONTROL>",StringComparison.Ordinal),
+            WarpXui.Replace("<CNButton","<IControl",StringComparison.Ordinal),WarpXui.Replace("TeleportBtn2","TeleportBtn2x",StringComparison.Ordinal),
+            WarpXui.Replace("NUM:39","NUM:40",StringComparison.Ordinal),WarpXui.Replace("STR:chn","STR:kor",StringComparison.Ordinal),
+            WarpXui.Replace(" townAreaHeight=\"NUM:80\"","",StringComparison.Ordinal),
+            WarpXui.Replace("<ROOT>","<WRONG>",StringComparison.Ordinal).Replace("</ROOT>","</WRONG>",StringComparison.Ordinal),
+            WarpXui.Replace("NUM:1737","NUM:17\0",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(bad));
+        foreach(string value in new[]{"STR:0","NUM:-1","NUM:+1","NUM: 0","NUM:0x10","NUM:","NUM:4294967295"})
+            Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(WarpXui.Replace("requireLevel=\"NUM:0\"",$"requireLevel=\"{value}\"",StringComparison.Ordinal)));
+        foreach(var (field,value) in new[]{("requireLevel","256"),("clearQuest","30000"),("townAreaWidth","0"),("townAreaHeight","0"),("townXPos","32767"),("townYPos","32767")})
+        {
+            string changed=System.Text.RegularExpressions.Regex.Replace(WarpXui,field+"=\"NUM:\\d+\"",field+"=\"NUM:"+value+"\"");
+            Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(changed));
+        }
+        Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(room:Room));
+        Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(room:(Room+WarpSource).Replace("[is seria room warp]\n1","[is seria room warp]\n0",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(room:(Room+WarpSource).Replace("[is seria room warp]\n1","[is seria room warp]\n1\n[is seria room warp]\n1",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(map:TeachingMap.Replace("38 1","38 0",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>ParseSeriaWarp(teaching:TeachingTownDefinition.Replace("1 `synthetic/teaching.map`","5 `synthetic/teaching.map`",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>LocalTownRoutes.Parse(Town,Outdoor,Room,xui:WarpXui));
+        return Task.CompletedTask;
+    }
+
+    private static void AddSeriaResources(Dictionary<string,string> rows)
+    {
+        rows["list/town.lst"]+=" 117 `Town/teaching.twn`";
+        rows["Town/teaching.twn"]=TeachingTownDefinition;rows["map/synthetic/teaching.map"]=TeachingMap;
+        rows["UI/WarpGate/WarpGate.xui"]=WarpXui;
+        rows["map/synthetic/seria_room.map"]+=WarpSource;
+    }
 
     private static Task Boundaries()
     {
@@ -525,19 +693,20 @@ internal static class LocalTownResourceTests
             ["map/synthetic/west.map"]=WestMaps[0],["map/synthetic/west_post.map"]=WestMaps[1],
             ["map/synthetic/magicguild.map"]=WestMaps[2],["map/synthetic/west_d.map"]=WestMaps[3],["map/synthetic/west_post_d.map"]=WestMaps[4]
         };
+        AddSeriaResources(rows);
         string path=Path.Combine(directory,"west.pvf");byte[] bytes=Archive(rows);File.WriteAllBytes(path,bytes);
         using(var provider=new PvfResourceProvider(path))
         {
-            var routes=new LocalTownRoutes(provider);Check.Equal(13,routes.Prepare());Check.Equal(17,routes.ResourceProbes.Length);
+            var routes=new LocalTownRoutes(provider);Check.Equal(14,routes.Prepare());Check.Equal(20,routes.ResourceProbes.Length);
             Check.True(rows.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(routes.ResourceProbes.Select(probe=>probe.Path)));
             foreach(var probe in routes.ResourceProbes)Check.Equal(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rows[probe.Path]))),probe.Sha256);
-            provider.Dispose();AssertWest(routes);Check.Equal(13,routes.Prepare());
+            provider.Dispose();AssertWest(routes);AssertCatalogSeriaWarps(routes);Check.Equal(14,routes.Prepare());
         }
         Check.Bytes(bytes,File.ReadAllBytes(path));rows.Remove("map/synthetic/magicguild.map");
         string missing=Path.Combine(directory,"missing-guild.pvf");File.WriteAllBytes(missing,Archive(rows));
         using(var provider=new PvfResourceProvider(missing))
         {
-            var partial=new LocalTownRoutes(provider);Check.Equal(12,partial.Prepare());
+            var partial=new LocalTownRoutes(provider);Check.Equal(13,partial.Prepare());
             Check.True(partial.CatalogGaps.Any(gap=>gap.Path.Equals("map/synthetic/magicguild.map",StringComparison.OrdinalIgnoreCase)));
             Check.True(!partial.AllowsPosition(ConnectionCharacter(22,3156),new(40,2,55,270,5)));
         }
@@ -552,22 +721,40 @@ internal static class LocalTownResourceTests
             ["list/town.lst"] = "38 `Town/synthetic.twn`", ["Town/synthetic.twn"] = Town,
             ["map/synthetic/outdoor.map"] = Outdoor, ["map/synthetic/seria_room.map"] = Room
         };
+        AddSeriaResources(rows);
         string file = Path.Combine(directory, "town.pvf"); byte[] bytes = Archive(rows); File.WriteAllBytes(file, bytes);
         using (var provider = new PvfResourceProvider(file))
         {
-            var routes = new LocalTownRoutes(provider); Check.Equal(2, routes.Prepare()); Check.Equal(2, routes.Prepare());
-            var probes = routes.ResourceProbes; Check.Equal(4, probes.Length);
+            var routes = new LocalTownRoutes(provider); Check.Equal(3, routes.Prepare()); Check.Equal(3, routes.Prepare());
+            var probes = routes.ResourceProbes; Check.Equal(7, probes.Length);
             foreach (var probe in probes)
             {
-                Check.Equal(4, probe.FileCount); Check.Equal("client100_nkpi", probe.Format);
+                Check.Equal(rows.Count, probe.FileCount); Check.Equal("client100_nkpi", probe.Format);
                 byte[] expected = Encoding.UTF8.GetBytes(rows[probe.Path]); Check.Equal(expected.Length, probe.Bytes);
                 Check.Equal(Convert.ToHexString(SHA256.HashData(expected)), probe.Sha256);
                 Check.Bytes(expected, provider.Read(probe.Path, expected.Length));
             }
             provider.Dispose(); Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
+            Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(22,8927),Point(1,866,228),new(117,1,898,255,5),5));
             Check.Equal(probes, routes.ResourceProbes); // One immutable startup snapshot, no per-command PVF reads.
         }
         Check.Bytes(bytes, File.ReadAllBytes(file)); using (var handle = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) Check.Equal((long)bytes.Length, handle.Length);
+        foreach(string required in new[]{"UI/WarpGate/WarpGate.xui","Town/teaching.twn"})
+        {
+            var incomplete=new Dictionary<string,string>(rows);incomplete.Remove(required);
+            string absentResource=Path.Combine(directory,"missing-"+Path.GetFileName(required)+".pvf");
+            File.WriteAllBytes(absentResource,Archive(incomplete));
+            using var missingProvider=new PvfResourceProvider(absentResource);
+            Check.Throws<FileNotFoundException>(()=>new LocalTownRoutes(missingProvider).Prepare());
+        }
+        var missingTeachingRows=new Dictionary<string,string>(rows);missingTeachingRows.Remove("map/synthetic/teaching.map");
+        string missingTeaching=Path.Combine(directory,"missing-teaching.map.pvf");File.WriteAllBytes(missingTeaching,Archive(missingTeachingRows));
+        using(var missingProvider=new PvfResourceProvider(missingTeaching))
+        {
+            var partial=new LocalTownRoutes(missingProvider);Check.Equal(2,partial.Prepare());
+            Check.True(partial.CatalogGaps.Any(gap=>gap.Town==117 && gap.Area==1 && gap.Path.Equals("map/synthetic/teaching.map",StringComparison.OrdinalIgnoreCase)));
+            Check.True(!partial.AllowsSeriaWarp(ConnectionCharacter(22,8927),Point(1,866,228),new(117,1,898,255,5),5));
+        }
         rows.Remove("map/synthetic/seria_room.map"); string missing = Path.Combine(directory, "missing map.pvf"); File.WriteAllBytes(missing, Archive(rows));
         using (var provider = new PvfResourceProvider(missing)) Check.Throws<FileNotFoundException>(() => new LocalTownRoutes(provider).Prepare());
         using (var provider = new PvfResourceProvider(Path.Combine(directory, "absent.pvf"))) Check.Throws<FileNotFoundException>(() => new LocalTownRoutes(provider).Prepare());
@@ -591,24 +778,25 @@ internal static class LocalTownResourceTests
             ["map/synthetic/hendon_city.map"]=HendonMaps[1],["map/synthetic/backstreet_1.map"]=HendonMaps[2],
             ["map/synthetic/backstreet_2.map"]=HendonMaps[3],["map/synthetic/moonlight_bar.map"]=HendonMaps[4]
         };
+        AddSeriaResources(rows);
         string path=Path.Combine(directory,"hendon.pvf");byte[] bytes=Archive(rows);File.WriteAllBytes(path,bytes);
         using(var provider=new PvfResourceProvider(path))
         {
-            var routes=new LocalTownRoutes(provider);Check.Equal(8,routes.Prepare());
-            Check.Equal(11,routes.ResourceProbes.Length);
+            var routes=new LocalTownRoutes(provider);Check.Equal(9,routes.Prepare());
+            Check.Equal(14,routes.ResourceProbes.Length);
             Check.True(rows.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(routes.ResourceProbes.Select(probe=>probe.Path)));
             foreach(var probe in routes.ResourceProbes)
             {
                 byte[] expected=Encoding.UTF8.GetBytes(rows[probe.Path]);Check.Equal(expected.Length,probe.Bytes);
                 Check.Equal(Convert.ToHexString(SHA256.HashData(expected)),probe.Sha256);
             }
-            provider.Dispose();AssertHendon(routes);Check.Equal(8,routes.Prepare());
+            provider.Dispose();AssertHendon(routes);AssertCatalogSeriaWarps(routes);Check.Equal(9,routes.Prepare());
         }
         Check.Bytes(bytes,File.ReadAllBytes(path));
         rows.Remove("map/synthetic/hendon_city.map");string missing=Path.Combine(directory,"missing-city.pvf");File.WriteAllBytes(missing,Archive(rows));
         using(var provider=new PvfResourceProvider(missing))
         {
-            var partial=new LocalTownRoutes(provider);Check.Equal(7,partial.Prepare());
+            var partial=new LocalTownRoutes(provider);Check.Equal(8,partial.Prepare());
             Check.True(partial.CatalogGaps.Any(gap=>gap.Path.Equals("map/synthetic/hendon_city.map",StringComparison.OrdinalIgnoreCase)));
             Check.True(!partial.AllowsPosition(ConnectionCharacter(22,3156,3186),new(39,1,300,250,5)));
         }
@@ -621,6 +809,7 @@ internal static class LocalTownResourceTests
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
         var routes = new LocalTownRoutes(provider); Check.Equal(457, routes.Prepare());AssertConnection(routes,sharedRoom:true);
         TownRouteCatalogTests.ValidateActualResources(routes).GetAwaiter().GetResult();
+        AssertActualSeriaWarps(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
         var quest=quests.Get(3156)!;Check.Equal(LocalQuestKind.ReachRange,quest.Kind);Check.Equal(1,quest.Subtype);
         Check.True(quest.Data.SequenceEqual(new[]{38,3,445,115,400,300}));Check.True(quest.Materials.IsEmpty && quest.Rewards.IsEmpty);
@@ -640,7 +829,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(600, routes.ResourceProbes.Length);
+        Check.Equal(601, routes.ResourceProbes.Length);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));
         Check.Equal((int?)2, routes.DungeonGate(38, 2));
@@ -650,6 +839,7 @@ internal static class LocalTownResourceTests
         {
             Mode = "ActualReadonlyTownResources", Build = Program.Build, PreparedAreas = routes.Prepare(),
             routes.ResourceProbes, routes.RoomEntryPoint, SharedHendonRoomEntry = routes.RoomEntry(39,17),
+            WulingRoomEntry = routes.RoomEntry(117,1,17), WulingRecordsRoomReturn = routes.RecordsRoomReturnFrom(117,1),
             Fallback = routes.RoomExit(38, 1, 1), ClientUI = "NOT_OBSERVED", Collision = "PENDING", ImportResolution = "PENDING"
         }, new JsonSerializerOptions { WriteIndented = true }));
         return Task.CompletedTask;

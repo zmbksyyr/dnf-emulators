@@ -9,7 +9,11 @@
 | 36 | 21 | U32 town@0、U8 area@4、U16 X@5、U16 Y@7、U8 direction@9、U32 previousTown@10、U8 previousArea@14、6字节尾@15 |
 | 1418 | 0 | 返回房间 |
 
-grid接受1..9，保留字段需满足当前规则；town宽度在进入Game前检查不能超过int.MaxValue。切换以当前已选角色状态、支持区域对及资源生成规则为准；不相信客户端任意previousTown。未知/不支持路线拒绝且不改变内存或存档。尾字段尚无额外业务语义的部分保持原有校验，不猜测用途。
+赛丽亚传送阵仍发36。匹配原生WarpGate producer把previousArea写为U16@14、U32零值@16、transitionKind U8@20；保留现有DTO的previousArea低U8与完整6字节尾，不重排旧请求。尾前5字节全0且末位5/6时，Host将其交给独立菜单规则：5用于本版39/0修炼入口和117/1五陵，6用于38/0艾尔文。其他不明尾继续保留普通路由合同，不据此授权新菜单目标。原生另有town76使用6的高级选项，本轮不接入。
+
+菜单成功仍发送23→24，不增加36成功ACK。相同传送的重复请求按原目标、来源及transitionKind匹配，不二次保存；不能用另一kind借用旧传送记录。菜单资格、落点及五陵返回策略见[城镇规则](../Modules/Town.md#赛丽亚房间传送阵)。原生依据为同版RVA `0226AEB0` 菜单点击、`0226C120` 控件资格读取、`04F55F00` 21字节writer，以及 `04F44190` 的零值目标构造。菜单由 `UI/WarpGate/WarpGate.xui` 指定，另一份 `Etc/SeriaRoom/SeriaRoomWarpInfo.etc` 不替代这三项的条件或坐标。
+
+grid接受1..9，保留字段需满足当前规则；town宽度在进入Game前检查不能超过int.MaxValue。切换以当前已选角色状态、支持区域对及资源生成规则为准；不相信客户端任意previousTown。未知/不支持路线拒绝且不改变内存或存档。已匹配的菜单尾使用上述独立传送规则；其他尾字段保持原有普通路由校验和原始字节。
 
 36业务拒绝使用S2C class1、原sequence和完整8字节包体：U8 result=0、U16 error=0、U32请求目标town、U8请求目标area。区域、任务、等级或当前阶段不符合时保留连接和owner，不发送23/24，也不提交角色revision。8字节已经是原生消费视图，LauncherCompatibility不再扩宽error。成功仍依次通知23→24，不额外发36成功ACK。畸形请求、owner失效、持久化失败及未知COMMIT保留原有断开/恢复边界。
 

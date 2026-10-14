@@ -12,6 +12,7 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
     private const ushort LocalTown = 38;
     private const ushort HendonTown = 39;
     private const ushort WestTown = 40;
+    private const ushort TeachingTown = 117;
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate = new();
     private Snapshot? _snapshot;
@@ -21,7 +22,7 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
     private sealed record MapRoute(int Town, int Area, ushort? RequiredQuest);
     private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
         ImmutableDictionary<(AreaKey From, AreaKey To), ushort?> Edges,
-        LocalTownPoint Exit, ImmutableArray<ResourceProbe> Probes);
+        LocalTownPoint Exit, ImmutableArray<SeriaWarpCatalog.Warp> Warps, ImmutableArray<ResourceProbe> Probes);
 
     public FocusedTownRoutes(PvfResourceProvider resources) => _resources = resources ?? throw new ArgumentNullException(nameof(resources));
     private FocusedTownRoutes(Snapshot snapshot) => _snapshot = snapshot;
@@ -37,8 +38,27 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
             && snapshot.Edges.TryGetValue((new(town, 0), new(LocalTown, 1)), out var quest) && quest is null
             && Position(snapshot, room.Town, room.Area, level, room.X, room.Y, null) ? room : null;
     }
-    public LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) =>
-        town is HendonTown or WestTown && area != 0 ? null : RoomEntry(town, level);
+    public LocalTownPoint? RoomEntry(ushort town, ushort area, byte level)
+    {
+        if (town != TeachingTown) return town is HendonTown or WestTown && area != 0 ? null : RoomEntry(town, level);
+        var snapshot = Current();
+        var room = snapshot.Areas[new(LocalTown, 1)].Gate!;
+        return area == 1 && Position(snapshot, town, area, level, 0, 0, null)
+            && snapshot.Edges.TryGetValue((new(town, area), new(LocalTown, 1)), out var quest) && quest is null
+            && Position(snapshot, room.Town, room.Area, level, room.X, room.Y, null) ? room : null;
+    }
+    public LocalTownPoint? RoomEntry(LocalCharacter character)
+    {
+        if (character.Town != TeachingTown || character.Area != 1)
+            return RoomEntry(character.Town, character.Area, character.Level);
+        var snapshot = Current();
+        var room = snapshot.Areas[new(LocalTown, 1)].Gate!;
+        return Position(snapshot, character.Town, character.Area, character.Level, character.X, character.Y, character)
+            && Position(snapshot, room.Town, room.Area, character.Level, room.X, room.Y, character)
+            && snapshot.Edges.TryGetValue((new(TeachingTown, 1), new(LocalTown, 1)), out var quest)
+            && QuestCleared(quest, character) ? room : null;
+    }
+    public bool RecordsRoomReturnFrom(ushort town, ushort area) => town != TeachingTown || area != 1;
     public int? DungeonGate(ushort town, ushort area) => town == LocalTown && area == 2
         && Current().Areas.TryGetValue(new(town, area), out var value) ? value.DungeonGate : null;
 
@@ -55,6 +75,13 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
         Transition(Current(), from, to, level, null);
     public bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         Transition(Current(), from, to, character.Level, character);
+    public bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind)
+    {
+        var snapshot = Current();
+        return Position(snapshot, from.Town, from.Area, character.Level, from.X, from.Y, character)
+            && Position(snapshot, to.Town, to.Area, character.Level, to.X, to.Y, character)
+            && SeriaWarpCatalog.Allows(snapshot.Warps, character, from, to, kind);
+    }
 
     private static bool Position(Snapshot snapshot, ushort town, ushort area, byte level,
         ushort x, ushort y, LocalCharacter? character) => x <= short.MaxValue && y <= short.MaxValue
@@ -137,7 +164,8 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
     public static FocusedTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null,
         string? bridgeMap = null, string? hendonTownDefinition = null, string? hendonMap = null,
         IReadOnlyDictionary<ushort, string>? hendonAreaMaps = null, string? westTownDefinition = null,
-        IReadOnlyDictionary<ushort, string>? westAreaMaps = null)
+        IReadOnlyDictionary<ushort, string>? westAreaMaps = null, string? xui = null,
+        string? teachingTownDefinition = null, string? teachingMap = null)
     {
         var areas = ReadAreas(townDefinition, LocalTown);
         if (areas.ContainsKey(new(LocalTown, 3)))
@@ -150,7 +178,14 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
         else if (bridgeMap is not null || hendonTownDefinition is not null || hendonMap is not null || hendonAreaMaps is not null
                  || westTownDefinition is not null || westAreaMaps is not null)
             throw new InvalidDataException("Connection resources have no local bridge area");
-        return new(ReadSnapshot(areas, outdoorMap, roomMap, entranceMap, bridgeMap, hendonMap, hendonAreaMaps, westAreaMaps));
+        if (xui is not null || teachingTownDefinition is not null || teachingMap is not null)
+        {
+            if (xui is null || teachingTownDefinition is null || teachingMap is null)
+                throw new InvalidDataException("Seria warp preparation requires its menu and town117 map definition");
+            areas = areas.AddRange(ReadAreas(teachingTownDefinition, TeachingTown));
+        }
+        return new(ReadSnapshot(areas, outdoorMap, roomMap, entranceMap, bridgeMap, hendonMap, hendonAreaMaps, westAreaMaps,
+            xui, teachingMap));
     }
 
     private static ImmutableDictionary<AreaKey, Area> ReadAreas(string text, ushort town)
@@ -162,7 +197,7 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
             var header = Match(block.Groups[1].Value, @"^\s*(\d+)\s+`([^`]+\.map)`");
             if (!header.Success) throw new InvalidDataException("Invalid town area header");
             int id = Number(header.Groups[1].Value);
-            if (town == LocalTown ? id is not (0 or 1 or 2 or 3) : id is < 0 or > 4) continue;
+            if (town == LocalTown ? id is not (0 or 1 or 2 or 3) : town == TeachingTown ? id != 1 : id is < 0 or > 4) continue;
             string body = block.Groups[1].Value;
             if (Match(body, @"\[(?:need quest or|except quest)\]").Success)
                 throw new InvalidDataException("Local town area has unsupported alternative quest permissions");
@@ -187,14 +222,15 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
                     dungeonGate, requiredQuest)))
                 throw new InvalidDataException("Duplicate local town area");
         }
-        if (!areas.ContainsKey(new(town, 0)) || town == LocalTown && !areas.ContainsKey(new(town, 1)))
+        if (town == TeachingTown ? !areas.ContainsKey(new(town, 1))
+            : !areas.ContainsKey(new(town, 0)) || town == LocalTown && !areas.ContainsKey(new(town, 1)))
             throw new InvalidDataException("PVF lacks a required local town area");
         return areas.ToImmutable();
     }
 
     private static Snapshot ReadSnapshot(ImmutableDictionary<AreaKey, Area> areas, string outdoor, string room,
         string? entrance, string? bridge, string? hendon, IReadOnlyDictionary<ushort, string>? hendonAreaMaps,
-        IReadOnlyDictionary<ushort, string>? westAreaMaps)
+        IReadOnlyDictionary<ushort, string>? westAreaMaps, string? xui = null, string? teachingMap = null)
     {
         Bounded(outdoor); Bounded(room);
         var outdoorRoutes = ReadMapRoutes(outdoor);
@@ -316,7 +352,20 @@ internal sealed class FocusedTownRoutes : ILocalTownRoutes
                     throw new InvalidDataException("Local town40 lacks the Hendon connection or shared room return");
             }
         }
-        return new(areas, edges.ToImmutable(), exit, []);
+        if (areas.ContainsKey(new(TeachingTown, 1)))
+        {
+            if (teachingMap is null) throw new InvalidDataException("Local town117 area1 lacks its map");
+            if (RouteQuest(ReadMapRoutes(teachingMap), roomKey) is not null)
+                throw new InvalidDataException("Local town117 requires an unqualified shared room return");
+            edges.Add((new(TeachingTown, 1), roomKey), null);
+        }
+        ImmutableArray<SeriaWarpCatalog.Warp> warps = [];
+        if (xui is not null)
+        {
+            ReadAnimatedMapRoutes(room);
+            warps = SeriaWarpCatalog.Read(xui, room);
+        }
+        return new(areas, edges.ToImmutable(), exit, warps, []);
     }
 
     private static ImmutableArray<MapRoute> ReadMapRoutes(string map)
