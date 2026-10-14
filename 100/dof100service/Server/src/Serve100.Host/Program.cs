@@ -237,6 +237,7 @@ public static class Program
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
             .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(new LocalClassChangeModule(quests).Routes());
+        routes=new LocalQuestQuestionModule(quests).Routes(routes);
         if(delegatedCombat)routes=LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)));
         return LocalRevivalModule.Routes(routes,quests).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>()).Routes());
@@ -259,6 +260,7 @@ public static class Program
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor);
         executor=new LocalClassChangeExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),progression,executor);
         executor=new LocalQuestsExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,executor,services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalSkillCatalog>());
+        executor=new LocalQuestAnswerExecutor(assets,services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalCommerceExecutor(assets,services.GetRequiredService<ILocalCommerceCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor,
             services.GetRequiredService<ILocalCashAvatarCatalog>());
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);

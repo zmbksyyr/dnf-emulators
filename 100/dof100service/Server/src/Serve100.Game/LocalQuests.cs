@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -28,6 +28,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     ImmutableArray<ushort> Children,ImmutableArray<LocalQuestItemRequirement> Materials,ImmutableArray<LocalQuestItemRequirement> Rewards,
     LocalQuestAwakening? AwakeningAward,string? UnsupportedReason=null)
 {
+    public byte QuestionChoices {get;init;}
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
     public int AdvancementChain {get;init;}
@@ -55,6 +56,8 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public Guid DungeonRunId { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public byte? QuestionAnswer { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort ParentQuestId { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -71,6 +74,7 @@ public static class LocalQuestsRules
         if(q.Id is 0 or >=30000 || q.Kind==LocalQuestKind.Unsupported)return "Quest has no supported objective owner";
         if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
             return "Quest NPC range target has no frozen resource owner";
+        if(q.Kind==LocalQuestKind.Question&&!LocalQuestQuestions.Supported(q))return "Question has no frozen NPC choice owner";
         if(state.Cleared.GetValueOrDefault(q.Id)!=0)return "Quest is already cleared";
         if(c.Level<q.MinimumLevel || c.Level>q.MaximumLevel || q.Job>=0&&q.Job!=c.Job
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
@@ -584,7 +588,8 @@ public static class LocalQuestsRules
     public static LocalCharacter MarkCompleted(LocalCharacter c,LocalQuestDefinition q)
     {
         byte grow=LocalQuestAdvancement.RewardGrowType(c,q);
-        var cleared=c.Gameplay.Quests.Cleared.SetItem(q.Id,1);
+        byte clearFlag=q.Kind==LocalQuestKind.Question?checked((byte)(LocalQuestQuestions.RequireAnswered(c,q)+1)):(byte)1;
+        var cleared=c.Gameplay.Quests.Cleared.SetItem(q.Id,clearFlag);
         var active=c.Gameplay.Quests.Active.Remove(q.Id);
         foreach(ushort linked in q.CascadeClear)
         {
@@ -604,6 +609,7 @@ public static class LocalQuestsRules
         int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
+        if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Cinematic&&(!SupportedCinematic(q)
@@ -677,6 +683,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault
                         ||inDungeon&&frozen.DungeonRunId!=Guid.Empty&&frozen.DungeonRunId!=run!.RunId)
                         throw new InvalidDataException("Quest receipt result differs from its frozen objective or dungeon run");
+                    LocalQuestQuestions.ValidateCompletion(selected,q,frozen);
                     if(frozen.TerminalQuestId!=0)
                     {
                         if(q.Kind!=LocalQuestKind.QuestClear||q.Subtype!=2||q.Children.IsEmpty||q.Children[^1]!=frozen.TerminalQuestId
@@ -694,6 +701,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 LocalQuestDefinition? terminal=null;Guid completionRun=inDungeon?run!.RunId:Guid.Empty;
                 if(inDungeon&&q.Kind==LocalQuestKind.QuestClear)terminal=LocalQuestsRules.RequireCompletedDungeonTerminal(selected,before,q,quests,run!,account);
                 else if(inDungeon)LocalQuestsRules.RequireCompletedDungeonObjective(selected,before,q,quests,run,account);
+                else if(q.Kind==LocalQuestKind.Question)
+                {
+                    if(LocalQuestsRules.AcceptanceIssue(selected,q,quests) is {} questionIssue)throw new InvalidDataException(questionIssue);
+                    LocalQuestQuestions.RequireScene(selected,q,towns);
+                    LocalQuestQuestions.RequireAnswered(selected,q);
+                }
                 else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
                     (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
                 else if(LocalQuestsRules.IsOrderedPassiveFirstChild(q,quests))
@@ -749,7 +762,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 {
                     string result=JsonSerializer.Serialize(new LocalQuestCompletionReceipt(claim.Quest.Id,claim.Quest.Hash,
                         claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
-                        {DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
+                        {QuestionAnswer=claim.Quest.Kind==LocalQuestKind.Question?LocalQuestQuestions.RequireAnswered(selected,claim.Quest):null,
+                            DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
                             TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0});
                     next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(),
                         new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);

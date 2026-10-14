@@ -30,6 +30,11 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             try
             {
                 var quest=Parse(id,text);
+                if(quest.Kind==LocalQuestKind.Question)
+                {
+                    var target=LocalQuestQuestionResources.Prepare(resources,quest);
+                    quest=quest with {NpcRangeTarget=target,Hash=Hash(quest.Hash+"\n"+target.ResourceHash)};
+                }
                 if(quest.Kind==LocalQuestKind.ReachRange && quest.Subtype==0 && quest.Id==3162)
                 {
                     var towns=resources.ReadIndex("town",1024*1024);
@@ -71,7 +76,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
                 rows.Add(id,quest);policies.Add(id,ExperiencePolicy(text));
             }
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
-            catch(FileNotFoundException ex) when(id==3162||MainlineNpcRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
+            catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869||MainlineNpcRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
         _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
     }
@@ -99,12 +104,13 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
             "seek n meet npc"=>LocalQuestKind.SeekAndMeetNpc,"quest clear"=>LocalQuestKind.QuestClear,"reach the range"=>LocalQuestKind.ReachRange,
-            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,
+            "condition under clear"=>LocalQuestKind.ClearCondition,"look cinematic"=>LocalQuestKind.Cinematic,"question"=>LocalQuestKind.Question,
             _=>throw new InvalidDataException("Quest objective has no migrated owner: "+type)};
         var materials=ImmutableArray<LocalQuestItemRequirement>.Empty;var children=ImmutableArray<ushort>.Empty;
-        LocalQuestTownCinematicTarget? cinematicTarget=null;
+        LocalQuestTownCinematicTarget? cinematicTarget=null;byte questionChoices=0;
         switch(kind)
         {
+            case LocalQuestKind.Question:questionChoices=LocalQuestQuestionResources.Parse(id,grade,subtype,data,text);break;
             case LocalQuestKind.MeetNpc: if(subtype!=-1||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
@@ -208,7 +214,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,text),
+            {QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,text),
                 CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     private static ImmutableArray<LocalSkillQuestEffect> SkillEffects(string text)

@@ -61,6 +61,7 @@ internal static class Program
                 .Concat(Group(nameof(MainlineNpcRangeTests),MainlineNpcRangeTests.Cases()))
                 .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
                 .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
+                .Concat(Group(nameof(MainlineQuestionTests),MainlineQuestionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MainlineDungeonResourceTests),MainlineDungeonResourceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(SkyQuestDungeonResourceTests),SkyQuestDungeonResourceTests.FullCases()):[])
                 .Concat(Group(nameof(DungeonCompanionProtocolTests),DungeonCompanionProtocolTests.Cases()))
