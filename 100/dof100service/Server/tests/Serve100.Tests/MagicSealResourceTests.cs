@@ -13,7 +13,7 @@ internal static class MagicSealResourceTests
         yield return ("Magic seal resource preparation rejects missing and ambiguous generation parameters",InvalidParameters);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    { yield return ("Magic seal actual PVF screenshot katana has 150 gold fee and native option pools",ActualResources); }
+    { yield return ("Magic seal actual PVF katana and screenshot armor retain definitions through gift registration",ActualResources); }
     private static Dictionary<string,string> Texts()=>new(StringComparer.OrdinalIgnoreCase)
     {
         ["etc/randomoption/RandomizedOptionOverall1.etc"]="[option type]\n2 -1 20 7000 7000 3000\n",
@@ -64,9 +64,19 @@ internal static class MagicSealResourceTests
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         var templates=new LocalPvfItemTemplates(provider);
-        var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare([101010374U]);
+        var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare([101010374U,100120178U]);
         templates.RegisterGiftTemplates(gifts.Templates.Values);
-        templates.Prepare([101010374U]);
+        // Startup visits owned equipment through gift roots before ordinary preparation.
+        // Both weapons and armor must already carry their unseal catalog at registration.
+        var armor=templates.GetMagicSeal(100120178)??throw new InvalidDataException("Screenshot magic-sealed armor did not prepare through gift registration");
+        Check.Equal(150U,armor.GoldCost);Check.Equal(templates.Get(100120178)!.ResourceHash,armor.ResourceHash);
+        Check.Equal(Serve100.Game.LocalItemKind.Equipment,templates.Get(100120178)!.Kind);
+        Check.Equal(3,armor.Tiers.Length);
+        var rolled=Serve100.Game.LocalMagicSealRules.Roll(armor,_=>0);
+        Check.Equal(150U,rolled.GoldCost);Check.True(rolled.Options.Any());
+        templates.Prepare([101010374U,100120178U]);
+        templates.RegisterGiftTemplates(gifts.Templates.Values);
+        Check.True(ReferenceEquals(armor,templates.GetMagicSeal(100120178)));
         var definition=templates.GetMagicSeal(101010374)??throw new InvalidDataException("Screenshot magic-sealed katana did not prepare");
         Check.Equal(150U,definition.GoldCost);Check.Equal(templates.Get(101010374)!.ResourceHash,definition.ResourceHash);
         Check.Equal(3,definition.Tiers.Length);Check.True(definition.Tiers[0].Groups[2].Options.Any(x=>x.Value==15 && x.Weight==908));
