@@ -59,10 +59,21 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
     {
         if(Owner!=owner || NextActor is <402 or >ushort.MaxValue)
             throw new InvalidDataException("Dungeon actor allocator does not belong to this connection");
-        int count=Math.Max(1,LocalDungeonNavigation.OrderedRooms(definition).Sum(r=>r.Monsters.Length+r.Companions.Length));
-        if((long)NextActor+count>ushort.MaxValue)
+        var rooms=LocalDungeonNavigation.OrderedRooms(definition);
+        int count=Math.Max(1,rooms.Sum(r=>r.Monsters.Length+r.Companions.Length));
+        int first=NextActor;
+        // Native passive deaths use their template code in the same notice key
+        // space as generated actors. Keep the entire run's contiguous allocation
+        // clear of those keys, including later rooms and companions.
+        foreach(uint code in rooms.SelectMany(r=>r.PassiveObjectCodes).Distinct().Order())
+        {
+            if(code<(uint)first)continue;
+            if(code>=(long)first+count)break;
+            first=checked((int)code+1);
+        }
+        if((long)first+count>ushort.MaxValue)
             throw new InvalidDataException("This connection has exhausted its dungeon actor identities");
-        return(checked((ushort)NextActor),this with {NextActor=checked(NextActor+count)});
+        return(checked((ushort)first),this with {NextActor=checked(first+count)});
     }
 }
 public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterId, LocalDungeonPhase Phase,

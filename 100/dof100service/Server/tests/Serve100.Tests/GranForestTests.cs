@@ -282,6 +282,16 @@ internal static partial class GranForestTests
         var empty=definition with {Start=start with {Monsters=[]}};
         Check.Throws<InvalidDataException>(()=>last.Next.Reserve(owner,empty));
         Check.Equal(403,new LocalDungeonActorSpace(owner).Reserve(owner,empty).Next.NextActor);
+        var passiveStart=start with {PassiveObjectCodes=[0,401,402,404,404,ushort.MaxValue,uint.MaxValue]};
+        var passiveNext=new LocalDungeonRoom(1,0,2,[]){Companions=[new(2012,5,5,0)],PassiveObjectCodes=[406]};
+        var collision=definition with {Start=passiveStart,Rooms=[passiveStart,passiveNext]};
+        var safe=new LocalDungeonActorSpace(owner).Reserve(owner,collision);
+        Check.Equal((ushort)407,safe.First);Check.Equal(410,safe.Next.NextActor);
+        Check.Equal((ushort)410,safe.Next.Reserve(owner,collision).First);
+        var edge=definition with {Start=start with {PassiveObjectCodes=[65534]}};
+        Check.Throws<InvalidDataException>(()=>new LocalDungeonActorSpace(owner,65533).Reserve(owner,edge));
+        // A code at the exclusive end does not consume the preceding free range.
+        Check.Equal((ushort)65532,new LocalDungeonActorSpace(owner,65532).Reserve(owner,edge).First);
         return Task.CompletedTask;
     }
     private static async Task ActorHighWaterLoop()

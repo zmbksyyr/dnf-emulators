@@ -25,6 +25,7 @@ internal static partial class DungeonCombatTests
         yield return("Dungeon cross-room companion boss death commits clear rewards once with SQLite rollback and complete receipts",()=>DeathTransaction(1,true));
         yield return("Dungeon Golem AIC2012 ordinary death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,false,new(2012,23,5,1)));
         yield return("Dungeon Golem AIC6114 boss death retains companion transaction rollback and replay boundaries",()=>DeathTransaction(1,true,true,new(6114,23,5,0)));
+        yield return("Dungeon passive770 collision reserves distinct monster identities and opens the next room once",()=>DeathTransaction(1,boss:false,passiveCollision:true));
     }
     private const string Dungeon="""
         [basis level]
@@ -170,7 +171,7 @@ internal static partial class DungeonCombatTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(clearedOrigin,1,0));
         Check.Equal(current,LocalDungeonNavigation.Destination(clearedOrigin with {ClearedRooms=clearedOrigin.ClearedRooms.Add((0,0))},1,0));
     }
-    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null,bool rewardRestricted=false,bool hostileApc=false,bool enemyAic=false)
+    private static async Task DeathTransaction(int experienceMultiplier,bool companion=false,bool boss=true,LocalDungeonCompanion? companionTemplate=null,bool rewardRestricted=false,bool hostileApc=false,bool enemyAic=false,bool passiveCollision=false)
     {
         string file=Path.Combine(Program.Work,"DELEGATED-COMBAT-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -200,15 +201,18 @@ internal static partial class DungeonCombatTests
         byte roomX=companion?(byte)1:(byte)0,type=boss?(byte)3:(byte)0;
         var room=new LocalDungeonRoom(roomX,0,76126,[new(1,5,type){AiScriptIndex=enemyAic?(byte)0:null},new(2,3,0,false)]);
         if(hostileApc)room=room with {Monsters=room.Monsters.SetItem(0,new(2005,50,3){AiScriptIndex=1})};
+        if(passiveCollision)room=room with {PassiveObjectCodes=[770]};
         var origin=companion?new LocalDungeonRoom(0,0,100,[new(1,20,0),new(1,20,0),new(1,20,0)])
             {Companions=[companionTemplate??new(65006,20,5,0)]}:room;
-        var destination=new LocalDungeonRoom(2,0,76127,[new(3,5,3)]);
-        var definition=new LocalDungeonDefinition(3,1,1,boss?roomX:(byte)2,0,origin)
-            {Rooms=companion?[origin,room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145),
+        var destination=new LocalDungeonRoom(companion?(byte)2:(byte)1,0,76127,[new(3,5,3)]);
+        var definition=new LocalDungeonDefinition(3,1,1,boss?roomX:destination.X,0,origin)
+            {Rooms=companion?[origin,room,destination]:passiveCollision?[room,destination]:[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create((ushort)3145),
                 DisableExperience=rewardRestricted,DisableDrops=rewardRestricted,DisableClearReward=rewardRestricted,UsesOrdinaryRewards=!rewardRestricted};
         var initialDead=companion?ImmutableHashSet.Create((ushort)402,(ushort)403,(ushort)404):ImmutableHashSet<ushort>.Empty;
+        ushort actorFirst=passiveCollision?new LocalDungeonActorSpace(account.OwnerGuid,770).Reserve(account.OwnerGuid,definition).First:(ushort)402;
+        if(passiveCollision)Check.Equal((ushort)771,actorFirst);
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[3U],definition)
-        {RunId=Guid.NewGuid(),RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,DeadActors=initialDead,
+        {RunId=Guid.NewGuid(),ActorFirst=actorFirst,RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,DeadActors=initialDead,
             ClearedRooms=companion?ImmutableHashSet.Create(((byte)0,(byte)0)):ImmutableHashSet<(byte,byte)>.Empty,
             InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0),(roomX,(byte)0))};
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
@@ -216,7 +220,7 @@ internal static partial class DungeonCombatTests
         uint expectedAward=rewardRestricted||hostileApc||enemyAic?0U:experienceMultiplier==10?250U:25U;
         var drops=companion||rewardRestricted||hostileApc?new CompanionDrops():null;
         var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(experienceMultiplier),new FoundationExecutor(),true,drops);
-        ushort actor=companion?(ushort)406:(ushort)402,owner=companion?ushort.MaxValue:account.Selected.Id;
+        ushort actor=companion?(ushort)406:actorFirst,owner=companion?ushort.MaxValue:account.Selected.Id;
         byte[] body=companion?CompanionBody():new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=companion?(byte)2:(byte)1;body[^1]=0xA5;
         var command=new LocalDungeonDeathCommand(actor,owner,body.ToImmutableArray());
         foreach(var invalid in new[]{command with {ReportedOwnerKey=0},command with {ActorKey=(uint)(actor+1)},command with {CompleteBody=[]}})
@@ -242,6 +246,7 @@ internal static partial class DungeonCombatTests
             Check.Equal(companion?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version,next.ProvenanceVersion);
         }
         Check.True(run.DeadActors.SetEquals(initialDead.Add(actor)));Check.True(run.ClearedRooms.Contains((roomX,0)));Check.Equal(boss,run.DungeonCleared);
+        if(passiveCollision)Check.Equal(destination,LocalDungeonNavigation.Destination(run,1,0));
         Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[3145].Remaining[0]);Check.Equal((ulong)expectedAward,account.Selected.Gameplay.Progression.Experience);
         Check.Equal(expectedAward,run.MonsterExperienceTotals[type]);Check.Equal(1,assets.Receipts.Count);
         if(enemyAic)
