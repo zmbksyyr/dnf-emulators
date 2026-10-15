@@ -154,7 +154,9 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
             quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests,inDungeon))).ToArray();
-        ushort[] available=quests.All.Where(q=>character.Gameplay.Quests.Active.ContainsKey(q.Id)||LocalQuestsRules.AcceptanceIssue(character,q,quests) is null).Select(q=>q.Id).ToArray();
+        var ordinary=quests.All.Where(q=>character.Gameplay.Quests.Active.ContainsKey(q.Id)||LocalQuestsRules.AcceptanceIssue(character,q,quests) is null).Select(q=>q.Id);
+        var equipment=quests is ILocalQuestTicketCatalog tickets?LocalQuestTicketRules.EquipmentSlotCandidates(character,tickets):[];
+        ushort[] available=ordinary.Concat(equipment).Distinct().Order().ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             (356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];
     }

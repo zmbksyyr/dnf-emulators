@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Host;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -20,7 +22,48 @@ internal static class QuestTicketResourceTests
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Quest ticket actual675 empty prerequisite exception is bound to the original decoded source",MagicStonePrerequisite);}
+    {
+        yield return("Quest ticket actual675 empty prerequisite exception is bound to the original decoded source",MagicStonePrerequisite);
+        yield return("Equipment slot actual PVF manual projection enables all three native130 tickets and removes cleared targets",EquipmentSlotProjection);
+    }
+
+    private sealed class NoSkills:ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)=>throw new InvalidOperationException("Equipment quest unexpectedly accessed skills");
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>throw new InvalidOperationException("Equipment quest unexpectedly reset skills");
+    }
+    private static Task EquipmentSlotProjection()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare([649,650,674,675,2635,2636]);
+        Check.True(quests.All.All(q=>q.UnsupportedReason is not null),"Ordinary objectives must remain rejected");
+        Check.True(quests.TicketQuests.All(q=>q.EquipmentSlotQuest&&q.UnsupportedReason is null));
+        var c=new LocalCharacter(1,0,"SLOTS",0,100,1,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"SYNTHETIC")
+            {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {GrowType=1}}};
+        var assets=new LocalAssetsSnapshot(Guid.NewGuid(),1,1,0,[]);
+        byte[] Manual(LocalCharacter character)=>LocalQuestsModule.ProjectionPackets(character,assets,quests).Single(p=>p.Opcode==21).Body;
+        Check.Bytes(LocalQuestsPackets.Available(100,[674,675,2635]),Manual(c));
+        var index=resources.ReadIndex("stackable",1024*1024);
+        foreach(var row in new (uint Item,ushort First,ushort Last)[]{(490016730,674,649),(490016731,675,650),(490016732,2635,2636)})
+        {
+            string path=index.Entries[row.Item];
+            var ticket=LocalQuestTicketResources.Parse(row.Item,resources.ReadText(path,1024*1024),resources.Probe(path).Sha256);
+            Check.Equal(130u,ticket.NativeAction);Check.True(!ticket.ActionPacket);
+            Check.True(ticket.Arguments.Contains(row.First)&&ticket.Arguments.Contains(row.Last));
+            var partial=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(row.First,1)}}};
+            Check.True(LocalQuestTicketRules.EquipmentSlotCandidates(partial,quests).Contains(row.Last));
+            var completion=LocalQuestTicketRules.Complete(c,ticket,quests.TicketQuests,new NoSkills());
+            Check.True(completion.Completed.Order().SequenceEqual(new[]{row.First,row.Last}.Order()));
+            Check.Equal(c.Gameplay.Progression,completion.Character.Gameplay.Progression);
+            Check.True(completion.Character.Gameplay.Quests.Active.IsEmpty);Check.Equal(0L,completion.Gold);Check.True(completion.Titles.IsEmpty);
+            Check.Throws<InvalidDataException>(()=>LocalQuestTicketRules.Complete(completion.Character,ticket,quests.TicketQuests,new NoSkills()));
+            Check.True(!LocalQuestTicketRules.EquipmentSlotCandidates(completion.Character,quests).Any(id=>ticket.Arguments.Contains(id)));
+            c=completion.Character;
+        }
+        Check.Bytes(LocalQuestsPackets.Available(100,[]),Manual(c));
+        Check.Equal(6,c.Gameplay.Quests.Cleared.Count);
+        return Task.CompletedTask;
+    }
 
     private static Task MagicStonePrerequisite()
     {

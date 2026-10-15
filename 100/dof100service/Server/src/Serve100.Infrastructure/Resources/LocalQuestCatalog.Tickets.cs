@@ -190,7 +190,8 @@ public sealed partial class LocalQuestCatalog
         }
         return new(id,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,parent,children,required,answers.ToImmutable(),collisions,targets,nonTargets)
         {
-            Name=TicketQuestName(script),ObjectiveType=objective,RewardType=reward,RewardArguments=rewardArguments,Rewards=rewards,RewardRows=rewardRows,TitleRewards=titleRewards,
+            Name=TicketQuestName(script),ObjectiveType=objective,EquipmentSlotQuest=Tag("attribute") is "slot expansion" or "magic stone",
+            RewardType=reward,RewardArguments=rewardArguments,Rewards=rewards,RewardRows=rewardRows,TitleRewards=titleRewards,
             GoldAward=gold,SkillEffects=SkillEffects(text),CascadeClear=Data("casecade clear").Select(Id).Distinct().ToImmutableArray(),
             AdvancementChain=chain,AwakeningAward=award,QuestionChoices=choices,ConditionQuestHide=conditionQuestHide,ProhibitedFlags=prohibited.ToImmutable(),
             UnsupportedReason=unknown.IsEmpty?null:"Unknown ticket quest metadata: "+string.Join(", ",unknown)

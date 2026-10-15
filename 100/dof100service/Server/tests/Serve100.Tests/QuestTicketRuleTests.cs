@@ -15,6 +15,7 @@ internal static class QuestTicketRuleTests
         yield return("Quest ticket epic QA bounds and fixed GM90 scope cannot clear later mainline",LevelBounds);
         yield return("Quest ticket awakening requires ordered stages and applies free skills and quest SP effects",Awakening);
         yield return("Quest ticket unsupported exact targets reject atomically while broad targets remain bounded",Unsupported);
+        yield return("Equipment slot manual candidates preserve level prerequisite branch collision and unsupported boundaries",SlotCandidates);
     }
 
     private static LocalCharacter Character(byte level=100,byte packed=1)=>new(1,0,"TICKET",0,level,1,0,
@@ -26,6 +27,32 @@ internal static class QuestTicketRuleTests
         new(id,Hash,level,255,-1,-1,-1,grade,0,[],[],[],[],[],[]){ObjectiveType="unimplemented combat",RewardType="item"};
     private static LocalQuestTicketCompletion Complete(LocalCharacter c,LocalQuestTicketDefinition t,params LocalQuestTicketQuestDefinition[] q)=>
         LocalQuestTicketRules.Complete(c,t,q.ToImmutableArray(),Skills);
+
+    private sealed class VisibilityCatalog(params LocalQuestTicketQuestDefinition[] rows):ILocalQuestTicketCatalog
+    {public ImmutableArray<LocalQuestTicketQuestDefinition> TicketQuests=>rows.ToImmutableArray();}
+    private static Task SlotCandidates()
+    {
+        var first=Quest(674,60) with {EquipmentSlotQuest=true};
+        var second=Quest(649,60) with {EquipmentSlotQuest=true,RewardType="slot expansion",RewardArguments=[0],Required=[[674]]};
+        var c=Character(60);
+        ushort[] Visible(LocalCharacter character,params LocalQuestTicketQuestDefinition[] rows)=>
+            LocalQuestTicketRules.EquipmentSlotCandidates(character,new VisibilityCatalog(rows)).Order().ToArray();
+        Check.True(Visible(c,first,second,Quest(999)).SequenceEqual(new ushort[]{674}));
+        Check.True(Visible(Character(59),first,second).Length==0);
+        Check.True(Visible(c with {Gameplay=c.Gameplay with {Initialized=false}},first).Length==0);
+        var passed=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(674,1)}}};
+        Check.True(Visible(passed,first,second).SequenceEqual(new ushort[]{649}));
+        foreach(var rejected in new[]{first with {UnsupportedReason="unsupported"},first with {ProhibitedFlags=["account quest"]},
+            first with {Job=1},first with {Grow=2},first with {GrowNumber=1},first with {MaximumLevel=59},
+            first with {NonTargets=[new(0,1,0)]},first with {Targets=[new(1,-1,-1)]},first with {Answers=[(999,0)]},
+            first with {Collisions=[674]},first with {Parent=999},first with {Children=[999]},first with {ConditionQuestHide=[999]},
+            first with {AdvancementChain=1},first with {RewardType="unknown"}})
+            Check.True(Visible(passed,rejected with {Id=700}).Length==0);
+        var complete=Complete(c,Ticket(LocalQuestTicketKind.AnyQuest,674,649),first,second);
+        Check.True(Visible(complete.Character,first,second).Length==0);
+        Check.True(c.Gameplay.Quests.Cleared.IsEmpty&&c.Gameplay.Quests.Active.IsEmpty);
+        return Task.CompletedTask;
+    }
 
     private static Task ExplicitTargets()
     {

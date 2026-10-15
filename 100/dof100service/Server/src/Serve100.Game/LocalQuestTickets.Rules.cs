@@ -9,6 +9,32 @@ public sealed record LocalQuestTicketCompletion(LocalCharacter Character,Immutab
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
 public static class LocalQuestTicketRules
 {
+    // Native action130 checks the active/manual lists before sending507. Slot
+    // qualification quests have a supported ticket path even when their ordinary
+    // combat/material objective is unsupported. Project only eligible metadata;
+    // this does not accept a quest, clear it, or authorize ordinary31/34.
+    public static IEnumerable<ushort> EquipmentSlotCandidates(LocalCharacter c,ILocalQuestTicketCatalog catalog)
+    {
+        if(!c.Gameplay.Initialized||c.Job>15||c.Level==0)yield break;
+        var state=c.Gameplay.Quests;
+        foreach(var q in catalog.TicketQuests)
+        {
+            if(!q.EquipmentSlotQuest||q.UnsupportedReason is not null||!q.ProhibitedFlags.IsEmpty
+                ||q.Grade!="side"||q.Parent!=0||!q.Children.IsEmpty||!q.ConditionQuestHide.IsEmpty
+                ||q.AdvancementChain!=0||q.AwakeningAward is not null||!q.SkillEffects.IsEmpty
+                ||q.RewardType is not ("item" or "slot expansion")
+                ||q.Id is 0 or >=30000||state.Cleared.GetValueOrDefault(q.Id)!=0)continue;
+            if(c.Level<q.MinimumLevel||c.Level>q.MaximumLevel||q.Job>=0&&q.Job!=c.Job
+                ||q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15)
+                ||q.GrowNumber>=0&&q.GrowNumber!=c.Gameplay.Progression.GrowType>>4
+                ||!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c))||q.NonTargets.Any(t=>t.Matches(c)))continue;
+            if(!q.Required.IsEmpty&&!q.Required.Any(group=>!group.IsEmpty&&group.All(id=>state.Cleared.GetValueOrDefault(id)!=0))
+                ||q.Answers.Any(a=>state.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1)
+                ||q.Collisions.Any(id=>state.Cleared.GetValueOrDefault(id)!=0||state.Active.ContainsKey(id)))continue;
+            yield return q.Id;
+        }
+    }
+
     public static LocalQuestTicketCompletion Complete(LocalCharacter character,LocalQuestTicketDefinition ticket,
         ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog skills,CancellationToken token=default)
     {

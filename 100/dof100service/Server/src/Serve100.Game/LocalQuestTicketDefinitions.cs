@@ -27,6 +27,7 @@ public sealed record LocalQuestTicketQuestDefinition(ushort Id,string Hash,byte 
 {
     public string Name {get;init;}="";
     public string ObjectiveType {get;init;}="";
+    public bool EquipmentSlotQuest {get;init;}
     public string RewardType {get;init;}="";
     public ImmutableArray<int> RewardArguments {get;init;}=[];
     public ImmutableArray<LocalQuestItemRequirement> Rewards {get;init;}=[];
