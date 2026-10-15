@@ -21,7 +21,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     {
         foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,LocalEntryPackets.QuestAcceptOpcode,
             LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,
-            LocalDuelEntryPackets.ChannelInfoOpcode})
+            LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         foreach(ushort op in new ushort[]{11,9,17})
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
@@ -49,6 +49,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
                 LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type)),token);
+            if(!outcome.State.GameOptions.IsDefaultOrEmpty)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGameOptionPackets.NotificationOpcode,0,
+                    LocalGameOptionPackets.Restore(outcome.State.GameOptions.AsSpan())),token);
         }
         finally {_admission.Release();}
     }
@@ -120,6 +123,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case 143: _=LocalEntryPackets.ReadBootstrapRequest(packet.Body);command=new LocalTownSyncCommand(BootstrapOnly:true);break;
                 case 120: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalTownSyncCommand();break;
                 case 63: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalAccountInfoCommand();break;
+                case LocalGameOptionPackets.SaveOpcode:command=new LocalSaveGameOptionsCommand(LocalGameOptionPackets.ReadSave(packet.Body));break;
                 case LocalDuelEntryPackets.ChannelInfoOpcode:
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalDuelChannelInfoCommand();break;
                 case 1715:

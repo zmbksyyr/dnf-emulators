@@ -78,6 +78,7 @@ internal static class DatabaseMigrationTests
         yield return ("Next schema v6 allocator DDL failure preserves v5 assets and leases before retry", SpecialAllocatorUpgrade);
         yield return ("Next schema v7 bag capacity preserves v6 wallet mailbox receipt UID and rolls back full DDL failure", BagCapacityUpgrade);
         yield return ("Next schema v9 cash purchase limits preserve v8 player data roll back DDL failure and survive repeated initialization", CashPurchaseLimitsUpgrade);
+        yield return ("Next schema v10 game options preserve v9 data and roll back failed DDL", GameOptionsUpgrade);
         yield return ("Next schema enabled local entry restores only an empty missing account and preserves existing leases", EmptyLocalSeed);
     }
 
@@ -509,7 +510,7 @@ internal static class DatabaseMigrationTests
         }
         Check.Equal(8L,ModuleVersion(path,"local-entry"));
         string[] tables=["local_entry_accounts","local_entry_characters","local_weapon_assets","local_item_assets","local_asset_sequences","local_shared_material_assets"];
-        var facts=tables.ToDictionary(table=>table,table=>Values(path,"SELECT * FROM "+table));
+        var facts=tables.ToDictionary(table=>table,table=>Values(path,"SELECT "+(table=="local_entry_accounts"?"account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity":"*")+" FROM "+table));
         string original=Image(path);var published=steps[8];
         steps[8]=published with {Apply=async(db,tx,token)=>
         {
@@ -525,7 +526,7 @@ internal static class DatabaseMigrationTests
 
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));
-        foreach(string table in tables)Check.Equal(facts[table],Values(path,"SELECT * FROM "+table));
+        foreach(string table in tables)Check.Equal(facts[table],Values(path,"SELECT "+(table=="local_entry_accounts"?"account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity":"*")+" FROM "+table));
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
         var account=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(account,default);
         Check.Equal(0,assets.CashPurchases.Count);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);
@@ -539,5 +540,28 @@ internal static class DatabaseMigrationTests
         Check.Equal(3L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
         Check.Equal(2,assets.CashPurchases.Count);Check.Equal(new LocalCashPurchaseCount(100,2),assets.CashPurchases[106034]);
         Check.Equal(uint.MaxValue,assets.CashPurchases[uint.MaxValue].Count);
+    }
+    private static async Task GameOptionsUpgrade()
+    {
+        string path=await PublishedV4();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();
+        using(var db=Open(path))using(var tx=db.BeginTransaction())
+        {
+            for(int index=4;index<9;index++)await steps[index].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=9 WHERE module='local-entry'; INSERT INTO local_cash_purchases VALUES('local',106034,0,1)",tx);tx.Commit();
+        }
+        string original=Image(path),characters=CharacterValues(path),lease=LeaseValues(path);var published=steps[9];
+        steps[9]=published with {Apply=async(db,tx,token)=>
+        {await published.Apply(db,tx,token);Sql(db,"UPDATE local_entry_accounts SET cera=0",tx);throw new InvalidOperationException("options DDL fault");}};
+        using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
+        Check.Equal(original,Image(path));
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+        Check.Equal(characters,CharacterValues(path));Check.Equal(lease,LeaseValues(path));
+        Check.Equal(1L,Number(path,"SELECT count FROM local_cash_purchases"));
+        Check.Equal(0,(await store.ReadLocalEntryAsync(Owner,7,default)).GameOptions.Length);
+        foreach(string value in new[]{"zeroblob(371)","zeroblob(373)","NULL"})
+            Check.Throws<SqliteException>(()=>Sql(path,"UPDATE local_entry_accounts SET game_options="+value));
+        Sql(path,"UPDATE local_entry_accounts SET game_options=zeroblob(372)");
+        string upgraded=Image(path);await store.InitializeLocalEntryAsync(default);Check.Equal(upgraded,Image(path));
+        Check.Equal(372,(await new SqliteStateStore(path).ReadLocalEntryAsync(Owner,7,default)).GameOptions.Length);
     }
 }

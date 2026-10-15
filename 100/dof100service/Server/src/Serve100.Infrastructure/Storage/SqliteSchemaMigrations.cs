@@ -119,6 +119,9 @@ internal static partial class SqliteSchemaMigrations
                     period_start INTEGER NOT NULL CHECK(period_start>=0),
                     count INTEGER NOT NULL CHECK(count BETWEEN 1 AND 4294967295),
                     PRIMARY KEY(account,restriction_id,period_start));
+                """),
+             Sql(10, "保存账号客户端游戏选项", """
+                ALTER TABLE local_entry_accounts ADD COLUMN game_options BLOB NOT NULL DEFAULT X'' CHECK(length(game_options) IN (0,372));
                 """)])
     ];
 

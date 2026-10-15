@@ -4,6 +4,12 @@
 
 入口：Host/LocalEntryModule.cs、Protocol/LocalEntryPackets.cs、Protocol/ChannelProtection.cs（均在Server/src对应项目）。语义见[Entry](../Modules/Entry.md)。下表为Game C2S class1的包体，帧头不计入长度；名称GB18030块使用U32字节长度前缀，按PacketReader.Block读取。
 
+游戏选项：C2S/class1/197严格为`U32(372)+372字节`，包含186个U16，普通攻击连发位于索引52（块内偏移104）。原生保存按钮RVA04A3E695..04A3E6BB读取复选框15、设置配置52并调用036CCEF0；发送器036CCF09..036CCF38生成197和完整块。本地2026-10-15抓包也观察到376字节保存体，旧实现将其视作UnsupportedOpcode。
+
+S2C/class0/173为同一选项块，后接两个U32长度前缀的快捷聊天块；本服发送两个零长度块，保留客户端已有聊天缓冲，不伪造聊天内容。注册0341DFE3..0341DFF2→033FE0B0，消费者036CB221..036CB245读取块并检查372，036CCAB9..036CCACC继续读取两块；公共读取器04FB40B0先读U32长度再读原始字节。只有已保存记录才发送，位于登录成功后；197没有通用ACK。畸形长度或无法保存时终止该连接，不声称保存成功。
+
+以上地址为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E` 的客户端RVA，映像基址`0x140000000`。REA6.4.0/Ghidra12.1.4因Node版本及缺完整JDK21未运行成功；使用Capstone5.0.7核对原始字节和调用方，研究材料保存在仓库外`rea-runtime/analysis/attack-repeat-20261015`。独立合成TCP验证不等于游戏内验收。
+
 | opcode | 包体与用途 | 边界 |
 | --- | --- | --- |
 | 8 | 3字节列表请求 | FF FF 02 |
