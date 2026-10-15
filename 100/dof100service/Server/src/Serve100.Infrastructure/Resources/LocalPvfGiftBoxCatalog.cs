@@ -30,6 +30,28 @@ public sealed class LocalPvfGiftBoxCatalog
     public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
     public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
 
+    private static ImmutableArray<LocalGiftUpgrade> ParseUpgrades(Dictionary<string,string> fields)
+    {
+        if(!fields.TryGetValue("booster equipment upgrade",out var text))throw new InvalidDataException("Missing upgrade selector");
+        uint value=GiftResourceScript.Integers(text).Single();
+        if(value!=255)
+        {
+            if(value>31 || fields.ContainsKey("random probability"))throw new InvalidDataException("Invalid fixed upgrade");
+            return [new((byte)value,1)];
+        }
+        if(!fields.TryGetValue("random probability",out var table))throw new InvalidDataException("Missing random upgrade weights");
+        var values=GiftResourceScript.Integers(table);
+        if(values.Length==0 || values.Length%2!=0 || values.Length>64)throw new InvalidDataException("Invalid upgrade probability shape");
+        var rows=ImmutableArray.CreateBuilder<LocalGiftUpgrade>();
+        for(int i=0;i<values.Length;i+=2)
+        {
+            if(values[i]>31 || rows.Any(row=>row.Level==values[i]))throw new InvalidDataException("Invalid or repeated upgrade level");
+            rows.Add(new((byte)values[i],values[i+1]));
+        }
+        if(rows.All(row=>row.Weight==0))throw new InvalidDataException("Upgrade probability has no positive weight");
+        return rows.ToImmutable();
+    }
+
     // The host supplies current stored/quest/shop/GM roots. No archive-wide scan and no request-time reads.
     // The instance owns only these bounded immutable snapshots and borrows the provider lifetime.
     public int Prepare(IEnumerable<uint> roots)
@@ -180,6 +202,7 @@ public sealed class LocalPvfGiftBoxCatalog
             if(coordinates.Length!=2 || coordinates.Any(n=>n>byte.MaxValue)
                 || !coordinatesSeen.Add((coordinates[0],coordinates[1])))
                 throw new InvalidDataException("Gift selection category coordinates are unsupported or duplicated");
+            var upgradeFields=new Dictionary<string,string>();
             var rewards=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();var required=ImmutableArray.CreateBuilder<uint>();string? reason=null;
             for(int inner=at+1;inner<end;inner++)
             {
@@ -202,6 +225,13 @@ public sealed class LocalPvfGiftBoxCatalog
                     catch(InvalidDataException ex){reason??=ex.Message;}
                     continue;
                 }
+                if(child.Name is "booster equipment upgrade" or "random probability" or "broadcast upgrade")
+                {
+                    if(!upgradeFields.TryAdd(child.Name,child.Value))reason??="Repeated gift equipment upgrade field";
+                    if(child.Name=="random probability" && (inner+1>=end || script.Fields[inner+1].Name!="/random probability"))
+                        reason??="Gift upgrade probability table is not closed";
+                    continue;
+                }
                 bool pairs=child.Name is "etc" or "equipment" or "stackable" or "creature";
                 bool avatars=child.Name=="avatar";
                 if(!pairs && !avatars){reason??="Gift category field is unsupported: "+child.Name;continue;}
@@ -221,6 +251,23 @@ public sealed class LocalPvfGiftBoxCatalog
                         ?resolveSpecial(values[i],values[i+1],values[i+2],values[i+3])
                         :resolve(values[i],values[i+1],avatars?"Avatar reward requires its independent complete detail and option selection":null));
                 }
+            }
+            if(upgradeFields.Count>0)
+            {
+                try
+                {
+                    var upgrades=ParseUpgrades(upgradeFields);
+                    byte? broadcast=upgradeFields.TryGetValue("broadcast upgrade",out var broadcastText)?checked((byte)GiftResourceScript.Integers(broadcastText).Single()):null;
+                    if(broadcast>31)throw new InvalidDataException("Gift upgrade broadcast threshold is outside the native range");
+                    for(int i=0;i<rewards.Count;i++)
+                    {
+                        if(rewards[i].Template is not {PvfGiftItem:true,Kind:not LocalItemKind.Stackable})
+                            throw new InvalidDataException("Gift upgrade requires a complete ordinary equipment reward");
+                        rewards[i]=rewards[i] with {Upgrades=upgrades,BroadcastUpgrade=broadcast};
+                    }
+                }
+                catch(Exception ex) when(ex is InvalidDataException or InvalidOperationException or OverflowException)
+                {reason??="Gift equipment upgrade is invalid: "+ex.Message;}
             }
             if(rewards.Count==0)reason??="Gift selection category has no supported reward syntax";
             if(rewards.Select(r=>r.TemplateId).Distinct().Count()!=rewards.Count)

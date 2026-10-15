@@ -79,3 +79,7 @@ S2C/Game/class1/opcode507成功体8字节：result=1:U8、slot:U16、list=0:U8�
 class1/160回调033C8060的读取语法与普通/随机盒共用，不另造装扮ACK。九件实例结果仍为18+9×10=108B，装扮每项core6Equivalent1、usedTradeCount0，attach按各奖励PVF及已证实例状态发送，不再固定0。warning0、opaqueCount1、displayMode0是本服构包政策；属性、期限、socket/color由完整特殊NOTI13和detail保存/投影，ACK结果列表不负责发奖。033C8972失败只使用公共U16 error，本路径通用拒绝为`00 00 00`；没有原服成功ACK抓包。
 
 M孔原生token0xD34在05324350跳表到05324910，再经05324917到05324B85返回FFEF；同进程只读符号表核对`[M socket]`到该token。05692700明确30B的五组(U16类型,I32徽章)布局；30B容量与库存suffix消费者沿用特殊资产协议依据。REA doctor因Node版本与JDK环境不足未取得新Ghidra结果，结论使用匹配映像原始字节、有界反汇编及有限只读运行时表，原始材料留仓库外。UI为NOT_OBSERVED。
+
+### 礼盒装备升级字段依据
+
+同哈希分析输入 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000：PVF类别parser RVA `052EED50`读取booster equipment upgrade，`052EF1AE..052EF1CF`写奖励row+0x10；预览 `038B17A1..038B1803`把该字节写临时核心+8。完整核心读取 `038EEC02..038EEC09`将wire+0x0A送入 `038F5850`，后者以低五位写临时核心+8、右移5写另一字段。公共实例初始化 `030DED3F..030DED4D`经 `038F41A0`读临时核心+8到instance+0x5F8。上述链确认普通装备升级使用既有Raw119[10]低五位，本次不改160响应形状；结果等级由后续完整库存投影恢复。REA/Ghidra因既存Node/JDK环境缺口未运行；本次为匹配原始PE字节的有界Capstone分析，不宣称获得Ghidra结果或客户端UI通过。原始切片与地址映射保存在仓库外研究目录。

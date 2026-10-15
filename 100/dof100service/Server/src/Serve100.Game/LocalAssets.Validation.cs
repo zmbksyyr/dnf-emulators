@@ -62,7 +62,7 @@ public static partial class LocalAssetsRules
             if(row.InstanceId==Guid.Empty)
             {
                 bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
-                if(!LocalItemRules.OrdinaryNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
+                if(!LocalItemRules.SupportedNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             }
             else if(!original.TryGetValue(row.InstanceId,out var old) || !Frozen(old,row) && row.InstanceId!=unsealed
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
@@ -73,7 +73,7 @@ public static partial class LocalAssetsRules
                 && !inventory.Any(x=>x.InstanceId==old.InstanceId && Frozen(old,x) && x.Count==old.Count)
                 && !transferred.Contains(old.InstanceId))
                 throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");
-        foreach(var old in original.Values.Where(row=>!LocalItemRules.OrdinaryNew(row)))
+        foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
             if(future.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count))
                 throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
     }

@@ -164,6 +164,13 @@ public static class LocalItemRules
             {row.Template,row.Attributes,row.Raw119,row.Detail})).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
+    // The native core packs the upgrade into the low five bits of byte10.
+    // This admits only a complete ordinary PVF gift core with that one typed change.
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || UpgradedGiftNew(row);
+    private static bool UpgradedGiftNew(LocalItemAsset row)=>row.Template.PvfGiftItem
+        && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
+        && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
+        && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
     public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
@@ -243,7 +250,7 @@ public static class LocalAssetMutations
             if(shared){if(!LocalSharedMaterialRules.Plain(sample))throw new InvalidDataException("Shared material requires an ordinary frozen core");sample=sample with {Location=0,Slot=sharedSlot};}
             if(!LocalItemRules.ValidTemplate(grant.Template) || grant.Count==0
                 || grant.Template.AccountCommonInventory && grant.Count>LocalItemRules.CommonInventoryMaximumCount
-                || grant.PreserveIdentity==Guid.Empty && !LocalItemRules.OrdinaryNew(sample))
+                || grant.PreserveIdentity==Guid.Empty && !LocalItemRules.SupportedNew(sample))
                 throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             if(grant.PreserveIdentity!=Guid.Empty)
             {

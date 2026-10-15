@@ -8,11 +8,14 @@ public sealed record LocalGiftBoxSelection(uint TemplateId,byte Option);
 public sealed record LocalGiftBoxAttributeSelection(uint TemplateId,byte Ability);
 public sealed record LocalGiftBoxRequestChoices(ImmutableArray<LocalGiftBoxSelection> Items,
     ImmutableArray<LocalGiftBoxAttributeSelection> Attributes);
+public sealed record LocalGiftUpgrade(byte Level,uint Weight);
 public sealed record LocalGiftBoxReward(uint TemplateId,uint Count,LocalItemTemplate? Template,string? UnavailableReason=null)
 {
     public byte AttachType { get; init; }
     public LocalGiftSpecialProduct? SpecialProduct { get; init; }
     public byte? FixedAbility { get; init; }
+    public ImmutableArray<LocalGiftUpgrade> Upgrades { get; init; }=[];
+    public byte? BroadcastUpgrade { get; init; }
     public bool Broadcast { get; init; }
     public LocalWalletChange? Wallet { get; init; }
 }
@@ -144,7 +147,13 @@ public static partial class LocalGiftBoxRules
                 else
                 {
                     if(reward.Count is 0 or >56)throw new InvalidDataException("Gift equipment quantity exceeds the bag capacity");
-                    for(uint n=0;n<reward.Count;n++)grants.Add(Grant(template,1,now));
+                    for(uint n=0;n<reward.Count;n++)
+                    {
+                        var grant=Grant(template,1,now);
+                        byte upgrade=DrawUpgrade(reward,random);
+                        if(upgrade!=0)grant=grant with {Attributes=grant.Attributes with {Reinforcement=upgrade},Raw119=grant.Raw119.SetItem(10,upgrade)};
+                        grants.Add(grant);
+                    }
                 }
             }
             else
@@ -153,6 +162,22 @@ public static partial class LocalGiftBoxRules
         var nextCharacter=character with {Gameplay=specials.Count==0?usage.Profile:LocalSpecialAssetsRules.PlanGrant(usage.Profile,specials.ToImmutable())};
         var assets=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),wallet,nextCharacter:nextCharacter);
         return new(nextCharacter,assets,rewards){Debits=debits};
+    }
+
+    private static byte DrawUpgrade(LocalGiftBoxReward reward,Func<ulong,ulong>? random)
+    {
+        if(reward.Upgrades.IsDefault)throw new InvalidDataException("Gift upgrade table is uninitialized");
+        if(reward.Upgrades.IsEmpty)return 0;
+        if(reward.Template is not {PvfGiftItem:true,Kind:not LocalItemKind.Stackable}
+            || reward.Upgrades.Length>32 || reward.Upgrades.Any(p=>p.Level>31)
+            || reward.Upgrades.Select(p=>p.Level).Distinct().Count()!=reward.Upgrades.Length)
+            throw new InvalidDataException("Gift upgrade table or equipment is invalid");
+        ulong total=0;foreach(var row in reward.Upgrades)total=checked(total+row.Weight);
+        if(total==0)throw new InvalidDataException("Gift upgrade weight sum is zero");
+        ulong pick=reward.Upgrades.Count(p=>p.Weight>0)==1?0:random?.Invoke(total)??RandomBelow(total);
+        if(pick>=total)throw new InvalidDataException("Gift upgrade random source is out of range");
+        foreach(var row in reward.Upgrades){if(pick<row.Weight)return row.Level;pick-=row.Weight;}
+        throw new InvalidDataException("Gift upgrade draw has no result");
     }
 
     public static LocalAssetGrant Grant(LocalItemTemplate template,uint count,DateTimeOffset now,uint? qualitySeed=null)
