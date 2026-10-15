@@ -197,7 +197,9 @@ function Match-Identity($Identity){
 function Is-Server($p){
     if(!$p -or !(Same-Path $p.ExecutablePath $dotnet)){return $false}
     # Both positional DLL and --root must be full, exact arguments.
-    return $p.CommandLine -match ('(?:^|\s)"?'+[regex]::Escape($hostFile)+'"?(?=\s|$)') -and $p.CommandLine -match ('(?:^|\s)--root\s+"?'+[regex]::Escape($next)+'"?(?=\s|$)')
+    # Windows accepts both separators, including mixed paths from direct Host starts.
+    $commandLine=([string]$p.CommandLine).Replace('/','\')
+    return $commandLine -match ('(?:^|\s)"?'+[regex]::Escape($hostFile)+'"?(?=\s|$)') -and $commandLine -match ('(?:^|\s)--root\s+"?'+[regex]::Escape($next)+'"?(?=\s|$)')
 }
 function Find-Servers{
     $found=@{}
