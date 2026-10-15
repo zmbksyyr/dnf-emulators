@@ -7,14 +7,14 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog,ILocalPastQuestCatalog
+public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog,ILocalPastQuestCatalog,ILocalQuestTicketCatalog
 {
     private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private ImmutableDictionary<ushort,LocalQuestDefinition> _quests=ImmutableDictionary<ushort,LocalQuestDefinition>.Empty;
     private ImmutableDictionary<ushort,LocalQuestExperiencePolicy> _experience=ImmutableDictionary<ushort,LocalQuestExperiencePolicy>.Empty;
     private LocalQuestExperienceTable? _table;
     public ImmutableArray<LocalQuestDefinition> All=>_quests.Values.OrderBy(q=>q.Id).ToImmutableArray();
-    public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Distinct().Order().ToImmutableArray();
+    public ImmutableArray<uint> RewardTemplateIds=>_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.Rewards.Concat(q.RewardRows.Select(r=>r.Item))).Select(r=>r.Template).Concat(_quests.Values.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.DropRules).Select(r=>r.Template)).Concat(TicketQuests.Where(q=>q.UnsupportedReason is null).SelectMany(q=>q.TitleRewards)).Distinct().Order().ToImmutableArray();
     public LocalQuestDefinition? Get(ushort id)=>_quests.GetValueOrDefault(id);
     public int Prepare(IEnumerable<ushort>? ids=null)
     {
@@ -23,11 +23,17 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var index=resources.ReadIndex("quest",1024*1024);var selected=ids?.ToHashSet();
         var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
         var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
+        var tickets=ImmutableArray.CreateBuilder<LocalQuestTicketQuestDefinition>();
+        const string ticketPolicyPath="etc/chn_questclearcoupon.etc";
+        try{TicketPolicy=ParseTicketPolicy(resources.ReadText(ticketPolicyPath,1024*1024),resources.Probe(ticketPolicyPath).Sha256);}
+        catch(FileNotFoundException){TicketPolicy=LocalQuestTicketPolicy.Empty with {UnsupportedReason="Native action110 table is absent"};}
         _table=LocalQuestExperienceTable.Parse(resources.ReadText("n_quest/questparameter.etc",1024*1024));
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
             ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
+            try{tickets.Add(ParseTicket(id,text));}
+            catch(InvalidDataException ex){tickets.Add(UnsupportedTicket(id,text,ex.Message));}
             try{if(ParsePast(id,text) is {} skippable)past.Add(skippable);}
             catch(InvalidDataException){/* Unknown skip qualification remains ineligible. */}
             try
@@ -83,7 +89,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
             catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
-        _quests=rows.ToImmutable();_experience=policies.ToImmutable();PastQuests=past.OrderBy(q=>q.Id).ToImmutableArray();return _quests.Count;
+        _quests=rows.ToImmutable();_experience=policies.ToImmutable();PastQuests=past.OrderBy(q=>q.Id).ToImmutableArray();TicketQuests=PrepareTicketTitles(tickets.OrderBy(q=>q.Id).ToImmutableArray());return _quests.Count;
     }
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {

@@ -12,6 +12,8 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
         var script=new GiftResourceScript(definition);
+        bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
+        if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
         bool calendar=script.Fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)daily delete|weekly delete|monthly delete"));
         string attach=script.Section("attach type");bool sealedItem=attach=="`[sealing]`" || equipment && attach=="`[sealing trade]`";
         // Reuse every existing acquisition contract verbatim, including shared materials.
@@ -82,6 +84,7 @@ public static class LocalPvfGiftItemTemplates
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
+                && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
@@ -94,7 +97,9 @@ public static class LocalPvfGiftItemTemplates
             };
             // A minimal storage definition reuses the established number/job/container validation.
             // The original resource hash remains the identity; no resource bytes are altered.
-            string plain="[minimum level]\n"+Default(script.Section("minimum level"),"1")
+            string minimum=Default(script.Section("minimum level"),"1");
+            if(questTicket&&minimum=="0")minimum="1";
+            string plain="[minimum level]\n"+minimum
                 +"\n[usable job]\n"+script.Section("usable job")+"\n[/usable job]\n[stackable type]\n`["
                 +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit"),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
