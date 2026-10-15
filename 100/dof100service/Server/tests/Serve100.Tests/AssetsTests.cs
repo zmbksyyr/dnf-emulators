@@ -23,7 +23,7 @@ internal static class AssetsTests
         yield return("Assets independent move28 success11 failure9 and inventory119 unknown-byte projections",Wire);
         yield return("Assets weapon swap conserves instances and rejects stale templates ineligible wear and full bag",Rules);
         yield return("Assets SQLite prepared move disposal and SQL failure preserve revision weapon and opaque bytes",Storage);
-        yield return("Assets real TCP unequip equip immediate replay failure and restart project one durable instance",Tcp);
+        yield return("Assets real TCP weapon appearance refresh unequip equip immediate replay failure and restart project one durable instance",Tcp);
         yield return("Assets real TCP first120 or143 projects a bag once and repeated sync replies only",TownProjectionOnce);
         yield return("Assets canceled prepared SQLite move rolls back the revision and every instance",CanceledPrepare);
         yield return("Assets committed reply failure restores the bag on a replacement owner",CommittedSendFailure);
@@ -346,6 +346,9 @@ internal static class AssetsTests
         if(worn){Check.Equal(Quality,BinaryPrimitives.ReadUInt32LittleEndian(slot.Body.AsSpan(9)));Check.Equal((ushort)45,BinaryPrimitives.ReadUInt16LittleEndian(slot.Body.AsSpan(14)));}
         var actor=await LocalEntryTests.ReadExpected(socket,0,2,sequence);var parsed=LocalEntryTests.WalkActor(actor.Body,1);
         Check.Equal(worn?1:0,parsed.Wear.Count);if(worn)Check.Equal(Template,parsed.Wear[12]);
+        var appearance=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,sequence)).Body,0);
+        Check.Equal(parsed.Id,appearance.Id);
+        Check.Equal(worn?Template:uint.MaxValue,appearance.Wear[12]);
     }
     private static async Task Tcp()
     {

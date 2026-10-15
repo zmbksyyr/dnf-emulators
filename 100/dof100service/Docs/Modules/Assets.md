@@ -79,6 +79,8 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 成功ACK19为11字节：`01 / sourceList U8 / sourceSlot U16 / count U32 / destinationList U8 / destinationSlot U16`。失败为9字节：`00 / error U16(4) / sourceList U8 / destinationList U8 / opaque U32(0)`。源Serve100 handler的早期4字节失败体未复制。
 
+成功普通移动按ACK19→完整背包13→涉及的仓库13→穿戴14→完整Mode1投影；源或目标为list3/slot12时，再发送同一已提交角色的Mode0外观摘要，修复城镇换武器后需重新选角才能更新外观的问题。立即重放保持相同投影，失败不追加；范围和用户待验边界见[装备](Equipment.md#字节与验证)。
+
 首次选角的Selected→TownLoading转换追加一次完整bag/worn/CERA和已支持容量的仓库快照；入口120/143、重复同步和副本同步边界沿用原合同。`OrdinaryBag`发送Gold槽0、Coin槽1及所有普通list0资产；购买、奖励、领取和移动不得用仅武器列表覆盖完整库存。客户端gold checkout按signed32读余额，因此仅wire视图上限int.MaxValue，存储uint32金币不丢失。`GameplayPackets`在第一次发送前构造所有body，回城全部Encode后在投影门内逐帧连续发送；现有SendAsync接口只接受单帧。`ProjectGameplayAsync`发送同一完整集合。actor/技能/任务投影由所属模块组织。
 
 119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送14个原生槽，空槽FFFFFFFF清除旧对象。
