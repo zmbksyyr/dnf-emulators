@@ -222,7 +222,9 @@ internal static class LocalDungeonSelectionReturnTests
             Check.Equal(rejectedFacts,Facts(path));
         }
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),44);
-        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,99,19,561,21})
+        // Selector teardown refreshes the mailbox without announcing unread
+        // mail again, including this first recovery on the synthetic owner.
+        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,97,19,561,21})
             await LocalEntryTests.ReadExpected(socket,0,op,44);
         Check.True((await LocalEntryTests.ReadExpected(socket,0,356,0)).Compressed);
         await LocalEntryTests.ReadExpected(socket,0,120,44);

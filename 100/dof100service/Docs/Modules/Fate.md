@@ -4,6 +4,14 @@
 
 入口：[Game合同](../../Server/src/Serve100.Game/LocalFate.cs)、[活动规则](../../Server/src/Serve100.Game/LocalFateRules.cs)、[执行器](../../Server/src/Serve100.Game/LocalFateExecutor.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFateCatalog.cs)、[Host](../../Server/src/Serve100.Host/LocalFateModule.cs)。字节依据见[活动协议](../Protocols/Fate.md)。
 
+## 游戏内入口
+
+1. 使用100级角色进入赛丽亚房间，找到命运的抉择Ⅱ活动NPC。
+2. 接取并完成活动引导任务8884，再通过该NPC进入活动营地。
+3. 在营地继续引导任务8885，然后从营地活动入口开始挑战。普通城镇选图和排位决斗场不是该活动入口。
+
+恢复服务端模块后，执行仓库根目录的“编译并启动”，并重新登录角色以接收活动4171的可见性通知。若入口未出现，先核对启动日志中的命运资源准备结果及角色等级；不通过修改玩家库跳过引导任务。自动测试不代替上述游戏内验收。
+
 ## 资源与当前开放政策
 
 监听前读取并冻结 `live/event/chn/2021/0914_decisionsuntodestiny2` 的evt、布局、地图、NPC、祝福、罪恶和装备规则，绑定完整资源hash。命令内不扫描PVF。活动规则与参考DLL中的静态逻辑交叉核对；参考代码和完整客户端不进入源码仓库。

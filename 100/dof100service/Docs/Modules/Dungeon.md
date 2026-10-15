@@ -2,8 +2,6 @@
 
 命运的抉择Ⅱ的分层地图、五阶段路线和活动奖励由[独立活动模块](Fate.md)维护；其客户端委托节点不授予本页的普通经验、任务、掉落或翻牌资格。
 
-命运的抉择Ⅱ的分层地图、五阶段路线和活动奖励由[独立活动模块](Fate.md)维护；其客户端委托节点不授予本页的普通经验、任务、掉落或翻牌资格。
-
 入口：[Game/LocalDungeon](../../Server/src/Serve100.Game/LocalDungeon.cs)、[PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCatalog.cs)、[Host回复编排](../../Server/src/Serve100.Host/LocalDungeonFlow.cs)和[字节实现](../../Server/src/Serve100.Protocol/LocalDungeonPackets.cs)。协议依据见[Dungeon](../Protocols/Dungeon.md)。
 
 当前接入艾尔文防线38/0与格兰之森入口38/2的双向路线，以及入口的普通选图、入图和加载确认。首个验收用例是等级1角色进入幽暗密林（dungeon3），使用服务端PVF定义的普通maze0、起点0/1、map58548及该地图的怪物列表。2026-10-11用户已确认匹配客户端能从艾尔文防线进入格兰入口、打开选图并进入幽暗密林普通难度首房间；完整帧也记录了区域切换、选图、入图及加载确认。本轮反向路线、其他副本和恢复后的客户端画面未验收。
