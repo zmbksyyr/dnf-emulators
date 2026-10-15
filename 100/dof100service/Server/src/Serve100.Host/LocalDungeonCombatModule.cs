@@ -43,7 +43,7 @@ public static class LocalDungeonCombatModule
             var result=await context.Session.SubmitAsync(new LocalDungeonDeathCommand(report.ActorKey,report.ReportedOwnerKey,report.CompleteBody),token);
             var outcome=result.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected delegated combat owner result");
             await context.RecordResultAsync("LocalDungeonCombat"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-                {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,
+                {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
                     report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
                     {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
@@ -58,9 +58,16 @@ public static class LocalDungeonCombatModule
     }
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token)
     {
-                var bodies=new List<(ushort Opcode,byte[] Body)>{(38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
+                // Quest3205's native script has already destroyed template80458
+                // and emitted C33. Its U32 template is not a U16 instance key;
+                // never truncate it into NOTI38 and delete an unrelated actor.
+                bool widePassive=outcome.ProvenanceVersion==LocalDungeonCombatRules.WidePassiveVersion&&outcome.PassiveObjectCode==80458;
+                var bodies=new List<(ushort Opcode,byte[] Body)>();
+                if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
                     outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],
-                    outcome.Account.Selected!.Id))};
+                    outcome.Account.Selected!.Id)));
+                else if(outcome.Result==LocalDungeonCombatStatus.Replay)
+                    bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;var progress=character.Gameplay.Progression;

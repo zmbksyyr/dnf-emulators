@@ -51,7 +51,7 @@ public static partial class LocalDungeonCombatRules
                 ||run.Definition!.ResourceHash.Length!=64||!run.Definition.ResourceHash.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Repeated passive source differs from its room or supported quest policy");
             LocalQuestDrops.ValidateReceipt(result.QuestDrop,receipt,run,key,code,3);
-            return new(LocalDungeonCombatStatus.Replay,account,assets,run,result.Actor)
+            return new(LocalDungeonCombatStatus.Replay,account,assets,run,checked((ushort)result.Actor))
                 {ProvenanceVersion=PassiveQuestDropVersion,QuestItemsChanged=!receipt.Grants.IsEmpty};
         }
         catch(Exception error) when(error is JsonException or FormatException or ArgumentException)

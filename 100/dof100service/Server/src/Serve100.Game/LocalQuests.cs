@@ -296,14 +296,22 @@ public static class LocalQuestsRules
     public static bool IsOrderedPassiveFirstChild(LocalQuestDefinition q,ILocalQuestCatalog catalog)=>q.Kind==LocalQuestKind.HuntEnemy
         &&q.Data.Length>=5&&q.Data.Length%5==0&&q.Data[3]==3&&q.Parent!=0&&catalog.Get(q.Parent) is {} parent
         &&IsOrderedDungeonParent(parent,catalog)&&parent.Children[0]==q.Id;
+    public static bool IsStandalonePassiveObjective(LocalQuestDefinition q)=>q is {Id:3205,Parent:0,Grade:"epic",Kind:LocalQuestKind.HuntEnemy,Subtype:-1,AwakeningAward:null,UnsupportedReason:null}
+        &&q.Materials.IsEmpty&&q.Data.SequenceEqual(new[]{25,-1,80458,3,1})&&q.DestinationDungeons.Contains(25);
     public static Guid RequireCompletedTownPassive(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
-        if(!assets.Current(account)||assets.CharacterId!=c.Id||!IsOrderedPassiveFirstChild(q,catalog)
-            ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)
-            ||!c.Gameplay.Quests.Active.TryGetValue(q.Parent,out var parent))
-            throw new InvalidDataException("Town passive confirmation requires the active ordered first child");
-        ValidateActive(q,active);ValidateActive(catalog.Get(q.Parent)!,parent);Guid run=Guid.Empty;
+        bool standalone=IsStandalonePassiveObjective(q);
+        if(!assets.Current(account)||assets.CharacterId!=c.Id||!standalone&&!IsOrderedPassiveFirstChild(q,catalog)
+            ||!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))
+            throw new InvalidDataException("Town passive confirmation requires a supported active objective");
+        ValidateActive(q,active);
+        if(!standalone)
+        {
+            if(!c.Gameplay.Quests.Active.TryGetValue(q.Parent,out var parent))throw new InvalidDataException("Town passive parent is absent");
+            ValidateActive(catalog.Get(q.Parent)!,parent);
+        }
+        Guid run=Guid.Empty;
         for(int target=0;target<q.Data.Length/5;target++)
         {
             int at=target*5;if(q.Data[at+3]!=3)continue;
@@ -320,12 +328,13 @@ public static class LocalQuestsRules
                     var result=JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(receipt.Result);
                     if(!PermanentSource(receipt,key,assets)||JsonSerializer.Serialize(input)!=receipt.Input||result is null
                         ||JsonSerializer.Serialize(result)!=receipt.Result||input.Source!=LocalDungeonCombatRules.Source
-                        ||input.Version!=LocalDungeonCombatRules.PassiveVersion||input.Account!=account.Account
+                        ||input.Version!=LocalDungeonCombatRules.PassiveSourceVersion(input.Code)||input.Account!=account.Account
                         ||input.OwnerGuid==Guid.Empty||input.Epoch<=0||input.Character!=c.Id||input.RunId==Guid.Empty
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||input.Code is 0 or >=ushort.MaxValue||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||!(input.Code is >0 and <ushort.MaxValue or 80458)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||input.Code==80458&&(!standalone||input.Dungeon!=25||input.MapId!=53493)
                         ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)
                         throw new InvalidDataException("Town passive confirmation differs from its complete permanent source");
@@ -779,7 +788,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 else if(q.Parent!=0&&quests.Get(q.Parent) is {} mixedParent&&LocalQuestMixedDungeonParents.Supported(mixedParent,quests)
                     &&mixedParent.Children[^1]==q.Id)
                     (_,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,mixedParent,quests,account);
-                else if(LocalQuestsRules.IsOrderedPassiveFirstChild(q,quests))
+                else if(LocalQuestsRules.IsOrderedPassiveFirstChild(q,quests)||LocalQuestsRules.IsStandalonePassiveObjective(q))
                 {
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);

@@ -54,6 +54,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
 {
     public string Status=>Result.ToString();
     public bool QuestItemsChanged {get;init;}
+    public uint? PassiveObjectCode {get;init;}
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
     public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
@@ -275,13 +276,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
             ||run.InCinematicLayer||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
-        if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey is 0 or >=ushort.MaxValue)
+        if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
-        ushort actor=checked((ushort)report.ActorKey);
         if(room.PassiveObjectCodes.Contains(report.ActorKey))
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
+        if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
+        ushort actor=checked((ushort)report.ActorKey);
         ushort first=LocalDungeonNavigation.ActorBase(run);
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
