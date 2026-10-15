@@ -46,6 +46,10 @@ internal static partial class GameplayFullFlowTests
         using var socket=await f.Open();await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CLASSWIRE",2);
         await SelectTown(f,socket,id,3);
         byte[] request=Convert.FromHexString("00112233445566778899AABBCC01");
+        // Save a native-sized option block before the class change. Its reread
+        // allocates a different immutable array even though every byte is equal.
+        var options=new byte[376];options[0]=0x74;options[1]=1;options[108]=1;options[^2]=0x34;
+        await LocalEntryTests.Send(socket,197,options,8);await Barrier(socket,9);
         await LocalEntryTests.Send(socket,1880,request,10);await Projection(10);
         Check.Equal((byte)1,f.Character.Gameplay.Progression.GrowType);
         Check.True(f.Character.Gameplay.Skills.Any(s=>s.Id==10&&s.Level==1));
@@ -56,7 +60,10 @@ internal static partial class GameplayFullFlowTests
         Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,1880,12)).Body);await Barrier(socket,13);
         Check.Equal(facts,CharacterFacts(f.Database));
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,20);
+        using var reconnect=await f.Open();
+        var restoredOptions=await LocalEntryTests.ReadExpected(reconnect,0,173,0);
+        Check.Bytes(options,restoredOptions.Body[..376]);
+        await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,20);
         Check.Equal((byte)1,f.Character.Gameplay.Progression.GrowType);
         Check.True(f.Character.Gameplay.Skills.Any(s=>s.Id==10&&s.Level==1));
         async Task Projection(ushort sequence)

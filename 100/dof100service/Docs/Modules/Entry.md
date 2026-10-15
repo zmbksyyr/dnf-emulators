@@ -1,5 +1,7 @@
 # 本地账号与角色合同
 
+账号的游戏设置是持久化字节值；共享资产和玩法事务比较账号快照时按设置内容比较，不能按 `ImmutableArray` 底层对象身份判断会话失效。实际设置内容变化仍使旧快照校验失败。转职回归覆盖保存372字节设置后提交、回滚、重试和重连。
+
 入口：[LocalEntryModule](../../Server/src/Serve100.Host/LocalEntryModule.cs) → [LocalEntryExecutor](../../Server/src/Serve100.Game/LocalEntry.cs) → [SqliteStateStore.LocalEntry](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)。字节在[LocalEntryPackets](../../Server/src/Serve100.Protocol/LocalEntryPackets.cs)。
 
 ## 行为与owner
