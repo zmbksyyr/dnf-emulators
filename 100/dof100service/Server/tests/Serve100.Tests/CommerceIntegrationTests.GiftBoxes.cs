@@ -218,7 +218,7 @@ internal static partial class CommerceIntegrationTests
             var generic=LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),restricted,(id,count,reason)=>new(id,count,null,reason));
             Check.True(generic.Materials.Length!=0 || generic.Usage is {ConsumeSource:false} || generic.UsableFrom is not null);
         }
-        var (account,before)=GiftState();
+        var (account,before)=GiftState(clone.Source);
         var request=new LocalAvatarBoxCommand(950,65,0,0,Enumerable.Range(0,8).Select(i=>new LocalAvatarBoxChoice((uint)(60100+i),(byte)(i%2))).ToImmutableArray());
         var next=LocalAvatarBoxRules.Plan(account,before,request,clone,GiftNow,out var consumed);
         Check.Equal(8,next.Gameplay.SpecialAssets.Items.Length);Check.Equal(0,consumed.Items.Length);

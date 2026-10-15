@@ -55,7 +55,11 @@ public sealed class LocalPvfGiftBoxCatalog
                 if(path is null){unavailable[id]="Gift template is absent from the resource indices";return;}
                 string text=_resources.Text(path),hash=_resources.Hash(path);
                 LocalItemTemplate template;
-                try{template=LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash);templates[id]=template;}
+                try
+                {
+                    var tokens=LocalPvfItemTemplates.HasQualificationField(text)?_resources.WeaponRequirementTokens(path):null;
+                    template=LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens);templates[id]=template;
+                }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
                 var script=new GiftResourceScript(text);string attach=script.Section("attach type");
                 if(attach=="`[account]`")attachTypes[id]=5;

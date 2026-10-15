@@ -35,7 +35,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             command.Transaction=transaction;
             command.CommandText="""
                 SELECT instance_id,template_id,quality_seed,durability,maximum_durability,minimum_level,usable_jobs,resource_hash,
-                    location,slot,raw119,attributes_json,detail FROM local_weapon_assets
+                    location,slot,raw119,attributes_json,detail,weapon_qualification_json FROM local_weapon_assets
                 WHERE account='local' AND (character_id=$id OR location=12) ORDER BY location,slot;
                 """;
             command.Parameters.AddWithValue("$id",account.Selected!.Id);
@@ -44,7 +44,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             {
                 var weapon=new LocalEquippedWeapon(Guid.ParseExact(reader.GetString(0),"N"),checked((uint)reader.GetInt64(1)),
                     checked((uint)reader.GetInt64(2)),checked((ushort)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
-                    checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(7));
+                    checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(7))
+                    {Qualification=WeaponQualification(checked((uint)reader.GetInt64(1)),reader.GetString(7),reader.GetString(13),
+                        checked((ushort)reader.GetInt32(4)),checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(11))};
                 string attributesJson=reader.GetString(11);
                 var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
                 weapons.Add(new(weapon,checked((byte)reader.GetInt32(8)),checked((ushort)reader.GetInt32(9)),
@@ -56,7 +58,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT instance_id,template_json,count,location,slot,attributes_json,raw119,detail FROM local_item_assets
-                WHERE account='local' AND (character_id=$id OR location=12)
+                WHERE account='local' AND (character_id=$id OR location IN (12,44,45))
                 UNION ALL
                 SELECT instance_id,template_json,count,0,slot,attributes_json,raw119,detail FROM local_shared_material_assets
                 WHERE account='local' ORDER BY location,slot;
@@ -87,7 +89,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             Items=items.ToImmutable(),Gold=values.GetInt64(0),Coin=values.GetInt64(1),PersonalCargoCapacity=checked((ushort)values.GetInt32(2)),
             Receipts=values.IsDBNull(3)?receiptCache!.Values:ReadReceiptJson(values.GetString(3)),
             AccountCargoCapacity=checked((ushort)values.GetInt32(4)),Cera=account.Cera,AccountRevision=account.AssetRevision,
-            BagExpansion=checked((ushort)values.GetInt32(5)),CashPurchases=cashPurchases.ToImmutable()
+            BagExpansion=checked((ushort)values.GetInt32(5)),CashPurchases=cashPurchases.ToImmutable(),Exchange=account.Exchange
         });
     }
     public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
@@ -153,6 +155,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
                 Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
                     .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})))};
+            materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)
                 .MaterializeSpecialAssets(Allocate,AllocatePetSerial)};
             if(!LocalSpecialAssetsRules.MatchesSpecialMaterialization(nextCharacter.Gameplay,character.Gameplay))
@@ -218,6 +221,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 await history.ExecuteNonQueryAsync(token);
             }
             await SaveAssetRows(db,transaction,before,materialized,token);
+            await AppendFateExchange(db,transaction,before,next,materialized,token);
             var saved=await ReadLocalSnapshot(db,transaction,token);var savedAssets=await ReadAssets(db,transaction,saved,token);
             _=await ReadGlobalAssetIdentityIndex(db,transaction,saved,token);
             LocalAssetsRules.Validate(savedAssets,saved);
@@ -234,8 +238,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     }
     private static bool SameCargo(LocalAssetsSnapshot before,LocalAssetsSnapshot next)
     {
-        var a=LocalItemRules.All(before).Where(x=>x.Location==12 || LocalSharedMaterialRules.IsShared(x)).ToArray();
-        var b=LocalItemRules.All(next).Where(x=>x.Location==12 || LocalSharedMaterialRules.IsShared(x)).ToArray();
+        var a=LocalItemRules.All(before).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x)).ToArray();
+        var b=LocalItemRules.All(next).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x)).ToArray();
         return a.Length==b.Length&&a.All(x=>b.Any(y=>LocalItemRules.Same(x,y)));
     }
     private sealed class AssetsWrite(SqliteConnection db,SqliteTransaction transaction,

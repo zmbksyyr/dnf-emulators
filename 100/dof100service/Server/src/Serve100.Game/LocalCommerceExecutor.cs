@@ -47,6 +47,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshPets { get; init; }
     public uint OpenedBoxTemplate { get; init; }
     public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
+    public ImmutableArray<LocalFateExchangeCount> ExchangeCounts { get; init; }=[];
     public ImmutableArray<LocalSpecialAsset> GiftSpecialGrants { get; init; }=[];
     public uint GiftCoins { get; init; }
     public uint GiftGold { get; init; }

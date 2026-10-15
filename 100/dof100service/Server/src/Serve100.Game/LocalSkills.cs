@@ -142,8 +142,11 @@ public static class LocalSkillsRules
             throw new LocalSkillRuleException("Unsupported tree or active slot move",7);
         Validate(profile.Skills);
         var from=profile.Skills.SingleOrDefault(s=>s.Slot==source);var to=profile.Skills.SingleOrDefault(s=>s.Slot==destination);
-        if(from is null || catalog.Get(job,from.Id) is not {Active:true} || to is not null && catalog.Get(job,to.Id) is not {Active:true})
-            throw new LocalSkillRuleException("Only learned active skills can move between ordinary learned slots",7);
+        if(from is null || catalog.Get(job,from.Id) is not {} fromDefinition
+            || destination<14 && !fromDefinition.Active
+            || to is not null && (catalog.Get(job,to.Id) is not {} toDefinition || source<14 && !toDefinition.Active)
+            || job is 9 or 10 && (destination is 6 or 13 || to is not null && source is 6 or 13))
+            throw new LocalSkillRuleException("Learned skills must remain compatible with their final shortcut positions",7);
         return profile.Skills.Select(s=>s==from?s with {Slot=destination}:s==to?s with {Slot=source}:s).ToImmutableArray();
     }
     // Native active shortcuts occupy 0..13, including the two final Y/Ctrl

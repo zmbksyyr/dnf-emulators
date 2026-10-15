@@ -14,12 +14,12 @@ public sealed partial class SqliteStateStore
         var json=JsonSerializer.SerializeToNode(row.Attributes)!.AsObject();
         json[FrozenWeaponTemplateProperty]=JsonSerializer.SerializeToNode(template);return json.ToJsonString();
     }
-    private static LocalItemTemplate? ReadFrozenWeaponTemplate(string json)
+    private LocalItemTemplate? ReadFrozenWeaponTemplate(string json)
     {
         using var document=JsonDocument.Parse(json);
         if(document.RootElement.ValueKind==JsonValueKind.Null)return null;
         if(document.RootElement.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("Saved weapon attributes are not an object");
         if(!document.RootElement.TryGetProperty(FrozenWeaponTemplateProperty,out var template))return null;
-        return template.Deserialize<LocalItemTemplate>()??throw new InvalidDataException("Saved frozen weapon template is absent");
+        return RestoreWeaponTemplate(template.Deserialize<LocalItemTemplate>()??throw new InvalidDataException("Saved frozen weapon template is absent"));
     }
 }

@@ -88,7 +88,7 @@ internal static partial class CommerceIntegrationTests
         string path=Path.Combine(Program.Work,"gift-equipment-lifetime.db");await Seed(path);var store=new SqliteStateStore(path);
         var now=DateTimeOffset.Parse("2030-01-04T05:59:59+08:00");var firstNow=now;
         var equipment=GiftEquipment() with {DailyDeletion=true};
-        var weapon=GiftTemplate(20) with {PvfGiftItem=true,RelativeLifetimeSeconds=3600,WeeklyDeletionDay=6,InitialSealed=true};
+        var weapon=GiftTemplate(20) with {PvfGiftItem=true,RelativeLifetimeSeconds=3600,WeeklyDeletionDay=6,InitialSealed=true,WeaponQualification=LocalWeaponQualification.None};
         var legacy=GiftTemplate(20) with {TemplateId=700006};
         var definition=UsageGift(null,new(equipment.TemplateId,1,equipment),new(weapon.TemplateId,1,weapon),new(legacy.TemplateId,1,legacy));
         GameSession LifetimeOwner(SqliteStateStore database)=>new(8,new LocalCommerceExecutor(database,new GiftCatalog(definition),new GiftTemplates(),

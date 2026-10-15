@@ -7,7 +7,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
-    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -18,7 +18,7 @@ public static class LocalPvfGiftItemTemplates
         // New gift metadata must not reinterpret already persisted ordinary templates.
         try
         {
-            var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash);
+            var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
             if(!calendar)
             {
                 if(sealedItem)existing=existing with {PvfGiftItem=true,InitialSealed=true};
@@ -26,7 +26,7 @@ public static class LocalPvfGiftItemTemplates
                 return existing;
             }
         }
-        catch(InvalidDataException){/* Only previously unsupported intact gift items enter the fallback. */}
+        catch(InvalidDataException) when(equipment || tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition)){/* Only previously unsupported intact gift items enter the fallback. */}
         bool emblem=script.Section("stackable type")=="`[avatar emblem]` 0";
         if(emblem && script.Section("avatar emblem target type") is not ("`[A socket]`" or "`[B socket]`"
             or "`[C socket]`" or "`[D socket]`" or "`[S socket]`" or "`[M socket]`"))
@@ -74,7 +74,7 @@ public static class LocalPvfGiftItemTemplates
             string plain=definition.Replace("\r","");
             foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date").OrderByDescending(f=>f.Start))
                 plain=plain.Remove(field.Start,field.End-field.Start);
-            result=LocalPvfItemTemplates.Parse(id,true,plain,hash);
+            result=LocalPvfItemTemplates.Parse(id,true,plain,hash,tokens);
         }
         else
         {

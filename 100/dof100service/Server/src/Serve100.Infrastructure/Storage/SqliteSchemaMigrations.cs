@@ -96,7 +96,7 @@ internal static partial class SqliteSchemaMigrations
                     counter_id INTEGER PRIMARY KEY REFERENCES test_counter_state(id),total_applied INTEGER NOT NULL,
                     operations INTEGER NOT NULL,last_value INTEGER NOT NULL,last_revision INTEGER NOT NULL);
                 """)]),
-        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases"],
+        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases"],
             [Sql(1, "创建本地账号和角色", LocalBaseSql),
              Sql(2, "增加完整房间返回点", string.Join('\n', ReturnFields.Select(field =>
                  $"ALTER TABLE local_entry_characters ADD COLUMN {field} INTEGER NULL CHECK({field} BETWEEN 0 AND {(field == "return_direction" ? 7 : 65535)});"))),
@@ -122,7 +122,22 @@ internal static partial class SqliteSchemaMigrations
                 """),
              Sql(10, "保存账号客户端游戏选项", """
                 ALTER TABLE local_entry_accounts ADD COLUMN game_options BLOB NOT NULL DEFAULT X'' CHECK(length(game_options) IN (0,372));
-                """)])
+                """),
+             new(11, "保存命运收藏与账号共用背包", UpgradeCommonInventoryAsync),
+             Sql(12, "保存武器职业技能资格", """
+                ALTER TABLE local_weapon_assets ADD COLUMN weapon_qualification_json TEXT NOT NULL DEFAULT 'null' CHECK(json_valid(weapon_qualification_json));
+                DROP TRIGGER next_equipped_weapons_update;
+                CREATE TRIGGER next_equipped_weapons_update INSTEAD OF UPDATE ON local_equipped_weapons BEGIN
+                    UPDATE local_weapon_assets SET character_id=NEW.character_id,instance_id=NEW.instance_id,template_id=NEW.template_id,
+                        quality_seed=NEW.quality_seed,durability=NEW.durability,maximum_durability=NEW.maximum_durability,
+                        minimum_level=NEW.minimum_level,usable_jobs=NEW.usable_jobs,resource_hash=NEW.resource_hash,
+                        weapon_qualification_json=CASE WHEN template_id=NEW.template_id AND resource_hash=NEW.resource_hash
+                            THEN weapon_qualification_json ELSE 'null' END,
+                        attributes_json=CASE WHEN attributes_json='null' THEN 'null' ELSE json_set(attributes_json,'$.QualitySeed',NEW.quality_seed,'$.Durability',NEW.durability) END
+                    WHERE instance_id=OLD.instance_id AND location=3 AND slot=12;
+                END;
+                """),
+             Sql(13, "保存命运兑换永久回执", FateExchangeSql)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

@@ -45,6 +45,8 @@ internal sealed class CommerceResourceTexts
         try{return _provider.Probe(path).Sha256;}
         catch(InvalidDataException ex){throw new IOException("PVF commerce resource hash could not be loaded: "+path,ex);}
     }
+    public IReadOnlyList<LocalItemRequirementToken> WeaponRequirementTokens(string path)
+        =>_provider?.ReadWeaponRequirementTokens(path)??throw new InvalidDataException("Native weapon qualification tokens are absent");
     public static string Section(string text,string tag)
     {
         text=text.Replace("\r","");var matches=Regex.Matches(text,@"(?im)^\["+Regex.Escape(tag)+@"\][ \t]*\n",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));

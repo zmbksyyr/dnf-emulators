@@ -25,7 +25,8 @@ internal static class LocalPreparedGameplayProof
             return;
         }
         if(!LocalAssetsRules.MatchesMaterialization(before,planned,assets))throw new InvalidDataException("Prepared gameplay changes its frozen asset plan");
-        var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,planned with {AccountRevision=assets.AccountRevision});
+        var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,planned with
+            {AccountRevision=assets.AccountRevision,Exchange=assets.Exchange,PendingExchange=null});
         if(!LocalAssetsRules.SameAccountFacts(expected,next))throw new InvalidDataException("Prepared gameplay changes its character or unrelated account facts");
     }
 }

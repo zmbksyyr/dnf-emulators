@@ -79,6 +79,8 @@ public static class LocalAssetsModule
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
         list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray());
     public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
+    public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
+        LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
     {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
@@ -92,7 +94,12 @@ public static class LocalAssetsModule
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
         if(assets.CashPurchases.Count!=0)packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
-        if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));return packets.ToArray();
+        if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));
+        // Ordinary modules do not acquire an empty event container projection.
+        // Fate bootstrap explicitly clears45 even when empty; actual shared
+        // rows remain part of every complete gameplay asset synchronization.
+        if(assets.Items.Any(row=>row.Location==LocalItemRules.CommonInventoryLocation))packets.Add((13,CommonInventoryPacket(assets)));
+        return packets.ToArray();
     }
     public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,
         LocalAssetsSnapshot assets,CancellationToken token)

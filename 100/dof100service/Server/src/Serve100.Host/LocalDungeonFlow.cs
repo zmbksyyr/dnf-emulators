@@ -29,7 +29,7 @@ internal static class LocalDungeonFlow
                 await Reply(15,LocalEntryPackets.Ack());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
-                await Notice(27,new byte[47]);break;
+                await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
                 var definition=outcome.Run.Definition!;
                 var room=definition.Start;

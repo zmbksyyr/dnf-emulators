@@ -47,7 +47,7 @@ public static class LocalRevivalModule
             (ushort Opcode,byte[] Body)[] bodies=[(2,LocalEntryPackets.Mode0(actor)),(2,LocalEntryPackets.Mode1(actor)),
                 ..LocalAssetsModule.GameplayPackets(assets),(2,LocalEntryPackets.Mode1(actor,true)),
                 ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!),
-                ..LocalCommerceModule.MailboxProjection(outcome.Account),
+                ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),
                 (120,LocalEntryPackets.TownScene())];

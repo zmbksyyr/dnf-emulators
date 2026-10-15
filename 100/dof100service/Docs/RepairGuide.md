@@ -8,6 +8,7 @@
 | 名称/建角/列表/选角/退出 | [Entry](Modules/Entry.md) | [LocalEntryPackets](../Server/src/Serve100.Protocol/LocalEntryPackets.cs) | LocalEntryModule → LocalEntryExecutor → LocalEntry存储 |
 | 进出房间/艾尔文/移动/返回点 | [Town](Modules/Town.md) | [Game LocalTownRoutes](../Server/src/Serve100.Game/LocalTownRoutes.cs) | 字段解析、资源路线、保存、通知和消费者 |
 | 格兰入口/选图/副本首房间加载 | [Dungeon](Modules/Dungeon.md) | [LocalDungeon](../Server/src/Serve100.Game/LocalDungeon.cs) | LocalDungeonCatalog → LocalDungeonFlow → 原生读取与启动器兼容 |
+| 命运的抉择Ⅱ入口、阶段、养成和收藏奖励 | [Fate](Modules/Fate.md) | [LocalFate](../Server/src/Serve100.Game/LocalFate.cs) | 冻结活动资源 → owner命令与共同事务 → [活动协议](Protocols/Fate.md) → 用户实际画面 |
 | 已保存武器不显示/重连后丢失 | [Equipment](Modules/Equipment.md) | [LocalEquippedWeapon](../Server/src/Serve100.Game/LocalEquippedWeapon.cs) | LocalEntry存储 → Host角色适配 → Roster/Mode0/Mode1/Mode3 |
 | 普通武器穿脱/包格交换/背包刷新 | [Assets](Modules/Assets.md) | [LocalAssets](../Server/src/Serve100.Game/LocalAssets.cs) | op19请求与11/9字节ACK → 单owner prepared事务 → NOTI13/14/Mode1；未知119字节保留，首次城镇投影与重复同步分开 |
 | 面板或普通攻击伤害异常 | [Combat](Modules/Combat.md) | 先核对角色/武器初始化与匹配客户端计算 | 区域增益、动作倍率、目标属性、取整、压缩及同次扣血；服务端战斗计算尚未实现 |

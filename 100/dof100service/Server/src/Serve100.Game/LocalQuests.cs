@@ -41,6 +41,8 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
+    public bool FateIntroduction {get;init;}
+    public uint GoldAward {get;init;}
 }
 public interface ILocalQuestCatalog
 {
@@ -64,6 +66,7 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
     public ushort ParentQuestId { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort TerminalQuestId { get; init; }
+    public uint GoldAward { get; init; }
 }
 
 public static class LocalQuestsRules
@@ -74,6 +77,7 @@ public static class LocalQuestsRules
         if(!c.Gameplay.Initialized)return "Gameplay is not initialized";
         if(q.UnsupportedReason is {} unsupported)return unsupported;
         if(q.Id is 0 or >=30000 || q.Kind==LocalQuestKind.Unsupported)return "Quest has no supported objective owner";
+        if(q.FateIntroduction && (c.Town!=38 || c.Area!=1))return "Activity introduction is accepted at its Seria source NPC";
         if(q.Kind==LocalQuestKind.ReachRange&&q.Subtype==0&&!LocalQuestTownRange.SupportedNpcObjective(q))
             return "Quest NPC range target has no frozen resource owner";
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc&&!LocalCommunicatorRules.Supported(q))return "Communicator resources are not frozen";
@@ -210,6 +214,8 @@ public static class LocalQuestsRules
         }
         else if(q.Kind==LocalQuestKind.MeetNpc&&trigger==0)
         {
+            if(q.FateIntroduction && (q.Id==8884?(c.Town!=38 || c.Area!=1):(c.Town!=135 || c.Area!=0)))
+                throw new InvalidDataException("Activity introduction callback is outside its source NPC town");
             if(active.NpcMet&&active.Remaining[0]==0)return c;
             active=active with {Remaining=[0],NpcMet=true};
         }
@@ -846,8 +852,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
                         {QuestionAnswer=claim.Quest.Kind==LocalQuestKind.Question?LocalQuestQuestions.RequireAnswered(selected,claim.Quest):null,
                             DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
-                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0});
-                    next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(),
+                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=claim.Quest.GoldAward});
+                    next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(Gold:claim.Quest.GoldAward),
                         new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;

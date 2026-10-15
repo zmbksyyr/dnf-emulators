@@ -637,7 +637,10 @@ namespace Serve100.Infrastructure.Resources.NativePvf100
         public static string NormalizePath(string value)
         {
             value = (value ?? "").Replace('\\', '/').Trim();
-            while (value.StartsWith("./") || value.StartsWith("/")) value = value.StartsWith("./") ? value[2..] : value[1..];
+            // Archive names are paths, not linguistic text. A culture comparison
+            // can ignore characters and unnecessarily enters native collation.
+            while (value.StartsWith("./", StringComparison.Ordinal) || value.StartsWith('/'))
+                value = value.StartsWith("./", StringComparison.Ordinal) ? value[2..] : value[1..];
             if (value.Length == 0) return "";
             var parts = new List<string>();
             foreach (var part in value.Split('/'))
