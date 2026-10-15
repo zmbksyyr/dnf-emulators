@@ -26,6 +26,8 @@ internal static partial class CommerceIntegrationTests
             490704427=>LocalPvfItemTemplates.Parse(id,false,CashMaterialResourceTests.Definition,Hash),
             20=>new(20,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash),
             490709749=>CommerceTests.FixtureCatalog(cashServices:true).ResolvePackage(490709749).Template,
+            490709585=>CommerceTests.FixtureCatalog(cashServices:true,saintPackage:true).ResolvePackage(490709585).Template,
+            490709586 or >=490709620 and <=490709628=>LocalPvfItemTemplates.Parse(id,false,CommerceTests.SaintPackageRewardDefinition(id),Hash),
             490709750 or 490709751 or 490709752=>LocalPvfItemTemplates.Parse(id,false,CommerceTests.CashPackageRewardDefinition(id),Hash),_=>null};
     }
     internal sealed class Characters : ILocalCharacterTemplates

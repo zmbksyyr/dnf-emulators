@@ -27,7 +27,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         definition=definition.Replace("\r","");
         if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))
             return LocalPvfCashDisguiseTemplates.Parse(id,definition,hash);
-        if(!equipment && id is 490709750 or 490709751 or 490709752)
+        if(!equipment && LocalPvfCashPackageUse.IsSupportedReward(id))
             return LocalPvfCashPackageUse.ParseReward(id,definition,hash);
         if(!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[usable cera package]` 0")
             return LocalPvfCashPackageTemplates.Parse(id,definition,hash);

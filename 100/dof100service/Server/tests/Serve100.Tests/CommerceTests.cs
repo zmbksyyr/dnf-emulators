@@ -10,6 +10,11 @@ internal static partial class CommerceTests
 {
     internal const string CashPackageDefinition="[stackable type]\n`[usable cera package]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[expiration date]\n`2030-10-14 06:00:00`\n[package data]\n490709750 1 490709751 2 490709752 1\n[/package data]\n";
     internal static string CashPackageRewardDefinition(uint id)=>"[stackable type]\n`["+(id==490709750?"waste":"expert town potion")+"]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n"+(id==490709751?100:1)+"\n[stack limit]\n1000\n[expiration date]\n`2030-10-"+(id==490709750?14:28)+" 06:00:00`\n";
+    internal const string SaintPackageDefinition="[stackable type]\n`[usable cera package]` 0\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[expiration date]\n`2030-12-09 06:00:00`\n[package data]\n490709620 1 490709621 1 490709622 1 490709623 1 490709624 1 490709625 1 490709626 1 490709627 1 490709628 5 490709586 1\n[/package data]\n";
+    internal static string SaintPackageRewardDefinition(uint id)=>"[stackable type]\n"+
+        (id==490709586?"`[coupon]` 81 0":id==490709628?"`[material]` 0":"`[booster selection]` 0")+
+        "\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[minimum level]\n1\n[expiration date]\n`"+
+        (id==490709586?"2030-04-14":"2030-12-09")+" 06:00:00`\n";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
@@ -43,7 +48,7 @@ internal static partial class CommerceTests
         var mail=LocalCommercePackets.ReadMail(Convert.FromHexString("0100000001000000010000000200"),true);Check.Equal(4294967297L,mail.Ids[0]);Check.Equal((ushort)2,mail.State);
         Check.Equal(25,LocalCommercePackets.Claimed([(mail.Ids[0],2)]).Length);Check.Equal(15,LocalCommercePackets.MailChanged(mail.Ids,2).Length);
     }
-    internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null,bool cashServices=false)
+    internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null,bool cashServices=false,bool saintPackage=false)
     {
         var texts=new Dictionary<string,string>
         {
@@ -85,6 +90,17 @@ internal static partial class CommerceTests
             {
                 string path="stackable/package-"+id+".stk";texts[path]=CashPackageRewardDefinition(id);
                 ((Dictionary<long,string>)indices["stackable"])[id]=path;
+            }
+            if(saintPackage)
+            {
+                texts["etc/(r)cerashop.etc"]=texts["etc/(r)cerashop.etc"].Replace("[package]\n","[package]\n106034 490709585 0 0 33800 `` 2 0 -1 -1 255\n");
+                texts["stackable/saint-package.stk"]=SaintPackageDefinition;
+                ((Dictionary<long,string>)indices["stackable"])[490709585]="stackable/saint-package.stk";
+                foreach(uint id in new uint[]{490709620,490709621,490709622,490709623,490709624,490709625,490709626,490709627,490709628,490709586})
+                {
+                    string path="stackable/saint-"+id+".stk";texts[path]=SaintPackageRewardDefinition(id);
+                    ((Dictionary<long,string>)indices["stackable"])[id]=path;
+                }
             }
         }
         if(equipment)

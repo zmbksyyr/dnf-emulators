@@ -11,8 +11,10 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> CashPackageUseCases()
     {
         yield return("Cash package open native510 vectors and exact expiry reward contract",()=>{PackageUseVectors();return Task.CompletedTask;});
-        yield return("Cash package open SQLite debit rewards rollback capacity replay and reconnect",PackageUseStorage);
-        yield return("Cash package open real TCP ACK before replacement slot full bag and reconnect",PackageUseTcp);
+        yield return("Cash package open SQLite debit rewards rollback capacity replay and reconnect",()=>PackageUseStorage());
+        yield return("Cash package open real TCP ACK before replacement slot full bag and reconnect",()=>PackageUseTcp());
+        yield return("Saint package open SQLite complete ten rewards mixed bags rollback replay and reconnect",()=>PackageUseStorage(true));
+        yield return("Saint package open real TCP ACK before ten intact rewards and reconnect",()=>PackageUseTcp(true));
         yield return("Cash disguise purchase complete bonuses rollback capacity replay and TCP",DisguisePurchase);
     }
     private static void PackageUseVectors()
@@ -32,27 +34,46 @@ internal static partial class CommerceIntegrationTests
         Check.True(LocalItemRules.OrdinaryNew(row));Check.True(!LocalItemRules.OrdinaryNew(row with {Attributes=row.Attributes with {ExpiresAt=1918159201}}));
         raw[60]=1;Check.True(!LocalItemRules.OrdinaryNew(row with {Raw119=raw.ToImmutableArray()}));
     }
-    private static async Task PackageUseStorage()
+    private static async Task PackageUseStorage(bool saint=false)
     {
-        string path=Path.Combine(Program.Work,"package-use-storage.db");await Seed(path);
-        Sql(path,"UPDATE local_entry_accounts SET cera=1000,asset_revision=asset_revision+1");
-        var store=new SqliteStateStore(path);var catalog=CommerceTests.FixtureCatalog(cashServices:true);LocalAssetsSnapshot committed;
+        string path=Path.Combine(Program.Work,saint?"saint-use-storage.db":"package-use-storage.db");await Seed(path);
+        Sql(path,"UPDATE local_entry_accounts SET cera=40000,asset_revision=asset_revision+1");
+        var store=new SqliteStateStore(path);var catalog=CommerceTests.FixtureCatalog(cashServices:true,saintPackage:saint);LocalAssetsSnapshot committed;
         await using(var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters()))))
         {
-            await Enter(owner);var bought=await Run(owner,new LocalCashBuyCommand(800,106036));
+            await Enter(owner);var bought=await Run(owner,new LocalCashBuyCommand(800,saint?106034u:106036u));
             var before=bought.Assets!;var source=before.Items.Single();
             var fill=before with {Items=before.Items.AddRange(Enumerable.Range(66,30).Select(slot=>new LocalItemAsset(Guid.NewGuid(),new Items().Get(10)!,5,0,(ushort)slot,new(0,0),new byte[119].ToImmutableArray(),[])))};
             Check.Throws<InvalidDataException>(()=>LocalCashPackageRules.Open(Account(owner),fill,source.Slot,catalog.ResolvePackage(source.Template.TemplateId),DateTimeOffset.UtcNow));
             Check.Throws<InvalidDataException>(()=>LocalCashPackageRules.Open(Account(owner),before with {Items=[source with {Attributes=source.Attributes with {Locked=true}}]},source.Slot,catalog.ResolvePackage(source.Template.TemplateId),DateTimeOffset.UtcNow));
             Check.Throws<InvalidDataException>(()=>LocalCashPackageRules.Open(Account(owner),before,source.Slot,catalog.ResolvePackage(source.Template.TemplateId),DateTimeOffset.FromUnixTimeSeconds(1918159200)));
-            Sql(path,"CREATE TRIGGER reject_package_reward BEFORE INSERT ON local_item_assets WHEN json_extract(NEW.template_json,'$.TemplateId')=490709751 BEGIN SELECT RAISE(ABORT,'package rollback'); END");
+            if(saint)
+            {
+                var material=catalog.ResolvePackage(490709585).Contents.Single(row=>row.Template.TemplateId==490709628).Template;
+                var raw=new byte[119];BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)material.ResourceExpiration!.Value));
+                var fullMaterials=before with {Items=before.Items.AddRange(Enumerable.Range(121,32).Select(slot=>
+                    new LocalItemAsset(Guid.NewGuid(),material,material.StackLimit,0,(ushort)slot,new(0,0,ExpiresAt:material.ResourceExpiration),raw.ToImmutableArray(),[])))};
+                Check.Throws<InvalidDataException>(()=>LocalCashPackageRules.Open(Account(owner),fullMaterials,source.Slot,catalog.ResolvePackage(490709585),DateTimeOffset.UtcNow));
+            }
+            Sql(path,"CREATE TRIGGER reject_package_reward BEFORE INSERT ON local_item_assets WHEN json_extract(NEW.template_json,'$.TemplateId')="+(saint?490709625:490709751)+" BEGIN SELECT RAISE(ABORT,'package rollback'); END");
             var failed=await Run(owner,new LocalCashPackageOpenCommand(801,source.Slot));Check.True(failed.Result==LocalCommerceStatus.PersistenceFailure,failed.Result+": "+failed.Reason);
             Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(Account(owner),default)));
             Sql(path,"DROP TRIGGER reject_package_reward");
             var opened=await Run(owner,new LocalCashPackageOpenCommand(801,source.Slot));Check.Equal(LocalCommerceStatus.PackageOpened,opened.Result);
-            committed=opened.Assets!;Check.Equal(3,committed.Items.Length);Check.Equal(4u,committed.Items.Aggregate(0u,(n,r)=>n+r.Count));
+            committed=opened.Assets!;Check.Equal(saint?10:3,committed.Items.Length);Check.Equal(saint?14u:4u,committed.Items.Aggregate(0u,(n,r)=>n+r.Count));
             Check.Equal(before.Cera,committed.Cera);Check.True(committed.Items.All(r=>r.InstanceId!=source.InstanceId));
-            Check.Equal(2u,committed.Items.Single(r=>r.Template.TemplateId==490709751).Count);
+            Check.Equal(saint?5u:2u,committed.Items.Single(r=>r.Template.TemplateId==(saint?490709628u:490709751u)).Count);
+            if(saint)
+            {
+                Check.Equal((ushort)121,committed.Items.Single(r=>r.Template.TemplateId==490709628).Slot);
+                Check.True(committed.Items.Where(r=>r.Template.TemplateId!=490709628).All(r=>r.Slot is >=65 and <=120));
+                Check.Equal(1902348000L,committed.Items.Single(r=>r.Template.TemplateId==490709586).Attributes.ExpiresAt!.Value);
+                foreach(var row in committed.Items)
+                {
+                    Check.True(LocalItemRules.OrdinaryNew(row));Check.Equal((byte)0,row.Raw119[13]);
+                    Check.Equal((int)row.Attributes.ExpiresAt!.Value,BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4)));
+                }
+            }
             Check.True(committed.Items.All(r=>r.Attributes.ExpiresAt==r.Template.ResourceExpiration));
             Check.Equal(LocalCommerceStatus.Replayed,(await Run(owner,new LocalCashPackageOpenCommand(801,source.Slot))).Result);
             Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalCashPackageOpenCommand(802,source.Slot))).Result);
@@ -63,23 +84,24 @@ internal static partial class CommerceIntegrationTests
         foreach(var row in committed.Items)Check.True(LocalItemRules.Same(row,restored.Items.Single(r=>r.InstanceId==row.InstanceId)));
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(reopened,new LocalCashPackageOpenCommand(801,65))).Result);
     }
-    private static async Task PackageUseTcp()
+    private static async Task PackageUseTcp(bool saint=false)
     {
-        string folder=Path.Combine(Program.Work,"package-use-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");
-        await Seed(path);Sql(path,"UPDATE local_entry_accounts SET cera=1000,asset_revision=asset_revision+1");
-        await using var fixture=await Fixture.Create(folder,commerce:CommerceTests.FixtureCatalog(cashServices:true));
+        string folder=Path.Combine(Program.Work,saint?"saint-use-tcp":"package-use-tcp");Directory.CreateDirectory(folder);string path=Path.Combine(folder,"commerce.db");
+        await Seed(path);Sql(path,"UPDATE local_entry_accounts SET cera=40000,asset_revision=asset_revision+1");
+        await using var fixture=await Fixture.Create(folder,commerce:CommerceTests.FixtureCatalog(cashServices:true,saintPackage:saint));
         using(var socket=await fixture.Open())
         {
-            await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(106036),810);
-            await Expected(socket,1,64,810);await Expected(socket,0,53,810);await Expected(socket,0,13,810);await Expected(socket,0,851,810);
+            await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(saint?106034u:106036u),810);
+            await Expected(socket,1,64,810);await Expected(socket,0,53,810);await Expected(socket,0,13,810);
+            if(!saint)await Expected(socket,0,851,810);
             await Send(socket,510,Convert.FromHexString("410000"),811);
             Check.Bytes(Convert.FromHexString("014100"),(await Expected(socket,1,510,811)).Body);
-            byte[] bag=(await Expected(socket,0,13,811)).Body;Check.Equal((ushort)5,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
-            Check.Equal(490709750u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5+2*119+2)));
+            byte[] bag=(await Expected(socket,0,13,811)).Body;Check.Equal(saint?(ushort)12:(ushort)5,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
+            Check.Equal(saint?490709620u:490709750u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5+2*119+2)));
             await CashCartBarrier(socket,812);
         }
-        using var reconnected=await fixture.Open();await Enter(reconnected,cashLimits:true);
-        var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(3,saved.Items.Length);
+        using var reconnected=await fixture.Open();await Enter(reconnected,cashLimits:!saint);
+        var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(saint?10:3,saved.Items.Length);
         await Send(reconnected,510,Convert.FromHexString("410000"),813);
         Check.Bytes(Convert.FromHexString("000400"),(await Expected(reconnected,1,510,813)).Body);await CashCartBarrier(reconnected,814);
     }

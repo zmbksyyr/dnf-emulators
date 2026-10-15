@@ -54,6 +54,16 @@ internal static partial class CommerceIntegrationTests
         Check.Equal((ushort)121,items.Get(mold.TemplateId)!.FirstBagSlot);Check.True(mold.BonusItems.IsEmpty);
         var large=catalog.ResolveCash(character,106034);Check.Equal(33800u,large.Cera);Check.Equal(490709585u,large.TemplateId);
         Check.Equal(1922997600L,items.Get(large.TemplateId)!.ResourceExpiration!.Value);
+        var saint=catalog.ResolvePackage(large.TemplateId);Check.Equal(10,saint.Contents.Length);
+        Check.Equal(14u,saint.Contents.Aggregate(0u,(sum,row)=>sum+row.Count));
+        foreach(var content in saint.Contents)
+        {
+            Check.Equal(items.Get(content.Template.TemplateId),content.Template);
+            Check.True(content.Template.CashPackageReward);
+            Check.Equal(content.Template.TemplateId==490709628?(ushort)121:(ushort)65,content.Template.FirstBagSlot);
+            Check.Equal(content.Template.TemplateId==490709628?5u:1u,content.Count);
+            Check.Equal(content.Template.TemplateId==490709586?1902348000L:1922997600L,content.Template.ResourceExpiration!.Value);
+        }
         foreach(uint discounted in new uint[]{108749,108750})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(character,discounted));
         return Task.CompletedTask;
     }
