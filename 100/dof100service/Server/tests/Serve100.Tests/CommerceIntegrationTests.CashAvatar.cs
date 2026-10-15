@@ -35,6 +35,20 @@ internal static partial class CommerceIntegrationTests
         using(var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath))
         {
             catalog=new LocalCashAvatarCatalog(provider);int prepared=catalog.Prepare();Check.True(prepared>1000);Check.Equal(prepared,catalog.Prepare());
+            var box=catalog.FindBox(490709620)??throw new InvalidDataException("Actual avatar box was not prepared");
+            Check.Equal(32,box.Categories.Length);Check.Equal(252,box.Categories.SelectMany(c=>c.Products).Select(p=>p.Template.TemplateId).Distinct().Count());
+            byte[] chosen=[1,1,2,2,125,4,0,0,0];
+            uint[] expected=[401550267,401560190,401570155,401520179,401500237,401530166,401510202,401540203,401580088];
+            var sword=box.Categories.Single(c=>c.Index==0 && c.Color==0);
+            Check.True(sword.Products.Select(p=>p.Template.TemplateId).SequenceEqual(expected));
+            for(int i=0;i<9;i++)Check.True(sword.Products[i].Abilities.ContainsKey(chosen[i]));
+            foreach(var category in box.Categories)
+            {
+                Check.Equal(9,category.Products.Length);Check.Equal(9,category.Products.Select(p=>p.Template.WornSlot).Distinct().Count());
+                var skin=category.Products.Single(p=>p.Template.WornSlot==8);Check.Equal((byte)2,skin.Template.InitialAvatarSocketCount);
+                Check.Equal((ushort)0xFFEF,skin.Template.InitialAvatarSocketType);
+                Check.True(category.Products.All(p=>p.Abilities.Any(a=>(a.Value&p.Template.UsableJobs)!=0)));
+            }
             Check.True(catalog.TemplateIds.Contains(401500095u));offer=catalog.Resolve(character,140743,0,9,3);
             Check.Equal(KnownAvatarCatalog.Offer,offer);
             var probe=provider.Probe("equipment/character/swordman/avatar/coat/401500095.equ");Check.Equal(CashAvatarHash,probe.Sha256);

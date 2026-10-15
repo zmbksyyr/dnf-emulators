@@ -6,7 +6,12 @@ namespace Serve100.Game;
 public enum LocalSpecialItemKind { Avatar,Pet,PetArtifact }
 // WornSlot always belongs to the pinned100 native actor space, including aura-skin11 and creature26.
 public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind Kind,ushort WornSlot,
-    ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash);
+    ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
+{
+    // Frozen PVF creation model; existing instances retain their complete detail independently.
+    public byte InitialAvatarSocketCount {get;init;}
+    public ushort InitialAvatarSocketType {get;init;}
+}
 public sealed record LocalAvatarDetail(Guid DetailId,ImmutableArray<byte> Sockets,ImmutableArray<byte> Colors,uint Option);
 public sealed record LocalPetDetail(Guid DetailId,uint NativeSerial,string Name,byte Level,uint Exp,byte Satiety,
     long SatietyMicros,byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag);
@@ -36,6 +41,9 @@ public static class LocalSpecialAssetsRules
         _=>throw new InvalidDataException("Unknown special asset kind")};
     public static Guid DetailIdentity(LocalSpecialAsset row)=>row.Avatar?.DetailId??row.Pet?.DetailId??row.Artifact?.DetailId??Guid.Empty;
     public static bool ValidTemplate(LocalSpecialTemplate t)=>t.TemplateId is >0 and <uint.MaxValue && t.MinimumLevel>0 && t.UsableJobs>0
+        && (t.InitialAvatarSocketCount==0 && t.InitialAvatarSocketType==0
+            || t.Kind==LocalSpecialItemKind.Avatar && t.InitialAvatarSocketCount is >=1 and <=5
+                && t.InitialAvatarSocketType is 1 or 2 or 4 or 8 or 16 or 0xFFEF)
         && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit) && t.Kind switch
         {LocalSpecialItemKind.Avatar=>t.WornSlot<=11 && t.MaximumDurability>0,LocalSpecialItemKind.Pet=>t.WornSlot==26 && t.MaximumDurability==0,
             LocalSpecialItemKind.PetArtifact=>t.WornSlot is >=27 and <=29 && t.MaximumDurability>0,_=>false};
@@ -87,7 +95,7 @@ public static class LocalSpecialAssetsRules
         && !row.Attributes.Locked && row.Attributes.ExpiresAt is null && row.Attributes.Reinforcement==0 && row.Attributes.Forge==0
         && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0 && row.Attributes.Enchantment==0 && row.Attributes.Binding==0
         && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12)).All(b=>b==0)
-        && (row.Avatar is null || row.Avatar.Sockets.IsEmpty && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
+        && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
         && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0});
     public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next)
     {
@@ -101,6 +109,18 @@ public static class LocalSpecialAssetsRules
         }
         foreach(var row in next.SpecialAssets.Items.Where(x=>before.SpecialAssets.Items.All(b=>b.InstanceId!=x.InstanceId)))
             if(row.InstanceId!=Guid.Empty || !NewBaseline(row))throw new InvalidDataException("Special creation must use complete pending ordinary details");
+    }
+    public static ImmutableArray<byte> InitialAvatarSockets(LocalSpecialTemplate template)
+    {
+        if(!ValidTemplate(template))throw new InvalidDataException("Avatar socket creation model is invalid");
+        if(template.InitialAvatarSocketCount==0)return [];
+        var data=new byte[30];
+        for(int i=0;i<template.InitialAvatarSocketCount;i++)
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(i*6),template.InitialAvatarSocketType);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(i*6+2),-1);
+        }
+        return data.ToImmutableArray();
     }
     public static bool MatchesSpecialMaterialization(LocalGameplayProfile planned,LocalGameplayProfile actual)
     {

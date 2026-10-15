@@ -8,7 +8,7 @@
 
 宠物 GUID、detail GUID与客户端 native serial 是三种不同身份。schema6 的 `local_asset_sequences` 在同一外层 SQLite 事务内维护 `pet_serial`；只有新 pending pet 的serial0会分配，既有 serial 永远保留，不用 hashGuid 代替永久身份。所有实例/detail GUID也在该事务内分配；失败连同序列、钱包、完整档案与普通库存一起回滚。存储统一核对各角色及普通资产表的身份，拒绝重复 GUID、detail GUID和宠物 serial。
 
-`LocalAssetMutations.PlanSpecialGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建只采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。商城永久装扮和宠物蛋购买复用此规划与共同事务，具体资格及协议见[商城](Commerce.md)；它不提供网络GM或特殊邮件获取的新路线。业务来源接入时仍须把费用、资格及业务receipt放入同一事务。新建的未知raw、借用外观、期限、锁、强化、锻造、增幅或独立附魔拒绝，不能仅凭itemId构造特殊实例。
+`LocalAssetMutations.PlanSpecialGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建只采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。商城永久装扮和宠物蛋购买复用此规划与共同事务，具体资格及协议见[商城](Commerce.md)；它不提供网络GM或特殊邮件获取的新路线。业务来源接入时仍须把费用、资格及业务receipt放入同一事务。金秋九件装扮盒另由冻结模板的InitialAvatarSocketCount/Type保留PVF皮肤型号4的两个M孔；新建detail须与该模板初始孔布局完全一致，不允许任意注入孔或徽章。旧模板缺省两字段为0，已有实例detail不被重算。新建的未知raw、借用外观、期限、锁、强化、锻造、增幅或独立附魔拒绝，不能仅凭itemId构造特殊实例。
 
 移动只修改 `Location/Slot`，原实例 GUID、detail GUID、属性、完整 core153 和全部 detail 守恒。读库与预提交都核对 owner、epoch、selected character、revision、完整旧档案和普通钱包/库存。COMMIT成功后一次发布 actual account/assets，已知回滚返回失败；未知提交保持原异常并结束原 owner，由重连恢复真实事实。零变化不申请写事务。同连接 ImmediateReplay 仅识别完全相同请求及未变化的角色/账号 post-commit revision；重连和新序号不被当作永久去重身份。
 

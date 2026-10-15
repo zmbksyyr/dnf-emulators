@@ -9,6 +9,7 @@ public sealed record LocalCashAvatarOffer(uint Commodity,LocalSpecialTemplate Te
 
 public interface ILocalCashAvatarCatalog
 {
+    LocalAvatarBoxDefinition? FindBox(uint template)=>null;
     LocalCashAvatarOffer Resolve(LocalCharacter character,uint commodity,byte avatarFlag,byte abilityId,byte purchaseModel);
 }
 

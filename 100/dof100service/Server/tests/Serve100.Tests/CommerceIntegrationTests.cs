@@ -48,6 +48,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Mail pure capacity identity content conflicts and forbidden asset deletion",Rules);
         yield return("Commerce ordinary equipment disassembly preserves full batch on reward SQL failure",Disassembly);
         foreach(var test in CashCartCases())yield return test;
+        foreach(var test in AvatarBoxCases())yield return test;
         foreach(var test in CashAvatarCases())yield return test;
         foreach(var test in CashProductCases())yield return test;
         foreach(var test in CashPackageUseCases())yield return test;

@@ -32,6 +32,7 @@
 | DUNGEON-ORDINARY-DROPS | 本服有限池普通装备/金币地面资格、完整43拾取、永久防重及实际资产入库 | LocalDungeonDrops/LocalDungeonDropCatalog；[规则与边界](Modules/Dungeon.md#普通装备与金币掉落) | 独立38/39/43向量、SQLite失败恢复和合成真实TCP；实际PVF由Full另核 | NOT_OBSERVED；落地显示、拾取反馈和重连背包由用户验收 |
 | DUNGEON-FREE-GOLD-CARD | 通关免费金币计划、成员选牌、永久单次领取、旧零价下排兼容及按钮预选 | LocalDungeonSettlement/LocalDungeonCardRewardCatalog；[规则](Modules/Dungeon.md#免费翻牌金币) | 独立35/71/72字节、冻结与领取共同事务、两排独立收据、旧空计划兼容、失败恢复及合成真实TCP；实际资源由Full另核 | NOT_OBSERVED；窗口停留、两排视觉反馈、免费金币和回城由用户验收 |
 | DUNGEON-PAID-ORDINARY-CARD | 1～100级普通副本付费金币与普通装备；不支持抽样免收费用 | LocalDungeonSettlement/LocalDungeonPaidCardRewardCatalog；[规则](Modules/Dungeon.md#普通付费翻牌) | 原生消费者字节、完整奖池权重、冻结计划、同事务扣费/UID/永久领取、回滚/未知提交/重放及真实TCP；实际PVF专项 | NOT_OBSERVED；价格、付费卡面、实际装备及失败后的窗口操作由用户验收；活动专属、封装/随机词条及特殊detail未覆盖 |
+| AVATAR-BOX-620 | 金秋装扮套装自选礼盒按PVF分类/颜色/属性原子领取九件，保留皮肤双M孔 | LocalAvatarBox/LocalCashAvatarCatalog；[商城](Modules/Commerce.md#金秋装扮套装自选领取) | 独立160向量、32分类实际PVF、SQL回滚、容量拒绝、重放与重连UID/detail | NOT_OBSERVED；选择窗口、穿戴及属性由用户验收 |
 | STORAGE-MIGRATION | 模块结构版本、连续历史升级和统一武器资产 | SqliteSchemaMigrations；[存储](Modules/Storage.md) | 冻结历史DDL、整链事务、版本/结构拒绝、v4数据与兼容视图、失败重试 | NOT_APPLICABLE，内部结构升级没有独立UI |
 | PVF-CACHE | 有界文本/块缓存、并发加载与关闭等待 | PvfResourceProvider/ResourceReadCache；[资源](Modules/Resources.md) | 合成多块PVF的预算、同键共享/异键进度、源变化拒绝、故障重试及释放；实际资源由full单独核验 | NOT_APPLICABLE，读取机制没有独立UI |
 | FRAMEWORK-BOUNDARY | 队列、状态owner、取消、事务和日志 | GameSession/TcpServer/SqliteStateStore | 正常和故障边界、启停、端口与长路径 | 无客户端UI用例，NOT_APPLICABLE |

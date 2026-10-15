@@ -45,3 +45,11 @@ S2C/Game/class1/opcode507成功体8字节：result=1:U8、slot:U16、list=0:U8�
 任务原生kind72由0597F046写quest+480=0x48。507成功在039EA4E3派发item-use event9，03026EA7..03026F04校验kind72及item后走0302BB50，发送显式C33 trigger0x10；NPC event4经03025F10，在030260D4..03026162核对kind72、最后intData项NPC和已用物品计数后发送trigger0x20。两者沿现有7字节33语法，增量和零尾均为0。初始/已用待会面/已会面Remaining投影为513/512/0。`unlimited waste`在052F3C79映射类型18，039EA4EC..4FB跳过物品扣除。
 
 507→23→24→真实35是复用匹配消费者及既有恢复屏障的服务端方案，未取得原版服务器的完整通讯器抓包。独立协议向量和Host用例见[MainlineCommunicatorTests](../Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs)；客户端UI为NOT_OBSERVED，实际使用及会面由用户验收。
+
+## 九件装扮自选礼盒160
+
+匹配客户端SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，image base `0x140000000`，以下为RVA。发送038B912A..038B9415经04FB2AA0/U16、04FB26C0/U32和04FB2680/U8写包：slot:U16、openCount:U32=1、category:U8、color:U8、九个template:U32、abilityCount:U8=9、九组(template:U32, ability:U8)、extraCount:U8=0，共91B。2026-10-15两次点击的实际请求与此形状一致；无ID数组前置计数，数量由PVF分类决定。其他形状不进入九件套领取。
+
+运行中class1/160回调表指向033C8060；公共结果前缀后，成功在033C8105..033C813E读取warning:U8、sourceTemplate:U32、sourceSlot:U16、openCount:U32、windowMode:U32、rewardCount:U16，033C8365..033C838D按每项读取template:U32、quantity:U32、flags:U8、attachType:U8。当前九件装扮结果为warning0、openCount1、mode0、count9，各项quantity1/flags0/attach0，完整体108B。033C8972失败只使用公共U16 error，不读取成功尾；本路径通用拒绝为`00 00 00`。通知13提供真实完整实例，结果列表不负责发奖。没有原服成功抓包，不将此实现构包声明为原服样本。
+
+M孔原生token0xD34在05324350跳表到05324910，再经05324917到05324B85返回FFEF；同进程只读符号表核对`[M socket]`到该token。05692700明确30B的五组(U16类型,I32徽章)布局；30B容量与库存suffix消费者沿用特殊资产协议依据。REA doctor因Node版本与JDK环境不足未取得新Ghidra结果，结论使用匹配映像原始字节、有界反汇编及有限只读运行时表，原始材料留仓库外。UI为NOT_OBSERVED。

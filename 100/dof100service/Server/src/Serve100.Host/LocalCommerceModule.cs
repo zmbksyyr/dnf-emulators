@@ -9,7 +9,7 @@ public static class LocalCommerceModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134,393,510})
+        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134,160,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -20,7 +20,7 @@ public static class LocalCommerceModule
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
                 await context.RecordResultAsync("LocalCommerceRejected",System.Text.Json.JsonSerializer.Serialize(new{Opcode=opcode,Reason=ex.Message,ClientUI="NOT_OBSERVED"}));
-                await Ack(opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode==393?(ushort)0:(ushort)4));
+                await Ack(opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode==393 || opcode==160 && packet.Body.Length==91?(ushort)0:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
@@ -28,10 +28,15 @@ public static class LocalCommerceModule
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
-            {await Ack(opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode==393?(ushort)0:outcome.Error));return new("LocalCommerce"+outcome.Result,outcome.Reason);}
+            {await Ack(opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode==393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));return new("LocalCommerce"+outcome.Result,outcome.Reason);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
+                case LocalAvatarBoxCommand box:
+                    await Ack(LocalAvatarBoxPackets.Opened(box.Slot,LocalAvatarBoxRules.AutumnBox,box.Choices.Select(c=>c.TemplateId).ToArray()));
+                    await Bag();
+                    await Notice(13,LocalSpecialAssetsPackets.AvatarBag(outcome.Account.Selected!.Gameplay.SpecialAssets.Items
+                        .Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));break;
                 case LocalMagicSealCommand unseal:
                     var changed=LocalItemRules.All(assets).Single(r=>r.Location==0 && r.Slot==unseal.Slot);
                     byte[] update=LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[View(changed)]);
@@ -87,6 +92,8 @@ public static class LocalCommerceModule
         {
             switch(opcode)
             {
+                case 160 when packet.Body.Length==91:var avatarBox=LocalAvatarBoxPackets.Read(packet.Body);return new LocalAvatarBoxCommand(packet.Sequence,avatarBox.Slot,avatarBox.Category,avatarBox.Color,
+                    avatarBox.Choices.Select(c=>new LocalAvatarBoxChoice(c.TemplateId,c.Ability)).ToImmutableArray());
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 510:return new LocalCashPackageOpenCommand(packet.Sequence,LocalCommercePackets.ReadCashPackageOpen(packet.Body));
                 case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);

@@ -6,7 +6,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Prepares PVF permanent prices and selectable abilities before any purchase owner runs.</summary>
-public sealed class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
+public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
 {
     private readonly CommerceResourceTexts? _resources;
     private sealed record Product(LocalSpecialTemplate Template,uint Cera,ImmutableDictionary<byte,ushort> Abilities);
@@ -82,6 +82,7 @@ public sealed class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             }
             if(product is not null)products.Add(commodity,product);
         }
+        if(_resources is not null)PrepareBoxes(cases);
         _products=products.ToImmutable();_prepared=true;
     }
 
@@ -102,6 +103,12 @@ public sealed class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         if(cera is 0 or >int.MaxValue)throw new InvalidDataException("Cash avatar permanent price is outside the wallet contract");
         var template=LocalPvfSpecialTemplates.Parse(id,equipment,hash);
         if(template.Kind!=LocalSpecialItemKind.Avatar)throw new InvalidDataException("Cash avatar template is not an avatar");
+        return new(template,cera,ParseSelectedAbilities(equipment,cases));
+    }
+
+    private static ImmutableDictionary<byte,ushort> ParseSelectedAbilities(string equipment,
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
+    {
         string inline=CommerceResourceTexts.Block(equipment,"avatar select ability");
         string caseId=CommerceResourceTexts.Section(equipment,"ability case index").Trim();
         ImmutableDictionary<byte,ushort> abilities;
@@ -119,7 +126,7 @@ public sealed class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             abilities=ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue);
         }
         else abilities=ParseAbilities(inline);
-        return new(template,cera,abilities);
+        return abilities;
     }
 
     private static ImmutableDictionary<byte,ushort> ParseAbilities(string text)
