@@ -146,7 +146,9 @@ public static class LocalSkillsRules
             throw new LocalSkillRuleException("Only learned active skills can move between ordinary learned slots",7);
         return profile.Skills.Select(s=>s==from?s with {Slot=destination}:s==to?s with {Slot=source}:s).ToImmutableArray();
     }
-    private static bool OrdinarySlot(byte slot)=>slot<=11 || slot is >=14 and <=254;
+    // Native active shortcuts occupy 0..13, including the two final Y/Ctrl
+    // positions. Positions 14..254 remain valid unbound learned locations.
+    private static bool OrdinarySlot(byte slot)=>slot<=254;
     public static void Validate(ImmutableArray<LocalLearnedSkill> skills)
     {
         if(skills.IsDefault || skills.Length>255)throw new InvalidDataException("Invalid learned skill count");

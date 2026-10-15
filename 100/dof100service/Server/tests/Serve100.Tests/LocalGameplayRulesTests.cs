@@ -95,7 +95,7 @@ internal static partial class LocalGameplayRulesTests
     {
         var catalog=new SlotSkillsCatalog();var profile=SlotProfile();
         foreach(byte tree in new byte[]{0,1,255})
-        foreach(byte destination in new byte[]{14,254})
+        foreach(byte destination in new byte[]{12,13,14,254})
         {
             var moved=LocalSkillsRules.SwapSlots(0,profile,tree,8,destination,catalog);
             Check.True(moved.SequenceEqual(new LocalLearnedSkill[]{new(10,2,destination),new(11,1,2),new(12,1,102)}));
@@ -109,12 +109,13 @@ internal static partial class LocalGameplayRulesTests
         var removed=profile with {Skills=LocalSkillsRules.SwapSlots(0,profile,0,8,14,catalog)};
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,removed,0,8,14,catalog));
         foreach(var move in new (byte Tree,byte Source,byte Destination)[]{(2,8,14),(254,8,14),(0,8,8),(0,255,8),(0,8,255),
-            (0,3,14),(0,102,3),(0,8,102),(0,8,12),(0,8,13)})
+            (0,3,14),(0,102,3),(0,8,102),(0,102,12),(0,102,13)})
             Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,profile,move.Tree,move.Source,move.Destination,catalog));
-        foreach(byte reserved in new byte[]{12,13})
+        foreach(byte shortcut in new byte[]{12,13})
         {
-            var saved=profile with {Skills=profile.Skills.Select(s=>s.Id==10?s with {Slot=reserved}:s).ToImmutableArray()};
-            Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,saved,0,reserved,5,catalog));
+            var saved=profile with {Skills=profile.Skills.Select(s=>s.Id==10?s with {Slot=shortcut}:s).ToImmutableArray()};
+            var exchanged=LocalSkillsRules.SwapSlots(0,saved,0,shortcut,2,catalog);
+            Check.True(exchanged.SequenceEqual(new LocalLearnedSkill[]{new(10,2,2),new(11,1,shortcut),new(12,1,102)}));
         }
         foreach(var context in new (int Index,byte Mode)[]{(-2,0),(0,0),(int.MaxValue,0),(-1,1),(-1,2),(-1,255)})
             Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.SwapSlots(0,profile,0,8,14,catalog,context.Index,context.Mode));
@@ -324,31 +325,31 @@ internal static partial class LocalGameplayRulesTests
         var assets=await store.ReadAssetsAsync(account,default);
         var executor=new LocalSkillsExecutor(store,new SlotSkillsCatalog(),new ProgressionCatalog(),new FoundationExecutor());
         string initial=Facts();
-        var abandoned=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default);
+        var abandoned=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,12),Context(account,assets),default);
         Check.True(abandoned.Prepared is not null);
-        using(abandoned.Prepared!)Check.Equal((ushort)14,((LocalGameplayOutcome)abandoned.Prepared!.Success.Outcome!).Account.Selected!.Gameplay.Skills.Single(s=>s.Id==10).Slot);
+        using(abandoned.Prepared!)Check.Equal((ushort)12,((LocalGameplayOutcome)abandoned.Prepared!.Success.Outcome!).Account.Selected!.Gameplay.Skills.Single(s=>s.Id==10).Slot);
         Check.Equal(initial,Facts());Check.Equal((ushort)8,account.Selected!.Gameplay.Skills.Single(s=>s.Id==10).Slot);
         Sql("CREATE TRIGGER synthetic_slot_failure BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'synthetic skill slot failure'); END;");
-        var failed=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default);
+        var failed=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,12),Context(account,assets),default);
         Check.True(failed.Prepared is null);var failure=(LocalGameplayOutcome)failed.Outcome!;
         Check.Equal(LocalGameplayStatus.PersistenceFailure,failure.Result);Check.True(failure.StateChanges.IsEmpty);Check.Equal(initial,Facts());
         Sql("DROP TRIGGER synthetic_slot_failure");
-        var moved=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,14),Context(account,assets),default));
+        var moved=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(0,8,12),Context(account,assets),default));
         Check.Equal(LocalGameplayStatus.Slotted,moved.Result);account=moved.Account;assets=moved.Assets!;
-        AssertSaved(14,2);Check.Equal((ushort)100,account.Selected!.Gameplay.Progression.Sp);
-        var returned=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(1,14,5),Context(account,assets),default));
-        account=returned.Account;assets=returned.Assets!;AssertSaved(5,2);
+        AssertSaved(12,2);Check.Equal((ushort)100,account.Selected!.Gameplay.Progression.Sp);
+        var returned=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(1,12,13),Context(account,assets),default));
+        account=returned.Account;assets=returned.Assets!;AssertSaved(13,2);
         var stale=account;
         await store.ReleaseOwnerAsync(account.OwnerGuid,default);
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
         using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default)){select.Commit();account=select.Proposed;}
         assets=await store.ReadAssetsAsync(account,default);
-        Check.True(account.Selected!.Gameplay.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,5),new(11,1,2),new(12,1,102)}));
+        Check.True(account.Selected!.Gameplay.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,13),new(11,1,2),new(12,1,102)}));
         Check.Equal((ushort)100,account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)0,account.Selected.Gameplay.Progression.Tp);
-        var swapped=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(255,5,2),Context(account,assets),default));
-        account=swapped.Account;assets=swapped.Assets!;AssertSaved(2,5);
+        var swapped=Commit(await executor.ExecuteAsync(new LocalSkillSlotCommand(255,13,2),Context(account,assets),default));
+        account=swapped.Account;assets=swapped.Assets!;AssertSaved(2,13);
         string committed=Facts();
-        var oldOwner=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,5,14),Context(stale,returned.Assets),default);
+        var oldOwner=await executor.ExecuteAsync(new LocalSkillSlotCommand(0,13,14),Context(stale,returned.Assets),default);
         Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)oldOwner.Outcome!).Result);Check.True(oldOwner.Prepared is null);Check.Equal(committed,Facts());
         void Sql(string statement)
         {

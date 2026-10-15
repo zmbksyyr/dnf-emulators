@@ -140,12 +140,18 @@ internal static partial class GameplayFullFlowTests
         // buy its level15 rank. An absent ID has the separate native error21.
         await Reject(Convert.FromHexString("01011A01000100"),18,29,217);
         await Reject(Convert.FromHexString("0001FFFF000100"),20,29,21);
+        // Both final shortcut positions accept active skills; swapping them
+        // preserves the entire learned set and both displayed NOTI19 trees.
+        await Move(Convert.FromHexString("00020CFFFFFFFF00D4188AE0"),[1,0,2,12],22,12,5);
+        await Move(Convert.FromHexString("01050DFFFFFFFF00D4188AE0"),[1,1,5,13],24,12,13);
+        await Move(Convert.FromHexString("FF0C0DFFFFFFFF00D4188AE0"),[1,255,12,13],26,13,12);
+        await Reject(Convert.FromHexString("00660CFFFFFFFF00D4188AE0"),28); // Passive cannot replace an active shortcut.
         string committed=CharacterFacts(f.Database);
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnected=await f.Open();await LocalEntryTests.List(reconnected);
-        var restored=await SelectTown(f,reconnected,id,22);Projection(restored.Single(p=>p.Opcode==19).Body,2,5);
+        var restored=await SelectTown(f,reconnected,id,30);Projection(restored.Single(p=>p.Opcode==19).Body,13,12);
         Check.Equal(committed,CharacterFacts(f.Database));
-        Check.True(f.Character.Gameplay.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,2),new(11,1,5),new(12,1,102)}));
+        Check.True(f.Character.Gameplay.Skills.SequenceEqual(new LocalLearnedSkill[]{new(10,2,13),new(11,1,12),new(12,1,102)}));
         Check.Equal((ushort)13,f.Character.Gameplay.Progression.Sp);Check.Equal((ushort)0,f.Character.Gameplay.Progression.Tp);
         async Task Move(byte[] request,byte[] ack,ushort seq,byte active,byte other)
         {
