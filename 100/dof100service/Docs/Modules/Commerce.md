@@ -1,5 +1,7 @@
 # 普通商店与邮件
 
+普通栏使用物品20当前返回专用失败回复，不执行使用效果、不扣物品或钱包，避免客户端pending use残留后阻断魔法封印装备操作及分解。重复使用同样明确拒绝；畸形或未知物品栏请求关闭连接，不伪造目标库存。包体及原生释放链见[协议](../Protocol.md#普通物品使用20的拒绝回复)。这不表示药水等普通消耗品效果已接入；客户端UI仍待游戏内验收。
+
 本模块接入当前五层源码和已有 `GameSession` 串行 owner。入口为 [Game 业务](../../Server/src/Serve100.Game/LocalCommerceExecutor.cs)、[只读目录](../../Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.cs)、[普通模板](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfItemTemplates.cs)、[协议](../../Server/src/Serve100.Protocol/LocalCommercePackets.cs)与 [Host 路由](../../Server/src/Serve100.Host/LocalCommerceModule.cs)。所有资产、钱包、邮件与领取状态复用 `PrepareGameplayChangeAsync` 的同一 SQLite 事务，没有另一套账号 owner 或发奖数据库。
 
 ## 实际范围

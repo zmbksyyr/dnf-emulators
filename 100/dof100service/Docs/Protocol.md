@@ -44,6 +44,14 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。宠物槽26使用专用尾字段，装扮还需socket/color条件块，由特殊资产模块维护。
 
+## 普通物品使用20的拒绝回复
+
+C2S/Game/class1/opcode20使用U32小端长度加protobuf。当前只识别原生发送器按序写出的三个varint字段：2为物品栏类别（仅0普通栏），3、4保留为Parameter3/Parameter4，不据数值推断或执行使用效果；长度必须完整匹配，未知类别、字段、截断和UInt32溢出走协议错误并关闭连接，不向原生指针查询回显未经核对的类别。现场解码包体`06 00 00 00 10 00 18 01 20 00`此前因UnsupportedOpcode没有回复。
+
+有效请求明确失败且不提交资产命令，S2C/class1/20为`00 00 00 04 00 00 00 08 00 10 00`：公共U8失败、U16错误0，再U32长度4、protobuf字段1=普通栏0、字段2=错误0。不能只发公共三字节失败前缀：专用消费者失败时也无条件读长度和protobuf，并按字段1取得库存对象，弹出一次pending use。重复请求每次回复失败，不扣物品或钱包。字段2=0进入无特殊消息的通用失败分支，未冒充成功或已实现药水效果。
+
+依据为下节同SHA256、基址的匹配客户端原始字节：RVA03B2D870发送器、00152B80序列化字段2/3/4、03B2DAF3发送20、03B2DB02将9加入库存pending；分解入口03B2A605..03B2A71B检查pending并显示dstr1659“正在使用物品栏”。033CD036..033CD044注册ACK20到033C4310，033C43BC读取U32长度、033C43FA解析protobuf；001503C0将字段1/2写对象+20/+24，033C456F..033C457E失败仍按类别调用03B1F420，03B1F430..03B1F43D弹出pending。公共解析仍由03A41FD2/03A4201E消费失败前缀。原始字节、有界Capstone分析和dstr定向解码留仓库外；REA doctor因Node22.17不满足版本要求、缺完整JDK21失败，未取得新的Ghidra结果。自动TCP验证拒绝后继续393解封及26分解，不代表客户端UI已验收，UI为NOT_OBSERVED。
+
 ## 魔法封印393
 
 C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U16；金币模式scrollSlot=FFFF。原生发送03B2CF28..03B2CF61和本地失败帧`20 00 FF FF`分别确认编号、字段与槽32；旧服务端记录UnsupportedOpcode，之前未接入。地址为RVA，研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000。依据为同哈希原字节/有界反汇编；REA环境检查缺JDK21且Node版本不足，没有成功Ghidra反编译结果。

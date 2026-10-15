@@ -19,12 +19,23 @@ internal static partial class CommerceTests
     {
         foreach(var test in DisassemblyMaterialTests.Cases())yield return test;
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
+        yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void ItemUseWire()
+    {
+        Check.Equal(new LocalItemUseRequest(0,1,0),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("06000000100018012000")));
+        Check.Equal(new LocalItemUseRequest(0,300,255),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("08000000100018AC0220FF01")));
+        Check.Bytes(Convert.FromHexString("0000000400000008001000"),LocalItemUsePackets.OrdinaryRejected());
+        foreach(string hex in new[]{"","0600000010001801","05000000100018012000","0700000010001801200000",
+            "06000000100118012000","06000000100018011800","06000000100018012080",
+            "0A000000100018FFFFFFFF102000","0B0000001000188080808080002000"})
+            Check.Throws<ProtocolException>(()=>LocalItemUsePackets.ReadOrdinary(Convert.FromHexString(hex)));
+    }
     private static void Wire()
     {
         var buy=LocalCommercePackets.ReadBuy(Convert.FromHexString("7856341201000000020000000100000000"));

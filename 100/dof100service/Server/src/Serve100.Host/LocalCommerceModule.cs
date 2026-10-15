@@ -9,13 +9,25 @@ public static class LocalCommerceModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{21,22,26,64,95,96,134,160,393,510})
+        foreach(ushort opcode in new ushort[]{20,21,22,26,64,95,96,134,160,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            if(opcode==20)
+            {
+                // No use effect is implemented here. Reject without submitting an asset command.
+                // Malformed/unknown inventories follow the connection's protocol-error path;
+                // never echo an unchecked inventory into the native callback's pointer lookup.
+                var use=LocalItemUsePackets.ReadOrdinary(packet.Body);
+                const string reason="Ordinary item use effect is not implemented";
+                await context.RecordResultAsync("LocalItemUseRejected",System.Text.Json.JsonSerializer.Serialize(new
+                    {Opcode=opcode,use.List,use.Parameter3,use.Parameter4,Reason=reason,ClientUI="NOT_OBSERVED"}));
+                await Ack(LocalItemUsePackets.OrdinaryRejected());
+                return new("LocalItemUseRejected",reason);
+            }
             LocalCommerceCommand command;
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
