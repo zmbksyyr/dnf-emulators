@@ -28,7 +28,9 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 匹配客户端的普通怪物发出原生死亡报告后，启动器在每帧绘制入口将该等待确认阶段视为隐藏，避免服务端确认到达前继续显示死亡残影。此为本服显示政策：原生状态更新、死亡上报、超时恢复与 NOTI38 消费保持原路径；不提前确认死亡。只读检查 type/key/death/HP getter 与两种已核验 HP setter 的完整虚表 profile，玩家、NPC、代理及未知对象继续使用原来的可见位比较。原可见位为隐藏时也保留该结果。
 
-安装需核验绘制、死亡发送和重试入口的原字节；暂停当前启动器所属客户端，活动绘制指令或栈仍存在时延后安装，写入失败恢复并复验原字节。日志 `MONSTER_DEATH_WAIT_HIDDEN` 只表示安装成功，游戏内显示仍需用户验收。候选可运行 `DNF100Launcher.exe --self-test-monster-death-visibility` 验证签名拒绝、活动帧判断、未知对象回退，以及合成 Win64 CMP/CALL 的分支、寄存器、栈与只读状态；该自测不启动游戏。
+在上述等待阶段之前，已核验普通怪物进入原生死亡状态（state 5）或原生 64 位 HP≤0 时即跳过独立描边层，取消死亡时的短暂轮廓白边，并覆盖致命一击后尚未切入死亡状态的过渡帧；主体倒地动画与淡出仍继续。这是本服显示政策，零 HP 的初始化、复活或形态切换阶段也不绘制该层，不改变其生命周期。描边判断额外核对 state getter 虚表入口，并调用原生受保护状态与 HP 读取，保留校验失败的原生诊断语义，不直接读取加密字段或改写角色状态。HP>0 且尚未进入死亡状态的受击描边、玩家、NPC、代理及未知 profile 保留原行为；此规则不关闭仍有 HP 时的受击闪光。
+
+安装需核验两处绘制入口、完整 state/HP getter、死亡状态分支、死亡发送和重试入口的原字节；暂停当前启动器所属客户端，活动绘制指令或栈仍存在时延后安装，两处写入失败均恢复并复验原字节。日志 `MONSTER_DEATH_WAIT_HIDDEN` 和 `MONSTER_DEATH_OUTLINE_DISABLED` 只表示安装成功，游戏内显示仍需用户验收。候选可运行 `DNF100Launcher.exe --self-test-monster-death-visibility` 验证签名拒绝、活动帧判断、未知对象回退，以及合成 Win64 CMP/CALL 的分支、寄存器、XMM、shadow space、栈对齐与角色状态；该自测不启动游戏。
 
 重复客户端检查按配置目录中 `DNF.exe` 的完整路径匹配；其他目录的同名进程只记录 `UNRELATED_DNF_IGNORED`，不阻止本次启动，也不附加或结束它们。路径无法核实时不认作本项目已运行客户端；同路径仍保留防止重复启动。可运行 `DNF100Launcher.exe --self-test-client-scope` 验证目录隔离和只读进程路径查询，该自测不启动游戏。
 

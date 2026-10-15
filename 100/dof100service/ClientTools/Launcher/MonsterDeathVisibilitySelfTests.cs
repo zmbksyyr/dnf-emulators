@@ -36,7 +36,11 @@ internal static class MonsterDeathVisibilitySelfTests
             Check(MonsterDeathVisibilityCompatibility.HasActiveFrame(Image, Image + 0x3BCC7A0, stack), "renderer callee return defers installation");
             BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), Image + 0x3C6C0FD);
             Check(!MonsterDeathVisibilityCompatibility.HasActiveFrame(Image, Image + 0x3C6C0FD, stack), "completed renderer permits installation");
+            Check(MonsterDeathVisibilityCompatibility.HasActiveFrame(Image, Image + 0x3BCD1F3, []), "active outline renderer defers installation");
+            BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), Image + 0x3BCD310);
+            Check(MonsterDeathVisibilityCompatibility.HasActiveFrame(Image, Image + 0x4DCB7B0, stack), "outline draw callee defers installation");
             Execute(Check);
+            MonsterDeathOutlineSelfTests.Execute(Check);
             Console.WriteLine($"Monster death visibility self-test: {count}/{count}; synthetic Win64 CMP/CALL and actor profiles; no game launched");
             return 0;
         }
