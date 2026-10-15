@@ -21,11 +21,28 @@ internal static partial class CommerceTests
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
         yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
+        yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void EquipmentValue()
+    {
+        // Matched 100070719 uses item value136960 and skill-level value2 in this container.
+        const string skill="[all skill item container]\n[all skill item]\n[skill apply condition]\n[value]\n2\n[/skill apply condition]\n[/all skill item]\n[/all skill item container]\n";
+        var catalog=FixtureCatalog(equipment:true,equipmentSuffix:skill);
+        Check.Equal(20u,catalog.SalePrice(20));
+        Check.Equal(2u,catalog.DisassemblyRewards(20,new Random(1))[10]);
+        var fallback=FixtureCatalog(equipment:true,equipmentSuffix:skill,change:(texts,_)=>
+            texts["equipment/local.equ"]=texts["equipment/local.equ"].Replace("[value]\n100\n",""));
+        Check.Equal(20u,fallback.SalePrice(20));
+        Check.Equal(2u,fallback.DisassemblyRewards(20,new Random(1))[10]);
+        Check.Equal(20u,FixtureCatalog(equipment:true,equipmentSuffix:"[detail explain]\n`description\n[value]\n999999\n`\n"+skill).SalePrice(20));
+        foreach(string suffix in new[]{skill+"[value]\n200\n",skill+"[price]\n200\n",
+            skill.Replace("[/all skill item container]\n",""),"[/all skill item container]\n", "[all skill item container]\n"+skill})
+            Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:suffix).PreheatItem(20));
+    }
     private static void ItemUseWire()
     {
         Check.Equal(new LocalItemUseRequest(0,1,0),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("06000000100018012000")));

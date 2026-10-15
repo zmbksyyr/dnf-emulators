@@ -61,4 +61,31 @@ internal sealed class CommerceResourceTexts
     }
     public static double[] Numbers(string text)=>Regex.Matches(text,@"-?\d+(?:\.\d+)?",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Select(m=>double.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
     public static double Number(string text,string tag,double fallback=0)=>Numbers(Section(text,tag)).FirstOrDefault(fallback);
+    // Equipment skill containers have their own [value] (for example, skill levels).
+    // They are not the item's monetary value. Keep duplicate monetary fields invalid.
+    public static double ItemValue(string text)
+    {
+        var fields=new GiftResourceScript(text).Fields;
+        string? value=null,price=null;bool skills=false;
+        foreach(var field in fields)
+        {
+            if(field.Name=="all skill item container")
+            {
+                if(skills)throw new InvalidDataException("Nested equipment skill container");
+                skills=true;continue;
+            }
+            if(field.Name=="/all skill item container")
+            {
+                if(!skills)throw new InvalidDataException("Unmatched equipment skill container");
+                skills=false;continue;
+            }
+            if(skills)continue;
+            if(field.Name is not ("value" or "price"))continue;
+            ref string? target=ref (field.Name=="value"?ref value:ref price);
+            if(target is not null)throw new InvalidDataException("Ambiguous commerce field: "+field.Name);
+            target=field.Value;
+        }
+        if(skills)throw new InvalidDataException("Unterminated equipment skill container");
+        return Numbers(value??"").FirstOrDefault(Numbers(price??"").FirstOrDefault(-1));
+    }
 }

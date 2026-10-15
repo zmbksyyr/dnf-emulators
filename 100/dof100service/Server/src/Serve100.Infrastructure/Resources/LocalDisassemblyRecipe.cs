@@ -19,7 +19,7 @@ internal sealed record LocalDisassemblyRecipe(uint Cube,uint Cubes,ImmutableArra
             if(CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(block.Groups[1].Value,"input index")).Contains(template))
                 throw new InvalidDataException("Independent disassembly recipe is unsupported");
         int rarity=checked((int)CommerceResourceTexts.Number(item,"rarity",-1)),level=Math.Max(1,checked((int)CommerceResourceTexts.Number(item,"minimum level",1)));
-        double value=CommerceResourceTexts.Number(item,"value",CommerceResourceTexts.Number(item,"price",-1));
+        double value=CommerceResourceTexts.ItemValue(item);
         var constants=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(config,"cube creation const"));
         if(rarity<0 || rarity+1>=constants.Length || constants.Any(x=>!double.IsFinite(x)) || constants[0]<=0 || constants[rarity+1]<0 || value<=0)
             throw new InvalidDataException("Disassembly base parameters are invalid");
