@@ -63,6 +63,8 @@ S2C1登录正文offset3的U8由03387BAA读取、03387E0B..47交给03A56400写gam
 
 新决斗投影复用actor、位置22、区域23和场景24构造；自由及排位初始投影town10/area0，坐标474/234来自Fair_PVP.twn gate及可移动矩形，是本服有资源依据的选择，不声称原服默认。02367FA0在type8、town10、area4显示UI53 SizkiStudioWindow并隐藏UI54主大厅，其他区域反向切换；area4不能按主大厅处理。新链NOTI124发送完整U32(0)：03426BD0读取后交0503F650写manager+88，字段语义未命名，0是本服opaque默认；普通旧投影另行保留。NOTI41消费者0340D0B0先读U16数量，零数量无尾，故初始空大厅使用`00 00`。不在新链发送NOTI120，它是PVP_REVIVE而非入场通知。当前包序为本服实现方案，未获得原服成功全序或客户端UI验收。
 
+完整玩法初始化在上述决斗大厅基础包之后，由任务模块发送561、21、356，再由技能模块发送19恢复已保存的技能与SP/TP。仅首次120/143返回DuelLoading时发送，重复同步不追加这组快照。19沿用普通技能的既有完整格式；对应业务门禁见[技能](../Modules/Skills.md#学习退还与快捷栏)。
+
 ## 单人AI决斗
 
 实现见[LocalArcadePackets](../../Server/src/Serve100.Protocol/LocalArcadePackets.cs)，业务边界见[Entry](../Modules/Entry.md#单人ai决斗)。以下C为C2S/class1，ACK为S2C/class1，N为S2C/class0；长度为解码正文，整数均小端，沿用原帧sequence及CRC规则。

@@ -62,9 +62,14 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalGameplayStatus.LeaseLost);
         if(account.Selected is not {} selected)return Reject(LocalGameplayStatus.Rejected,"No selected character");
         bool initialize=command is LocalGameplayInitializeCommand;
+        // Duel lobbies deliberately retain Selected, so the general town asset
+        // gate cannot authorize skills here. Keep this exception local to skills.
+        bool duelLobby=CanEditInDuelLobby(account,context.Snapshot.Get<LocalChannelState>(),
+            context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>(),
+            context.Snapshot.Get<LocalArcadeState>());
         if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
-            : !LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires the selected initialization phase or a ready town");
+            : !duelLobby&&!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
+            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires initialization, a ready town or an idle duel lobby");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
@@ -106,6 +111,12 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         catch(InvalidDataException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message);}
         catch(OverflowException){return Reject(LocalGameplayStatus.Rejected,"Gameplay value exceeds native limits");}
     }
+    private static bool CanEditInDuelLobby(LocalAccountSnapshot account,LocalChannelState? channel,
+        LocalDungeonState? dungeon,LocalTownRecovery? recovery,LocalArcadeState? arcade)=>
+        account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
+        &&channel is {Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel,Ready:true,Position.Town:10}
+        &&dungeon is not {Phase:not LocalDungeonPhase.Idle}
+        &&recovery?.Current(account)!=true&&arcade is not {Closed:false};
 }
 
 // A complete immutable outcome is read and validated before the session commits.
