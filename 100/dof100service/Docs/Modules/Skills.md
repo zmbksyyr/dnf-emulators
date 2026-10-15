@@ -18,7 +18,11 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 
 ## 学习、退还与快捷栏
 
-普通SP技能支持一次批量学习或退还等级。请求允许tree0/1/255、mode0，技能ID在批次内唯一；三个context操作同一已保存普通集合，成功ACK回显请求context，NOTI19向两个显示context投影相同集合。客户端context1是实际显示状态，不是原生自动镜像；本服尚未提供两套独立build。TP技能、固定等级技能、特殊购买消耗及feature技能拒绝。TP随实际升级按表取得并持久化投影，但尚未提供TP消费或独立技能树。
+普通SP技能支持一次批量学习或退还等级。请求允许tree0/1/255、mode0（手动）或1（自动），两种模式使用相同资格与成本校验，技能ID在批次内唯一；三个context操作同一已保存普通集合，成功ACK回显请求context，NOTI19向两个显示context投影相同集合。客户端context1是实际显示状态，不是原生自动镜像；本服尚未提供两套独立build。TP技能、固定等级技能、特殊购买消耗及feature技能拒绝。TP随实际升级按表取得并持久化投影，但尚未提供TP消费或独立技能树。
+
+普通初始化与自动加点先接收C2S483，tree只允许0/1，action0为初始化、1为初始化后自动学习；决斗action2/3拒绝。[重置规则](../../Server/src/Serve100.Game/LocalSkillResetRules.cs)从已保存的等级退还可购买普通等级，保留技能定义、初始角色和当前转职觉醒授予的免费等级，以及特殊技能、TP与保留技能的位置。退款复用现有逐级成本和任务折扣，不按角色等级重算终身SP，也不补历史授予；未知技能不能产生退款，最终前置关系不合法或余额溢出则整次拒绝。重复初始化没有变化时不写库、不增加SP。重置在原owner与共享资产事务内提交。
+
+初始化成功先发送已提交的完整NOTI19，再发送ACK483；客户端随后按原版职业自动方案产生C2S29 mode1增量请求。初始化业务拒绝或保存失败也先投影当前技能再回复失败，释放客户端等待状态；旧owner失效不继续投影。重置和后续学习是两个独立事务，后续学习失败时保留已经完成的重置及返还SP。当前范围是普通SP初始化和自动学习，不开放决斗、TP消费或未闭合的C2S778附属方案数据。
 
 每个普通技能按本职业PVF清单、角色等级、`required level range`、最大等级与分支上限核对资格；`skill fitness growtype`及`skill fitness second growtype`是分类数据，不能用集合Contains覆盖显式分支上限。`GrowType`低四位为分支、高四位为觉醒阶段；本模块不会因学习请求改变职业或分支。例如鬼连斩282要求15级、每2级增加一阶资格、首级20SP，资源明确给分支0和5各50级上限；fitness仅列5不能阻止未转职首学。邻近鬼步283的分支0上限为0，仍拒绝。逐级按 `purchase cost` 计价，短表最后一项沿用至后续等级。退还不能低于PVF免费授予等级，余额不足、SP溢出、槽耗尽或任一条非法均拒绝整个批次。
 
@@ -51,6 +55,7 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 | 原生操作 | 当前边界与投影 |
 | --- | --- |
 | C2S29 | `3+4*n`或再加4字节未知尾；tree/count、ID/退还标志/等级增量、mode逐项校验；成功ACK含实际SP/TP及改变行，失败为0+U16错误码 |
+| C2S483 | 正文恰好2字节：tree:U8、action:U8；成功ACK为`01 tree automatic:U8`，失败为`00 error:U16`；当前已初始化角色无论成功或业务失败均先发送NOTI19，再发送ACK483 |
 | C2S28 | 完整12字节：context/source/destination各U8、contextIndex:I32、mode:U8、检查尾:U32；普通本人为index=-1/mode0；成功ACK为`01 context source destination`，失败为`00 error:U16`；保留检查尾，不以其授予其他业务权限 |
 | NOTI19 | 长度前缀protobuf，完整等级、位置、SP/TP；同一普通集合镜像到两个原生显示树，不提供两套独立存档 |
 | Actor Mode1 | 统一 `LocalSpecialAssetsModule.Decorate` 从实际Gameplay填已学集合，完整ID/等级镜像到两树；快捷位另由NOTI19提供，普通/特殊穿戴或回城重建保留该集合 |
@@ -62,6 +67,10 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 同一分析输入的op29发送RVA `03F6DD1C`先调用购买准入`03F62F50`，主分支上限读取于`03F63085`、比较于`03F630E3`，达到主上限后才检查 `runtime+2A8+branch*24+(stage-1)*8` 副上限；通过后才构造学习请求。普通购买准入不按fitness集合成员拒绝，等级函数`03F5CBF3`计算`base+(rank-1)*interval`。18项觉醒上限parser `05877B71`按阶段外循环、分支内循环写入；旧12项parser为 `05877C2D`，loader `03F678F9`归入每分支三个副上限。折扣parser `05878049`读取任务ID和逐级折扣，loader `03F6C1F4`搬入运行时，购买准入 `03F632A5..03F6336A`核对任务完成并扣减成本。第三觉醒gate parser `058789A6`读取整数/布尔对，loader `03F6CFA0`建立运行时map；消费者缺口及本服策略见上文。
 
 ## 验证边界
+
+同一SHA256分析输入的初始化发送RVA `0373E240`、ACK483消费者 `03722990` 与窗口tick `0373A7E1` 表明：ACK只设置显示树及自动学习标志，不返还SP；NOTI19尾部调用 `0373EF80` 解除等待，自动学习算法 `039D23F0` 随后构造mode1增量请求。ACK29消费者 `0339EECD` 识别mode1，尾部自行解除技能窗口等待；其附属C2S778的未知字段不作为技能购买成功依据。本版日志实际出现483正文`0001`被记录为UnsupportedOpcode且未回复，与该等待路径一致。以上是原始字节与汇编核对，原始输出留在仓库外，不代表客户端UI验收。
+
+[重置规则测试](../../Server/tests/Serve100.Tests/LocalGameplayRulesTests.SkillReset.cs)覆盖免费等级、折扣、特殊技能/TP保留、重复、未知技能、依赖与溢出拒绝；[自动加点TCP测试](../../Server/tests/Serve100.Tests/GameplayFullFlowTests.SkillAuto.cs)覆盖483→NOTI19→ACK483→29 mode1的实际帧顺序、保存失败回滚、重复不写、非法模式和重连存档。自动加点按钮及实际职业方案效果为NOT_OBSERVED，由游戏内验收确认。
 
 [LocalGameplayRulesTests](../../Server/tests/Serve100.Tests/LocalGameplayRulesTests.cs)覆盖批次前置、退还免费等级、拒绝特殊模式、成长/疲劳边界、独立协议字节、严格PVF形状、一次性初始化和隔离SQLite重连。`f1f8f90`专项验证为Release零警告/错误、7项通过，并实际只读预热16职业的默认技能；这只证明相应代码身份的资源兼容。最终整包basic/full及组合流程以绑定候选提交、BuildId和DLL的交付报告为准。新增技能学习、快捷栏、升级数值及施放的原生客户端UI均为NOT_OBSERVED，Sent不作为PASS。
 

@@ -13,6 +13,7 @@ public static class LocalSkillsModule
                 ?new(route.Key,new InitializationHandler(route.Value)):route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler());
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler());
     }
     private sealed class InitializationHandler(IFrameHandler entry) : IFrameHandler
     {
@@ -37,15 +38,29 @@ public static class LocalSkillsModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            SessionCommand command;byte tree=0,source=0,destination=0;
+            SessionCommand command;byte tree=0,source=0,destination=0,resetAction=0;
             if(packet.Opcode==29)
             {var dto=LocalSkillsPackets.ReadTraining(packet.Body);command=new LocalSkillTrainCommand(new(dto.Tree,dto.Mode,dto.Entries.Select(r=>new LocalSkillTrainingEntry(r.Id,r.Levels,r.Refund)).ToImmutableArray()));}
+            else if(packet.Opcode==483)
+            {var dto=LocalSkillsPackets.ReadReset(packet.Body);tree=dto.Tree;resetAction=dto.Action;command=new LocalSkillResetCommand(tree,resetAction);}
             else{var dto=LocalSkillsPackets.ReadSlot(packet.Body);(tree,source,destination)=dto;
                 command=new LocalSkillSlotCommand(tree,source,destination,dto.ContextIndex,dto.Mode);}
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill executor returned an unexpected result");
             await context.RecordResultAsync("LocalSkills"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new {outcome.Reason,outcome.Error,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            if(packet.Opcode==483 && outcome.Account.Selected is {Gameplay.Initialized:true} resetCharacter)
+            {
+                // The native ACK arms the UI's PVF auto-allocation and subsequent
+                // C2S29 mode1. Publish the committed reset/SP snapshot before it.
+                // NOTI19 also releases the window's pending state after refusal.
+                await ProjectAsync(context,packet.Sequence,resetCharacter,token);
+                byte[] resetReply=outcome.Result is LocalGameplayStatus.SkillsReset or LocalGameplayStatus.Unchanged
+                    ?LocalSkillsPackets.ResetAccepted(tree,resetAction==1):LocalSkillsPackets.Rejected(outcome.Error);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,483,packet.Sequence,
+                    resetReply),token);
+                return new("LocalSkills"+outcome.Result,outcome.Reason);
+            }
             byte[] body=outcome.Result is LocalGameplayStatus.Rejected or LocalGameplayStatus.PersistenceFailure ?LocalSkillsPackets.Rejected(outcome.Error)
                 :packet.Opcode==28?LocalSkillsPackets.SlotAccepted(tree,source,destination)
                 :outcome.Training is {} training?LocalSkillsPackets.TrainingAccepted(training.Tree,training.Sp,training.Tp,Rows(training.Changed),training.Mode)

@@ -160,7 +160,7 @@ public static class LocalSkillsRules
     {
         if(!profile.Initialized || job>15 || level==0 || profile.Progression.GrowType>0x3f || (profile.Progression.GrowType&15)>5)
             throw new LocalSkillRuleException("Character gameplay is not initialized",7);
-        if(request.Tree is not (0 or 1 or 255) || request.Mode!=0 || request.Entries.IsDefaultOrEmpty || request.Entries.Length>255
+        if(request.Tree is not (0 or 1 or 255) || request.Mode>1 || request.Entries.IsDefaultOrEmpty || request.Entries.Length>255
             || request.Entries.Any(e=>e is null || e.Id==0 || e.Levels==0) || request.Entries.Select(e=>e.Id).Distinct().Count()!=request.Entries.Length)
             throw new LocalSkillRuleException("Alternate trees/modes or invalid training batch are unsupported",7);
         Validate(profile.Skills);

@@ -14,6 +14,7 @@ internal static partial class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        foreach(var test in SkillResetCases())yield return test;
         yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
         yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
@@ -81,7 +82,9 @@ internal static partial class LocalGameplayRulesTests
         var learned=profile with {Skills=plan.Skills,Progression=profile.Progression with {Sp=plan.Sp}};
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,learned,new(0,0,[new(10,1,true)]),catalog));
         var refund=LocalSkillsRules.Train(0,10,learned,new(255,0,[new(10,1,true),new(11,1,true)]),catalog);Check.Equal((ushort)100,refund.Sp);Check.Equal(1,refund.Skills.Length);
-        foreach(var request in new[]{new LocalSkillTrainingRequest(2,0,[new(10,1,false)]),new(0,1,[new(10,1,false)]),new(0,2,[new(10,1,false)]),new(0,0,[new(12,1,true)]),new(0,0,[new(10,1,false),new(10,1,false)])})
+        var automatic=LocalSkillsRules.Train(0,10,profile,new(0,1,[new(11,1,false),new(10,1,false)]),catalog);
+        Check.Equal((byte)1,automatic.Mode);Check.Equal(plan.Sp,automatic.Sp);Check.True(plan.Skills.SequenceEqual(automatic.Skills));
+        foreach(var request in new[]{new LocalSkillTrainingRequest(2,0,[new(10,1,false)]),new(0,3,[new(10,1,false)]),new(0,2,[new(10,1,false)]),new(0,0,[new(12,1,true)]),new(0,0,[new(10,1,false),new(10,1,false)])})
             Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,profile,request,catalog));
         SkillError(217,()=>LocalSkillsRules.Train(0,10,profile,new(0,0,[new(10,6,false)]),catalog));
         Check.Throws<LocalSkillRuleException>(()=>LocalSkillsRules.Train(0,10,Profile(0),new(0,0,[new(10,1,false)]),catalog));
@@ -154,6 +157,13 @@ internal static partial class LocalGameplayRulesTests
     }
     private static Task Wire()
     {
+        var reset=LocalSkillsPackets.ReadReset([0,1]);Check.Equal((byte)0,reset.Tree);Check.Equal((byte)1,reset.Action);
+        foreach(int length in new[]{0,1,3,6})Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ReadReset(new byte[length]));
+        Check.Equal((byte)3,LocalSkillsPackets.ReadReset([255,3]).Action);
+        Check.Bytes([1,0,1],LocalSkillsPackets.ResetAccepted(0,true));Check.Bytes([1,1,0],LocalSkillsPackets.ResetAccepted(1,false));
+        Check.Throws<ProtocolException>(()=>LocalSkillsPackets.ResetAccepted(255,false));
+        var auto=LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A00000101"));Check.Equal((byte)1,auto.Mode);
+        Check.Bytes(Convert.FromHexString("01000300000001010A00010001"),LocalSkillsPackets.TrainingAccepted(0,3,0,[new(1,10,1)],1));
         var parsed=LocalSkillsPackets.ReadTraining(Convert.FromHexString("00010A00000100AABBCCDD"));Check.Equal((ushort)10,parsed.Entries.Single().Id);Check.Equal(4,parsed.Suffix.Length);
         Check.Bytes(Convert.FromHexString("01006400000001000A00010000"),LocalSkillsPackets.TrainingAccepted(0,100,0,[new(0,10,1)]));
         Check.Equal((byte)1,LocalSkillsPackets.ReadTraining(Convert.FromHexString("01010A00000100AABBCCDD")).Tree);

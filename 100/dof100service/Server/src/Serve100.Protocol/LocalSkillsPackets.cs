@@ -10,8 +10,19 @@ public sealed record LocalSkillSlotDto(byte Tree,byte Source,byte Destination,in
         =>(tree,source,destination)=(Tree,Source,Destination);
 }
 public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level);
+public sealed record LocalSkillResetDto(byte Tree,byte Action);
 public static class LocalSkillsPackets
 {
+    public static LocalSkillResetDto ReadReset(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=2)throw new ProtocolException("Native skill reset body must contain two bytes");
+        return new(body[0],body[1]);
+    }
+    public static byte[] ResetAccepted(byte tree,bool automatic)
+    {
+        if(tree>1)throw new ProtocolException("Invalid reset skill style");
+        return [1,tree,automatic?(byte)1:(byte)0];
+    }
     public static LocalSkillTrainingDto ReadTraining(ReadOnlySpan<byte> body)
     {
         if(body.Length<3)throw new ProtocolException("Skill training header is truncated");
@@ -24,7 +35,7 @@ public static class LocalSkillsPackets
             int at=2+4*i;ushort id=BinaryPrimitives.ReadUInt16LittleEndian(body[at..]);byte refund=body[at+2],levels=body[at+3];
             if(id==0 || refund>1 || levels==0)throw new ProtocolException("Invalid skill training row");rows[i]=new(id,levels,refund==1);
         }
-        byte mode=body[length-1];if(mode!=0 || rows.Select(r=>r.Id).Distinct().Count()!=count)throw new ProtocolException("Unsupported skill mode or duplicate rows");
+        byte mode=body[length-1];if(mode>1 || rows.Select(r=>r.Id).Distinct().Count()!=count)throw new ProtocolException("Unsupported skill mode or duplicate rows");
         return new(body[0],mode,rows,body[length..].ToArray());
     }
     public static LocalSkillSlotDto ReadSlot(ReadOnlySpan<byte> body)
@@ -37,7 +48,7 @@ public static class LocalSkillsPackets
     }
     public static byte[] TrainingAccepted(byte tree,ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> changed,byte mode=0)
     {
-        if(changed.Count>255 || tree is not (0 or 1 or 255) || mode!=0 || changed.Any(r=>r.Slot>254 || r.Id==0))throw new ProtocolException("Invalid skill ACK projection");
+        if(changed.Count>255 || tree is not (0 or 1 or 255) || mode>1 || changed.Any(r=>r.Slot>254 || r.Id==0))throw new ProtocolException("Invalid skill ACK projection");
         var w=new PacketWriter(9+changed.Count*5).U8(1).U8(tree).U16(sp).U16(tp).U8((byte)changed.Count);
         foreach(var row in changed)w.U8((byte)row.Slot).U16(row.Id).U8(row.Level).U8(0);
         return w.U8(mode).Bytes();
