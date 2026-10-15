@@ -32,6 +32,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
         yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
+        yield return("Gameplay duel quest projection TCP preserves active tasks across both channels bootstrap replay and town return",DuelQuestProjection);
         yield return("Gameplay synthetic real TCP unbound skill swap clear shortcut and refused move persist through reconnect",SkillSlots);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
         yield return("Gameplay mixed SP TP training TCP rollback reset and reconnect",TpSkillsTcp);
@@ -813,7 +814,7 @@ internal static partial class GameplayFullFlowTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -830,11 +831,13 @@ internal static partial class GameplayFullFlowTests
                 "[town movable area]\n1 193 80 160 -1 -1 1040 157 90 185 38 0\n[/town movable area]");
             if(tournament)towns=new TournamentTownRoutes(towns);
             var reward=new LocalItemTemplate(RewardItem,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
-            TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
+            const string channelScript="[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n";
+            var channels=duelChannels?LocalChannelCatalog.Parse(channelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal)):null;
+            TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,channels?.ChannelScript??Encoding.UTF8.GetBytes(channelScript),()=>server!.GamePort,channels,id=>server!.GameChannelPort(id));
             var routes=LocalRevivalModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
                 .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())))),quests))),quests)
                 .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
+            server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
@@ -851,11 +854,14 @@ internal static partial class GameplayFullFlowTests
             fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}
         }
-        public async Task<Socket> Open()
+        public async Task<Socket> Open(int channel=19)
         {
             var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
             var registration=Token.Register(socket.Dispose);_sockets.Add((socket,registration));
-            await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort,Token);await LocalEntryTests.ReadLogin(socket,Server.GamePort);return socket;
+            int port=Server.GameChannelPort(channel);await socket.ConnectAsync(IPAddress.Loopback,port,Token);
+            if(channel==19)await LocalEntryTests.ReadLogin(socket,port);
+            else Check.Bytes(LocalEntryPackets.Login((uint)port,channel==501?(byte)13:(byte)8),(await LocalEntryTests.ReadExpected(socket,1,1,0)).Body);
+            return socket;
         }
         public async ValueTask DisposeAsync()
         {
