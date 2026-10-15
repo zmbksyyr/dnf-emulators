@@ -24,7 +24,7 @@ internal static partial class CommerceIntegrationTests
         using var socket=await fixture.Open();await Enter(socket);
         var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);var source=LocalItemRules.All(before).Single();
         Check.Equal((ushort)9,source.Slot);Check.Equal((ushort)10,source.Attributes.Durability);
-        byte[] request=Convert.FromHexString("0009000100000000");
+        byte[] request=Convert.FromHexString("000900FFFF000000");
         Sql(database,"CREATE TRIGGER reject_repair_tcp BEFORE UPDATE OF attributes_json ON local_weapon_assets BEGIN SELECT RAISE(ABORT,'repair TCP rollback'); END");
         await Send(socket,23,request,971);Check.Equal((byte)0,(await Expected(socket,1,23,971)).Body[0]);
         Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));

@@ -33,7 +33,7 @@ public static class LocalEquipmentRepairRules
     }
     public static void RequireRequest(LocalEquipmentRepairCommand request)
     {
-        if(request.List is not (0 or 3) || request.Npc==ushort.MaxValue || request.Mode!=0 || request.Quick!=0
+        if(request.List is not (0 or 3) || request.Mode!=0 || request.Quick!=0
             || request.Slot==ushort.MaxValue && request.List!=0)
             throw new InvalidDataException("Only ordinary NPC full-durability equipment repair is supported");
     }

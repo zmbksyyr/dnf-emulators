@@ -10,7 +10,7 @@
       "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
       "Contract": "Docs/Modules/Equipment.md",
       "Status": "IMPLEMENTED",
-      "Evidence": "Matched native eight-byte menu sender and consumer; ordinary NPC scope; client UI NOT_OBSERVED"
+      "Evidence": "Eight-byte sender/consumer plus observed equipped/bag requests with FFFF default NPC context; current visible town repair merchant required; successful UI pending"
     },
     {
       "Transport": "Game",

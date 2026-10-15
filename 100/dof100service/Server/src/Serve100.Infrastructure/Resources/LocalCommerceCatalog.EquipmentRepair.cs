@@ -11,6 +11,15 @@ public sealed partial class LocalCommerceCatalog
     private float? _repairRate;
     public void RequireRepair(LocalCharacter character,uint npc)
     {
+        Ready();
+        // The native inventory repair entry writes FFFF when no explicit NPC
+        // context is set. It still needs a visible admitted merchant here.
+        if(npc==ushort.MaxValue)
+        {
+            if(_townScenes is not null && _repairNpcs.Any(placed=>_townScenes.HasNpc(character,placed)
+                && _merchantNpcs.Contains(placed) && _visibility!.Allows(character,placed)))return;
+            throw new InvalidDataException("Default repair has no visible admitted merchant in the current area/story phase");
+        }
         RequireNpc(character,npc);
         if(npc>=ushort.MaxValue || !_repairNpcs.Contains(npc))throw new InvalidDataException("NPC has no admitted item-shop repair menu");
     }

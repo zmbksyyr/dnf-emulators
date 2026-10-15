@@ -86,7 +86,7 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 
 ## NPC装备修理23
 
-Game/class1/C2S23是完整8字节：`list:U8, slot:U16, npc:U16, mode:U16, quick:U8`。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。只确认该原生菜单形状，7字节自动服务、FFFF NPC、非零mode/quick及特殊容器不获得付费修理资格。
+Game/class1/C2S23是完整8字节：`list:U8, slot:U16, npc:U16, mode:U16, quick:U8`。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。实际客户端的普通入口会在没有显式NPC上下文时写npcFFFF：已观察穿戴单件`030C00FFFF000000`和背包单件`000B00FFFF000000`。该哨兵由服务端核对当前区域确有可见、已准入的修理商人后接入；不是任意场景修理许可。7字节自动服务、非零mode/quick及特殊容器继续拒绝。
 
 S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, parameter0:U16`。参数0令原生消费者将目标耐久恢复到资源上限；失败为`flag0:U8,error:U16`，本轮使用通用error0，保留具体内部原因。完整成功ACK之后发布普通背包13与穿戴14绝对快照；重复成功投影不叠加耐久或重复扣款。
 

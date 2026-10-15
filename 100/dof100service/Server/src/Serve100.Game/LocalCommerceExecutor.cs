@@ -75,6 +75,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
+            if(commerce is LocalEquipmentRepairCommand repairInput)
+            {LocalEquipmentRepairRules.RequireRequest(repairInput);catalog.RequireRepair(account.Selected!,repairInput.Npc);}
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
             if(dungeonRoom is not null)

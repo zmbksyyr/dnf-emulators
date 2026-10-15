@@ -16,9 +16,9 @@ internal static class EquipmentRepairTests
         {WornSlotIsNative=id!=20,WeaponQualification=LocalWeaponQualification.None};
     internal sealed class Catalog(ushort town=39,Func<LocalEquipmentRepairDefinition,LocalEquipmentRepairDefinition>? change=null) : ILocalCommerceCatalog
     {
-        public void RequireNpc(LocalCharacter character,uint npc)=>RequireRepair(character,npc);
-        public void RequireRepair(LocalCharacter character,uint npc)
+        public void RequireNpc(LocalCharacter character,uint npc)
         {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
+        public void RequireRepair(LocalCharacter character,uint npc)=>RequireNpc(character,npc==ushort.MaxValue?1:npc);
         public LocalEquipmentRepairDefinition? FindRepair(uint id)
         {
             if(id is not (20 or 30))return null;
@@ -42,6 +42,8 @@ internal static class EquipmentRepairTests
     {
         var one=LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C000100000000"));
         Check.Equal(new LocalEquipmentRepairRequest(3,12,1,0,0),one);
+        Check.Equal(new LocalEquipmentRepairRequest(3,12,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C00FFFF000000")));
+        Check.Equal(new LocalEquipmentRepairRequest(0,11,65535,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("000B00FFFF000000")));
         Check.Equal(new LocalEquipmentRepairRequest(0,65535,1,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFF0100000000")));
         Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
         foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
@@ -67,7 +69,9 @@ internal static class EquipmentRepairTests
             ?row with {Location=3,Slot=14}:row));
         using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,worn,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
-        var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,1,0,0);var catalog=new Catalog();
+        var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,65535,0,0);var catalog=new Catalog();
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,new Catalog(38)));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account with {Selected=f.Account.Selected! with {Area=1}},before,command,catalog));
         var single=LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,1,0,0),catalog);
         Check.Equal(933L,single.Gold);Check.Equal((ushort)50,LocalItemRules.All(single).Single(row=>row.Location==3).Attributes.Durability);
         Check.Equal((ushort)10,LocalItemRules.All(single).Single(row=>row.Location==0).Attributes.Durability);
@@ -128,6 +132,9 @@ internal static class EquipmentRepairTests
         using var effective=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();catalog.PreheatItem(27601);
         var definition=catalog.FindRepair(27601)!;Check.True(definition is not null);
+        var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),38,2,0,0,0,0,"");
+        catalog.RequireRepair(character,ushort.MaxValue);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character with {Area=ushort.MaxValue},ushort.MaxValue));
         Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
         Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
         return Task.CompletedTask;
