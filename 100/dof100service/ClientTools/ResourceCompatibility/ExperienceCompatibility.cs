@@ -44,7 +44,7 @@ internal static class ExperienceCompatibility
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern nuint VirtualQueryEx(NativeHandle handle, nint address, out MemoryInformation information, nuint length);
 
-    private static Page? Query(NativeHandle handle, long address, int length)
+    internal static Page? Query(NativeHandle handle, long address, int length)
     {
         if (VirtualQueryEx(handle, (nint)address, out var value, (nuint)Marshal.SizeOf<MemoryInformation>()) == 0) return null;
         return new Page(value.BaseAddress.ToInt64(), value.AllocationBase.ToInt64(), (ulong)value.RegionSize, value.State, value.Protect, value.Type);
@@ -63,12 +63,20 @@ internal static class ExperienceCompatibility
     }
     internal static byte[] BoundStub(string stub, long image, int reader) => Bind(Convert.FromHexString(stub), 0x1111111111111111, checked(image + reader));
     private static bool TailMatches(byte[]? bytes, byte[] signature) => bytes is not null && bytes.Length == signature.Length && bytes.AsSpan(5).SequenceEqual(signature.AsSpan(5));
-    private static bool LauncherPage(Page? value, long image, long stub, int offset, int length, bool scene)
+    internal static bool LauncherPage(Func<long, int, Page?> query, long image, long stub, int offset, int length, bool scene)
     {
+        Page? value = query(stub, length);
         if (!Executable(value, stub, length) || value is not { } page || page.Type != 0x20000 || page.Protection != (scene ? 0x20u : 0x40u)) return false;
         long start = checked(image + (scene ? 0x1A000000 : 0x15000000)), end = checked(image + 0x70000000);
-        return page.AllocationBase >= start && page.AllocationBase < end && (page.AllocationBase & 0xFFFF) == 0 &&
-            stub == checked(page.AllocationBase + offset) && (!scene || (page.Base == page.AllocationBase && page.Size >= 0x10000));
+        if (page.AllocationBase < start || page.AllocationBase >= end || (page.AllocationBase & 0xFFFF) != 0 ||
+            stub != checked(page.AllocationBase + offset)) return false;
+        if (!scene) return true;
+        // An interior VirtualQueryEx starts at the requested page (e.g. +0x4000),
+        // so verify the full Scene region with a separate query at AllocationBase.
+        Page? allocation = query(page.AllocationBase, 0x10000);
+        return Executable(allocation, page.AllocationBase, 0x10000) && allocation is { } whole &&
+            whole.Base == page.AllocationBase && whole.AllocationBase == page.AllocationBase &&
+            whole.Type == 0x20000 && whole.Protection == 0x20;
     }
 
     internal static Snapshot? Capture(long image, Func<long, int, byte[]?> read, Func<long, int, Page?> query)
@@ -87,7 +95,7 @@ internal static class ExperienceCompatibility
             byte[]? bytes = read(address, anchor.Signature.Length);
             if (!Executable(query(address, anchor.Signature.Length), address, anchor.Signature.Length) || !TailMatches(bytes, anchor.Signature)) throw new InvalidDataException("固定启动器 Actor anchor 完整签名或权限不匹配。");
             long stub = CallTarget(address, bytes!); byte[] expected = BoundStub(anchor.Stub, image, ReaderRaw);
-            if (!LauncherPage(query(stub, expected.Length), image, stub, anchor.Offset, expected.Length, i == 1) || read(stub, expected.Length)?.SequenceEqual(expected) != true) throw new InvalidDataException("固定启动器 Actor anchor stub 或分配绑定不匹配。");
+            if (!LauncherPage(query, image, stub, anchor.Offset, expected.Length, i == 1) || read(stub, expected.Length)?.SequenceEqual(expected) != true) throw new InvalidDataException("固定启动器 Actor anchor stub 或分配绑定不匹配。");
             anchorAddresses[i] = stub;
         }
         long scene = checked(anchorAddresses[1] - 0x4000);
@@ -95,7 +103,7 @@ internal static class ExperienceCompatibility
         // idempotent state to the same completed, fixed launcher allocation.
         byte[] experienceStub = BoundStub(Experience32Stub, image, Reader32);
         long sceneStub = checked(scene + 0x4300);
-        if (!LauncherPage(query(sceneStub, experienceStub.Length), image, sceneStub, 0x4300, experienceStub.Length, true) ||
+        if (!LauncherPage(query, image, sceneStub, 0x4300, experienceStub.Length, true) ||
             read(sceneStub, experienceStub.Length)?.SequenceEqual(experienceStub) != true)
             throw new InvalidDataException("场景经验 stub、分配块或 U32 目标绑定不匹配。");
         var entries = new Entry[Sites.Length];
@@ -110,7 +118,7 @@ internal static class ExperienceCompatibility
             {
                 bool sceneSite = i == 1;
                 if ((sceneSite && destination != sceneStub) || (!sceneSite && destination == anchorAddresses[0]) ||
-                    !LauncherPage(query(destination, experienceStub.Length), image, destination, sceneSite ? 0x4300 : 0, experienceStub.Length, sceneSite) ||
+                    !LauncherPage(query, image, destination, sceneSite ? 0x4300 : 0, experienceStub.Length, sceneSite) ||
                     read(destination, experienceStub.Length)?.SequenceEqual(experienceStub) != true)
                     throw new InvalidDataException("经验 call 未指向已绑定的原生 U64 或固定 U32 stub：" + site.Name);
                 stub = destination;

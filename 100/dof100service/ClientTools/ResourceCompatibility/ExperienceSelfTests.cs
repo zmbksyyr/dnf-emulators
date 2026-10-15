@@ -37,7 +37,13 @@ internal static class ExperienceSelfTests
                     return entry.Value.AsSpan(checked((int)(address - entry.Key)), size).ToArray();
             return null;
         }
-        internal Page? Query(long address, int size) => Pages.Values.FirstOrDefault(page => address >= page.Base && (ulong)(address - page.Base) < page.Size) is { Base: > 0 } value ? value : null;
+        internal Page? Query(long address, int size)
+        {
+            if (Pages.Values.FirstOrDefault(page => address >= page.Base && (ulong)(address - page.Base) < page.Size) is not { Base: > 0 } value) return null;
+            // VirtualQueryEx starts at the requested page, not the allocation's first page.
+            long first = address & ~0xFFFL;
+            return value with { Base = first, Size = value.Size - (ulong)(first - value.Base) };
+        }
         internal Snapshot? Capture() => ExperienceCompatibility.Capture(Image, Read, Query);
     }
     private static byte[] Window(byte[] signature, long call, long target)
@@ -45,8 +51,36 @@ internal static class ExperienceSelfTests
         byte[] bytes = (byte[])signature.Clone(); bytes[0] = 0xE8;
         BitConverter.GetBytes(checked((int)(target - call - 5))).CopyTo(bytes, 1); return bytes;
     }
+    private static void VerifyWindowsQueries(Action<bool, string> check)
+    {
+        using var process = Native.OpenProcess(Native.PatchAccess, false, Environment.ProcessId);
+        if (process.IsInvalid) throw Native.Error("EXP self-test OpenProcess");
+        nint block = Native.VirtualAllocEx(process, 0, 0x10000, 0x3000, 0x04);
+        if (block == 0) throw Native.Error("EXP self-test VirtualAllocEx");
+        try
+        {
+            if (!Native.VirtualProtectEx(process, block, 0x10000, 0x20, out _)) throw Native.Error("EXP self-test VirtualProtectEx");
+            long allocation = block.ToInt64(), image = allocation - 0x1A000000;
+            Page? QueryPage(long address, int length) => ExperienceCompatibility.Query(process, address, length);
+            foreach (int offset in new[] { 0x4000, 0x4300 })
+            {
+                Page? page = QueryPage(allocation + offset, 19);
+                check(page is { } actual && actual.Base == allocation + 0x4000 && actual.AllocationBase == allocation && actual.Size == 0xC000,
+                    "EXP Windows真实查询保留内部页起点 offset=" + offset.ToString("X"));
+                check(LauncherPage(QueryPage, image, allocation + offset, offset, 19, true), "EXP Windows真实Scene内部stub接受");
+            }
+            // An executable tail cannot stand in for the full 64 KiB RX allocation.
+            if (!Native.VirtualProtectEx(process, block, 0x1000, 0x04, out _)) throw Native.Error("EXP self-test split protection");
+            check(!LauncherPage(QueryPage, image, allocation + 0x4300, 0x4300, 19, true), "EXP Windows前页权限分裂拒绝完整Scene绑定");
+        }
+        finally
+        {
+            if (!Native.VirtualFreeEx(process, block, 0, 0x8000)) throw Native.Error("EXP self-test VirtualFreeEx");
+        }
+    }
     internal static void Run(Action<bool, string> check, Action<Action, string> refuses)
     {
+        VerifyWindowsQueries(check);
         check(Sites.Select(site => (site.Call, Convert.ToHexString(site.Signature[..5]))).SequenceEqual(new[] {
             (0x374A40E, "E8DD9C8601"), (0x33FB3EB, "E8008DBB01") }), "EXP 两处精确原始5B调用");
         foreach (Site site in Sites) check(CallTarget(Image + site.Call, site.Signature) == Image + Reader64, "EXP " + site.Name + " 原始 call 指向 U64");
@@ -58,6 +92,24 @@ internal static class ExperienceSelfTests
         var fixture = new Memory(); Snapshot snapshot = fixture.Capture() ?? throw new Exception("EXP fixture failed");
         check(!snapshot.Native && snapshot.SceneAllocation == Scene && snapshot.GameAnchor == ActorAnchor && snapshot.Entries.Select(entry => entry.Stub).SequenceEqual(new[] { ActorStub, Scene + 0x4300 }), "EXP call、actor anchor、Scene index67完整绑定");
         check(Same(snapshot, fixture.Capture()!), "EXP 暂停前后相同快照匹配");
+        foreach (string fault in new[] { "short", "split", "allocation", "base", "type", "protection" })
+        {
+            var memory = new Memory();
+            Page? QueryScene(long address, int length)
+            {
+                Page? value = memory.Query(address, length);
+                if (address != Scene || value is not { } page) return value;
+                return fault switch {
+                    "short" => page with { Size = 0xFFFF },
+                    "split" => page with { Size = 0x4000 },
+                    "allocation" => page with { AllocationBase = Scene - 0x10000 },
+                    "base" => page with { Base = Scene - 0x1000, Size = 0x11000 },
+                    "type" => page with { Type = 0x1000000 },
+                    _ => page with { Protection = 0x40 }
+                };
+            }
+            refuses(() => ExperienceCompatibility.Capture(Image, memory.Read, QueryScene), "EXP Scene整块查询异常拒绝 " + fault);
+        }
         foreach (string fault in new[] { "tail", "opcode", "stub-tail", "stub-target", "stub-short", "scene-call", "scene-stub", "call-protection", "stub-protection", "stub-type", "stub-allocation", "call-guard" })
         {
             var memory = new Memory();
