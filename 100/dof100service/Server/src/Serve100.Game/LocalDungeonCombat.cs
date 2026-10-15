@@ -40,6 +40,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     public string DropRuleHash { get; init; }="";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalQuestDropReceipt? QuestDrop {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalAwakeningMaterialDropProof? MaterialPolicy {get;init;}
     // Only the validated receipt reader supplies this provenance. Keep the
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
@@ -67,6 +69,9 @@ public static partial class LocalDungeonCombatRules
 {
     public static void RequireActorRewardShape(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
+        if(result.MaterialPolicy is not null&&(input.Source!=Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
+            ||input.ScriptTerminal is not null||input.CleanupBossActor!=0||input.CompanionActor!=0||input.AiScriptIndex is not null||input.Dummy))
+            throw new InvalidDataException("A21 material policy requires an ordinary player-attributed monster death");
         if(input.ScriptTerminal is not null&&(input.ExperienceAward!=0||result.ExperienceAward!=0
             ||result.Drops.IsDefault||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null))
             throw new InvalidDataException("Script terminal cannot generate combat rewards");
@@ -236,11 +241,7 @@ public static partial class LocalDungeonCombatRules
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
                 ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
-            if(!run.Definition.UsesOrdinaryRewards&&(result.Drops.Any(drop=>!LocalAwakeningMaterialDropRules.IsSealReward(drop.Reward)
-                    ||drop.Reward.Template!.TemplateId!=LocalAwakeningMaterialDropRules.ItemForLevel(room.Monsters[index].Level))
-                ||result.DropRuleHash.Length!=0&&(input.Source!=Source||input.Version!=Version
-                    ||!LocalAwakeningMaterialDropRules.Eligible(run,room.Monsters[index]))))
-                throw new InvalidDataException("Restricted dungeon death contains an unqualified material reward");
+            LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,result);
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
@@ -374,12 +375,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared awakening material provenance is unavailable");
         ImmutableArray<LocalDungeonDropReward> rewards=noDrops?[]:drops?.Roll(run,actor,monster)??[];
+        LocalAwakeningMaterialDropProof? materialProof=null;
         if(materialEligible)
         {
+            if(rewards.Any(LocalAwakeningMaterialDropRules.IsSealReward))
+                return Result(LocalDungeonCombatStatus.Rejected,actor,"Ordinary drop prefix cannot contain an awakening seal");
             var seals=materialDrops!.Roll(run,actor,monster);
-            if(seals.IsDefault||seals.Length>1||seals.Any(reward=>!LocalAwakeningMaterialDropRules.IsSealReward(reward)
-                ||reward.Template!.TemplateId!=LocalAwakeningMaterialDropRules.ItemForLevel(monster.Level)))
-                return Result(LocalDungeonCombatStatus.Rejected,actor,"Awakening material selection differs from its fixed level policy");
+            try{LocalAwakeningMaterialDropRules.ValidateSelection(seals);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+            materialProof=new(LocalAwakeningMaterialDropRules.Policy,dropHash,materialDrops.Hash,rewards.Length,seals.Length);
             rewards=rewards.AddRange(seals);dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,materialDrops.Hash);
         }
         if(!cleanup&&(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue))
@@ -411,7 +415,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
-            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt});
+            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof});
         LocalAssetsSnapshot nextAssets;
         try{nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}

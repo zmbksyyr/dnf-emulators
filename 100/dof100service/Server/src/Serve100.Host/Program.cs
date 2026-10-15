@@ -314,7 +314,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             {
                 if(dungeons is not LocalDungeonCatalog materialDungeons)throw new InvalidOperationException("Awakening materials require frozen dungeon definitions");
                 awakeningMaterials.Prepare(materialDungeons.PreparedDefinitions());
-                log.LogWarning("LocalAwakeningMaterialsUnavailable Policy={Policy} Hash={Hash} Reason=NativeSelectionUnverified CustomRateFallback=Disabled ClientUI=NOT_OBSERVED",LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash);
+                log.LogInformation("LocalAwakeningMaterialsReady Policy={Policy} Hash={Hash} Algorithm=A21Reference WorldDenominator=100000 IndependentDenominator=1000000 ClientUI=NOT_OBSERVED",LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash);
             }
             if(dungeonCards is not null)
             {

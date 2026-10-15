@@ -4,20 +4,24 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json;
+using System.Buffers.Binary;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
 public sealed record LocalAwakeningMaterialResourceRow(byte IndexKey,uint Item,uint RawValue,ImmutableArray<uint> Columns);
-public sealed record LocalAwakeningMaterialResource(string Hash,ImmutableArray<LocalAwakeningMaterialResourceRow> Rows);
+public sealed record LocalAwakeningMaterialResource(string Hash,ImmutableArray<LocalAwakeningMaterialResourceRow> Rows)
+{
+    public ImmutableArray<LocalAwakeningMaterialResourceRow> AllRows {get;init;}=[];
+}
 
-// PVF declarations are retained for resource validation, not interpreted as
-// native sampling. The client dictionary discards probability parameters;
-// neither the random domain nor the two source tables' interaction is proven.
-public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialDropCatalog
+// User-authorized A21 algorithm port over this version's unchanged PVF.
+// Each actor has a replayable local stream, not A21's entire random stream.
+public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialDropCatalog
 {
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,LocalItemTemplate> Templates,
-        ImmutableHashSet<LocalDungeonDefinition> Definitions);
+        ImmutableHashSet<LocalDungeonDefinition> Definitions,LocalAwakeningMaterialResource World,
+        LocalAwakeningIndependentResource Independent);
     private readonly PvfResourceProvider? _provider;
     private readonly LocalPvfItemTemplates? _items;
     private readonly object _gate=new();
@@ -36,14 +40,18 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
             if(_snapshot is not null)return;
             if(_provider is null||_items is null)throw new InvalidOperationException("Synthetic material drops are already prepared");
             var resource=Parse(_provider.ReadText("etc/worlddrop.etc",1024*1024));
+            var independent=ParseIndependent(_provider.ReadText("etc/independent_drop.etc",1024*1024));
+            ValidatePinnedIndependent(independent);
             _items.Prepare(PrepareIds);
-            _snapshot=Create(resource,PrepareIds.Select(id=>_items.Get(id)
+            _snapshot=Create(resource,independent,PrepareIds.Select(id=>_items.Get(id)
                 ??throw new InvalidDataException("Awakening material template is unsupported: "+id)),definitions);
         }
     }
     public static LocalAwakeningMaterialDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
-        IEnumerable<LocalDungeonDefinition> definitions)=>new(Create(Parse(source),templates,definitions));
-    private static Snapshot Create(LocalAwakeningMaterialResource resource,IEnumerable<LocalItemTemplate> templates,
+        IEnumerable<LocalDungeonDefinition> definitions)=>Parse(source,"[independent drop]\n[/independent drop]",templates,definitions);
+    public static LocalAwakeningMaterialDropCatalog Parse(string world,string independent,IEnumerable<LocalItemTemplate> templates,
+        IEnumerable<LocalDungeonDefinition> definitions)=>new(Create(Parse(world),ParseIndependent(independent),templates,definitions));
+    private static Snapshot Create(LocalAwakeningMaterialResource resource,LocalAwakeningIndependentResource independent,IEnumerable<LocalItemTemplate> templates,
         IEnumerable<LocalDungeonDefinition> definitions)
     {
         var items=templates.ToImmutableDictionary(item=>item.TemplateId);
@@ -52,10 +60,10 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
         var inputs=definitions.Take(4097).ToArray();var sources=inputs.ToImmutableHashSet();
         if(sources.IsEmpty||inputs.Length>4096||sources.Any(d=>d.ResourceHash.Length!=64||!d.ResourceHash.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Awakening material dungeon sources are missing or exceed capacity");
-        string text=LocalAwakeningMaterialDropRules.Policy+"\n"+resource.Hash+"\n"
+        string text=LocalAwakeningMaterialDropRules.Policy+"\n"+resource.Hash+"\n"+independent.Hash+"\n"
             +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key).Select(pair=>pair.Value))+"\n"
             +JsonSerializer.Serialize(sources.Select(d=>new {d.Id,d.MazeIndex,d.ResourceHash}).Distinct().OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ThenBy(d=>d.ResourceHash));
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),items,sources);
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),items,sources,resource,independent);
     }
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
@@ -65,10 +73,15 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
             throw new InvalidDataException("Material drop actor does not match the current room");
-        // The requested native mechanism is unresolved. Do not substitute the
-        // retired 10% policy or infer a denominator from the largest PVF value.
-        // An unavailable material source must not prevent ordinary combat.
-        return [];
+        if(!LocalAwakeningMaterialDropRules.Eligible(run,monster))return [];
+        Span<byte> source=stackalloc byte[60];
+        BinaryPrimitives.WriteUInt32LittleEndian(source,run.Seed);run.RunId.TryWriteBytes(source[4..20]);
+        BinaryPrimitives.WriteUInt16LittleEndian(source[20..],actor);
+        BinaryPrimitives.WriteUInt32LittleEndian(source[22..],monster.Code);source[26]=monster.Level;source[27]=definition.Difficulty;
+        Convert.FromHexString(snapshot.Hash).CopyTo(source[28..]);
+        uint seed=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(source));
+        return Sample(snapshot.World,snapshot.Independent,monster.Code,monster.Level,definition.Difficulty,seed)
+            .Select(id=>new LocalDungeonDropReward(0,snapshot.Templates[id])).ToImmutableArray();
     }
 
     internal static LocalAwakeningMaterialResource Parse(string source)
@@ -81,6 +94,7 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
         const int width=224;
         if(tokens.Length!=200*(width+1))throw new InvalidDataException("World-drop row width or count changed");
         var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(170);
+        var all=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(200);
         for(int level=1;level<=200;level++)
         {
             int start=(level-1)*(width+1);
@@ -100,8 +114,12 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
             uint expected=level<31?0U:level<=40?3051U:3052U;
             if(expected==0?matches.Count!=0:matches.Count!=1||matches[0]!=(expected,1000U))
                 throw new InvalidDataException("Awakening seal world-drop entry changed");
-            if(level>=31)rows.Add(new((byte)level,expected,1000,columns.MoveToImmutable()));
+            var row=new LocalAwakeningMaterialResourceRow((byte)level,expected,expected==0?0U:1000U,columns.MoveToImmutable());
+            long total=0;for(int column=2;column<width;column+=2)
+                if(row.Columns[column]>0)total+=row.Columns[column+1];
+            if(total>int.MaxValue)throw new InvalidDataException("World-drop cumulative weight exceeds A21 integer range");
+            all.Add(row);if(level>=31)rows.Add(row);
         }
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.MoveToImmutable());
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.MoveToImmutable()){AllRows=all.MoveToImmutable()};
     }
 }

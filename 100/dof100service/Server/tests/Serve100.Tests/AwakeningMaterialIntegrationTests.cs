@@ -9,8 +9,8 @@ namespace Serve100.Tests;
 
 internal static partial class DungeonDropIntegrationTests
 {
-    // Synthetic wins exercise historical material receipts and pickup paths.
-    // They do not assert native probability; production sampling is disabled.
+    // Synthetic wins exercise material receipts and pickup paths; resource
+    // tests verify the separate, user-authorized A21 probability implementation.
     private sealed class WinningSeals : ILocalAwakeningMaterialDropCatalog
     {
         public string Hash=>new('F',64);
@@ -39,27 +39,72 @@ internal static partial class DungeonDropIntegrationTests
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,f.Token);return id;
     }
 
-    private static async Task UnresolvedNativeSeals()
+    private sealed class ThreeSeals : ILocalAwakeningMaterialDropCatalog
     {
-        var definition=SealDungeon(new LocalDungeonMonster(101,35,0));
-        var catalog=LocalAwakeningMaterialDropCatalog.Parse(AwakeningMaterialResourceTests.Source(),
-            [SealTemplate(3051),SealTemplate(3052)],[definition]);
-        await using var f=await Fixture.Create(materials:catalog,definition:definition,ordinaryDrops:false);
-        ushort id=await SeedSealInventory(f,new LocalAssetGrant(SealTemplate(3051),5,new(0,0)));
-        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
-        Guid uid=f.Assets.Items.Single().InstanceId;
-        byte[] death=Death(402,id);
-        Check.Bytes(Convert.FromHexString("920100000000FF00"),await Kill(socket,death,20,10));
-        Check.True(f.Run.DeadActors.Contains(402)&&f.Run.GroundDrops.IsEmpty);
-        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
-        Check.Equal(1,durable.Receipts.Count);Check.Equal(5U,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);
-        long revision=f.Character.Revision;
-        await LocalEntryTests.Send(socket,39,death,22);
-        Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,22)).Body);
-        await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.True(f.Run.GroundDrops.IsEmpty);
-        Check.Equal(10UL,f.Character.Gameplay.Progression.Experience);
+        public string Hash=>new('F',64);
+        public int Calls {get;private set;}
+        public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        {Calls++;return actor==402?[new(0,SealTemplate(3051)),new(0,SealTemplate(3052)),new(0,SealTemplate(3051))]:[];}
     }
-
+    private static async Task A21MultipleSeals()
+    {
+        foreach(bool ordinary in new[]{false,true})
+        {
+            var seals=new ThreeSeals();var definition=SealDungeon(new(101,5,0),new(102,105,0)) with {UsesOrdinaryRewards=ordinary};
+            await using var f=await Fixture.Create(materials:seals,definition:definition,ordinaryDrops:ordinary);
+            ushort id=await SeedSealInventory(f,new LocalAssetGrant(SealTemplate(3051),5,new(0,0)));
+            using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+            Guid uid=f.Assets.Items.Single().InstanceId;byte[] death=Death(402,id);
+            SealFailure(f,true);await LocalEntryTests.Send(socket,39,death,20);
+            Check.Bytes([0,0x92,1],(await LocalEntryTests.ReadExpected(socket,1,39,20)).Body);await Barrier(socket,21);SealFailure(f,false);
+            Check.True(f.Run.DeadActors.IsEmpty&&f.Run.GroundDrops.IsEmpty);Check.Equal(1,seals.Calls);
+            byte[] notice=await Kill(socket,death,22,10);int start=ordinary?1:0;
+            Check.Equal(8+127*(start+3),notice.Length);Check.Equal((ushort)(start+3),BinaryPrimitives.ReadUInt16LittleEndian(notice.AsSpan(2)));
+            uint[] ids=[3051,3052,3051];
+            for(int i=0;i<3;i++)
+            {
+                int row=start+i;Check.Equal(LocalDungeonDropRules.ObjectKey(402,row),BinaryPrimitives.ReadUInt32LittleEndian(notice.AsSpan(4+127*row)));
+                Check.Bytes(Core((ushort)(row+1),ids[i],1,0),notice.AsSpan(8+127*row,119).ToArray());
+            }
+            string key=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,402);var receipt=f.Assets.Receipts[key];
+            var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;var proof=frozen.MaterialPolicy!;
+            Check.Equal(LocalAwakeningMaterialDropRules.Policy,proof.Policy);Check.Equal(start,proof.FirstDrop);Check.Equal(3,proof.Count);
+            Check.Equal(ordinary?f.Drops.Hash:"",proof.OrdinaryHash);Check.Equal(seals.Hash,proof.MaterialHash);
+            Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).Drops.Length);
+            foreach(var invalid in new[]{proof with {Policy="unknown"},proof with {FirstDrop=start+1},proof with {Count=2},
+                proof with {FirstDrop=start+1,Count=2},
+                proof with {MaterialHash=new('C',64)},proof with {OrdinaryHash="bad"}})
+            {
+                var assets=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with {MaterialPolicy=invalid})})};
+                Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(f.Account,assets,f.Run,f.Run.Room!,402));
+            }
+            if(!ordinary)
+            {
+                var legacy=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with {MaterialPolicy=null})})};
+                Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(f.Account,legacy,f.Run,f.Run.Room!,402));
+            }
+            long revision=f.Character.Revision;await LocalEntryTests.Send(socket,39,death,24);
+            Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,24)).Body);
+            await Barrier(socket,25);Check.Equal(2,seals.Calls);Check.Equal(revision,f.Character.Revision);
+            for(int i=0;i<3;i++)
+            {
+                byte[] pickup=new byte[20];BinaryPrimitives.WriteUInt32LittleEndian(pickup,LocalDungeonDropRules.ObjectKey(402,start+i));
+                await PickupSeal(socket,pickup,(ushort)(26+i*2),id,ids[i]==3051?(ushort)121:(ushort)122,ids[i],i==0?6U:i==1?1U:7U);
+            }
+            Check.Equal(uid,f.Assets.Items.Single(item=>item.Template.TemplateId==3051).InstanceId);
+            Check.Equal(7U,f.Assets.Items.Single(item=>item.Template.TemplateId==3051).Count);
+            Check.Equal(1U,f.Assets.Items.Single(item=>item.Template.TemplateId==3052).Count);
+            Check.Equal(start,f.Run.GroundDrops.Count);
+            await Kill(socket,Death(403,id),32,20);
+            string emptyKey=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,403);
+            var empty=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[emptyKey].Result)!;
+            Check.Equal(0,empty.MaterialPolicy!.Count);Check.Equal(start,empty.MaterialPolicy.FirstDrop);
+            Check.Equal(start,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,403).Drops.Length);
+            Check.Equal(3,seals.Calls);
+        }
+        Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateSelection([new(0,SealTemplate(3051)),new(0,SealTemplate(3051)),new(0,SealTemplate(3051))]));
+        Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateSelection([new(0,SealTemplate(3051)),new(0,SealTemplate(3051)),new(0,SealTemplate(3052)),new(0,SealTemplate(3052))]));
+    }
     private static async Task AwakeningSealTransactions()
     {
         var seals=new WinningSeals();
@@ -78,6 +123,13 @@ internal static partial class DungeonDropIntegrationTests
         var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[drop.DeathKey].Result)!;
         Check.Equal(LocalAwakeningMaterialDropRules.CombineHash("",seals.Hash),frozen.DropRuleHash);
         Check.Equal(drop,frozen.Drops.Single());Check.True(f.Assets.Receipts[drop.DeathKey].Grants.IsEmpty);
+        var legacy=frozen with {MaterialPolicy=null};string legacyJson=JsonSerializer.Serialize(legacy);
+        Check.True(!legacyJson.Contains("MaterialPolicy",StringComparison.Ordinal));
+        Check.Equal(legacyJson,JsonSerializer.Serialize(JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(legacyJson)));
+        var legacyAssets=f.Assets with {Receipts=f.Assets.Receipts.SetItem(drop.DeathKey,f.Assets.Receipts[drop.DeathKey] with {Result=legacyJson})};
+        Check.Equal(drop,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,legacyAssets,f.Run,f.Run.Room!,402).Drops.Single());
+        var original=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(f.Assets.Receipts[drop.DeathKey].Input)!;
+        Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropRules.ValidateCommitted(f.Run,f.Run.Room!.Monsters[0] with {Level=45},original,legacy));
         revision=f.Character.Revision;
         await LocalEntryTests.Send(socket,39,death,24);Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,24)).Body);
         await Barrier(socket,25);Check.Equal(2,seals.Calls);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);

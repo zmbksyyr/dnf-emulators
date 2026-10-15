@@ -10,7 +10,9 @@ internal static class AwakeningMaterialResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Awakening seals preserve exact world-drop keys without inventing a probability",Rows);
-        yield return("Unresolved native seal selection never falls back to a custom rate or accepts foreign actors",Roll);
+        yield return("A21 seal channels preserve replayable actor qualification",Roll);
+        yield return("A21 seal sampling preserves thresholds, competition and independent channels",Sampling);
+        yield return("Independent seal parser consumes replacement pools and rejects unsupported seal shapes",Independent);
         yield return("Awakening seal templates admit only the pinned subtype ten material cores",Templates);
     }
     private static Task Templates()
@@ -28,14 +30,15 @@ internal static class AwakeningMaterialResourceTests
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3053,false,source,new('A',64)));
         return Task.CompletedTask;
     }
-    internal static string Source()
+    internal static string Source(uint competition=0)
     {
         var text=new StringBuilder("[world drop]\n");
         for(int level=1;level<=200;level++)
         {
             text.Append(level).Append(" 0 ");
             text.Append(level<31?"3176 0 ":level<=40?"3051 1000 ":"3052 1000 ");
-            for(int pair=1;pair<111;pair++)text.Append("0 0 ");
+            text.Append("9999 ").Append(competition).Append(' ');
+            for(int pair=2;pair<111;pair++)text.Append("0 0 ");
             text.Append("-1\n");
         }
         text.Append("[/world drop]\n");return text.ToString();
@@ -63,16 +66,17 @@ internal static class AwakeningMaterialResourceTests
         LocalDungeonState Run(LocalDungeonDefinition d)=>new(Guid.Parse("00000000-0000-0000-0000-000000000001"),1,1,
             LocalDungeonPhase.Ready,1,[],d){RunId=Guid.Parse("00000000-0000-0000-0000-000000000002"),Room=d.Start};
         var catalog=LocalAwakeningMaterialDropCatalog.Parse(Source(),templates,[definition]);
-        var run=Run(definition);
+        var run=Run(definition);int hits=0;
         for(uint seed=0;seed<1000;seed++)
         {
             var current=run with {Seed=seed};var rewards=catalog.Roll(current,402,monster);
-            Check.True(rewards.IsEmpty,"Unresolved native selection must not grant a guessed reward");
-            Check.True(catalog.Roll(current,402,monster).IsEmpty);
+            Check.True(rewards.SequenceEqual(catalog.Roll(current,402,monster)));
+            if(!rewards.IsEmpty){hits++;Check.Equal(1,rewards.Length);Check.Equal(3051U,rewards[0].Template!.TemplateId);}
         }
+        Check.True(hits is >0 and <40,"World-only seal weight1000 uses A21 denominator100000");
         foreach(byte level in new byte[]{30,31,40,41,100,101})
             Check.Equal(level is >=31 and <=40?3051U:level is >=41 and <=100?3052U:0U,LocalAwakeningMaterialDropRules.ItemForLevel(level));
-        foreach(var excluded in new[]{monster with {AiScriptIndex=0},monster with {Dummy=true},monster with {BlocksRoom=false},monster with {Level=30},monster with {Level=101}})
+        foreach(var excluded in new[]{monster with {AiScriptIndex=0},monster with {Dummy=true},monster with {BlocksRoom=false},monster with {Type=5},monster with {Level=200}})
         {
             var otherRoom=room with {Monsters=[excluded]};var other=definition with {Start=otherRoom,Rooms=[otherRoom]};
             var denied=LocalAwakeningMaterialDropCatalog.Parse(Source(),templates,[other]);
@@ -90,6 +94,50 @@ internal static class AwakeningMaterialResourceTests
         Check.True(LocalAwakeningMaterialDropRules.CombineHash(new('A',64),catalog.Hash)!=LocalAwakeningMaterialDropRules.CombineHash("",catalog.Hash));
         return Task.CompletedTask;
     }
+    private static string Direct(uint item,string probabilities="1000000 1000000 1000000 1000000 1000000",int difficulty=-1)
+        =>$"0 56107 {item} {probabilities} 1 1 1 1 1 0 0 {difficulty} 0\n";
+    private static string IndependentSource(string rows)=>"[independent drop]\n"+rows+"[/independent drop]";
+    private static Task Sampling()
+    {
+        var random=new LocalAwakeningLcg(1);
+        foreach(int expected in new[]{707713,278907,671508,716191,145377,825599,265238,859463})Check.Equal(expected,random.Next(1000000));
+        var world=LocalAwakeningMaterialDropCatalog.Parse(Source());
+        var empty=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(""));
+        ImmutableArray<uint> Sample(LocalAwakeningIndependentResource entries,byte level,byte difficulty,uint seed)
+            =>LocalAwakeningMaterialDropCatalog.Sample(world,entries,56107,level,difficulty,seed);
+        Check.True(Sample(empty,31,0,25368).SequenceEqual(new uint[]{3051})); // Next(100000)=999.
+        Check.True(Sample(empty,31,0,99709).IsEmpty); // Exactly1000 must fail the strict comparison.
+        Check.True(Sample(empty,199,0,25368).SequenceEqual(new uint[]{3052}));
+        Check.True(Sample(empty,200,0,25368).IsEmpty);Check.True(Sample(empty,0,0,25368).IsEmpty);
+        var competitive=LocalAwakeningMaterialDropCatalog.Parse(Source(99000));
+        Check.True(LocalAwakeningMaterialDropCatalog.Sample(competitive,empty,56107,31,0,25368).IsEmpty,
+            "A trigger must retain the non-seal competitor (second draw exceeds the first1000), without reroll");
+        var both=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(Direct(3051)+Direct(3052)));
+        Check.True(Sample(both,31,0,66).SequenceEqual(new uint[]{3051,3052,3051}),"Two independent hits and one world hit must coexist");
+        Check.True(Sample(both,200,0,66).SequenceEqual(new uint[]{3051,3052}),"Level200 only suppresses the world channel");
+        var zero=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(Direct(3051,"0 0 0 0 0")));
+        Check.True(Sample(zero,31,0,25368).SequenceEqual(Sample(empty,31,0,25368)),"Zero probability does not consume a draw");
+        var edge=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(Direct(3051,"707713 707714 0 0 1000000")));
+        Check.True(Sample(edge,200,0,1).IsEmpty);Check.True(Sample(edge,200,1,1).SequenceEqual(new uint[]{3051}));
+        Check.True(Sample(edge,200,2,1).IsEmpty);Check.True(Sample(edge,200,255,1).SequenceEqual(new uint[]{3051}));
+        var restricted=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(Direct(3051,difficulty:2)));
+        Check.True(Sample(restricted,200,1,1).IsEmpty);Check.True(Sample(restricted,200,2,1).SequenceEqual(new uint[]{3051}));
+        return Task.CompletedTask;
+    }
+    private static Task Independent()
+    {
+        const string replacement="0 999 0 40 40 40 40 40 1 1 1 1 1 0 0 -1 5\n[list]\n9000 100 9001 100\n[/list]\n"
+            +"[replace list]\n[dungeon condition]\n2 100000209 100000211 1 2 9002 100 9003 100\n[/replace list]\n";
+        string source=IndependentSource(replacement+Direct(3051)+Direct(3052));
+        var resource=LocalAwakeningMaterialDropCatalog.ParseIndependent(source);
+        Check.Equal(3,resource.RecordCount);Check.Equal(1,resource.ReplacementCount);Check.Equal(2,resource.Seals.Length);
+        foreach(string bad in new[]{source+"garbage",source.Replace("[/replace list]","",StringComparison.Ordinal),
+            source.Replace("9002 100","3051 100",StringComparison.Ordinal),source.Replace("9003 100","9003",StringComparison.Ordinal),
+            source.Replace("0 0 -1 0","1 100 -1 0",StringComparison.Ordinal),source.Replace("1 1 1 1 1 0 0 -1 0","2 1 1 1 1 0 0 -1 0",StringComparison.Ordinal),
+            IndependentSource(Direct(3051)+Direct(3051)),IndependentSource(Direct(3051,"1000001 0 0 0 0"))})
+            Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropCatalog.ParseIndependent(bad));
+        return Task.CompletedTask;
+    }
     internal static void ActualResources(PvfResourceProvider provider)
     {
         var items=new LocalPvfItemTemplates(provider);
@@ -103,5 +151,10 @@ internal static class AwakeningMaterialResourceTests
         Check.Equal(10,parsed.Rows.Count(row=>row.Item==3051));
         Check.Equal(160,parsed.Rows.Count(row=>row.Item==3052));
         Check.True(parsed.Rows.All(row=>row.RawValue==1000));
+        Check.Equal(200,parsed.AllRows.Length);
+        var independent=LocalAwakeningMaterialDropCatalog.ParseIndependent(provider.ReadText("etc/independent_drop.etc",1024*1024));
+        Check.Equal(2000,independent.RecordCount);Check.Equal(9,independent.ReplacementCount);Check.Equal(24,independent.Seals.Length);
+        Check.Equal(12,independent.Seals.Select(row=>row.Monster).Distinct().Count());
+        Check.True(independent.Seals.All(row=>row.Probabilities.All(value=>value==20000)&&row.Difficulty==-1));
     }
 }

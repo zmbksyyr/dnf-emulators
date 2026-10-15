@@ -20,3 +20,9 @@ PVF缓存与加载协调参考Serve100提交fd59e68的Server/Serve100/GameWorld/
 ## 配套运行资源
 
 当前Git仅交付Server/Data/resource-manifest.json中IncludedInGit=true的频道脚本、sk.dat和资源解码配置；Script.pvf排除于Git，保留为用户自行提供的本地只读输入，大小与SHA256仍受清单校验。PVF及sk.dat原样取自匹配客户端；另两项取自已验证可运行的服务端配套资料。此前含四资源的交接包属于历史范围，当前本地程序发布工具仍可校验并携带四个输入，本次Git调整未更改历史包。保留其现有来源，不将它们署名为整理者原创，也不声称子目录源码许可覆盖这些资源。精确来源与范围见[BundledResources](Docs/BundledResources.md)。
+
+## A21 印章掉落算法适配
+
+觉醒印章目录中的世界权重抽样、独立直接物品抽样及三步 LCG 参考 ServerS4A21（86JP-main-1）提交 `2396e28` 的 `Server/DfoServer/Game/Dungeon/WorldDropSystem.cs`、`IndependentDropSystem.cs`、`DnfLcg.cs`、`DropGenerator.cs` 及 `GameWorld/IndependentDropDefinitionCatalog.cs`。原署名 Copyright (c) 2026 rewio，保留完整 [MIT 许可](Licenses/ServerS4A21-MIT.txt)。
+
+本仓库适配位于 `Server/src/Serve100.Infrastructure/Resources/LocalAwakeningMaterialDropCatalog.cs` 及同目录印章资源辅助文件：增加本版 PVF 替换段解析、仅两种印章的投影、启动前不可变快照、稳定事件随机种子和既有事务接入。它是参考算法移植，不是匹配 100 客户端原生服务端源码，也不扩展到全部物品掉落或整个工程的许可。

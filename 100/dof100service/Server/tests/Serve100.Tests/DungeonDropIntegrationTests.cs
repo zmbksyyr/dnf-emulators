@@ -27,7 +27,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
         yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);
         yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
-        yield return("Unresolved native seals TCP keeps ordinary death EXP replay and existing inventory intact",UnresolvedNativeSeals);
+        yield return("A21 seals TCP multiple same-ID rewards ordinary boundaries zero wins and policy provenance",A21MultipleSeals);
     }
     private static readonly string Hash=new('A',64);
     private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
