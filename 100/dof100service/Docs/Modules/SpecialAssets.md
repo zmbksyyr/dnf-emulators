@@ -8,7 +8,9 @@
 
 宠物 GUID、detail GUID与客户端 native serial 是三种不同身份。schema6 的 `local_asset_sequences` 在同一外层 SQLite 事务内维护 `pet_serial`；只有新 pending pet 的serial0会分配，既有 serial 永远保留，不用 hashGuid 代替永久身份。所有实例/detail GUID也在该事务内分配；失败连同序列、钱包、完整档案与普通库存一起回滚。存储统一核对各角色及普通资产表的身份，拒绝重复 GUID、detail GUID和宠物 serial。
 
-`LocalAssetMutations.PlanSpecialGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建只采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。商城永久装扮和宠物蛋购买复用此规划与共同事务，具体资格及协议见[商城](Commerce.md)；它不提供网络GM或特殊邮件获取的新路线。业务来源接入时仍须把费用、资格及业务receipt放入同一事务。金秋九件装扮盒另由冻结模板的InitialAvatarSocketCount/Type保留PVF皮肤型号4的两个M孔；新建detail须与该模板初始孔布局完全一致，不允许任意注入孔或徽章。旧模板缺省两字段为0，已有实例detail不被重算。新建的未知raw、借用外观、期限、锁、强化、锻造、增幅或独立附魔拒绝，不能仅凭itemId构造特殊实例。
+`LocalSpecialAssetsRules.PlanGrant` 是共用实际写入入口的纯规划部分，返回 pending 完整档案，随后调用已有 `PrepareGameplayChangeAsync`。普通新建采用源 `CharacterService.Mailbox.cs` 已有的基础状态：时装空socket/color、option0；宠物level1/exp0/satiety100及完整空演化状态；宠物装备精确颜色。商城永久装扮和宠物蛋购买复用此规划与共同事务，具体资格及协议见[商城](Commerce.md)；业务来源仍须把费用、资格及业务receipt放入同一事务。礼盒新建时装的初始孔由冻结模板的InitialAvatarSocketCount/Type及可选InitialAvatarSocketLayout提供，最多五孔，支持已确认的A/B/C/D/S/M孔及混合布局；新建detail须完全匹配该布局，不允许任意注入孔或徽章。旧模板新增字段缺省为0或null，已有实例detail不被重算。未知raw、借用外观、未声明期限、锁、强化、锻造、增幅或独立附魔仍拒绝，不能仅凭itemId构造特殊实例。
+
+`LocalPvfGiftSpecialResources` 在资源准备阶段冻结时装型号、合法属性表、初始孔、宠物名称及宠物装备颜色；`LocalGiftSpecialRewards` 仅在规划阶段创建完整153B core和专用detail。纯时装选择盒可要求完整类别或正数个候选，不依赖九件套数量或模板ID白名单。绝对期限、已解析为秒的相对期限和已确认的UTC+8 06:00每日/每周删除界在同一次规划中取最早值，冻结到typed ExpiresAt与core56，提交和重连不重新计算。Gift资源的sealing/sealing trade分别保留原生attach3/4；本服明确的新获取政策以InitialSealed创建Binding/Core13为1、Core89为0，不据此声称已观察到原服发放行为，旧商城模板缺省false不改变。PVF原始ResourcePeriod另行保留为有符号值，单位及起点未核实且没有已验证秒数时拒绝创建，不能把限时实例默认为永久。资源目录只准备显式根，最多32768个来源，缓存由该资源owner持有并按其生命周期释放，无后台任务。
 
 移动只修改 `Location/Slot`，原实例 GUID、detail GUID、属性、完整 core153 和全部 detail 守恒。读库与预提交都核对 owner、epoch、selected character、revision、完整旧档案和普通钱包/库存。COMMIT成功后一次发布 actual account/assets，已知回滚返回失败；未知提交保持原异常并结束原 owner，由重连恢复真实事实。零变化不申请写事务。同连接 ImmediateReplay 仅识别完全相同请求及未变化的角色/账号 post-commit revision；重连和新序号不被当作永久去重身份。
 

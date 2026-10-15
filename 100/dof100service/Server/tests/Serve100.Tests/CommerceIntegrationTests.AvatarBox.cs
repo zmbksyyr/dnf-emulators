@@ -50,14 +50,14 @@ internal static partial class CommerceIntegrationTests
     {
         var body=new byte[108];body[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),490709620);
         body[6]=65;body[8]=1;body[16]=9;
-        for(int i=0;i<9;i++){BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18+10*i),(uint)(60100+i));body[22+10*i]=1;}
+        for(int i=0;i<9;i++){BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(18+10*i),(uint)(60100+i));body[22+10*i]=1;body[27+10*i]=1;}
         return body;
     }
     private static Task AvatarBoxVectors()
     {
         var body=BoxBody();var request=LocalAvatarBoxPackets.Read(body);Check.Equal((ushort)65,request.Slot);
         Check.Equal((byte)1,request.Category);Check.Equal((byte)1,request.Color);Check.Equal(60108u,request.Choices[8].TemplateId);
-        Check.Bytes(BoxAck(),LocalAvatarBoxPackets.Opened(65,490709620,request.Choices.Select(c=>c.TemplateId).ToArray()));
+        Check.Bytes(BoxAck(),LocalCommercePackets.SelectionBoxOpened(490709620,65,request.Choices.Select(c=>new LocalSelectionBoxReward(c.TemplateId,1,1)).ToArray()));
         foreach(int offset in new[]{2,6,7,44,45,49,90})
         {
             byte[] malformed=(byte[])body.Clone();malformed[offset]=255;

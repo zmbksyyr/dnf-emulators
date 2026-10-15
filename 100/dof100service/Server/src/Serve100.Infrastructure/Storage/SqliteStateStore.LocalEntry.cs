@@ -267,9 +267,10 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)),reader.GetString(8));
                 var character=characters[index];
                 if(!weapon.IsValidFor(character.Job,character.Level))throw new InvalidDataException("Saved weapon is incompatible with its character");
-                var attributes=reader.GetString(10)=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(10));
+                string attributesJson=reader.GetString(10);
+                var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
                 var worn=LocalItemRules.FromWeapon(new(weapon,3,12,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
-                    attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))));
+                    attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))){FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
                 characters[index]=character with {Weapon=weapon,Worn=character.Worn.Add(worn)};
             }
         }

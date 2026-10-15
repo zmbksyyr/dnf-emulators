@@ -13,10 +13,48 @@ public sealed record LocalGiftBoxChoice(uint TemplateId,byte Option);
 public sealed record LocalGiftBoxRequest(ushort Slot,LocalGiftBoxChoice[] Selections);
 public sealed record LocalSelectionBoxRequest(ushort Slot,byte Category,byte Subcategory,uint[] Items);
 public sealed record LocalSelectionBoxReward(uint TemplateId,uint QuantityOrSeed,byte AttachType);
+public sealed record LocalGiftBoxAttribute(uint TemplateId,byte Ability);
+public sealed record LocalGiftBoxChoiceSet(uint[] Items,LocalGiftBoxAttribute[] Attributes);
+public sealed record LocalGiftBoxUseRequest(ushort Slot,uint OpenCount,byte Category,byte Subcategory,bool Random,
+    LocalGiftBoxChoiceSet[] Candidates);
 
 /// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
 public static class LocalCommercePackets
 {
+    public static LocalGiftBoxUseRequest ReadGiftBoxUse(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");
+        ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(body);uint opens=BinaryPrimitives.ReadUInt32LittleEndian(body[2..]);
+        if(slot is <65 or >120 || opens!=1)throw new ProtocolException("Gift use source or open count is invalid");
+        // Native40954E0 has no category or selection tail for booster/random use.
+        if(body.Length==6)return new(slot,opens,0,0,true,[]);
+        if(body.Length<14 || body[^1]!=0)throw new ProtocolException("Gift selection header or conditional tail is invalid");
+        var candidates=new List<LocalGiftBoxChoiceSet>();
+        // The ID count is supplied by the resource category, not encoded on the wire.
+        // Preserve structurally valid alternatives; the owner selects the resource's exact count.
+        for(int count=1;count<=255 && 10+4*count<=body.Length;count++)
+        {
+            int at=8+4*count,attributes=body[at];
+            if(attributes>count || body.Length!=10+4*count+5*attributes)continue;
+            var ids=new uint[count];var unique=new HashSet<uint>();bool valid=true;
+            for(int i=0;i<count;i++)
+            {
+                ids[i]=BinaryPrimitives.ReadUInt32LittleEndian(body[(8+4*i)..]);
+                if(ids[i]==uint.MaxValue || !unique.Add(ids[i])){valid=false;break;}
+            }
+            if(!valid)continue;
+            var choices=new LocalGiftBoxAttribute[attributes];var seen=new HashSet<uint>();
+            for(int i=0;i<attributes;i++)
+            {
+                int offset=at+1+5*i;uint id=BinaryPrimitives.ReadUInt32LittleEndian(body[offset..]);
+                if(!unique.Contains(id) || !seen.Add(id) || body[offset+4]==255){valid=false;break;}
+                choices[i]=new(id,body[offset+4]);
+            }
+            if(valid)candidates.Add(new(ids,choices));
+        }
+        if(candidates.Count==0)throw new ProtocolException("Gift selection IDs or attribute rows are malformed");
+        return new(slot,opens,body[6],body[7],false,candidates.ToArray());
+    }
     public static LocalSelectionBoxRequest ReadSelectionBoxOpen(ReadOnlySpan<byte> body)
     {
         // Native160 uses the PVF selection count; there is no count byte before the U32 ID vector.

@@ -3,7 +3,7 @@ namespace Serve100.Protocol;
 public sealed record LocalAvatarBoxSelection(uint TemplateId,byte Ability);
 public sealed record LocalAvatarBoxRequest(ushort Slot,byte Category,byte Color,LocalAvatarBoxSelection[] Choices);
 
-/// <summary>AF044 native sender038B912A and consumer033C8060. This route admits the nine-piece avatar shape only.</summary>
+/// <summary>Frozen nine-piece sender038B912A shape; general gift use is decoded by LocalCommercePackets.</summary>
 public static class LocalAvatarBoxPackets
 {
     public static LocalAvatarBoxRequest Read(ReadOnlySpan<byte> body)
@@ -24,13 +24,5 @@ public static class LocalAvatarBoxPackets
         }
         if(r.U8()!=0)throw new ProtocolException("Avatar box extra selection suffix is unsupported");
         r.End();return new(slot,category,color,choices);
-    }
-    public static byte[] Opened(ushort slot,uint source,IReadOnlyList<uint> rewards)
-    {
-        if(rewards.Count!=9)throw new ProtocolException("Avatar box reply requires nine committed rewards");
-        // warning, source template, source slot, open count, result-window mode, reward count.
-        var w=new PacketWriter().U8(1).U8(0).U32(source).U16(slot).U32(1).U32(0).U16(9);
-        foreach(uint id in rewards)w.U32(id).U32(1).U8(0).U8(0);
-        return w.Bytes();
     }
 }

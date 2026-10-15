@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
@@ -15,12 +17,16 @@ public sealed class LocalPvfGiftBoxCatalog
     private ImmutableDictionary<uint,LocalGiftBoxDefinition> _definitions=ImmutableDictionary<uint,LocalGiftBoxDefinition>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,byte> _attachTypes=ImmutableDictionary<uint,byte>.Empty;
+    private readonly record struct SpecialKey(uint Id,uint Model,long Period);
+    private ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct> _specialProducts=ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct>.Empty;
+    private ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>? _abilityCases;
     private ImmutableDictionary<uint,string> _unavailable=ImmutableDictionary<uint,string>.Empty;
     public LocalPvfGiftBoxCatalog(PvfResourceProvider resources):this(new CommerceResourceTexts(resources)) { }
     internal LocalPvfGiftBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
     public IEnumerable<LocalGiftBoxDefinition> Definitions=>_definitions.Values;
     public IEnumerable<uint> TemplateIds=>_templates.Keys;
     public IReadOnlyDictionary<uint,LocalItemTemplate> Templates=>_templates;
+    public IEnumerable<LocalGiftSpecialProduct> SpecialProducts=>_specialProducts.Values;
     public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
     public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
 
@@ -34,6 +40,7 @@ public sealed class LocalPvfGiftBoxCatalog
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
         var attachTypes=_attachTypes.ToBuilder();
+        var specialProducts=_specialProducts.ToBuilder();
         var prepared=new HashSet<uint>(_prepared);
         var active=new HashSet<uint>();
         void Visit(uint id)
@@ -53,39 +60,107 @@ public sealed class LocalPvfGiftBoxCatalog
                 var script=new GiftResourceScript(text);string attach=script.Section("attach type");
                 if(attach=="`[account]`")attachTypes[id]=5;
                 else if(attach is "" or "`[free]`")attachTypes[id]=0;
+                else if(attach=="`[trade]`")attachTypes[id]=1;
+                else if(equipment && attach=="`[avatar trade]`")attachTypes[id]=1;
+                else if(attach=="`[trade delete]`")attachTypes[id]=2;
+                else if(attach=="`[sealing]`")attachTypes[id]=3;
+                else if(equipment && attach=="`[sealing trade]`")attachTypes[id]=4;
+                else if(!equipment && attach=="`[trade limit]`")attachTypes[id]=7;
+                else if(!equipment && attach=="`[trade limit account]`")attachTypes[id]=8;
                 else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
                 if(equipment)return;
                 string type=script.Section("stackable type");
-                if(type is not ("`[booster selection]` 0" or "`[usable cera package]` 0"))return;
+                if(!IsSelectionType(type) && type!="`[usable cera package]` 0"
+                    && !LocalPvfRandomGiftPools.IsRandomType(type))return;
                 try
                 {
                     var parsed=Parse(template,text,(target,count,forcedReason)=>
                     {
                         if(forcedReason is not null)return new(target,count,null,forcedReason);
+                        if(target==0)return new(target,count,null){Wallet=new(Gold:count)};
+                        if(target==1)return new(target,count,null){Wallet=new(Coin:count)};
+                        if(target==2)return new(target,count,null,"Gift virtual reward requires its verified wallet policy");
+                        // A complete intact container reward does not require expanding its own contents.
+                        if(templates.TryGetValue(target,out var preparedReward) && attachTypes.TryGetValue(target,out byte preparedAttach))
+                            return new(target,count,preparedReward){AttachType=preparedAttach};
                         if(active.Contains(target))return new(target,count,null,"Gift dependency cycle cannot create an ordinary reward");
                         if(active.Count>=64)return new(target,count,null,"Gift dependency chain exceeds its preparation depth budget");
                         Visit(target);
-                        return templates.TryGetValue(target,out var reward) && attachTypes.TryGetValue(target,out byte attachType)
-                            ?new(target,count,reward){AttachType=attachType}:
-                            new(target,count,null,unavailable.GetValueOrDefault(target,"Gift reward acquisition is unavailable"));
-                    });
+                        if(templates.TryGetValue(target,out var reward) && attachTypes.TryGetValue(target,out byte attachType))
+                            return new(target,count,reward){AttachType=attachType};
+                        var special=ResolveSpecial(target,count,0,0);
+                        if(!IsSelectionType(type) && special.SpecialProduct is {Template.Kind:LocalSpecialItemKind.Avatar} avatar)
+                        {
+                            if(!avatar.Abilities.TryGetValue(0,out ushort abilityJobs) || (abilityJobs&avatar.Template.UsableJobs)==0)
+                                return new(target,count,null,"Direct avatar reward has no legal native default ability zero");
+                            special=special with {FixedAbility=0};
+                        }
+                        return special;
+                    },ResolveSpecial);
+                    if(parsed.Materials.Length!=0 && active.Count>=64)
+                        throw new InvalidDataException("Gift material dependency chain exceeds its preparation depth budget");
+                    foreach(var material in parsed.Materials)Visit(material.TemplateId);
                     definitions[id]=parsed;
                 }
                 catch(InvalidDataException ex){unavailable[id]=ex.Message;}
             }
             finally{active.Remove(id);}
         }
+        LocalGiftBoxReward ResolveSpecial(uint target,uint count,uint model,long period)
+        {
+            if(active.Contains(target))return new(target,count,null,"Gift dependency cycle cannot create a special reward");
+            if(active.Count>=64)return new(target,count,null,"Gift special dependency chain exceeds its preparation depth budget");
+            Visit(target);var key=new SpecialKey(target,model,period);
+            if(specialProducts.TryGetValue(key,out var cached))
+                return new(target,count,null){SpecialProduct=cached,AttachType=cached.AttachType};
+            if(specialProducts.Count>=MaximumTemplates)throw new InvalidDataException("Gift special product preparation exceeds its variant budget");
+            string? path=_resources.TryResolve("equipment",target)??_resources.TryResolve("stackable",target);
+            if(path is null)return new(target,count,null,"Gift special reward is absent from the resource indices");
+            string text=_resources.Text(path);
+            try
+            {
+                var script=new GiftResourceScript(text);
+                if(model==0 && Regex.IsMatch(script.Section("equipment type"),@"^`\[[^\]]+ avatar\]`(?:\s+\d+)?$"))
+                {
+                    if(!PermanentThirdAvatarModel(script.Section("avatar type select")))
+                        return new(target,count,null,"Direct avatar reward lacks an explicitly permanent third creation model");
+                    model=3;
+                }
+                if(script.Section("ability case index").Length!=0)
+                    _abilityCases??=LocalCashAvatarCatalog.ParseAbilityCases(_resources.Text("skill/abilitydatas.dat"));
+                var product=LocalPvfGiftSpecialResources.Parse(target,text,_resources.Hash(path),model,period,_abilityCases,
+                    verifiedLifetimeSeconds:LocalPvfGiftItemTemplates.RelativeLifetime(script.Section("usable period")));
+                specialProducts[key]=product;
+                return new(target,count,null){SpecialProduct=product,AttachType=product.AttachType};
+            }
+            catch(InvalidDataException ex)
+            {
+                string ordinary=unavailable.GetValueOrDefault(target,"");
+                return new(target,count,null,ordinary.Length==0?ex.Message:ordinary+"; "+ex.Message);
+            }
+        }
         foreach(uint id in roots.Distinct())Visit(id);
         _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
         _attachTypes=attachTypes.ToImmutable();
+        _specialProducts=specialProducts.ToImmutable();
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 
+    private static bool PermanentThirdAvatarModel(string value)
+    {
+        // The special factory independently validates every flag and socket after this policy selection.
+        var rows=Regex.Matches(value,@"\G\s*(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+(?:\s+`\[[^\]]+\]`)*");
+        int consumed=rows.Count==0?0:rows[^1].Index+rows[^1].Length;
+        return rows.Count>=3 && rows[2].Groups[1].Value=="0" && string.IsNullOrWhiteSpace(value[consumed..]);
+    }
+
     public static LocalGiftBoxDefinition Parse(LocalItemTemplate template,string definition,
-        Func<uint,uint,string?,LocalGiftBoxReward> resolve)
+        Func<uint,uint,string?,LocalGiftBoxReward> resolve,
+        Func<uint,uint,uint,long,LocalGiftBoxReward>? resolveSpecial=null)
     {
         var script=new GiftResourceScript(definition);string type=script.Section("stackable type");
-        if(type is not ("`[booster selection]` 0" or "`[usable cera package]` 0"))
+        if(LocalPvfRandomGiftPools.IsRandomType(type))return ParseRandom(template,script,resolve,resolveSpecial);
+        if(!IsSelectionType(type) && type!="`[usable cera package]` 0")
             throw new InvalidDataException("Gift use requires an unsupported fixed or selection type");
         var categories=ImmutableArray.CreateBuilder<LocalGiftBoxCategory>();int rewardCount=0;
         var coordinatesSeen=new HashSet<(uint Index,uint SubIndex)>();
@@ -115,7 +190,7 @@ public sealed class LocalPvfGiftBoxCatalog
                     try
                     {
                         uint[] defaultValues=GiftResourceScript.Integers(child.Value);
-                        if(defaultValues[0]!=defaultValues.Length-1 || defaultValues.Skip(1).Any(v=>v is 0 or uint.MaxValue)
+                        if(defaultValues[0]!=defaultValues.Length-1 || defaultValues.Skip(1).Any(v=>v==uint.MaxValue)
                             || defaultValues.Skip(1).Distinct().Count()!=defaultValues.Length-1)
                             throw new InvalidDataException("Gift default-selection identities are invalid");
                         required.AddRange(defaultValues.Skip(1));
@@ -123,7 +198,7 @@ public sealed class LocalPvfGiftBoxCatalog
                     catch(InvalidDataException ex){reason??=ex.Message;}
                     continue;
                 }
-                bool pairs=child.Name is "etc" or "equipment" or "stackable";
+                bool pairs=child.Name is "etc" or "equipment" or "stackable" or "creature";
                 bool avatars=child.Name=="avatar";
                 if(!pairs && !avatars){reason??="Gift category field is unsupported: "+child.Name;continue;}
                 if(inner+1>=end || script.Fields[inner+1].Name!="/"+child.Name)
@@ -135,10 +210,12 @@ public sealed class LocalPvfGiftBoxCatalog
                 if(values.Length%stride!=0){reason??="Gift category reward tuple width is unsupported";continue;}
                 for(int i=0;i<values.Length;i+=stride)
                 {
-                    if(values[i] is 0 or uint.MaxValue || values[i+1]==0)
+                    if(values[i]==uint.MaxValue || avatars && values[i]==0 || values[i+1]==0)
                     {reason??="Gift category reward identity or quantity is invalid";continue;}
                     if(++rewardCount>MaximumRewards)throw new InvalidDataException("Gift has too many rewards");
-                    rewards.Add(resolve(values[i],values[i+1],avatars?"Avatar reward requires its independent complete detail and option selection":null));
+                    rewards.Add(avatars && resolveSpecial is not null
+                        ?resolveSpecial(values[i],values[i+1],values[i+2],values[i+3])
+                        :resolve(values[i],values[i+1],avatars?"Avatar reward requires its independent complete detail and option selection":null));
                 }
             }
             if(rewards.Count==0)reason??="Gift selection category has no supported reward syntax";
@@ -147,11 +224,7 @@ public sealed class LocalPvfGiftBoxCatalog
             if(required.Any(id=>!rewards.Any(r=>r.TemplateId==id)))reason??="Gift default selection is absent from its reward category";
             categories.Add(new(rewards.ToImmutable(),required.ToImmutable()){Index=(byte)coordinates[0],SubIndex=(byte)coordinates[1],UnavailableReason=reason});at=end;
         }
-        foreach(var field in top.Where(f=>!f.Name.StartsWith('/')))
-            if(!AllowedSourceField(field.Name,type))throw new InvalidDataException("Gift use requires an unsupported source rule: "+field.Name);
-        if(top.Any(f=>f.Name.StartsWith('/') && f.Value.Length!=0))
-            throw new InvalidDataException("Gift source has content after a closing field");
-        ValidatePlace(script.Section("action usable place"));
+        var source=ParseSource(top,type,resolve,template.MinimumLevel);
         if(type=="`[usable cera package]` 0")
         {
             if(categories.Count!=0)throw new InvalidDataException("Fixed gift unexpectedly has selection categories");
@@ -163,10 +236,10 @@ public sealed class LocalPvfGiftBoxCatalog
             var rewards=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();
             for(int i=0;i<values.Length;i+=2)
             {
-                if(values[i] is 0 or uint.MaxValue || values[i+1]==0)throw new InvalidDataException("Fixed gift reward identity or quantity is invalid");
+                if(values[i]==uint.MaxValue || values[i+1]==0)throw new InvalidDataException("Fixed gift reward identity or quantity is invalid");
                 rewards.Add(resolve(values[i],values[i+1],null));
             }
-            return new(template,-1,[new(rewards.ToImmutable(),[])]);
+            return new(template,-1,[new(rewards.ToImmutable(),[])]){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
         }
         if(categories.Count==0)throw new InvalidDataException("Gift selection categories are absent");
         uint[] count=GiftResourceScript.Integers(script.Section("booster selection num"));
@@ -180,23 +253,102 @@ public sealed class LocalPvfGiftBoxCatalog
             if(first>256 || second>256 || coordinatesSeen.Any(c=>c.Index>=first || c.SubIndex>=second))
                 throw new InvalidDataException("Gift category coordinates exceed their declared dimensions");
         }
-        return new(template,(int)count[0],categories.ToImmutable());
+        return new(template,(int)count[0],categories.ToImmutable()){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+    }
+
+    private static LocalGiftBoxDefinition ParseRandom(LocalItemTemplate template,GiftResourceScript script,
+        Func<uint,uint,string?,LocalGiftBoxReward> resolve,Func<uint,uint,uint,long,LocalGiftBoxReward>? resolveSpecial)
+    {
+        int begin=-1,end=-1;
+        for(int i=0;i<script.Fields.Count;i++)
+            if(script.Fields[i].Name=="booster info")
+            {
+                if(begin>=0)throw new InvalidDataException("Random gift has ambiguous booster-info blocks");
+                begin=i;
+            }
+            else if(script.Fields[i].Name=="/booster info")
+            {
+                if(end>=0)throw new InvalidDataException("Random gift has ambiguous booster-info endings");
+                end=i;
+            }
+        if(begin<0 || end<=begin || script.Fields[begin].Value.Length!=0 || script.Fields[end].Value.Length!=0)
+            throw new InvalidDataException("Random gift complete booster-info block is absent");
+        var top=script.Fields.Take(begin).Concat(script.Fields.Skip(end+1)).ToArray();
+        var source=ParseSource(top,script.Section("stackable type"),resolve,template.MinimumLevel);
+        var pools=LocalPvfRandomGiftPools.Parse(script.Fields.Skip(begin+1).Take(end-begin-1).ToArray(),resolve,resolveSpecial);
+        return new(template,-1,[]){RandomUse=true,RandomPools=pools,Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+    }
+
+    private static (ImmutableArray<LocalGiftBoxMaterial> Materials,long? UsableFrom,LocalGiftBoxUsagePolicy? Usage,byte MaximumLevel) ParseSource(
+        IReadOnlyList<GiftResourceScript.Field> fields,string type,Func<uint,uint,string?,LocalGiftBoxReward> resolve,byte minimumLevel)
+    {
+        foreach(var field in fields.Where(f=>!f.Name.StartsWith('/')))
+            if(!AllowedSourceField(field.Name,type))throw new InvalidDataException("Gift use requires an unsupported source rule: "+field.Name);
+        if(fields.Any(f=>f.Name.StartsWith('/') && f.Value.Length!=0))
+            throw new InvalidDataException("Gift source has content after a closing field");
+        string Unique(string name)
+        {
+            var found=fields.Where(f=>f.Name==name).ToArray();
+            return found.Length switch {0=>"",1=>found[0].Value,_=>throw new InvalidDataException("Ambiguous gift source rule: "+name)};
+        }
+        ValidatePlace(Unique("action usable place"));
+        byte maximumLevel=255;
+        if(fields.Any(f=>f.Name=="maximum level"))
+        {
+            if(!uint.TryParse(Unique("maximum level"),NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)
+                || maximum>255 || maximum<minimumLevel)
+                throw new InvalidDataException("Gift maximum level is invalid or below its minimum level");
+            maximumLevel=(byte)maximum;
+        }
+        var materials=ImmutableArray.CreateBuilder<LocalGiftBoxMaterial>();
+        if(fields.Any(f=>f.Name=="need material"))
+        {
+            string rawMaterials=Unique("need material");
+            int begin=Enumerable.Range(0,fields.Count).Single(i=>fields[i].Name=="need material");
+            if(begin+1>=fields.Count || fields[begin+1].Name!="/need material")
+                throw new InvalidDataException("Gift material debit list is not closed");
+            uint[] values=GiftResourceScript.Integers(rawMaterials);
+            if(values.Length%2!=0 || values.Length/2>255)throw new InvalidDataException("Gift material debit tuple width or count is invalid");
+            for(int i=0;i<values.Length;i+=2)
+            {
+                if(values[i] is 0 or uint.MaxValue || values[i+1]==0)throw new InvalidDataException("Gift material debit identity or quantity is invalid");
+                materials.Add(new(values[i],values[i+1]));
+            }
+            if(materials.Select(m=>m.TemplateId).Distinct().Count()!=materials.Count)
+                throw new InvalidDataException("Gift material debit list repeats an identity");
+        }
+        long? usableFrom=null;string raw=Unique("usable datetime");
+        if(raw.Length!=0)
+        {
+            if(!Regex.IsMatch(raw,@"^`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`$")
+                || !DateTime.TryParseExact(raw.Trim('`'),"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
+                throw new InvalidDataException("Gift usable-from absolute time is malformed");
+            long seconds=new DateTimeOffset(DateTime.SpecifyKind(date,DateTimeKind.Unspecified),TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+            if(seconds is <=0 or >int.MaxValue)throw new InvalidDataException("Gift usable-from time exceeds the native range");
+            usableFrom=seconds;
+        }
+        return(materials.ToImmutable(),usableFrom,LocalPvfGiftUsagePolicies.Parse(fields,resolve),maximumLevel);
     }
 
     private static bool AllowedSourceField(string name,string type)=>name switch
     {
         "name" or "name2" or "explain" or "flavor text" or "grade" or "rarity" or "usable job" or "attach type"
-            or "minimum level" or "icon" or "icon mark" or "field image" or "stackable type" or "item group name"
+            or "minimum level" or "maximum level" or "icon" or "icon mark" or "field image" or "stackable type" or "item group name"
             or "move wav" or "weight" or "price" or "stack limit" or "expiration date" or "booster category name"
             or "default select auto job and growType" or "default select auto growType"
             or "hide booster info" or "item category" or "impossible contents" or "npc gift disallowance"
             or "color tag explain" or "confirm to use" or "open confirm window on use" or "additional effect ani"
             or "item drop effect" or "item info to show together" or "recommend" or "recommand mark booster"
-            or "suitable job" or "action usable place"=>true,
-        "booster category num" or "booster selection num"=>type=="`[booster selection]` 0",
+            or "suitable job" or "action usable place" or "need material" or "usable datetime" or "usable period"
+            or "purchase limit" or "daily purchase limit" or "reset daily purchase item" or "reset monthly purchase item"
+            or "restrict buy level cashshop" or "npc buy on special weekdays" or "sell restriction servers" or "bidding start price"
+            or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
+        "daily delete item" or "weekly delete item"=>true,
+        "booster category num" or "booster selection num"=>IsSelectionType(type),
         "package data"=>type=="`[usable cera package]` 0",
-        _=>false
+        _=>LocalPvfGiftUsagePolicies.IsField(name)
     };
+    private static bool IsSelectionType(string type)=>type is "`[booster selection]` 0" or "`[booster selection]` 6";
     private static void ValidatePlace(string place)
     {
         if(place.Length==0)return;

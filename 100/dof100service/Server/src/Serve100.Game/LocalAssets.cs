@@ -4,7 +4,11 @@ namespace Serve100.Game;
 
 /// <summary>A single ordinary weapon instance; list0 bag or native list3/slot12 wear.</summary>
 public sealed record LocalWeaponAsset(LocalEquippedWeapon Weapon, byte Location, ushort Slot, ImmutableArray<byte> Raw119,
-    LocalItemAttributes? Attributes=null, ImmutableArray<byte> Detail=default);
+    LocalItemAttributes? Attributes=null, ImmutableArray<byte> Detail=default)
+{
+    // New acquisition rules retain their full template; legacy weapons use the canonical columns.
+    public LocalItemTemplate? FrozenTemplate { get; init; }
+}
 public sealed record LocalAssetMove(ushort Sequence, byte SourceList, ushort SourceSlot, uint SourceTemplate, uint Count,
     byte DestinationList, ushort DestinationSlot, uint DestinationTemplate, uint DestinationStack,
     uint ActorIndex, byte State0, byte State1);

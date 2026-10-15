@@ -18,7 +18,11 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool PvfGiftItem { get; init; }
     // Matched PVF [trade limit] 1 [account]. Only fresh, never-traded creation is supported.
     public bool AccountAfterFirstTrade { get; init; }
+    public bool InitialSealed { get; init; }
     public long? ResourceExpiration { get; init; }
+    public uint RelativeLifetimeSeconds { get; init; }
+    public bool DailyDeletion { get; init; }
+    public byte? WeeklyDeletionDay { get; init; }
 }
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
@@ -52,8 +56,12 @@ public static class LocalItemRules
         && Enum.IsDefined(t.Kind) && t.FirstBagSlot<=t.LastBagSlot && t.FirstBagSlot>=3 && (t.LastBagSlot<=344||LocalEmblemRules.IsEmblem(t))
         && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit)
         && (!(t.CashPackage || t.CashPackageReward) || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
-        && (!t.PvfGiftItem || t.Kind==LocalItemKind.Stackable && (t.ResourceExpiration is null or >0 and <=int.MaxValue))
+        && (!t.PvfGiftItem || t.ResourceExpiration is null or >0 and <=int.MaxValue)
         && (!t.AccountAfterFirstTrade || t.PvfGiftItem)
+        && (!t.InitialSealed || t.PvfGiftItem && t.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
+        && (t.RelativeLifetimeSeconds==0 || t.PvfGiftItem && t.RelativeLifetimeSeconds<=int.MaxValue)
+        && (!t.DailyDeletion || t.PvfGiftItem)
+        && (t.WeeklyDeletionDay is null || t.PvfGiftItem && t.WeeklyDeletionDay<=6)
         && (t.CashPackage || t.CashPackageReward || t.PvfGiftItem || t.ResourceExpiration is null)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
             : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
@@ -81,15 +89,32 @@ public static class LocalItemRules
             || item.Template.Kind!=LocalItemKind.Stackable && (item.Count!=1 || item.Attributes.QualitySeed is 0 or >=999999999))
             throw new InvalidDataException("Invalid asset identity, core, detail, quantity or container");
     }
-    public static LocalItemAsset FromWeapon(LocalWeaponAsset row)=>new(row.Weapon.InstanceId,
-        new(row.Weapon.TemplateId,LocalItemKind.Weapon,9,64,12,1,row.Weapon.MaximumDurability,row.Weapon.MinimumLevel,row.Weapon.UsableJobs,row.Weapon.ResourceHash),
+    private static LocalItemTemplate CanonicalWeaponTemplate(LocalEquippedWeapon weapon)=>new(weapon.TemplateId,LocalItemKind.Weapon,
+        9,64,12,1,weapon.MaximumDurability,weapon.MinimumLevel,weapon.UsableJobs,weapon.ResourceHash);
+    public static LocalItemAsset FromWeapon(LocalWeaponAsset row)
+    {
+        var template=row.FrozenTemplate??CanonicalWeaponTemplate(row.Weapon);
+        if(row.FrozenTemplate is not null && (!ValidTemplate(template) || template.Kind!=LocalItemKind.Weapon
+            || template.TemplateId!=row.Weapon.TemplateId || template.FirstBagSlot!=9 || template.LastBagSlot!=64
+            || template.WornSlot!=12 || template.StackLimit!=1 || template.MaximumDurability!=row.Weapon.MaximumDurability
+            || template.MinimumLevel!=row.Weapon.MinimumLevel || template.UsableJobs!=row.Weapon.UsableJobs
+            || template.ResourceHash!=row.Weapon.ResourceHash))
+            throw new InvalidDataException("Frozen weapon template conflicts with saved weapon columns");
+        return new(row.Weapon.InstanceId,template,
         1,row.Location,row.Slot,row.Attributes??new(row.Weapon.QualitySeed,row.Weapon.Durability,
             row.Raw119.Length==119?row.Raw119[10]:(byte)0,row.Raw119.Length==119?row.Raw119[0x57]:(byte)0,
             row.Raw119.Length==119?row.Raw119[19]:(byte)0,row.Raw119.Length==119?BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2)):(ushort)0,
             Binding:row.Raw119.Length==119?row.Raw119[13]:(byte)0),row.Raw119,row.Detail.IsDefault?[]:row.Detail);
-    public static LocalWeaponAsset ToWeapon(LocalItemAsset row)=>new(new(row.InstanceId,row.Template.TemplateId,row.Attributes.QualitySeed,
-        row.Attributes.Durability,row.Template.MaximumDurability,row.Template.MinimumLevel,row.Template.UsableJobs,row.Template.ResourceHash),
-        row.Location,row.Slot,row.Raw119,row.Attributes,row.Detail);
+    }
+    public static LocalWeaponAsset ToWeapon(LocalItemAsset row)
+    {
+        var weapon=new LocalEquippedWeapon(row.InstanceId,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,
+            row.Template.MaximumDurability,row.Template.MinimumLevel,row.Template.UsableJobs,row.Template.ResourceHash);
+        var result=new LocalWeaponAsset(weapon,row.Location,row.Slot,row.Raw119,row.Attributes,row.Detail)
+            {FrozenTemplate=row.Template==CanonicalWeaponTemplate(weapon)?null:row.Template};
+        // The redundant typed columns remain an invariant of the legacy weapon table.
+        _=FromWeapon(result);return result;
+    }
     public static ImmutableArray<LocalItemAsset> All(LocalAssetsSnapshot assets)=>assets.Weapons.Select(FromWeapon).Concat(assets.Items).ToImmutableArray();
     public static LocalAssetsSnapshot WithItems(LocalAssetsSnapshot assets,IEnumerable<LocalItemAsset> rows)
     {
@@ -116,13 +141,15 @@ public static class LocalItemRules
     }
     public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && !row.Attributes.Locked
-        && row.Raw119.Length==119
+        && row.Attributes.Enchantment==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
+        && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
-            ? row.Attributes.ExpiresAt==row.Template.ResourceExpiration
+            ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null
+                ? row.Attributes.ExpiresAt is >0 and <=int.MaxValue && (row.Template.ResourceExpiration is null || row.Attributes.ExpiresAt<=row.Template.ResourceExpiration)
+                : row.Attributes.ExpiresAt==row.Template.ResourceExpiration)
                 && (row.Template.ResourceExpiration is >0 and <=int.MaxValue || row.Template.PvfGiftItem && row.Template.ResourceExpiration is null)
                 && BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==(row.Attributes.ExpiresAt??0)
-                && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12) and not (>=56 and <=59)).All(value=>value==0)
+                && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(value=>value==0)
             : row.Attributes.ExpiresAt is null && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0));
 }
 

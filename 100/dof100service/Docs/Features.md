@@ -17,7 +17,7 @@
 | GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
 | SPECIAL-ASSETS | 时装、宠物和宠物装备的完整实例移动与投影 | LocalSpecialAssets；[合同](Modules/SpecialAssets.md) | 独立原生详情、事务序号、真实SQLite/TCP与重载 | NOT_OBSERVED |
 | COMMERCE | NPC购买、销售、普通分解、CERA购物车（永久装扮/复活币/宠物蛋/完整金秋外箱/变身咒书及赠品）、金秋佳期礼盒及永恒的辉煌圣启礼包固定开箱和系统邮件 | LocalCommerce；[合同](Modules/Commerce.md) | 费用/材料/附件与奖励共同提交、资格拒绝及重放 | NOT_OBSERVED |
-| GIFT-BOX-USE | PVF普通固定包510与自选160、类别及必选项、完整期限和实际奖励数量；特殊实例/随机效果仍按边界拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与类型盘点](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、匹配PVF627两选项及625全部二选组合 | NOT_OBSERVED；用户验收领取提示、数量、期限与重登 |
+| GIFT-BOX-USE | PVF固定510、自选与随机160；普通/时装/宠物/宠物装备/钱包混合奖励，材料、冷却、限次及完整期限；未闭合改造和服务效果仍拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与全库边界](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、随机抽前资格和容量预检、全礼盒索引资源矩阵 | NOT_OBSERVED；资源工厂覆盖不等于所有盒子或客户端已验收 |
 | PLAYER-MAIL | 同账号跨角色寄信、邮费/额度/资格、邮箱展示/管理/未读、附件自动合堆 | LocalPlayerMail/LocalMailbox；[合同](Modules/Mailbox.md) | 双角色共同事务、历史ID与UID、独立协议/真实TCP、回滚、重连和未知COMMIT恢复 | NOT_OBSERVED；由用户验收寄信、分页、提示和领取 |
 | ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收扩容后格位、余额及重连 |
 | MAGIC-SEAL-UNSEAL | 城镇金币解除魔法封印、PVF词条池和费用、明确临时抽取策略1 | LocalMagicSeal/LocalPvfMagicSealCatalog；[装备](Modules/Equipment.md#魔法封印解除) | 对应资源、字段、SQLite原子扣费/回滚/恢复及TCP393用例；卷轴与再次改造未接入 | NOT_OBSERVED；由用户验收解封窗口、词条、费用与重连 |
@@ -34,7 +34,7 @@
 | DUNGEON-ORDINARY-DROPS | 本服有限池普通装备/金币地面资格、完整43拾取、永久防重及实际资产入库 | LocalDungeonDrops/LocalDungeonDropCatalog；[规则与边界](Modules/Dungeon.md#普通装备与金币掉落) | 独立38/39/43向量、SQLite失败恢复和合成真实TCP；实际PVF由Full另核 | NOT_OBSERVED；落地显示、拾取反馈和重连背包由用户验收 |
 | DUNGEON-FREE-GOLD-CARD | 通关免费金币计划、成员选牌、永久单次领取、旧零价下排兼容及按钮预选 | LocalDungeonSettlement/LocalDungeonCardRewardCatalog；[规则](Modules/Dungeon.md#免费翻牌金币) | 独立35/71/72字节、冻结与领取共同事务、两排独立收据、旧空计划兼容、失败恢复及合成真实TCP；实际资源由Full另核 | NOT_OBSERVED；窗口停留、两排视觉反馈、免费金币和回城由用户验收 |
 | DUNGEON-PAID-ORDINARY-CARD | 1～100级普通副本付费金币与普通装备；不支持抽样免收费用 | LocalDungeonSettlement/LocalDungeonPaidCardRewardCatalog；[规则](Modules/Dungeon.md#普通付费翻牌) | 原生消费者字节、完整奖池权重、冻结计划、同事务扣费/UID/永久领取、回滚/未知提交/重放及真实TCP；实际PVF专项 | NOT_OBSERVED；价格、付费卡面、实际装备及失败后的窗口操作由用户验收；活动专属、封装/随机词条及特殊detail未覆盖 |
-| AVATAR-BOX-620 | 金秋装扮套装自选礼盒按PVF分类/颜色/属性原子领取九件，保留皮肤双M孔 | LocalAvatarBox/LocalCashAvatarCatalog；[商城](Modules/Commerce.md#金秋装扮套装自选领取) | 独立160向量、32分类实际PVF、SQL回滚、容量拒绝、重放与重连UID/detail | NOT_OBSERVED；选择窗口、穿戴及属性由用户验收 |
+| AVATAR-BOX-620 | 金秋九件套及资源声明的八件克隆套装、光环、武器装扮自选；保留属性、孔位及完整实例 | LocalAvatarBox/LocalGiftSpecialRewards；[商城](Modules/Commerce.md#金秋装扮套装自选领取) | 通用160向量、实际PVF、SQL回滚、容量拒绝、重放与重连UID/detail | NOT_OBSERVED；选择窗口、穿戴及属性由用户验收 |
 | STORAGE-MIGRATION | 模块结构版本、连续历史升级和统一武器资产 | SqliteSchemaMigrations；[存储](Modules/Storage.md) | 冻结历史DDL、整链事务、版本/结构拒绝、v4数据与兼容视图、失败重试 | NOT_APPLICABLE，内部结构升级没有独立UI |
 | PVF-CACHE | 有界文本/块缓存、并发加载与关闭等待 | PvfResourceProvider/ResourceReadCache；[资源](Modules/Resources.md) | 合成多块PVF的预算、同键共享/异键进度、源变化拒绝、故障重试及释放；实际资源由full单独核验 | NOT_APPLICABLE，读取机制没有独立UI |
 | FRAMEWORK-BOUNDARY | 队列、状态owner、取消、事务和日志 | GameSession/TcpServer/SqliteStateStore | 正常和故障边界、启停、端口与长路径 | 无客户端UI用例，NOT_APPLICABLE |

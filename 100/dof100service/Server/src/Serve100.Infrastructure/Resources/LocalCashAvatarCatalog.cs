@@ -49,16 +49,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             .Concat(Enumerable.Range(0,couponRows.Length/3).Select(i=>couponRows[i*3+2]))
             .Concat(CommerceResourceTexts.Numbers(bonuses)).ToHashSet();
         var pointItems=CommerceResourceTexts.Numbers(CommerceResourceTexts.Block(cerashop,"buy only cera point")).ToHashSet();
-        var cases=new Dictionary<uint,ImmutableDictionary<byte,ushort>>();
-        foreach(Match block in Regex.Matches(abilityDatas,@"(?ims)^\[ability case\]\s*(.*?)^\[/ability case\]",
-            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
-        {
-            var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+");
-            if(!header.Success)throw new InvalidDataException("Cash avatar ability case header is invalid");
-            uint id=uint.Parse(header.Groups[1].Value,CultureInfo.InvariantCulture);
-            if(!cases.TryAdd(id,ParseAbilities(block.Groups[1].Value[header.Length..])))
-                throw new InvalidDataException("Cash avatar ability case is duplicated");
-        }
+        var cases=ParseAbilityCases(abilityDatas);
         string avatarRows=CommerceResourceTexts.Block(cerashop,"avatar");
         var rows=Regex.Matches(avatarRows,@"\G\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
@@ -106,7 +97,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         return new(template,cera,ParseSelectedAbilities(equipment,cases));
     }
 
-    private static ImmutableDictionary<byte,ushort> ParseSelectedAbilities(string equipment,
+    internal static ImmutableDictionary<byte,ushort> ParseSelectedAbilities(string equipment,
         IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
     {
         string inline=CommerceResourceTexts.Block(equipment,"avatar select ability");
@@ -127,6 +118,20 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         }
         else abilities=ParseAbilities(inline);
         return abilities;
+    }
+    internal static ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>> ParseAbilityCases(string abilityDatas)
+    {
+        var cases=ImmutableDictionary.CreateBuilder<uint,ImmutableDictionary<byte,ushort>>();
+        foreach(Match block in Regex.Matches(abilityDatas,@"(?ims)^\[ability case\]\s*(.*?)^\[/ability case\]",
+            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+        {
+            var header=Regex.Match(block.Groups[1].Value,@"^\s*(\d+)\s+");
+            if(!header.Success || !uint.TryParse(header.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint id))
+                throw new InvalidDataException("Cash avatar ability case header is invalid");
+            if(!cases.TryAdd(id,ParseAbilities(block.Groups[1].Value[header.Length..])))
+                throw new InvalidDataException("Cash avatar ability case is duplicated");
+        }
+        return cases.ToImmutable();
     }
 
     private static ImmutableDictionary<byte,ushort> ParseAbilities(string text)

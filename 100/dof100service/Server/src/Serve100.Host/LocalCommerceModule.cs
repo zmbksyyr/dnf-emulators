@@ -33,28 +33,16 @@ public static class LocalCommerceModule
             switch(command)
             {
                 case LocalAvatarBoxCommand box:
-                    await Ack(LocalAvatarBoxPackets.Opened(box.Slot,LocalAvatarBoxRules.AutumnBox,box.Choices.Select(c=>c.TemplateId).ToArray()));
-                    await Bag();
-                    await Notice(13,LocalSpecialAssetsPackets.AvatarBag(outcome.Account.Selected!.Gameplay.SpecialAssets.Items
-                        .Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));break;
+                    await GiftResult(box.Slot);await GiftBags();break;
                 case LocalMagicSealCommand unseal:
                     var changed=LocalItemRules.All(assets).Single(r=>r.Location==0 && r.Slot==unseal.Slot);
                     byte[] update=LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)assets.Gold),[View(changed)]);
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    if(opcode==160)
-                    {
-                        var rewards=outcome.Grants.Select(grant=>
-                        {
-                            var item=LocalItemRules.All(assets).Single(r=>r.InstanceId==grant.InstanceId);
-                            return new LocalSelectionBoxReward(grant.TemplateId,item.Template.Kind==LocalItemKind.Stackable?grant.Granted:item.Attributes.QualitySeed,
-                                outcome.GiftRewardAttachTypes[grant.TemplateId]);
-                        }).ToArray();
-                        await Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rewards));
-                    }
+                    if(opcode==160)await GiftResult(open.Slot);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
-                    await Bag();break;
+                    await GiftBags();break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
@@ -97,18 +85,45 @@ public static class LocalCommerceModule
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
             ValueTask Bag()=>Notice(13,LocalAssetsModule.BagPacket(assets));
+            ValueTask GiftResult(ushort sourceSlot)
+            {
+                var ordinary=outcome.Grants.Select(grant=>
+                {
+                    var item=LocalItemRules.All(assets).Single(r=>r.InstanceId==grant.InstanceId);
+                    return new LocalSelectionBoxReward(grant.TemplateId,item.Template.Kind==LocalItemKind.Stackable?grant.Granted:item.Attributes.QualitySeed,
+                        outcome.GiftRewardAttachTypes[grant.TemplateId]);
+                });
+                var special=outcome.GiftSpecialGrants.Select(row=>new LocalSelectionBoxReward(row.Template.TemplateId,
+                    row.Template.Kind==LocalSpecialItemKind.Avatar?1:row.Pet?.NativeSerial??row.Attributes.QualitySeed,
+                    outcome.GiftRewardAttachTypes[row.Template.TemplateId]));
+                var wallet=new List<LocalSelectionBoxReward>();
+                if(outcome.GiftGold>0)wallet.Add(new(0,outcome.GiftGold,0));
+                if(outcome.GiftCoins>0)wallet.Add(new(1,outcome.GiftCoins,0));
+                return Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,sourceSlot,ordinary.Concat(special).Concat(wallet).ToArray()));
+            }
+            async ValueTask GiftBags()
+            {
+                await Bag();var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
+                if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind==LocalSpecialItemKind.Avatar))
+                    await Notice(13,LocalSpecialAssetsPackets.AvatarBag(special.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind!=LocalSpecialItemKind.Avatar))
+                {
+                    await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                    await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                }
+            }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
         }
         private LocalCommerceCommand Parse(WirePacket packet)
         {
             switch(opcode)
             {
-                case 160 when packet.Body.Length==91:var avatarBox=LocalAvatarBoxPackets.Read(packet.Body);return new LocalAvatarBoxCommand(packet.Sequence,avatarBox.Slot,avatarBox.Category,avatarBox.Color,
-                    avatarBox.Choices.Select(c=>new LocalAvatarBoxChoice(c.TemplateId,c.Ability)).ToImmutableArray());
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
-                case 160:var selected=LocalCommercePackets.ReadSelectionBoxOpen(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
-                    {RequestOpcode=160,Category=selected.Category,Subcategory=selected.Subcategory,
-                        Selections=selected.Items.Select(id=>new LocalGiftBoxSelection(id,0)).ToImmutableArray()};
+                case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
+                    {RequestOpcode=160,Category=selected.Category,Subcategory=selected.Subcategory,RandomRequest=selected.Random,
+                        Candidates=selected.Candidates.Select(c=>new LocalGiftBoxRequestChoices(
+                            c.Items.Select(id=>new LocalGiftBoxSelection(id,0)).ToImmutableArray(),
+                            c.Attributes.Select(a=>new LocalGiftBoxAttributeSelection(a.TemplateId,a.Ability)).ToImmutableArray())).ToImmutableArray()};
                 case 510:var box=LocalCommercePackets.ReadGiftBoxOpen(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,box.Slot)
                     {Selections=box.Selections.Select(s=>new LocalGiftBoxSelection(s.TemplateId,s.Option)).ToImmutableArray()};
                 case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);

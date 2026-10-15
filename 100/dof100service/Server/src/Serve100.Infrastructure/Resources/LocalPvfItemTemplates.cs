@@ -31,7 +31,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
             if(next.TryGetValue(template.TemplateId,out var existing) && existing!=template)
-                throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
+            {
+                if(!AddsGiftLifetime(existing,template))throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
+                // Gift definitions own their complete creation policy. Keep existing shop/quest acquisition
+                // contracts and saved templates intact instead of changing every unrelated grant path.
+                continue;
+            }
             if(existing is null && template.Kind!=LocalItemKind.Stackable)
             {
                 // Registering a gift dependency must not bypass ordinary equipment preparation.
@@ -42,6 +47,11 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         }
         _templates=next.ToImmutable();
     }
+    private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
+        =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
+        {
+            PvfGiftItem=false,ResourceExpiration=null,RelativeLifetimeSeconds=0,DailyDeletion=false,WeeklyDeletionDay=null,InitialSealed=false
+        }==existing;
     public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)

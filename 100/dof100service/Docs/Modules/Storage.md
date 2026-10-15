@@ -6,6 +6,8 @@
 
 已保存普通武器使用local_weapon_assets统一表，按character_id关联独立实例、资源校验事实、位置和119字节记录；local_equipped_weapons兼容视图投影穿戴list3/slot12的九个原字段，随角色在同一事务读取。普通位置保存不会覆盖武器资产，玩法范围见[装备](Equipment.md)。
 
+新获取武器的完整冻结模板保存在既有attributes_json对象的可选FrozenWeaponTemplate成员，不增加schema版本。读取同时核对武器类别、模板号、包格、穿戴格、堆叠上限、耐久、等级、职业和资源hash与独立列一致；不匹配明确拒绝。旧JSON无此成员时仍使用原canonical模板，不查询PVF或重算旧属性。普通资产读取与选角穿戴读取采用同一合同，模板中的相对/绝对/每日/每周期限及封装初始化事实随完整实例保存。
+
 ## 提交与并发
 
 prepared write持有实际连接/事务，提供Proposed状态；GameSession在提交前核对有效性并构造发布状态，确定COMMIT后一次发布，再由Host发送。已提交而发送失败，重连读实际保存结果；未知COMMIT保留原异常、结束owner，不猜测结果后重放。

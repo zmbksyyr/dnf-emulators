@@ -1,15 +1,21 @@
-using System.Buffers.Binary;
 using System.Collections.Immutable;
-using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
 public sealed record LocalAvatarBoxChoice(uint TemplateId,byte Ability);
 public sealed record LocalAvatarBoxCommand(ushort Seq,ushort Slot,byte Category,byte Color,
     ImmutableArray<LocalAvatarBoxChoice> Choices) : LocalCommerceCommand(Seq);
-public sealed record LocalAvatarBoxProduct(LocalSpecialTemplate Template,ImmutableDictionary<byte,ushort> Abilities);
+public sealed record LocalAvatarBoxProduct(LocalSpecialTemplate Template,ImmutableDictionary<byte,ushort> Abilities)
+{
+    public uint Model {get;init;}
+    public long ResourcePeriod {get;init;}
+    public byte AttachType {get;init;}
+}
 public sealed record LocalAvatarBoxCategory(byte Index,byte Color,ImmutableArray<LocalAvatarBoxProduct> Products);
-public sealed record LocalAvatarBoxDefinition(LocalItemTemplate Source,ImmutableArray<LocalAvatarBoxCategory> Categories);
+public sealed record LocalAvatarBoxDefinition(LocalItemTemplate Source,ImmutableArray<LocalAvatarBoxCategory> Categories)
+{
+    public int SelectionCount {get;init;}
+}
 
 public static class LocalAvatarBoxRules
 {
@@ -20,32 +26,30 @@ public static class LocalAvatarBoxRules
         var character=account.Selected??throw new LocalEntryLeaseException();
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==command.Slot)
             ??throw new InvalidDataException("Avatar box source slot is empty");
-        if(source.Template!=definition.Source || source.Template.TemplateId!=AutumnBox || !source.Template.CashPackageReward
+        if(source.Template!=definition.Source
             || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source) || source.Count==0
             || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
             || source.Template.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
             || command.Slot<source.Template.FirstBagSlot || command.Slot>LocalItemRules.BagLastSlot(source,before))
             throw new InvalidDataException("Avatar box source, expiry or character is unavailable");
-        if(command.Choices.IsDefault || command.Choices.Length!=9 || command.Choices.Any(c=>c is null)
-            || command.Choices.Select(c=>c.TemplateId).Distinct().Count()!=9)
-            throw new InvalidDataException("Avatar box requires nine distinct selections");
+        if(command.Choices.IsDefaultOrEmpty || command.Choices.Length>255 || command.Choices.Any(c=>c is null)
+            || command.Choices.Select(c=>c.TemplateId).Distinct().Count()!=command.Choices.Length || definition.SelectionCount is <0 or >255)
+            throw new InvalidDataException("Avatar box requires distinct complete selections");
         var category=definition.Categories.SingleOrDefault(c=>c.Index==command.Category && c.Color==command.Color)
             ??throw new InvalidDataException("Avatar box category is unavailable");
-        if(category.Products.Length!=9 || !category.Products.Select(p=>p.Template.TemplateId).SequenceEqual(command.Choices.Select(c=>c.TemplateId)))
+        if(category.Products.IsDefaultOrEmpty || command.Choices.Length!=(definition.SelectionCount==0?category.Products.Length:definition.SelectionCount)
+            || definition.SelectionCount==0 && !category.Products.Select(p=>p.Template.TemplateId).SequenceEqual(command.Choices.Select(c=>c.TemplateId)))
             throw new InvalidDataException("Avatar box choices differ from the complete PVF category");
-        var grants=category.Products.Select((product,i)=>
+        var grants=command.Choices.Select(choice=>
         {
-            byte ability=command.Choices[i].Ability;
+            var product=category.Products.SingleOrDefault(p=>p.Template.TemplateId==choice.TemplateId)
+                ??throw new InvalidDataException("Avatar box choice is absent from its category");
+            byte ability=choice.Ability;
             // The box permits choosing another job's set. The option must belong to that set's template.
             if(!product.Abilities.TryGetValue(ability,out ushort jobs) || (jobs&product.Template.UsableJobs)==0 || ability==255)
                 throw new InvalidDataException("Avatar box selected ability is unavailable");
-            uint seed=(uint)RandomNumberGenerator.GetInt32(1,999999999);var core=new byte[153];
-            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(2),product.Template.TemplateId);
-            BinaryPrimitives.WriteUInt32LittleEndian(core.AsSpan(6),seed);
-            BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(11),ability);
-            return new LocalSpecialAssetGrant(product.Template,new(seed,ability),core.ToImmutableArray(),
-                new(Guid.Empty,LocalSpecialAssetsRules.InitialAvatarSockets(product.Template),[],0));
+            return LocalGiftSpecialRewards.Avatar(product,ability,now);
         }).ToImmutableArray();
         var next=character with {Gameplay=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,grants)};
         assets=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next);
