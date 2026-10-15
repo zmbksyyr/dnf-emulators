@@ -36,6 +36,8 @@ LocalChannelState由同一个GameSession持有，并记录大厅当前坐标。�
 
 ## 单人AI决斗
 
+排位决斗频道的普通C36换区使用town10内部PVF有向道路：风铃房间area4下方出口通往酒馆area1，酒馆可返回area4或经出口到area0。AI按钮的固定落点10/4、550/300仍作为独立快捷入口，从合法的town10区域使用。普通出口检查源区域、目标区域、等级及资源条件，不允许跨town或未声明的捷径；战斗房间尚未退出时拒绝换区。成功和紧邻重复请求均发送N23→N24，仅更新当前LocalChannelState，不写普通城镇位置、角色revision或资产。重复请求须仍停在上次落点并匹配原来源，且重新核对路线资格。出口碰撞矩形沿用城镇模块现有边界，未由服务端核验；客户端实际画面由用户验收。
+
 入口为排位252大厅底部AI决斗按钮：C36移到town10/area4、550/300，由原生风铃窗口选择难度，再通过C50创建mode10房间。仅接受资源允许的该目标、当前大厅来源和已接受请求的原地重放；自由频道、错误来源及战斗中转移拒绝。普通城镇转移规则保持独立。账号仍为Selected，频道投影独立保存当前位置及最后一次入口转移，不改存档位置。
 
 [LocalArcadeModule](../../Server/src/Serve100.Host/LocalArcadeModule.cs)将C50/52/1279交给[LocalArcadeExecutor](../../Server/src/Serve100.Game/LocalArcade.cs)。同一GameSession持有至多一个LocalArcadeState，记录owner/epoch/角色、房间、难度资源快照、当前回合及最后一次完成上报。无后台任务或第二套在线状态；退出关闭房间，选角、返回列表和退出账号清空状态，断线随原owner回收。每次请求经过原队列并读取持久lease；旧owner、非排位入口、等级不足或禁用ClientDelegatedCombatEnabled拒绝。

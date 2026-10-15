@@ -41,6 +41,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry duel channels auto select both lobbies and return without changing saved town",DuelChannelsRoundTrip);
         yield return("Local entry duel channels reject characters below native level gate",DuelChannelLevelGate);
         yield return("Local entry AI arcade button TCP navigation repeats and rejects invalid origins without saving character",DuelArcadeEntrance);
+        yield return("Local entry duel room exits follow PVF roads replay and reject invalid or active battle transfers without saving",DuelRoomExits);
         yield return("Local entry AI arcade three difficulties complete native room round and leave flow",ArcadeBattleRoundTrip);
         yield return("Local entry AI arcade invalid reports and unavailable owners preserve durable facts",ArcadeBattleRejected);
         yield return("Local entry AI arcade retired owner cannot publish late room creation",ArcadeBattleStale);

@@ -9,7 +9,7 @@ public enum LocalEntryStatus
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
-    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
@@ -271,21 +271,26 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         if(channel.Kind!=LocalChannelKind.RankedDuel || !channel.Ready || channel.Position is not {} duelOrigin
                             || before.Phase!=LocalEntryPhase.Selected || before.Selected is null)
                             return Result(LocalEntryStatus.InvalidPhase);
-                        var entrance=LocalDuelEntryRules.ArcadeEntrance;
                         if(change.NativeNpc || change.TransitionKind!=0 || change.TargetNpcId!=0
-                            || duelOrigin.Town!=entrance.Town || duelOrigin.Area is not (0 or 4)
-                            || change.Town!=entrance.Town || change.Area!=entrance.Area
-                            || change.X!=entrance.X || change.Y!=entrance.Y || change.Direction!=entrance.Direction)
+                            || duelOrigin.Town!=10 || change.Town!=10)
                             return Result(LocalEntryStatus.Invalid);
+                        var duelTarget=new LocalTownPoint(10,change.Area,change.X,change.Y,change.Direction);
                         bool sameOrigin=change.PreviousTown==duelOrigin.Town && change.PreviousArea==duelOrigin.Area;
                         bool replay=channel.LastTransition is {} previous && previous.CharacterId==before.Selected.Id
-                            && previous.To==entrance && duelOrigin==entrance
+                            && previous.To==duelTarget && duelOrigin==duelTarget
                             && previous.From.Town==change.PreviousTown && previous.From.Area==change.PreviousArea;
                         if(!sameOrigin && !replay)return Result(LocalEntryStatus.Invalid);
                         if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                        if(!towns.AllowsPosition(before.Selected,entrance))return Result(LocalEntryStatus.Invalid);
-                        return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelArcadeEntrance,before)
-                            {Channel=channel with {Position=entrance,LastTransition=replay?channel.LastTransition:new(before.Selected.Id,duelOrigin,entrance,false)}});
+                        var routeOrigin=replay?channel.LastTransition!.From:duelOrigin;
+                        bool arcadeButton=duelTarget==LocalDuelEntryRules.ArcadeEntrance;
+                        // The explicit Arcade button is a shortcut. Ordinary exits
+                        // must instead follow the directed PVF roads, including 4->1.
+                        bool routeAllowed=arcadeButton
+                            ?towns.AllowsPosition(before.Selected,routeOrigin) && towns.AllowsPosition(before.Selected,duelTarget)
+                            :towns.AllowsTransition(before.Selected,routeOrigin,duelTarget);
+                        if(!routeAllowed)return Result(LocalEntryStatus.Invalid);
+                        return new("LocalEntry",new LocalEntryOutcome(arcadeButton?LocalEntryStatus.DuelArcadeEntrance:LocalEntryStatus.DuelAreaChanged,before)
+                            {Channel=channel with {Position=duelTarget,LastTransition=replay?channel.LastTransition:new(before.Selected.Id,duelOrigin,duelTarget,false)}});
                     }
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);

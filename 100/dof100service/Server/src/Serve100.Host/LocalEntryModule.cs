@@ -244,6 +244,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.PositionSaved:break; // Native C2S35 has no class1 ACK.
                 case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
                 case LocalEntryStatus.DuelArcadeEntrance:
+                case LocalEntryStatus.DuelAreaChanged:
                     var arcadeEntrance=DuelView();
                     await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(arcadeEntrance));
                     await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(arcadeEntrance));break;
