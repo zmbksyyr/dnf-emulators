@@ -821,6 +821,36 @@
       "Contract": "Docs/Modules/SpecialAssets.md",
       "Status": "IMPLEMENTED_PROJECTION",
       "Evidence": "Independent native vectors and actual isolated SQLite/TCP; actual resources and client UI require separate current-build evidence"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
+      "Opcode": 972,
+      "Implementation": "Server/src/Serve100.Host/LocalGoldExpansionModule.cs",
+      "Contract": "Docs/Protocols/GoldExpansion.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Matched native EXE/PVF and independent vectors; isolated SQLite/TCP tests; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 1,
+      "Opcode": 972,
+      "Implementation": "Server/src/Serve100.Host/LocalGoldExpansionModule.cs",
+      "Contract": "Docs/Protocols/GoldExpansion.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Matched native EXE/PVF and independent vectors; isolated SQLite/TCP tests; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 0,
+      "Opcode": 938,
+      "Implementation": "Server/src/Serve100.Host/LocalGoldExpansionModule.cs",
+      "Contract": "Docs/Protocols/GoldExpansion.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Matched native EXE/PVF and independent vectors; isolated SQLite/TCP tests; client UI NOT_OBSERVED"
     }
   ]
 }

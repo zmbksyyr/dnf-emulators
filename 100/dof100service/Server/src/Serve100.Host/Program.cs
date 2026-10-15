@@ -256,7 +256,8 @@ public static class Program
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
             .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(LocalFateExchangeModule.Routes())
-            .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
+            .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes())
+            .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));

@@ -33,7 +33,7 @@ internal static class Program
                 configuration=configuration.Where(x=>x.Item1=="Effective configuration shares server local environment priority and runtime path checks");
             }
             var sqliteBoundary=OperatingSystem.IsWindows() && suite!="portable" ? SqlitePathBoundaryTests.Cases() : [];
-            var tests=Group(nameof(BuildIdentity),BuildIdentity.Cases()).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
+            var tests=Group(nameof(BuildIdentity),BuildIdentity.Cases()).Concat(Group(nameof(GoldExpansionTests),GoldExpansionTests.Cases())).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
                 .Concat(Group(nameof(LocalChannelTests),LocalChannelTests.Cases()))
                 .Concat(Group(nameof(Level100ProgressionTests),Level100ProgressionTests.Cases()))
                 .Concat(Group(nameof(Level100ProtocolTests),Level100ProtocolTests.Cases()))

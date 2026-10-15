@@ -39,6 +39,7 @@ internal static partial class CommerceIntegrationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in MagicSealCases())yield return test;
+        foreach(var test in GoldExpansionCases())yield return test;
         yield return("Commerce real file SQLite gold/CERA grant rollback and bounded immediate replay",Storage);
         yield return("Mail real SQLite delivery/claim UID gold receipt rollback deletion and restart",Mail);
         yield return("Commerce real TCP17B NPC purchase171B ACK wallet full bag and reconnect",Tcp);

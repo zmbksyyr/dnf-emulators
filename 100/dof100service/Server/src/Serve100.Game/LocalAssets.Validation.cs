@@ -7,6 +7,7 @@ public static partial class LocalAssetsRules
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next)
     {
         var previous=account.Selected!;
+        LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);

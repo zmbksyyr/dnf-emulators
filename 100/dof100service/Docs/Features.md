@@ -19,7 +19,7 @@
 | COMMERCE | NPC购买、销售、普通分解、CERA购物车（永久装扮/复活币/宠物蛋/完整金秋外箱/变身咒书及赠品）、金秋佳期礼盒及永恒的辉煌圣启礼包固定开箱和系统邮件 | LocalCommerce；[合同](Modules/Commerce.md) | 费用/材料/附件与奖励共同提交、资格拒绝及重放 | NOT_OBSERVED |
 | GIFT-BOX-USE | PVF固定510、自选与随机160；普通/时装/宠物/宠物装备/钱包混合奖励，材料、冷却、限次及完整期限；未闭合改造和服务效果仍拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与全库边界](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、随机抽前资格和容量预检、全礼盒索引资源矩阵 | NOT_OBSERVED；资源工厂覆盖不等于所有盒子或客户端已验收 |
 | PLAYER-MAIL | 同账号跨角色寄信、邮费/额度/资格、邮箱展示/管理/未读、附件自动合堆 | LocalPlayerMail/LocalMailbox；[合同](Modules/Mailbox.md) | 双角色共同事务、历史ID与UID、独立协议/真实TCP、回滚、重连和未知COMMIT恢复 | NOT_OBSERVED；由用户验收寄信、分页、提示和领取 |
-| ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收扩容后格位、余额及重连 |
+| ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、金币4亿至12亿付费扩充、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalGoldExpansion/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收金币扩充按钮/额度、扩容后格位、余额及重连 |
 | MAGIC-SEAL-UNSEAL | 城镇金币解除魔法封印、PVF词条池和费用、明确临时抽取策略1 | LocalMagicSeal/LocalPvfMagicSealCatalog；[装备](Modules/Equipment.md#魔法封印解除) | 对应资源、字段、SQLite原子扣费/回滚/恢复及TCP393用例；卷轴与再次改造未接入 | NOT_OBSERVED；由用户验收解封窗口、词条、费用与重连 |
 | SKILLS-QUESTS | 普通SP与TP强化技能、快捷栏、有限任务/成长及当前副本已完成战斗目标领取 | LocalSkills/LocalQuests；[技能](Modules/Skills.md)、[任务](Modules/Quests.md) | 实际资源、最终资格、材料与奖励事务、永久领取收据；副本领取核对当前实例事件并覆盖回滚、真实TCP和重连 | NOT_OBSERVED |
 | QUEST-PAST | 17级起按当前等级完成过去主线1422/1449；保留已有答案、不补发奖励 | [任务范围与本服政策](Modules/Quests.md#完成过去的任务) | 独立协议字段、资源资格、SQLite回滚/恢复和真实TCP状态刷新 | NOT_OBSERVED；确认后任务刷新及重连由用户验收 |

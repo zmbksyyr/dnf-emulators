@@ -87,7 +87,7 @@ public static class LocalPlayerMailRules
         if(send.Gold==0 && send.Attachments.IsEmpty && send.Body.Length==0)throw Reject(LocalPlayerMailError.Empty,"Mail has no body or assets");
         uint fee=Fee(send.Gold,send.Attachments.Length);long debit=checked((long)fee+send.Gold);
         if(debit>before.Gold)throw Reject(LocalPlayerMailError.InsufficientGold,"Mail gold and postage exceed the sender balance");
-        if(send.Gold>policy.GoldCarryLimit(recipient.Level))throw Reject(LocalPlayerMailError.ReceiverGoldLimit,"Attached gold exceeds the recipient carry limit");
+        if(send.Gold>LocalGoldExpansionRules.CarryLimit(recipient,policy))throw Reject(LocalPlayerMailError.ReceiverGoldLimit,"Attached gold exceeds the recipient carry limit");
         int day=DayId(now);var quota=sender.Gameplay.MailSendQuota;
         if(quota.DayId<0 || quota.SentGold<0)throw Reject(LocalPlayerMailError.Invalid,"Saved player mail quota is invalid");
         long sent=checked((quota.DayId==day?quota.SentGold:0)+send.Gold);

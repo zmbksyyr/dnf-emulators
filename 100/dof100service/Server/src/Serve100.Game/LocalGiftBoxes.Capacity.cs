@@ -105,7 +105,7 @@ public static partial class LocalGiftBoxRules
             if(coin>uint.MaxValue-(ulong)before.Coin)throw CapacityError("Gift random coin wallet is full");
             if(limits is not null)
             {
-                long goldLimit=limits.Policy.GoldCarryLimit(account.Selected!.Level);
+                long goldLimit=LocalGoldExpansionRules.CarryLimit(account.Selected!,limits.Policy);
                 if(goldLimit<0 || limits.MaximumWeight<0)throw new InvalidDataException("Prepared gift carrying policy contains a negative limit");
                 if(gold>0 && checked((ulong)before.Gold+gold)>(ulong)goldLimit)
                     throw CapacityError("Gift random gold would exceed the prepared level limit",LocalAssetLimitKind.Gold);

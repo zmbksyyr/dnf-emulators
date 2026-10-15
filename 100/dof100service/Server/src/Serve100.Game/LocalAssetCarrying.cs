@@ -24,7 +24,7 @@ public static class LocalAssetCarryingRules
         var limits=before.CarryLimits;
         if(limits is null)return; // Independent fixtures may explicitly omit a resource catalog.
         var character=nextCharacter??account.Selected??throw new LocalEntryLeaseException();
-        long goldLimit=limits.Policy.GoldCarryLimit(character.Level);
+        long goldLimit=LocalGoldExpansionRules.CarryLimit(character,limits.Policy);
         long maximumWeight=nextCharacter is not null?MaximumWeight(nextCharacter,next):limits.MaximumWeight;
         if(goldLimit<0 || maximumWeight<0)throw new InvalidDataException("Prepared carrying policy contains a negative limit");
         // An old balance/weight may exceed today's limit. Reading, paying and

@@ -55,7 +55,11 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 ## 携带限制与背包容量
 
-[LocalAssetCarryingRules](../../Server/src/Serve100.Game/LocalAssetCarrying.cs) 统一检查所有普通购买、拾取、奖励、仓库取出和邮件领取。金币携带上限来自匹配 PVF `etc/goldlimitbylevel.etc`，物品重量来自已准备的模板资源。资源在监听前读取，owner 与 SQLite writer 内仅读不可变事实。普通背包 list0 的数量乘重量累计为当前检查范围；不把未核实的特殊资产重量或穿戴重量声称为已实现。
+[LocalAssetCarryingRules](../../Server/src/Serve100.Game/LocalAssetCarrying.cs) 统一检查所有普通购买、拾取、奖励、仓库取出和邮件领取。金币基础携带上限来自匹配 PVF `etc/goldlimitbylevel.etc`，扩充后按角色已保存的阶段取原生上限；物品重量来自已准备的模板资源。资源在监听前读取，owner 与 SQLite writer 内仅读不可变事实。普通背包 list0 的数量乘重量累计为当前检查范围；不把未核实的特殊资产重量或穿戴重量声称为已实现。
+
+金币扩充复用 [LocalGoldExpansionRules](../../Server/src/Serve100.Game/LocalGoldExpansion.cs) 与现有 commerce owner / prepared 资产事务。匹配PVF中60～100级基础上限均为4亿；60级起每次花费500万金币增加1亿，最多8次至12亿。`Gameplay.GoldExpansion` 保存0～8，旧JSON缺字段为0，不推断历史购买，不改PVF、存量余额或其他资产。扣款和阶段在同一次事务提交；只能请求当前阶段+1，旧目标不能再次扣款，立即同请求重放沿既有commerce回执返回已提交结果。失去owner、余额不足、阶段错误、SQL失败不发布成功；未知COMMIT仍停止owner。
+
+通用携带检查、任务金币裁剪、礼盒容量预检和玩家邮件接收资格统一采用扩充后上限。存量超限金币保留且可消费，但不能继续增长。选角/重连发送实际阶段，包括0以清除客户端上一角色的全局值；原生按钮、请求及失败尾见[金币扩充协议](../Protocols/GoldExpansion.md)。原生提示同时提到拍卖额度，本功能不代表服务端拍卖交易已接入。游戏内按钮、提示和重新选角仍由用户验收。
 
 已有超限金币/重量仍可读取、支付、减少和移出；禁止本次操作继续增加超限余额/重量。不同模板的换入换出按整笔最终重量比较，拒绝时不会先删来源或扣费。缺少权威重量元数据的新增携带请求明确拒绝。writer 使用实际存储快照再次检查，不能通过去掉计划中的临时 CarryLimits 绕过规则。
 

@@ -75,7 +75,7 @@ public static class LocalQuestsRules
 {
     public static uint GoldReward(LocalCharacter character,LocalAssetsSnapshot assets,uint requested)
     {
-        long limit=assets.CarryLimits?.Policy.GoldCarryLimit(character.Level)??uint.MaxValue;
+        long limit=assets.CarryLimits is {} carry?LocalGoldExpansionRules.CarryLimit(character,carry.Policy):uint.MaxValue;
         if(limit<0)throw new InvalidDataException("Prepared quest gold carrying limit is negative");
         long capacity=Math.Max(0,Math.Min(limit,uint.MaxValue)-assets.Gold);
         return (uint)Math.Min(requested,capacity);
