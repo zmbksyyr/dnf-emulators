@@ -41,7 +41,7 @@ public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body);
@@ -567,10 +567,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         string body=Convert.ToBase64String(command.CompleteBody.AsSpan());
         if(old?.Exited(account,run)==true)
         {
-            // Native outer option3 can confirm an already accepted exit. It must
-            // leave town in place and cannot re-enter or override a new active run.
-            if(old.ExitBody!=body && command.Option!=3)return Reject("Settlement exit conflicts with its original option");
+            // Next-task emits [1,1|2,1] followed by [1,3,1] for one click.
+            // ACKing the outer confirmation would overwrite the native window's
+            // committed destination with option3 and force a town transition.
+            bool confirmation=command.CompleteBody.AsSpan().SequenceEqual(new byte[]{1,3,1})
+                && old.ExitOption is 1 or 2
+                && old.ExitBody==Convert.ToBase64String(new byte[]{1,old.ExitOption.Value,1});
+            if(old.ExitBody!=body && !confirmation)return Reject("Settlement exit conflicts with its original option");
             var assets=await assetsStore.ReadAssetsAsync(account,token);
+            if(confirmation)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                LocalDungeonSettlementStatus.ExitConfirmed,account,run,old,assets));
             var returned=new LocalRevivalOutcome(LocalRevivalStatus.Returned,account,assets,run);
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ExitReplay,account,run,old,assets){Return=returned});
         }

@@ -478,6 +478,7 @@ internal static partial class GameplayFullFlowTests
         Guid otherCompleted=f.Run.RunId;
         await LocalEntryTests.Send(socket,72,[1,1],37);
         Check.Bytes([1,1,1],(await LocalEntryTests.ReadExpected(socket,1,72,37)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,23,37);await LocalEntryTests.ReadExpected(socket,0,24,37);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
         // The select-other consumer uses15(0)/16 with no intervening town35.
         await Enter(f,socket,id,38);
@@ -596,11 +597,12 @@ internal static partial class GameplayFullFlowTests
         Check.Bytes(Convert.FromHexString("0100FF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000"),
             (await LocalEntryTests.ReadExpected(socket,1,71,seq)).Body);
         Check.Equal(before,CharacterFacts(f.Database));
-        await LocalEntryTests.Send(socket,72,[1,2],seq);Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
+        await LocalEntryTests.Send(socket,72,[1,2,1],seq);Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
         await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
         string returned=CharacterFacts(f.Database);
-        await LocalEntryTests.Send(socket,72,[1,3],seq);Check.Bytes([1,1,3],(await LocalEntryTests.ReadExpected(socket,1,72,seq)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        await LocalEntryTests.Send(socket,72,[1,3,1],seq);
+        await LocalEntryTests.Send(socket,120,[],seq);
+        Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);
         Check.Equal(returned,CharacterFacts(f.Database));
     }
     private static async Task CompleteQuest(Fixture f,Socket socket,ushort seq,uint coin=2,bool inDungeon=false)

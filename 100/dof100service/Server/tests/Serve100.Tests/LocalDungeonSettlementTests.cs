@@ -29,7 +29,8 @@ internal static class LocalDungeonSettlementTests
         yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
-        yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",RetryTcp);
+        yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));
+        yield return("Dungeon next-task real TCP paired72 preserves selected destination and formal15/16 entry without town35",()=>RetryTcp(1));
         yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);
         yield return("Dungeon free gold frozen receipt gates SQL rollback overflow retired owner and unknown COMMIT preserve entitlement",FreeGoldFailures);
         yield return("Dungeon free gold weights only player deaths including zero EXP and excludes boss cleanup",FreeGoldWeight);
@@ -647,14 +648,15 @@ internal static class LocalDungeonSettlementTests
                 _=>Inner.ExecuteAsync(command,context,token)
             };
     }
-    private static async Task RetryTcp()
+    private static async Task RetryTcp(byte option)
     {
         // The settled run and consumed402/403 actor range are synthetic setup.
         // Retry, its replay and new selection/entry/load use real TCP routes and SQLite.
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();
         await using var owner=new GameSession(8,bootstrap);
-        var f=await Seed("retry-tcp",owner:owner.Id,token:deadline.Token);
+        var f=await Seed("exit-tcp-"+option,owner:owner.Id,token:deadline.Token);
+        byte destination=option==0?(byte)3:(byte)99;
         long fatigueDay=LocalProgressionRules.DayKey(DateTimeOffset.UtcNow);
         var current=f.Account.Selected!;
         current=current with {Gameplay=current.Gameplay with {Progression=current.Gameplay.Progression with
@@ -670,6 +672,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(f.Account.Selected!.Revision,fixtureAccount.Selected.Revision);
         f.Account=fixtureAccount;f.Assets=await fixtureStore.ReadAssetsAsync(f.Account,deadline.Token);
         await Kill(f,402);await Kill(f,403);await Execute(f,Boss());await Execute(f,Play());
+        if(option==1)await Execute(f,new LocalDungeonCardLayoutCommand());
         var completed=f.Run;var before=f.Account.Selected!;var beforeAssets=f.Assets;
         TcpServer? server=null;
         using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
@@ -692,17 +695,17 @@ internal static class LocalDungeonSettlementTests
             Check.Equal(before.Gameplay.Progression.Experience,returned.Selected.Gameplay.Progression.Experience);
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
             Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(returned)!=true);
-            Check.Equal((byte?)0,owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption);
+            Check.Equal((byte?)option,owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption);
             Check.Equal(404,owner.Snapshot.Get<LocalDungeonActorSpace>()!.NextActor);
             // A duplicate must still project teardown but cannot issue a second write.
             Sql(f.Path,"CREATE TRIGGER tcp_retry_duplicate_must_not_save BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'retry duplicate must be read-only'); END");
             await Retry(2);Check.Equal(returned,owner.Snapshot.Get<LocalAccountSnapshot>()!);
             Sql(f.Path,"DROP TRIGGER tcp_retry_duplicate_must_not_save");
-            await LocalEntryTests.Send(client,15,[3,0,0,0],3);
+            await LocalEntryTests.Send(client,15,[destination,0,0,0],3);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,15,3)).Body);
             foreach(ushort opcode in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(client,0,opcode,3);
-            // No town35 is required: the native retry names the completed dungeon.
-            byte[] body=[3,0,0,0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0,0,0];
+            // Real15/16 retain their destination; next-task may name another dungeon.
+            byte[] body=[destination,0,0,0,0,0,0,0,0,255,255,0,0,0,0,0,0,0,0,0,0];
             await LocalEntryTests.Send(client,16,body,4);
             foreach(var (cls,opcode) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
             {
@@ -717,7 +720,7 @@ internal static class LocalDungeonSettlementTests
             }
             var fresh=owner.Snapshot.Get<LocalDungeonState>()!;var entered=owner.Snapshot.Get<LocalAccountSnapshot>()!;
             Check.True(completed.RunId!=fresh.RunId);Check.Equal(LocalDungeonPhase.Loading,fresh.Phase);
-            Check.Equal(3U,fresh.Definition!.Id);Check.Equal((ushort)404,fresh.ActorFirst);
+            Check.Equal((uint)destination,fresh.Definition!.Id);Check.Equal((ushort)404,fresh.ActorFirst);
             Check.Equal(406,owner.Snapshot.Get<LocalDungeonActorSpace>()!.NextActor);
             Check.Equal((ushort)(before.Gameplay.Progression.Fatigue-1),entered.Selected!.Gameplay.Progression.Fatigue);
             Check.Equal(LocalDungeonSettlementState.Empty,owner.Snapshot.Get<LocalDungeonSettlementState>()!);
@@ -745,14 +748,21 @@ internal static class LocalDungeonSettlementTests
         }
         async Task Retry(ushort sequence)
         {
-            await LocalEntryTests.Send(client,72,[1,0,1],sequence);
-            Check.Bytes(Convert.FromHexString("0C009C00000000000000"),(await LocalEntryTests.ReadExpected(client,0,36,sequence)).Body);
-            Check.Bytes([1,1,0],(await LocalEntryTests.ReadExpected(client,1,72,sequence)).Body);
+            await LocalEntryTests.Send(client,72,[1,option,1],sequence);
+            if(option==1)await LocalEntryTests.Send(client,72,[1,3,1],(ushort)(sequence+10));
+            if(option==0)Check.Bytes(Convert.FromHexString("0C009C00000000000000"),(await LocalEntryTests.ReadExpected(client,0,36,sequence)).Body);
+            Check.Bytes([1,1,option],(await LocalEntryTests.ReadExpected(client,1,72,sequence)).Body);
             var area=(await LocalEntryTests.ReadExpected(client,0,23,sequence)).Body;
             Check.Equal(13,area.Length);Check.Equal(before.Id,BinaryPrimitives.ReadUInt16LittleEndian(area));
             Check.Equal((uint)before.Town,BinaryPrimitives.ReadUInt32LittleEndian(area.AsSpan(2)));Check.Equal((byte)before.Area,area[6]);
             var town=Convert.FromHexString("260101000000C201EA000500");BinaryPrimitives.WriteUInt16LittleEndian(town.AsSpan(4),before.Id);
             Check.Bytes(town,(await LocalEntryTests.ReadExpected(client,0,24,sequence)).Body);
+            if(option==1)
+            {
+                // Ordered heartbeat proves outer3 produced no overriding ACK or teardown.
+                await LocalEntryTests.Send(client,120,[],(ushort)(sequence+20));
+                Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,(ushort)(sequence+20))).Body);
+            }
         }
     }
     private static async Task BossCleanupTcp()
@@ -933,6 +943,11 @@ internal static class LocalDungeonSettlementTests
             Check.Equal(beforeAccount.Selected.Gameplay.Progression.Tp,returnedAccount.Selected.Gameplay.Progression.Tp);
             Check.Equal(beforeAccount.Selected.Gameplay.Progression.Fatigue,returnedAccount.Selected.Gameplay.Progression.Fatigue);
             Check.Equal(beforeAssets.Gold,returnedAssets.Gold);Check.Equal(beforeAssets.Coin,returnedAssets.Coin);Check.Equal(beforeAssets.Cera,returnedAssets.Cera);
+            await LocalEntryTests.Send(client,72,[1,3,1],sequence++);
+            await LocalEntryTests.Send(client,120,[],sequence);
+            Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,sequence)).Body);sequence++;
+            Check.Equal(returnedAccount,owner.Snapshot.Get<LocalAccountSnapshot>()!);
+            Check.True(owner.Snapshot.Get<LocalTownRecovery>()!.Current(returnedAccount));
             // A real C35 is the only restoration barrier. Verify the complete
             // expected packet order, then use C120 to prove recovery is drained.
             await LocalEntryTests.Send(client,35,LocalEntryTests.Position(699,284),sequence);
@@ -1837,10 +1852,10 @@ internal static class LocalDungeonSettlementTests
         await Execute(f,new LocalDungeonCardLayoutCommand());await Execute(f,new LocalDungeonFreeCardCommand());
         long revision=f.Account.Selected!.Revision;
         Sql(f.Path,"CREATE TRIGGER settlement_return_fail BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'settlement return rollback'); END");
-        Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,ExitCommand(2))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Execute(f,ExitCommand(2,1))).Result);
         Check.Equal(revision,f.Account.Selected.Revision);Check.True(f.Settlement!.Current(f.Account,f.Run));Check.True(f.Recovery is null);
         Sql(f.Path,"DROP TRIGGER settlement_return_fail");
-        Check.Equal(LocalDungeonSettlementStatus.Exited,(await Execute(f,ExitCommand(2))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Exited,(await Execute(f,ExitCommand(2,1))).Result);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.True(f.Recovery!.Current(f.Account));Check.Equal((byte?)2,f.Settlement!.ExitOption);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,ExitCommand(2,1,2))).Result);
         Check.Equal(account.Selected!.Gameplay.Progression.Experience,f.Account.Selected!.Gameplay.Progression.Experience);
@@ -1850,8 +1865,14 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(account.Selected.Gameplay.Progression.FatigueDay,f.Account.Selected.Gameplay.Progression.FatigueDay);
         Check.Equal(assets.Gold,f.Assets.Gold);Check.Equal(assets.Coin,f.Assets.Coin);Check.Equal(assets.Cera,f.Assets.Cera);
         long returnedRevision=f.Account.Selected.Revision;ulong experience=f.Account.Selected.Gameplay.Progression.Experience;
-        Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(2))).Result);
-        Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(3))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(f,ExitCommand(2,1))).Result);
+        foreach(int repeat in new[]{0,1})
+        {
+            var confirmation=await Execute(f,ExitCommand(3,1));
+            Check.Equal(LocalDungeonSettlementStatus.ExitConfirmed,confirmation.Result);
+            Check.True(confirmation.StateChanges.IsEmpty);Check.True(confirmation.Return is null);
+        }
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,ExitCommand(3))).Result);
         Check.Equal(returnedRevision,f.Account.Selected.Revision);Check.Equal(experience,f.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,ExitCommand(0))).Result);
         // Real35's confirmation command is the only recovery release. No72 synthesizes it.
@@ -1861,7 +1882,7 @@ internal static class LocalDungeonSettlementTests
         Check.Equal(returnedRevision,f.Account.Selected.Revision);
         var later=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected.Id,LocalDungeonPhase.Loading,2,[3],f.Run.Definition)
             {RunId=Guid.NewGuid()};f.Run=later;
-        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,ExitCommand(3))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(f,ExitCommand(3,1))).Result);
         Check.Equal(later.RunId,f.Run.RunId);Check.Equal(returnedRevision,f.Account.Selected.Revision);
         // Native0/1 issue real15/16 immediately; no town35 precedes selection.
         foreach(byte option in new byte[]{0,1})
@@ -1869,13 +1890,16 @@ internal static class LocalDungeonSettlementTests
             var other=await Seed("exit-option"+option);await Kill(other,402);await Kill(other,403);await Execute(other,Boss());await Execute(other,Play());
             var definition=other.Run.Definition!;var completedRun=other.Run.RunId;
             await Execute(other,new LocalDungeonCardLayoutCommand());
-            var exit=await Execute(other,ExitCommand(option));
+            var exit=await Execute(other,ExitCommand(option,1));
             Check.Equal(LocalDungeonSettlementStatus.Exited,exit.Result);
             Check.True(exit.Return!.Recovery is null);Check.Equal(LocalTownRecovery.Empty,other.Recovery!);
             Check.True(!other.Recovery!.Current(other.Account));Check.Equal(LocalDungeonPhase.Idle,other.Run.Phase);
             Check.Equal((byte?)option,other.Settlement!.ExitOption);Check.Equal(3U,other.Settlement.ExitDungeon);
             long exitRevision=other.Account.Selected!.Revision;
-            Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(other,ExitCommand(option))).Result);
+            Check.Equal(LocalDungeonSettlementStatus.ExitReplay,(await Execute(other,ExitCommand(option,1))).Result);
+            var outer=await Execute(other,ExitCommand(3,1));
+            Check.Equal(option==1?LocalDungeonSettlementStatus.ExitConfirmed:LocalDungeonSettlementStatus.Rejected,outer.Result);
+            Check.True(outer.StateChanges.IsEmpty);
             Check.Equal(exitRevision,other.Account.Selected.Revision);Check.Equal(LocalTownRecovery.Empty,other.Recovery!);
             var quests=new LocalGameplayRulesTests.QuestCatalog();
             var next=new LocalDungeonSettlementExecutor(other.Store,other.Store,new LocalRevivalExecutor(other.Store,

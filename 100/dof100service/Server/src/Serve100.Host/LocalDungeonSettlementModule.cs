@@ -122,18 +122,21 @@ public static class LocalDungeonSettlementModule
                         break;
                     case LocalDungeonSettlementStatus.ChoicePreview:
                         await Reply(72,LocalDungeonSettlementPackets.Exit(2,((LocalDungeonSettlementExitCommand)command).Option));break;
+                    case LocalDungeonSettlementStatus.ExitConfirmed:
+                        // The inner choice already acknowledged and tore down the
+                        // scene. Do not overwrite it with the outer option3.
+                        break;
                     case LocalDungeonSettlementStatus.Exited:
                     case LocalDungeonSettlementStatus.ExitReplay:
                         var option=((LocalDungeonSettlementExitCommand)command).Option;
                         if(option==0)await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
                         await Reply(72,LocalDungeonSettlementPackets.Exit(1,option));
-                        // Retry also needs native scene teardown. ACK72 only
+                        // Retry/select-next also need native scene teardown. ACK72 only
                         // commits the window choice; NOTI23/24 wakes the scene
                         // consumer that sends the following real C15/C16.
                         // Its recovery barrier remains cleared by Game so that
                         // this branch does not wait for a town-position C35.
-                        if(option is 0 or 2 or 3)
-                            await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token);
+                        await LocalRevivalModule.SendAsync(outcome.Return??throw new ProtocolException("Settlement exit has no town return result"),context,packet.Sequence,72,token);
                         break;
                 }
                 return new("LocalDungeonSettlement"+outcome.Result);
