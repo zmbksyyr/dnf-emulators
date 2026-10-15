@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -278,7 +279,10 @@ public sealed class PvfResourceProvider : IResourceProvider
             string sourcePath=fullPaths?$"list/{category}.lst":$"{category}/{category}.lst";
             int index = Entry(archive, sourcePath, maximumBytes);
             int dataType=archive.Items[index].DataType;
-            var entries=ImmutableDictionary.CreateBuilder<long,string>();
+            // Native startup indexes are lookup snapshots, not persistent mutable trees.
+            // Build once and freeze; large PVF indexes have triggered a runtime failure
+            // in ImmutableDictionary.Builder on the target Windows environment.
+            var entries=new Dictionary<long,string>();
             if(dataType==1)
             {
                 byte[] raw = Raw(archive, index);
@@ -307,7 +311,7 @@ public sealed class PvfResourceProvider : IResourceProvider
             }
             if(entries.Count==0)throw new InvalidDataException("PVF list has no index entries: "+sourcePath);
             SourceCurrent(archive);
-            return new(sourcePath,entries.ToImmutable());
+            return new(sourcePath,entries.ToFrozenDictionary());
         }
     }
     private static string IndexPath(string category,bool fullPaths,string path)
