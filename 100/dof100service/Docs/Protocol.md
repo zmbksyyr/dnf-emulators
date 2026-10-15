@@ -84,6 +84,14 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 
 静态依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址`0x140000000`的匹配研究映像。发送RVA03B34836..03B34935写44及上述15B；033CD1F5..033CD203将44注册至033CA7C0。成功消费者033CA7E3..033CA818读取slot/list/两个U32，033CAB43..033CAB98执行库存使用；失败033CABE3..033CAC22无条件读取list和两个U32。固定生命单位与既有Serve100 ItemUseService及CharacterService的hpTenths/mpTenths一致。该轮REA/Ghidra环境检查通过Node与引擎检查，但缺java.exe，未取得Ghidra反编译；使用同哈希原始PE字节的有界反汇编补证。原始字节和工具输出保存在仓库外，不宣称存在原服成功抓包或游戏内验收。
 
+## NPC装备修理23
+
+Game/class1/C2S23是完整8字节：`list:U8, slot:U16, npc:U16, mode:U16, quick:U8`。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。只确认该原生菜单形状，7字节自动服务、FFFF NPC、非零mode/quick及特殊容器不获得付费修理资格。
+
+S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, parameter0:U16`。参数0令原生消费者将目标耐久恢复到资源上限；失败为`flag0:U8,error:U16`，本轮使用通用error0，保留具体内部原因。完整成功ACK之后发布普通背包13与穿戴14绝对快照；重复成功投影不叠加耐久或重复扣款。
+
+匹配研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。原生菜单发送器RVA04AA37B5..04AA382E分别写opcode23与上述字段；033CD08F..033CD09D注册ACK23到033B7200，033B7252/033B725F/033B7268/033B7272读U32/U8/U16/U16，033B7296按slotFFFF分流全修，033B752E按list0/3分流单件。基础费用最终计算位于0532AE90..0532AF14，末尾常量为0.5、逐件使用单精度，不能替换成逐耐久进位。原字节、PE映射、Capstone结果与实际PVF保存在私有研究目录；本轮REA doctor未通过环境检查，没有新的Ghidra结果。费用和当前范围见[装备合同](Modules/Equipment.md#npc装备修理)，游戏内验收另行记录。
+
 ## 魔法封印393
 
 C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U16；金币模式scrollSlot=FFFF。原生发送03B2CF28..03B2CF61和本地失败帧`20 00 FF FF`分别确认编号、字段与槽32；旧服务端记录UnsupportedOpcode，之前未接入。地址为RVA，研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000。依据为同哈希原字节/有界反汇编；REA环境检查缺JDK21且Node版本不足，没有成功Ghidra反编译结果。

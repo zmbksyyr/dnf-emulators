@@ -56,6 +56,7 @@ public sealed partial class LocalCommerceCatalog
                 // actor. BUY21 and SELL22 send that same canonical identity.
                 if(!_townShops.TryGetValue((owner,shop),out var placements))_townShops.Add((owner,shop),placements=[]);
                 placements.Add(npc);_merchantNpcs.Add(npc);
+                _repairNpcs.Add(npc);
                 string? failure=null;
                 for(byte job=0;job<16;job++)
                 {

@@ -17,6 +17,8 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
+    LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;
     LocalCashPackageOffer ResolvePackage(uint template)=>throw new InvalidDataException("Cash package opening is unavailable");
     LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template);

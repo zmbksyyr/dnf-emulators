@@ -36,6 +36,8 @@ internal static class Program
             var tests=Group(nameof(BuildIdentity),BuildIdentity.Cases()).Concat(Group(nameof(GoldExpansionTests),GoldExpansionTests.Cases())).Concat(Group(nameof(ArchitectureTests),ArchitectureTests.Cases())).Concat(Group(nameof(ProtocolTests),ProtocolTests.Cases())).Concat(Group(nameof(LifecycleTests),lifecycle)).Concat(Group(nameof(TcpTests),TcpTests.Cases())).Concat(Group(nameof(CounterTests),CounterTests.Cases())).Concat(Group(nameof(LocalEntryTests),LocalEntryTests.Cases()))
                 .Concat(Group(nameof(LocalChannelTests),LocalChannelTests.Cases()))
                 .Concat(Group(nameof(PotionTests),PotionTests.Cases()))
+                .Concat(Group(nameof(EquipmentRepairTests),EquipmentRepairTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(EquipmentRepairTests),EquipmentRepairTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(PotionTests),PotionTests.FullCases()):[])
                 .Concat(Group(nameof(Level100ProgressionTests),Level100ProgressionTests.Cases()))
                 .Concat(Group(nameof(Level100ProtocolTests),Level100ProtocolTests.Cases()))

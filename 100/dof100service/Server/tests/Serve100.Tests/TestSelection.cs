@@ -68,6 +68,7 @@ internal static class TestSelection
         ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","SharedMaterialStorageTests","SharedMaterialRulesTests","SharedMaterialSourcesTests","SharedMaterialResourceTests","EmblemResourceTests","EmblemPurchaseTests","AssetCarryingTests","GoldExpansionTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
         ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests","WestCoastSaleTests","TownCommerceTests"],
         ["potions"]=["PotionTests"],
+        ["repair"]=["EquipmentRepairTests"],
         ["mail"]=["PlayerMailTests","MailboxManagementTests"],
         ["fate"]=["CommonInventoryTests","FateBoxProtocolTests","FateBoxTests","FateExchangeGameTests","FateExchangeProtocolTests",
             "FateExchangeResourceTests","FateExchangeStorageTests","FateExchangeTcpTests","FateHostTests","FateIntroductionTests",

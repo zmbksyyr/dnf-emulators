@@ -6,6 +6,26 @@
       "Transport": "Game",
       "Direction": "C2S",
       "Class": 1,
+      "Opcode": 23,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Modules/Equipment.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Matched native eight-byte menu sender and consumer; ordinary NPC scope; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "S2C",
+      "Class": 1,
+      "Opcode": 23,
+      "Implementation": "Server/src/Serve100.Protocol/LocalEquipmentRepairPackets.cs",
+      "Contract": "Docs/Protocol.md",
+      "Status": "IMPLEMENTED_PROJECTION",
+      "Evidence": "Matched native 10-byte success and 3-byte rejection consumers; client UI NOT_OBSERVED"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
       "Opcode": 44,
       "Implementation": "Server/src/Serve100.Host/LocalPotionModule.cs",
       "Contract": "Docs/Modules/Potions.md",

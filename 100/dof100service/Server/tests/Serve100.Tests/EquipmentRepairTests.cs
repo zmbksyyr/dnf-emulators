@@ -1,0 +1,135 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class EquipmentRepairTests
+{
+    internal static readonly string Hash=new('A',64);
+    internal static LocalItemTemplate Template(uint id)=>new(id,id==20?LocalItemKind.Weapon:LocalItemKind.Equipment,
+        9,64,id==20?(ushort)12:(ushort)14,1,id==20?(ushort)45:(ushort)50,1,ushort.MaxValue,Hash)
+        {WornSlotIsNative=id!=20,WeaponQualification=LocalWeaponQualification.None};
+    internal sealed class Catalog(ushort town=39,Func<LocalEquipmentRepairDefinition,LocalEquipmentRepairDefinition>? change=null) : ILocalCommerceCatalog
+    {
+        public void RequireNpc(LocalCharacter character,uint npc)=>RequireRepair(character,npc);
+        public void RequireRepair(LocalCharacter character,uint npc)
+        {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
+        public LocalEquipmentRepairDefinition? FindRepair(uint id)
+        {
+            if(id is not (20 or 30))return null;
+            var result=new LocalEquipmentRepairDefinition(id,Hash,id==20?3:5,id==20?1680:1000,Template(id).MaximumDurability,0.08415f);
+            return change?.Invoke(result)??result;
+        }
+        public LocalNpcOffer ResolveNpc(LocalCharacter c,uint npc,uint shop,uint id)=>throw new InvalidDataException();
+        public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>throw new InvalidDataException();
+        public uint SalePrice(uint id)=>throw new InvalidDataException();
+        public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint id,Random? random=null)=>throw new InvalidDataException();
+    }
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Equipment repair independent native23 fields and scalar-float cost rounding",WireAndCost);
+        yield return("Equipment repair exact batch payment UID guards rollback poison plan and reconnect",Storage);
+        yield return("Equipment repair real TCP23 single all replay rejection and SQL rollback",CommerceIntegrationTests.EquipmentRepairTcp);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {yield return("Equipment repair actual PVF rusty katana price grade durability rate and Linus menu",Actual);}
+    private static Task WireAndCost()
+    {
+        var one=LocalEquipmentRepairPackets.Read(Convert.FromHexString("030C000100000000"));
+        Check.Equal(new LocalEquipmentRepairRequest(3,12,1,0,0),one);
+        Check.Equal(new LocalEquipmentRepairRequest(0,65535,1,0,0),LocalEquipmentRepairPackets.Read(Convert.FromHexString("00FFFF0100000000")));
+        Check.Bytes(Convert.FromHexString("01E8030000030C000000"),LocalEquipmentRepairPackets.Repaired(1000,3,12));
+        foreach(string hex in new[]{"","00000000000000","030C00010000000000","010C000100000000"})
+            Check.Throws<ProtocolException>(()=>LocalEquipmentRepairPackets.Read(Convert.FromHexString(hex)));
+        var definition=new Catalog().FindRepair(20)!;
+        Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
+        Check.Equal(88u,LocalEquipmentRepairRules.Cost(definition,10));
+        Check.Equal(3u,LocalEquipmentRepairRules.Cost(definition,44));
+        Check.Equal(0u,LocalEquipmentRepairRules.Cost(definition,45));
+        Check.Equal(67u,LocalEquipmentRepairRules.Cost(new Catalog().FindRepair(30)!,10));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Cost(definition,46));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Cost(definition with {CostRate=float.NaN},0));
+        return Task.CompletedTask;
+    }
+    private static async Task Storage()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("equipment-repair");
+        var grants=new[]{20u,30u}.Select(id=>new LocalAssetGrant(Template(id),1,new(123,10))).ToImmutableArray();
+        var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],grants,new(Gold:1000));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var worn=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(row=>row.Template.TemplateId==30
+            ?row with {Location=3,Slot=14}:row));
+        using(var write=await f.Store.PrepareAssetsAsync(f.Account,f.Assets,worn,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,1,0,0);var catalog=new Catalog();
+        var single=LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,1,0,0),catalog);
+        Check.Equal(933L,single.Gold);Check.Equal((ushort)50,LocalItemRules.All(single).Single(row=>row.Location==3).Attributes.Durability);
+        Check.Equal((ushort)10,LocalItemRules.All(single).Single(row=>row.Location==0).Attributes.Durability);
+        var plan=LocalEquipmentRepairRules.Plan(f.Account,before,command,catalog);
+        Check.Equal(845L,plan.Gold);Check.Equal(2,LocalItemRules.All(plan).Length);
+        Check.True(LocalItemRules.All(plan).All(row=>row.Attributes.Durability==row.Template.MaximumDurability));
+        Check.True(LocalItemRules.All(before).Select(row=>row.InstanceId).Order().SequenceEqual(LocalItemRules.All(plan).Select(row=>row.InstanceId).Order()));
+        using(var aborted=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,plan,catalog,default)){}
+        Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
+        foreach(var invalid in new[]{command with {Mode=1},command with {Quick=1},command with {Npc=2},command with {List=3},command with {Slot=64}})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,invalid,catalog));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before with {Gold=154},command,catalog));
+        foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]
+        {
+            row=>row with {Attributes=row.Attributes with {Locked=true}},
+            row=>row with {Attributes=row.Attributes with {Reinforcement=1}},
+            row=>row with {Attributes=row.Attributes with {ExpiresAt=1}},
+            row=>row with {Detail=[1]},row=>row with {Raw119=row.Raw119.SetItem(100,1)}
+        })
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,
+                LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(mutate)),command,catalog));
+        foreach(var changedCatalog in new[]{new Catalog(change:d=>d with {ResourceHash=new string('B',64)}),
+            new Catalog(change:d=>d with {MaximumDurability=44}),new Catalog(change:d=>d with {CostRate=float.NaN})})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,changedCatalog));
+        var forged=plan with {Gold=plan.Gold+1};
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,forged,catalog,default);});
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,plan with {Receipts=before.Receipts},default);});
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,before,f.Account.Selected!,plan,default);});
+        var entry=plan.Receipts.Single(pair=>!before.Receipts.ContainsKey(pair.Key));
+        var input=JsonSerializer.Deserialize<LocalEquipmentRepairInput>(entry.Value.Input)!;
+        var cheap=input with {Items=input.Items.Select(line=>line with {Definition=line.Definition with {RepairPrice=0}}).ToImmutableArray()};
+        var tampered=plan with {Gold=before.Gold,Receipts=plan.Receipts.SetItem(entry.Key,entry.Value with
+            {Input=JsonSerializer.Serialize(cheap),Result=JsonSerializer.Serialize(new LocalEquipmentRepairResult(0))})};
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,tampered,catalog,default);});
+        await Check.ThrowsAsync<OperationCanceledException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,plan,catalog,new CancellationToken(true));});
+        using(var db=new SqliteConnection("Data Source="+f.File)){db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER reject_repair BEFORE UPDATE OF attributes_json ON local_weapon_assets BEGIN SELECT RAISE(ABORT,'repair rollback'); END";sql.ExecuteNonQuery();}
+        await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,plan,catalog,default);write.Commit();});
+        Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
+        using(var db=new SqliteConnection("Data Source="+f.File)){db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER reject_repair";sql.ExecuteNonQuery();}
+        var executor=new LocalCommerceExecutor(f.Store,catalog,new CommerceIntegrationTests.Items(),new FoundationExecutor());
+        var effect=await executor.ExecuteAsync(command,f.Context(),default);
+        using(var prepared=effect.Prepared)
+        {
+            Check.True(prepared is not null,"Mixed bag/worn repair must enter the shared prepared commerce effect");
+            Check.True(prepared!.Commit() is null);var result=(LocalCommerceOutcome)prepared.Success.Outcome!;
+            Check.Equal(LocalCommerceStatus.EquipmentRepaired,result.Result);f.Account=result.Account;f.Assets=result.Assets!;
+        }
+        long revision=f.Account.Selected!.Revision;
+        Check.True(ReferenceEquals(f.Assets,LocalEquipmentRepairRules.Plan(f.Account,f.Assets,command,catalog)));
+        Check.Equal(revision,f.Account.Selected.Revision);
+        var saved=f.Assets;var retired=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal(845L,f.Assets.Gold);
+        Check.True(LocalItemRules.All(saved).All(old=>LocalItemRules.All(f.Assets).Any(row=>LocalItemRules.Same(old,row))));
+        Check.Equal(1,f.Assets.Receipts.Count(pair=>pair.Key.StartsWith("equipment-repair:",StringComparison.Ordinal)));
+        await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var write=await f.Store.PrepareEquipmentRepairAsync(retired,saved,saved,catalog,default);});
+    }
+    private static Task Actual()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();catalog.PreheatItem(27601);
+        var definition=catalog.FindRepair(27601)!;Check.True(definition is not null);
+        Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
+        Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
+        return Task.CompletedTask;
+    }
+}
