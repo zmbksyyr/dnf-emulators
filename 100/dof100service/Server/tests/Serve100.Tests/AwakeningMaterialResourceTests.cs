@@ -10,7 +10,7 @@ internal static class AwakeningMaterialResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Awakening seals preserve exact world-drop keys without inventing a probability",Rows);
-        yield return("Approved seal drops are stable ten percent and reject excluded actor sources",Roll);
+        yield return("Unresolved native seal selection never falls back to a custom rate or accepts foreign actors",Roll);
         yield return("Awakening seal templates admit only the pinned subtype ten material cores",Templates);
     }
     private static Task Templates()
@@ -28,7 +28,7 @@ internal static class AwakeningMaterialResourceTests
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(3053,false,source,new('A',64)));
         return Task.CompletedTask;
     }
-    private static string Source()
+    internal static string Source()
     {
         var text=new StringBuilder("[world drop]\n");
         for(int level=1;level<=200;level++)
@@ -44,9 +44,9 @@ internal static class AwakeningMaterialResourceTests
     {
         string source=Source();
         var parsed=LocalAwakeningMaterialDropCatalog.Parse(source);
-        Check.Equal(70,parsed.Rows.Length);Check.Equal((byte)31,parsed.Rows[0].LevelKey);
+        Check.Equal(170,parsed.Rows.Length);Check.Equal((byte)31,parsed.Rows[0].IndexKey);
         Check.Equal(3051U,parsed.Rows[9].Item);Check.Equal(3052U,parsed.Rows[10].Item);
-        Check.Equal((byte)100,parsed.Rows[^1].LevelKey);Check.Equal(1000U,parsed.Rows[^1].RawValue);
+        Check.Equal((byte)200,parsed.Rows[^1].IndexKey);Check.Equal(1000U,parsed.Rows[^1].RawValue);
         Check.Equal(224,parsed.Rows[0].Columns.Length);
         foreach(string bad in new[]{source.Replace("31 0 3051","31 1 3051",StringComparison.Ordinal),
             source.Replace("3051 1000","3051 1001",StringComparison.Ordinal),source.Replace("-1\n","-2\n",StringComparison.Ordinal),
@@ -63,16 +63,13 @@ internal static class AwakeningMaterialResourceTests
         LocalDungeonState Run(LocalDungeonDefinition d)=>new(Guid.Parse("00000000-0000-0000-0000-000000000001"),1,1,
             LocalDungeonPhase.Ready,1,[],d){RunId=Guid.Parse("00000000-0000-0000-0000-000000000002"),Room=d.Start};
         var catalog=LocalAwakeningMaterialDropCatalog.Parse(Source(),templates,[definition]);
-        int hits=0;var run=Run(definition);
+        var run=Run(definition);
         for(uint seed=0;seed<1000;seed++)
         {
             var current=run with {Seed=seed};var rewards=catalog.Roll(current,402,monster);
-            Check.True(rewards.SequenceEqual(catalog.Roll(current,402,monster)));
-            if(rewards.IsEmpty)continue;
-            hits++;Check.Equal(1,rewards.Length);Check.True(LocalAwakeningMaterialDropRules.IsSealReward(rewards[0]));
-            Check.Equal(3051U,rewards[0].Template!.TemplateId);
+            Check.True(rewards.IsEmpty,"Unresolved native selection must not grant a guessed reward");
+            Check.True(catalog.Roll(current,402,monster).IsEmpty);
         }
-        Check.True(hits is >60 and <140,"Deterministic 1000-source sample must retain the approved ten-percent policy");
         foreach(byte level in new byte[]{30,31,40,41,100,101})
             Check.Equal(level is >=31 and <=40?3051U:level is >=41 and <=100?3052U:0U,LocalAwakeningMaterialDropRules.ItemForLevel(level));
         foreach(var excluded in new[]{monster with {AiScriptIndex=0},monster with {Dummy=true},monster with {BlocksRoom=false},monster with {Level=30},monster with {Level=101}})
@@ -104,25 +101,7 @@ internal static class AwakeningMaterialResourceTests
         }
         var parsed=LocalAwakeningMaterialDropCatalog.Parse(provider.ReadText("etc/worlddrop.etc",1024*1024));
         Check.Equal(10,parsed.Rows.Count(row=>row.Item==3051));
-        Check.Equal(60,parsed.Rows.Count(row=>row.Item==3052));
+        Check.Equal(160,parsed.Rows.Count(row=>row.Item==3052));
         Check.True(parsed.Rows.All(row=>row.RawValue==1000));
-    }
-    internal static ImmutableArray<(uint Dungeon,uint Map,byte Level,uint Material)> ActualReachableDefinitions(LocalDungeonCatalog catalog)
-    {
-        var representatives=ImmutableArray.CreateBuilder<(uint Dungeon,uint Map,byte Level,uint Material)>(2);
-        var definitions=catalog.PreparedDefinitions();
-        foreach(uint material in new uint[]{3051,3052})
-        {
-            var candidates=definitions.SelectMany(definition=>definition.Rooms.SelectMany(room=>room.Monsters.Select(monster=>
-                (Definition:definition,Room:room,Monster:monster))))
-                .Where(row=>LocalAwakeningMaterialDropRules.ItemForLevel(row.Monster.Level)==material
-                    &&LocalAwakeningMaterialDropRules.Eligible(LocalDungeonState.Empty with {Definition=row.Definition,Room=row.Room},row.Monster))
-                .OrderBy(row=>row.Monster.Level).ThenBy(row=>row.Definition.Id).ThenBy(row=>row.Room.MapId).ToArray();
-            Check.True(candidates.Length!=0,"Prepared playable definitions lack an eligible seal source: "+material);
-            var first=candidates[0];
-            representatives.Add((first.Definition.Id,first.Room.MapId,first.Monster.Level,material));
-            Console.WriteLine($"Awakening seal source: material={material}, dungeon={first.Definition.Id}, maze={first.Definition.MazeIndex}, map={first.Room.MapId}, monster={first.Monster.Code}, level={first.Monster.Level}");
-        }
-        return representatives.MoveToImmutable();
     }
 }

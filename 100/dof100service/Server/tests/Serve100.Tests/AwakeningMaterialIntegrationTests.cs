@@ -3,13 +3,14 @@ using System.Collections.Immutable;
 using System.Net.Sockets;
 using System.Text.Json;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
 internal static partial class DungeonDropIntegrationTests
 {
-    // The catalog forces a win; production probability and level boundaries are
-    // covered separately. Every death/pickup below crosses TCP and real SQLite.
+    // Synthetic wins exercise historical material receipts and pickup paths.
+    // They do not assert native probability; production sampling is disabled.
     private sealed class WinningSeals : ILocalAwakeningMaterialDropCatalog
     {
         public string Hash=>new('F',64);
@@ -36,6 +37,27 @@ internal static partial class DungeonDropIntegrationTests
         using(var write=await f.Store.PrepareGameplayChangeAsync(seed,initial,seed.Selected!,next,f.Token))
         {write.Commit();seed=write.ProposedAccount;}
         await f.Store.ReleaseOwnerAsync(seed.OwnerGuid,f.Token);return id;
+    }
+
+    private static async Task UnresolvedNativeSeals()
+    {
+        var definition=SealDungeon(new LocalDungeonMonster(101,35,0));
+        var catalog=LocalAwakeningMaterialDropCatalog.Parse(AwakeningMaterialResourceTests.Source(),
+            [SealTemplate(3051),SealTemplate(3052)],[definition]);
+        await using var f=await Fixture.Create(materials:catalog,definition:definition,ordinaryDrops:false);
+        ushort id=await SeedSealInventory(f,new LocalAssetGrant(SealTemplate(3051),5,new(0,0)));
+        using var socket=await f.Open();await LocalEntryTests.List(socket);await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+        Guid uid=f.Assets.Items.Single().InstanceId;
+        byte[] death=Death(402,id);
+        Check.Bytes(Convert.FromHexString("920100000000FF00"),await Kill(socket,death,20,10));
+        Check.True(f.Run.DeadActors.Contains(402)&&f.Run.GroundDrops.IsEmpty);
+        var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+        Check.Equal(1,durable.Receipts.Count);Check.Equal(5U,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);
+        long revision=f.Character.Revision;
+        await LocalEntryTests.Send(socket,39,death,22);
+        Check.Bytes(Convert.FromHexString("920100000000FF00"),(await LocalEntryTests.ReadExpected(socket,0,38,22)).Body);
+        await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.True(f.Run.GroundDrops.IsEmpty);
+        Check.Equal(10UL,f.Character.Gameplay.Progression.Experience);
     }
 
     private static async Task AwakeningSealTransactions()

@@ -52,7 +52,6 @@ internal static class DungeonAdvancementTests
         quests.Prepare();
         var catalog=new LocalDungeonCatalog(provider,quests);
         TournamentResourceTests.ActualCatalog(catalog,quests);
-        AwakeningMaterialResourceTests.ActualReachableDefinitions(catalog);
         foreach(var (id,gate,dungeon,stage,rooms) in new (ushort,int,uint,byte,int)[]{(3358,7,7123,1,6),(4929,17,5100,2,4)})
         {
             var quest=quests.Get(id)!;Check.True(quest.UnsupportedReason is null,quest.UnsupportedReason??"Actual advancement quest must be supported");

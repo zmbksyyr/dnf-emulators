@@ -12,7 +12,9 @@ public interface ILocalAwakeningMaterialDropCatalog
 
 public static class LocalAwakeningMaterialDropRules
 {
-    public const string Policy="UserApprovedAwakeningSeals/v1;monster-level31-40:3051;41-100:3052;independent10percent;quantity1;no-apc-dummy-tournament-disabled";
+    public const string Policy="AwakeningSeals/v2;native-selection-unresolved;no-local-rate-fallback";
+    // Retain the v1 receipt qualification for already committed ground items.
+    // This mapping does not establish which level the native world table uses.
     public static uint ItemForLevel(byte level)=>level is >=31 and <=40?3051U:level is >=41 and <=100?3052U:0;
     public static bool Eligible(LocalDungeonState run,LocalDungeonMonster monster)
         =>run.Definition is {DisableDrops:false,Tournament:null}&&monster is {AiScriptIndex:null,Dummy:false,BlocksRoom:true}

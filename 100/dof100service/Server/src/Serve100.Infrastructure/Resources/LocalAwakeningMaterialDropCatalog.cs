@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,12 +8,12 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed record LocalAwakeningMaterialResourceRow(byte LevelKey,uint Item,uint RawValue,ImmutableArray<uint> Columns);
+public sealed record LocalAwakeningMaterialResourceRow(byte IndexKey,uint Item,uint RawValue,ImmutableArray<uint> Columns);
 public sealed record LocalAwakeningMaterialResource(string Hash,ImmutableArray<LocalAwakeningMaterialResourceRow> Rows);
 
-// PVF supplies the unchanged candidate/range evidence. The user explicitly
-// chose a local independent 10% chance for one seal per eligible monster;
-// RawValue=1000 is not claimed to establish the original probability.
+// PVF declarations are retained for resource validation, not interpreted as
+// native sampling. The client dictionary discards probability parameters;
+// neither the random domain nor the two source tables' interaction is proven.
 public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialDropCatalog
 {
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,LocalItemTemplate> Templates,
@@ -66,21 +65,10 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
             throw new InvalidDataException("Material drop actor does not match the current room");
-        if(!LocalAwakeningMaterialDropRules.Eligible(run,monster))return [];
-        Span<byte> input=stackalloc byte[64];
-        BinaryPrimitives.WriteUInt32LittleEndian(input,run.Seed);run.RunId.TryWriteBytes(input[4..20]);
-        BinaryPrimitives.WriteUInt16LittleEndian(input[20..],actor);BinaryPrimitives.WriteUInt32LittleEndian(input[22..],monster.Code);
-        input[26]=monster.Level;input[27]=monster.Type;Convert.FromHexString(snapshot.Hash).CopyTo(input[28..60]);
-        // Rejection avoids modulo bias. Replays use the same run/actor/hash and
-        // the committed death receipt remains the reward owner.
-        for(uint attempt=0;attempt<16;attempt++)
-        {
-            BinaryPrimitives.WriteUInt32LittleEndian(input[60..],attempt);
-            uint sample=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(input));
-            if(sample<96)continue;
-            return sample%100<10?[new(0,snapshot.Templates[LocalAwakeningMaterialDropRules.ItemForLevel(monster.Level)])]:[];
-        }
-        throw new InvalidDataException("Material sampling exhausted its bounded rejection attempts");
+        // The requested native mechanism is unresolved. Do not substitute the
+        // retired 10% policy or infer a denominator from the largest PVF value.
+        // An unavailable material source must not prevent ordinary combat.
+        return [];
     }
 
     internal static LocalAwakeningMaterialResource Parse(string source)
@@ -92,7 +80,7 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
         string[] tokens=block.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
         const int width=224;
         if(tokens.Length!=200*(width+1))throw new InvalidDataException("World-drop row width or count changed");
-        var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(70);
+        var rows=ImmutableArray.CreateBuilder<LocalAwakeningMaterialResourceRow>(170);
         for(int level=1;level<=200;level++)
         {
             int start=(level-1)*(width+1);
@@ -112,7 +100,7 @@ public sealed class LocalAwakeningMaterialDropCatalog : ILocalAwakeningMaterialD
             uint expected=level<31?0U:level<=40?3051U:3052U;
             if(expected==0?matches.Count!=0:matches.Count!=1||matches[0]!=(expected,1000U))
                 throw new InvalidDataException("Awakening seal world-drop entry changed");
-            if(level is >=31 and <=100)rows.Add(new((byte)level,expected,1000,columns.MoveToImmutable()));
+            if(level>=31)rows.Add(new((byte)level,expected,1000,columns.MoveToImmutable()));
         }
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),rows.MoveToImmutable());
     }
