@@ -33,6 +33,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
         yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
         yield return("Gameplay duel quest projection TCP preserves active tasks across both channels bootstrap replay and town return",DuelQuestProjection);
+        yield return("Gameplay duel NPC dialogue TCP scene guards rollback claim replay and owner reconnect",DuelQuestDialogue);
         yield return("Gameplay synthetic real TCP unbound skill swap clear shortcut and refused move persist through reconnect",SkillSlots);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
         yield return("Gameplay mixed SP TP training TCP rollback reset and reconnect",TpSkillsTcp);

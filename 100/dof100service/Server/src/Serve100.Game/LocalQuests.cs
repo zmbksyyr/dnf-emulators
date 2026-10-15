@@ -720,6 +720,14 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         if(run is {Phase:not LocalDungeonPhase.Idle}&&!run.Current(account))
             return Result(LocalGameplayStatus.Rejected,"Quest interaction belongs to an expired dungeon owner");
         bool inDungeon=run is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+        var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
+        bool duelDialogue=LocalQuestDuelDialogue.Supported(definition)
+            &&LocalQuestDuelDialogue.Ready(account,channel,run,recovery,context.Snapshot.Get<LocalArcadeState>());
+        // Acceptance can precede travel to the target NPC. Confirmation and
+        // claim must occur in its actual duel area, including receipt replays.
+        if(LocalQuestDuelDialogue.IsKnown(id)&&command is LocalQuestTriggerCommand or LocalQuestCompleteCommand
+            &&(!duelDialogue||!LocalQuestDuelDialogue.AtNpc(definition!,channel!)))
+            return Result(LocalGameplayStatus.Rejected,"Duel dialogue requires its NPC area in the ready ranked lobby");
         if(inDungeon)
         {
             if(command is not (LocalQuestAcceptCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand)
@@ -729,7 +737,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 ||recovery?.Current(account)==true)
                 return Result(LocalGameplayStatus.Rejected,"Dungeon quest completion requires a living player in a current loaded room");
         }
-        else if(!LocalAssetsRules.CanMove(account,run,recovery))return Result(LocalGameplayStatus.Rejected,"Quest interactions require a ready town");
+        else if(!LocalAssetsRules.CanMove(account,run,recovery)&&!(duelDialogue&&command is not LocalQuestAbandonCommand))
+            return Result(LocalGameplayStatus.Rejected,"Quest interactions require a ready town or a supported duel dialogue");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);

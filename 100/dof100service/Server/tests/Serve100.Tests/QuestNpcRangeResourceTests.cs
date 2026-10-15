@@ -4,7 +4,7 @@ using Serve100.Infrastructure.Resources;
 namespace Serve100.Tests;
 
 // Independent synthetic declarations. No production/player files are changed.
-internal static class QuestNpcRangeResourceTests
+internal static partial class QuestNpcRangeResourceTests
 {
     internal const string QuestText = """
         [grade]
@@ -44,6 +44,7 @@ internal static class QuestNpcRangeResourceTests
 
     public static IEnumerable<(string, Func<Task>)> FullCases()
     {
+        yield return ("Actual readonly PVF duel dialogue quests and Aisha Sizki lobby placements", DuelDialogueResources);
         yield return ("Actual readonly matched PVF quest3162 NPC13 resource binding and mainline prerequisites", ActualResources);
     }
 
