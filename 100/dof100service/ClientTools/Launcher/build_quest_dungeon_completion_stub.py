@@ -1,4 +1,4 @@
-"""Local entry policy for the frozen quest 3204; native C34 remains authoritative."""
+"""Local entry policy for the frozen clear-map quests 3204 and 3206; native C34 remains authoritative."""
 import hashlib
 import pathlib
 from keystone import Ks, KS_ARCH_X86, KS_MODE_64
@@ -11,8 +11,6 @@ call rax
 add rsp,0x28
 cmp eax,3
 jne finished
-cmp ebx,3204
-jne finished
 test rsi,rsi
 je finished
 cmp dword ptr [rsi+0x480],3
@@ -23,10 +21,21 @@ cmp dword ptr [rsi+0x598],0
 jne finished
 cmp dword ptr [rsi+0x29C],0
 jne finished
+cmp ebx,3206
+je return_ground
+cmp ebx,3204
+jne finished
 cmp dword ptr [rsi+0x2A8],358
 jne finished
 cmp dword ptr [rsi+0x2AC],358
 jne finished
+jmp admitted
+return_ground:
+cmp dword ptr [rsi+0x2A8],308
+jne finished
+cmp dword ptr [rsi+0x2AC],11
+jne finished
+admitted:
 mov eax,1
 finished:
 ret
