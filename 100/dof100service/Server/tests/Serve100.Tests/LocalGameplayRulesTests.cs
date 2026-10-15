@@ -14,6 +14,7 @@ internal static partial class LocalGameplayRulesTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
+        foreach(var test in TpSkillCases())yield return test;
         foreach(var test in SkillResetCases())yield return test;
         foreach(var test in ClassReplacementSkillCases())yield return test;
         yield return("Gameplay class replacement resource range prices and independent native777 wire",ClassReplacementResource);

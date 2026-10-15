@@ -21,7 +21,7 @@ public static class LocalSkillResetRules
             var definition=catalog.Get(job,saved.Id);
             // No provenance means no refund. Train's final-set validation also
             // rejects unknown retained skills when other ranks would change.
-            if(definition is null || !definition.OrdinarySp)continue;
+            if(definition is null || !definition.Purchasable)continue;
             LocalSkillsRules.ValidateDefinition(definition);
             int free=Math.Max(definition.FreeLevel,Math.Max(initialLevels.GetValueOrDefault(saved.Id),grants.GetValueOrDefault(saved.Id)));
             if(saved.Level>free)refunds.Add(new(saved.Id,checked((byte)(saved.Level-free)),true));
@@ -29,7 +29,7 @@ public static class LocalSkillResetRules
         if(refunds.Count==0)
             return new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp,[],tree,0);
         // One final-set batch retains prerequisites or rejects the whole reset;
-        // the existing refund path applies per-rank quest discounts and SP bounds.
+        // the existing refund path applies per-rank quest discounts and separate SP/TP bounds.
         return LocalSkillsRules.Train(job,level,profile,new(tree,0,refunds.ToImmutable()),catalog);
     }
 }

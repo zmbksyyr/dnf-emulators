@@ -193,9 +193,12 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         if(first is not ("" or "active" or "passive") || second is not ("" or "active" or "passive")
             || first.Length>0 && second.Length>0 && first!=second || first.Length==0 && second.Length==0)
             throw new InvalidDataException("Unknown or conflicting native skill type");
-        bool ordinary=!Regex.IsMatch(text,@"(?im)^[ \t]*\[fixed level skill\]")
-            && LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"special purchase cost")).All(n=>n==0)
+        bool fixedLevel=Regex.IsMatch(text,@"(?im)^[ \t]*\[fixed level skill\]");
+        var specialCosts=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"special purchase cost"));
+        var feature=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"feature skill type"));
+        bool ordinary=!fixedLevel && specialCosts.All(n=>n==0)
             && LocalGameplayResourceText.Section(text,"feature skill type").Length==0;
+        bool tp=!fixedLevel && feature.SequenceEqual(new[]{1}) && !specialCosts.IsEmpty;
         var costs=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"purchase cost"));
         var max=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"maximum level"));
         var interval=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"required level range"));
@@ -213,14 +216,14 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
         // purchasable entries without a grant still fail strict validation.
         bool grantedDefaultLevel=(freeLevel>0 || characterGrant) && !Regex.IsMatch(text,@"(?im)^[ \t]*\[required level\]");
         var result=new LocalSkillDefinition(id,(first.Length>0?first:second)=="active",
-            LocalGameplayResourceText.Scalar(text,"required level",ordinary && !grantedDefaultLevel?0:1),interval.IsEmpty?0:interval[0],
-            ordinary?max:max.IsEmpty?[0]:max,LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"growtype maximum level")),
+            LocalGameplayResourceText.Scalar(text,"required level",(ordinary || tp) && !grantedDefaultLevel?0:1),interval.IsEmpty?0:interval[0],
+            ordinary || tp?max:max.IsEmpty?[0]:max,LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"growtype maximum level")),
             LocalGameplayResourceText.Blocks(text,"skill fitness growtype").SelectMany(block=>LocalGameplayResourceText.Integers(block)).ToImmutableArray(),
             LocalGameplayResourceText.Blocks(text,"skill fitness second growtype").SelectMany(block=>LocalGameplayResourceText.Integers(block)).ToImmutableArray(),
             ParseAwakeningMaximum(text),
             ordinary?costs:costs.IsEmpty?[0]:costs,prerequisites.ToImmutable(),freeLevel,
             sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary)
-            {QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
+            {TpCosts=tp?specialCosts:[],QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
         LocalSkillsRules.ValidateDefinition(result);return result;
     }
     private static LocalSkillQuestDiscount? ParseQuestDiscount(string text)

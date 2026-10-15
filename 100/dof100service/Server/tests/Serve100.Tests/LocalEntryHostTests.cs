@@ -35,6 +35,7 @@ internal static partial class LocalEntryHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery",ActualResourcesAndHost);
+        yield return("Actual readonly swordmaster automatic SP TP learning and reset",ActualTpSkills);
         yield return("Actual readonly class replacement policy and all ordinary PVF branch round trips",ClassReplacementResources);
     }
     private static async Task ActualResourcesAndHost()

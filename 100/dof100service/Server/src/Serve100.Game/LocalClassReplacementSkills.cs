@@ -16,21 +16,23 @@ public static class LocalClassReplacementSkills
         var initialLevels=initial.ToDictionary(s=>s.Id,s=>s.Level);
         var oldGrants=catalog.AdvancementGrants(job,level,oldGrow).ToDictionary(s=>s.Id,s=>s.Level);
         var rows=new List<LocalLearnedSkill>();
-        long sp=profile.Progression.Sp;
+        long sp=profile.Progression.Sp,tp=profile.Progression.Tp;
         foreach(var saved in profile.Skills)
         {
             var definition=Definition(saved.Id);
             int commonFree=Math.Max(definition.FreeLevel,initialLevels.GetValueOrDefault(saved.Id));
             int oldFree=Math.Max(commonFree,oldGrants.GetValueOrDefault(saved.Id));
-            if(!definition.OrdinarySp && saved.Level>oldFree)
+            if(!definition.Purchasable && saved.Level>oldFree)
                 throw new LocalSkillRuleException("Class replacement cannot account for special paid skill ranks",7);
             for(int rank=oldFree+1;rank<=saved.Level;rank++)
-                sp=checked(sp+definition.Cost(rank,profile.Quests));
+                if(definition.UsesTp)tp=checked(tp+definition.TpCost(rank));
+                else sp=checked(sp+definition.Cost(rank,profile.Quests));
             // A branch grant is not a purchased rank. Remove it without any refund;
             // keep the original slot for the common portion of the same skill.
             int retained=Math.Min(saved.Level,commonFree);
             if(retained>0)rows.Add(saved with {Level=checked((byte)retained)});
         }
+        if(tp>ushort.MaxValue)throw new LocalSkillRuleException("Class replacement refund exceeds TP wire capacity",18);
         if(sp>ushort.MaxValue)throw new LocalSkillRuleException("Class replacement refund exceeds SP wire capacity",18);
         var used=rows.Select(s=>s.Slot).ToHashSet();
         foreach(var grant in initial.Select(s=>new LocalSkillRequirement(s.Id,s.Level))
@@ -53,7 +55,7 @@ public static class LocalClassReplacementSkills
         // skill18 without its purchase prerequisite41). Never add paid ranks to
         // satisfy a free grant; ordinary learning keeps its existing validation.
         var skills=rows.OrderBy(s=>s.Id).ToImmutableArray();LocalSkillsRules.Validate(skills);
-        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp}};
+        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp,Tp=(ushort)tp}};
 
         LocalSkillDefinition Definition(ushort id)
         {

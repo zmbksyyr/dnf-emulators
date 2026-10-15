@@ -10,6 +10,11 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     ImmutableArray<int> SecondFitness,ImmutableArray<int> SecondMaximum,ImmutableArray<int> Costs,
     ImmutableArray<LocalSkillRequirement> Prerequisites,byte FreeLevel,string SourceHash,bool OrdinarySp=true)
 {
+    public ImmutableArray<int> TpCosts { get; init; }=[];
+    public bool UsesTp=>!TpCosts.IsDefaultOrEmpty;
+    public bool Purchasable=>OrdinarySp || UsesTp;
+    public int TpCost(int rank)=>rank>0 && UsesTp ? TpCosts[Math.Min(rank-1,TpCosts.Length-1)]
+        : throw new InvalidDataException("Skill rank or TP cost is invalid");
     public LocalSkillQuestDiscount? QuestDiscount { get; init; }
     public ImmutableDictionary<int,bool> ThirdAwakeningRequirements { get; init; }=ImmutableDictionary<int,bool>.Empty;
     public int Cap(byte level,byte growType)
@@ -169,7 +174,7 @@ public static class LocalSkillsRules
             || request.Entries.Any(e=>e is null || e.Id==0 || e.Levels==0) || request.Entries.Select(e=>e.Id).Distinct().Count()!=request.Entries.Length)
             throw new LocalSkillRuleException("Alternate trees/modes or invalid training batch are unsupported",7);
         Validate(profile.Skills);
-        long sp=profile.Progression.Sp;
+        long sp=profile.Progression.Sp,tp=profile.Progression.Tp;
         var grants=catalog.AdvancementGrants(job,level,profile.Progression.GrowType).ToDictionary(g=>g.Id,g=>g.Level);
         var next=profile.Skills.ToList();var changed=ImmutableArray.CreateBuilder<LocalLearnedSkill>();
         var reserved=profile.Skills.Select(s=>s.Slot).ToHashSet();
@@ -177,20 +182,24 @@ public static class LocalSkillsRules
         {
             var definition=catalog.Get(job,entry.Id) ?? throw new LocalSkillRuleException("Skill is absent from character job",21);
             ValidateDefinition(definition);
-            if(!definition.OrdinarySp)throw new LocalSkillRuleException("Special/TP/fixed-level skills are unsupported",7);
+            if(!definition.Purchasable)throw new LocalSkillRuleException("This skill cannot be purchased",217);
             int index=next.FindIndex(s=>s.Id==entry.Id);var previous=index<0 ? null : next[index];
             int before=previous?.Level ?? 0,rank=entry.Refund ? before-entry.Levels : before+entry.Levels;
             if(entry.Refund)
             {
                 int freeLevel=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(entry.Id));
                 if(previous is null || rank<freeLevel)throw new LocalSkillRuleException("Refund would remove a free grant or unpurchased rank",18);
-                for(int i=rank+1;i<=before;i++)sp=checked(sp+definition.Cost(i,profile.Quests));
+                for(int i=rank+1;i<=before;i++)
+                    if(definition.UsesTp)tp=checked(tp+definition.TpCost(i));
+                    else sp=checked(sp+definition.Cost(i,profile.Quests));
             }
             else
             {
                 if(!definition.Available(profile))throw new LocalSkillRuleException("Third awakening skill requirement is not met",217);
                 if(rank>definition.Cap(level,profile.Progression.GrowType))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",217);
-                for(int i=before+1;i<=rank;i++)sp=checked(sp-definition.Cost(i,profile.Quests));
+                for(int i=before+1;i<=rank;i++)
+                    if(definition.UsesTp)tp=checked(tp-definition.TpCost(i));
+                    else sp=checked(sp-definition.Cost(i,profile.Quests));
             }
             ushort slot=previous?.Slot ?? Allocate(reserved,definition.Active);reserved.Add(slot);
             var row=new LocalLearnedSkill(entry.Id,checked((byte)rank),slot);
@@ -207,8 +216,9 @@ public static class LocalSkillsRules
         }
         if(sp<0)throw new LocalSkillRuleException("Insufficient SP",18);
         if(sp>ushort.MaxValue)throw new LocalSkillRuleException("Refund exceeds SP wire capacity",18);
+        if(tp<0 || tp>ushort.MaxValue)throw new LocalSkillRuleException("Insufficient TP or refund exceeds TP wire capacity",18);
         var skills=next.OrderBy(s=>s.Id).ToImmutableArray();Validate(skills);
-        return new(skills,(ushort)sp,profile.Progression.Tp,changed.ToImmutable(),request.Tree,request.Mode);
+        return new(skills,(ushort)sp,(ushort)tp,changed.ToImmutable(),request.Tree,request.Mode);
     }
     private static ushort Allocate(HashSet<ushort> used,bool active)
     {
@@ -225,6 +235,8 @@ public static class LocalSkillsRules
             || !d.SecondMaximum.IsEmpty && d.SecondMaximum.Length!=18
             || d.Prerequisites.Any(p=>p.Id==0 || p.Level==0)
             || d.QuestDiscount is {} discount && (discount.QuestId==0 || discount.Amounts.IsDefaultOrEmpty || discount.Amounts.Any(n=>n<0))
+            || d.TpCosts.IsDefault || d.TpCosts.Any(n=>n<0)
+            || d.UsesTp && (d.OrdinarySp || d.Costs.Any(n=>n!=0) || d.QuestDiscount is not null)
             || !d.SupportedThirdAwakeningRequirements())throw new InvalidDataException("Unsupported PVF skill definition");
     }
 }
