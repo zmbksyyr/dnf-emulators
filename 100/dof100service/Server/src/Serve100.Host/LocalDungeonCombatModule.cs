@@ -29,7 +29,7 @@ public static class LocalDungeonCombatModule
                 &&room is not null&&room.Monsters.All(m=>!m.BlocksRoom)&&run.ClearedRooms.Contains((room.X,room.Y))
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
-                foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests))
+                foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests,inDungeon:true))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,
                         projection.Body,compressed:projection.Opcode==356),token);
             return result;
@@ -69,7 +69,7 @@ public static class LocalDungeonCombatModule
                     // Native NOTI37 applies the new level, SP/TP and fixed-skill
                     // refresh. Keep the matched in-room upgrade delta-only;
                     // full actor/skill projection belongs to town/bootstrap.
-                    if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests));
+                    if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests,inDungeon:true));
                     if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
                 }
@@ -77,7 +77,7 @@ public static class LocalDungeonCombatModule
                 {
                     bodies.Add((13,LocalAssetsModule.BagPacket(outcome.Assets!)));
                     if(outcome.Result==LocalDungeonCombatStatus.Replay)
-                        bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests));
+                        bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 }
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();

@@ -118,13 +118,14 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
     }
     public async ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,CancellationToken token)
     {
-        foreach(var packet in ProjectionPackets(character,assets,_quests))
+        bool inDungeon=context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
+        foreach(var packet in ProjectionPackets(character,assets,_quests,inDungeon))
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,packet.Opcode,sequence,packet.Body,compressed:packet.Opcode==356),token);
     }
-    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests)
+    public static (ushort Opcode,byte[] Body)[] ProjectionPackets(LocalCharacter character,LocalAssetsSnapshot assets,ILocalQuestCatalog quests,bool inDungeon=false)
     {
         var active=character.Gameplay.Quests.Active.Keys.Order().Select(id=>new LocalActiveQuestWire(id,LocalQuestsRules.Remaining(character,assets,
-            quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests))).ToArray();
+            quests.Get(id)??throw new ProtocolException("Persisted quest definition is unavailable"),quests,inDungeon))).ToArray();
         ushort[] available=quests.All.Where(q=>character.Gameplay.Quests.Active.ContainsKey(q.Id)||LocalQuestsRules.AcceptanceIssue(character,q,quests) is null).Select(q=>q.Id).ToArray();
         return [(561,LocalQuestsPackets.Active(active)),(21,LocalQuestsPackets.Available(character.Level,available)),
             (356,LocalQuestsPackets.Cleared(character.Gameplay.Quests.Cleared))];

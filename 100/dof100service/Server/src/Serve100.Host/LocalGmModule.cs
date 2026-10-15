@@ -56,7 +56,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 &&outcome.Assets is {} assets&&outcome.Account.Selected is {} character)
             {
                 if(outcome.Operation==LocalGmOperation.Item)await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
-                else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests))
+                else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests,
+                    inDungeon:context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body,compressed:projection.Opcode==356),token);
             }
             return new("LocalGm"+outcome.Result,outcome.Reason);

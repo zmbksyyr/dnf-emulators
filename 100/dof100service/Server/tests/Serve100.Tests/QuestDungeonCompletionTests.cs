@@ -20,6 +20,8 @@ internal static partial class QuestDungeonCompletionTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in MixedCases())yield return test;
+        yield return("Dungeon mainline acceptance preserves prerequisites scene fences and initial objectives across reconnect",MainlineAcceptance);
+        yield return("Real TCP dungeon mainline accept31 projects once and rejects completion in the previous maze",MainlineAcceptanceTcp);
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);

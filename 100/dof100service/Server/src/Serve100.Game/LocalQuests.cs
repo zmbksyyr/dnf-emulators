@@ -93,14 +93,14 @@ public static class LocalQuestsRules
         }
         return null;
     }
-    public static LocalCharacter Accept(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,ILocalTownRoutes? towns=null)
+    public static LocalCharacter Accept(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,ILocalTownRoutes? towns=null,bool advanceTownRange=true)
     {
         if(c.Gameplay.Quests.Active.TryGetValue(q.Id,out var existing)){ValidateActive(q,existing);return c;}
         if(AcceptanceIssue(c,q,catalog) is {} issue)throw new InvalidDataException(issue);
         if(c.Gameplay.Quests.Active.Count>=20)throw new InvalidDataException("Active quest capacity is full");
         var active=InitialActive(q);
         var accepted=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(q.Id,active)}}};
-        return LocalQuestTownRange.Advance(c,accepted,[q],towns);
+        return advanceTownRange?LocalQuestTownRange.Advance(c,accepted,[q],towns):accepted;
     }
     public static bool IsCurrentDungeonCandidate(LocalCharacter c,LocalQuestDefinition q,ILocalQuestCatalog catalog)
     {
@@ -122,7 +122,7 @@ public static class LocalQuestsRules
         if(c.Gameplay.Quests.Active.Keys.Any(k=>catalog.Get(k)?.Parent==id))throw new InvalidDataException("Abandon active child quests first");
         return c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(id)}}};
     }
-    public static uint Remaining(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog)
+    public static uint Remaining(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,bool inDungeon=false)
     {
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
         if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster)
@@ -159,7 +159,7 @@ public static class LocalQuestsRules
             return remaining;
         }
         if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==1)
-            return LocalQuestTownRange.HasArrival(active,q)||LocalQuestTownRange.InRange(c,q)?0u:1u;
+            return LocalQuestTownRange.HasArrival(active,q)||!inDungeon&&LocalQuestTownRange.InRange(c,q)?0u:1u;
         if(q.Kind==LocalQuestKind.ReachRange && q.Subtype==0)
             return LocalQuestTownRange.HasArrival(active,q)?0u:1u;
         return active.Remaining[0];
@@ -707,15 +707,18 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var q=quests.Get(id)??throw new InvalidDataException("Unknown quest");if(q.UnsupportedReason is {} issue)throw new InvalidDataException(issue);
-            if(inDungeon)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
+            // A top-level mainline may target the next maze or a town. Accepting
+            // it does not confirm that objective in the current dungeon.
+            bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
+            if(inDungeon&&!mainlineAcceptance)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
             var selected=account.Selected!;var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
-                if(inDungeon&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
+                if(inDungeon&&!mainlineAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
-                character=LocalQuestsRules.Accept(selected,before,q,quests,towns);
-                if(inDungeon&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
+                character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
+                if(inDungeon&&!mainlineAcceptance&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
@@ -840,7 +843,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 status=LocalGameplayStatus.Completed;
                 if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
-            uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests);
+            uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
             if(ReferenceEquals(character,selected))
             {
                 // This client's already-active op31 replay consumes one ACK,
