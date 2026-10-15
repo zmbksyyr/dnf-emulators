@@ -19,6 +19,7 @@ internal static partial class QuestDungeonCompletionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Quest3198 weapon acquisition preserves pinned skill permissions and rejects malformed templates",RewardWeaponPermissions);
         foreach(var test in MixedCases())yield return test;
         yield return("Dungeon mainline acceptance preserves prerequisites scene fences and initial objectives across reconnect",MainlineAcceptance);
         yield return("Real TCP dungeon mainline accept31 projects once and rejects completion in the previous maze",MainlineAcceptanceTcp);

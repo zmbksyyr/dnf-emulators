@@ -68,7 +68,8 @@ public static partial class LocalAssetsRules
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
                 || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
-                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
+                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0
+                || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }
         uint count=request.Count;
         if(count==0)

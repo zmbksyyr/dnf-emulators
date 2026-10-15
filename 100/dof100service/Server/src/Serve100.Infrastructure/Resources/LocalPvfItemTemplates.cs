@@ -34,8 +34,11 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates
         string? emblemTarget=id switch {>=2500000 and <=2500004=>"`[A socket]`",>=2510000 and <=2510004=>"`[B socket]`",
             >=2520000 and <=2520004=>"`[C socket]`",>=2530000 and <=2530004=>"`[D socket]`",_=>null};
         bool emblem=emblemTarget is not null;
+        bool questWeapon=LocalPvfQuestRewardWeapons.Validate(id,equipment,definition);
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
             if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
+                && !(questWeapon && (tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase)
+                    || tag.Groups[1].Value.Equals("required job skill",StringComparison.OrdinalIgnoreCase)))
                 && Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
         uint minimum=Integer(CommerceResourceTexts.Section(definition,"minimum level"),1,255,fallback:1);
