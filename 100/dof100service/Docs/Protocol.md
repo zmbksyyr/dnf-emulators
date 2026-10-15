@@ -26,6 +26,14 @@
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。宠物槽26使用专用尾字段，装扮还需socket/color条件块，由特殊资产模块维护。
 
+## 魔法封印393
+
+C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U16；金币模式scrollSlot=FFFF。原生发送03B2CF28..03B2CF61和本地失败帧`20 00 FF FF`分别确认编号、字段与槽32；旧服务端记录UnsupportedOpcode，之前未接入。地址为RVA，研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000。依据为同哈希原字节/有界反汇编；REA环境检查缺JDK21且Node版本不足，没有成功Ghidra反编译结果。
+
+原生032D5130读取库存核心偏移47的数量，48～4A三个词条编号，4B～4D第一比例，4E～50第二比例，51种子，52改造索引，53标记及54～56改造词条。两个比例为百分比输入，03B40950取两者均值，03B42600选择属性对应比例，03B41F30插值实际属性；032D5AC0设置生成显示数值用的种子。首次解封设置索引FF，不伪造已经改造的词条。Actor条件语法仍由LocalEquipmentPackets单独编码。
+
+本服确定提交后先NOTI14绝对更新金币与目标119字节行，再发class1/393成功体`01`；拒绝使用公共结果/错误前缀`00 00 00`，不扣费。03A41FD2/03A4201E确认公共U8结果与失败U16错误；匹配运行时393没有专用class1回调，结果窗口03253740从库存取装备。该通知顺序是依据消费者设计的本服方案，没有冒充原版成功抓包；客户端UI仍NOT_OBSERVED。抽取参数与临时策略边界见[装备](Modules/Equipment.md#魔法封印解除)。
+
 ## 米娅通讯器507
 
 仅接入米娅通讯器10312154的原生action239。[LocalCommunicatorPackets](../Server/src/Serve100.Protocol/LocalCommunicatorPackets.cs)解析C2S/Game/class1/opcode507的19字节解码包体：slot:U16、list:U8、reserved:U32、action:U32、argument0:U32、argument1:U32，偏移依次为0、2、3、7、11、15。list/reserved/argument0/argument1必须0、action必须239；无command echo，不接受44或510作为别名，也不按此格式开放其他507 action。

@@ -18,6 +18,7 @@
 | COMMERCE | NPC购买、销售、普通分解、CERA购物车（永久装扮/复活币/宠物蛋/完整金秋外箱/变身咒书及赠品）、金秋佳期礼盒及永恒的辉煌圣启礼包固定开箱和系统邮件 | LocalCommerce；[合同](Modules/Commerce.md) | 费用/材料/附件与奖励共同提交、资格拒绝及重放 | NOT_OBSERVED |
 | PLAYER-MAIL | 同账号跨角色寄信、邮费/额度/资格、邮箱展示/管理/未读、附件自动合堆 | LocalPlayerMail/LocalMailbox；[合同](Modules/Mailbox.md) | 双角色共同事务、历史ID与UID、独立协议/真实TCP、回滚、重连和未知COMMIT恢复 | NOT_OBSERVED；由用户验收寄信、分页、提示和领取 |
 | ASSET-CARRY-CAPACITY | 普通背包重量/携带金币上限、开放格位、三阶段商城扩容 | LocalAssetCarrying/LocalInventoryExpansion；[资产](Modules/Assets.md)、[商城](Modules/Commerce.md) | 普通业务入口与SQL复验、旧超限可减量、schema7保留、扩容费用与容量共同提交 | NOT_OBSERVED；由用户验收扩容后格位、余额及重连 |
+| MAGIC-SEAL-UNSEAL | 城镇金币解除魔法封印、PVF词条池和费用、明确临时抽取策略1 | LocalMagicSeal/LocalPvfMagicSealCatalog；[装备](Modules/Equipment.md#魔法封印解除) | 对应资源、字段、SQLite原子扣费/回滚/恢复及TCP393用例；卷轴与再次改造未接入 | NOT_OBSERVED；由用户验收解封窗口、词条、费用与重连 |
 | SKILLS-QUESTS | 普通SP技能、快捷栏、有限任务/成长及当前副本已完成战斗目标领取 | LocalSkills/LocalQuests；[技能](Modules/Skills.md)、[任务](Modules/Quests.md) | 实际资源、最终资格、材料与奖励事务、永久领取收据；副本领取核对当前实例事件并覆盖回滚、真实TCP和重连 | NOT_OBSERVED |
 | ADVANCEMENT-CORE | 首次转职1880、未觉醒普通分支更换777、三阶段觉醒奖励、100级U64经验、资源技能授予与三觉NPC城镇往返；四轮武斗大会、两种三觉脚本终点；印章按A21参考算法读取本版世界/独立表 | [任务](Modules/Quests.md)、[技能](Modules/Skills.md)、[副本](Modules/Dungeon.md)、[城镇](Modules/Town.md) | 实际16职业/63路线、技能304分支阶段组合；大会领奖/回城、脚本终结及印章叠加拾取的事务/TCP回归（A21适配，不证明官方100抽样一致），实际PVF与Host启动恢复；不代表完整任务链游戏内已通关 | NOT_OBSERVED |
 | QUEST-TOWN-RANGE | 城镇范围任务先行回调、合法移动持久到达及离开/重连后领取 | LocalQuestTownRange/LocalEntry/LocalQuests；[合同](Modules/Quests.md#城镇范围到达与先行回调) | 原生33单任务增量、位置和进度共同事务、旧hash/owner拒绝及真实TCP/SQLite恢复 | NOT_OBSERVED；3160门前达标、完成提示及后继任务由用户验收 |

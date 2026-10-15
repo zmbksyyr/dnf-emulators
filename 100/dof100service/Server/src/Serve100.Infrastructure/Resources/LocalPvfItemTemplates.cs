@@ -6,21 +6,25 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed class LocalPvfItemTemplates : ILocalItemTemplates
+public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog
 {
     private readonly CommerceResourceTexts _resources;
+    private readonly LocalPvfMagicSealCatalog _magicSeal;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
-    public LocalPvfItemTemplates(PvfResourceProvider resources)=>_resources=new(resources);
+    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
         var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
-            try{next[id]=Parse(id,equipment,_resources.Text(path),_resources.Hash(path));}catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
+            string definition=_resources.Text(path),hash=_resources.Hash(path);
+            try{next[id]=Parse(id,equipment,definition,hash);}catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
+            if(equipment && next.ContainsKey(id))_magicSeal.Prepare(id,definition,hash);
         }
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
     {

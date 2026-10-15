@@ -17,7 +17,11 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public long? ResourceExpiration { get; init; }
 }
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
-    byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false);
+    byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalMagicSealState? MagicSeal { get; init; }
+}
 public sealed record LocalItemAsset(Guid InstanceId,LocalItemTemplate Template,uint Count,byte Location,ushort Slot,
     LocalItemAttributes Attributes,ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
 public sealed record LocalAssetGrant(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes,
@@ -64,6 +68,7 @@ public static class LocalItemRules
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
     {
+        LocalMagicSealRules.ValidateState(item);
         if((!pending && item.InstanceId==Guid.Empty) || !ValidTemplate(item.Template) || item.Count==0 || item.Count>item.Template.StackLimit
             || !Position(item,assets) || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault
             || item.Detail.Length>65536 || item.Attributes.Durability>item.Template.MaximumDurability
@@ -103,7 +108,7 @@ public static class LocalItemRules
             {row.Template,row.Attributes,row.Raw119,row.Detail})).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
-    public static bool OrdinaryNew(LocalItemAsset row)=>row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+    public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && !row.Attributes.Locked
         && row.Raw119.Length==119

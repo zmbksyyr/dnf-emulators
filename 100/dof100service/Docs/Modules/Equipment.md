@@ -12,7 +12,17 @@
 
 普通创建只经已验证商店、任务或系统邮件的共同业务入口，没有任意模板的客户端授予接口。维护存档须正常停服、确认账号owner已释放、备份完整数据，再核对资源及实际事务规则；不得在线直接改表。模板目录在监听前准备，存量属性保持冻结，不随资源更换默认重算。
 
-## 后续资产功能接入
+## 魔法封印解除
+
+城镇金币模式的393请求经现有Commerce owner执行，入口为[规则与临时抽取策略](../../Server/src/Serve100.Game/LocalMagicSeal.cs)、[PVF预热](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfMagicSealCatalog.cs)和[协议](../../Server/src/Serve100.Protocol/LocalMagicSealPackets.cs)。支持PVF明确标记`[random option] 1`且费用、稀有度、等级、分类与三档词条参数齐全的普通装备。截图模板101010374的20级稀有装备金币费用为150。卷轴模式、已有词条、锁定、期限、强化等改造或不明核心/detail拒绝，不扣金币。
+
+费用、词条池、档次权重、数量范围及品质区间来自PVF；以下组合方式为用户授权的**临时服务端策略1**，不宣称还原原版：按非负权重归一化选择档次，在该档允许的数量区间内按数量权重选词条数；逐条按组及组内权重抽取，排除已经选中的词条编号；两个品质比例各自选择加权品质区间，在区间均匀取值后映射到该档`different weight`上下限，四舍五入并限制在区间内。seed独立取0～255。以后可以替换生成策略，已保存实例不随PVF或算法变更重抽。
+
+结果保存为`LocalItemAttributes.MagicSeal`中的最多三个词条及两个品质比例、seed、实付金币、模板资源hash和策略版本，复用现有attributes_json，无数据库结构迁移。一次prepared事务只允许一个原背包UID从无词条变为有效typed状态，同时扣除对应金币；原品质、耐久、核心、detail、其他物品和角色事实全部保持。重复的同场景/版本/请求走既有有界重放；其他再次请求因已经解封而拒绝，不重扣、不重抽。SQL失败完整回滚，未知COMMIT沿既有owner退休合同处理。
+
+背包、仓库、穿戴及Actor投影由Protocol将已保存语义覆盖到随机词条字节，原始核心保留；恢复读取实际结果。`MagicSealResourceTests`、`MagicSealProtocolTests`与`CommerceIntegrationTests`的Magic seal用例覆盖资源、独立字段向量、真实SQLite失败/恢复及TCP393。客户端词条窗口、装备显示和实际属性效果为NOT_OBSERVED，由用户游戏内验收；本功能不表示服务端装备战斗加成汇总已经实现。
+
+## 后续改造规则
 
 完整背包、穿脱、获取、改造及特殊 detail 的统一规则见[资产功能接入约束](../AssetRules.md)。这些规则约束当前及后续资产业务；角色投影不是资产写入或奖励发放入口。后续获取调用统一的实际资产能力，实例 UID、完整核心/detail、角色金币、账号点券与领取资格/receipt 在所属业务同一事务维护；移动和存取保留原实例，不能只凭模板再造物品或用 SQL `REPLACE` 改变 UID。
 

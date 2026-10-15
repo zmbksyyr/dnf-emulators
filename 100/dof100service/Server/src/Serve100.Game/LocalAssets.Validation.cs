@@ -7,6 +7,7 @@ public static partial class LocalAssetsRules
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next)
     {
         var previous=account.Selected!;
+        Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
         LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
         if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
@@ -55,7 +56,7 @@ public static partial class LocalAssetsRules
                 bool split=oldItems.Any(old=>old.Template.Kind==LocalItemKind.Stackable && Frozen(old,row) && row.Count<=old.Count);
                 if(!LocalItemRules.OrdinaryNew(row)&&!split)throw new InvalidDataException("New asset has unsupported special attributes, opaque core or detail");
             }
-            else if(!original.TryGetValue(row.InstanceId,out var old) || !Frozen(old,row)
+            else if(!original.TryGetValue(row.InstanceId,out var old) || !Frozen(old,row) && row.InstanceId!=unsealed
                 || oldReserved.Any(x=>x.InstanceId==row.InstanceId) && row.Count!=old.Count && !transferred.Contains(row.InstanceId))
                 throw new InvalidDataException("Gameplay mutation forges an identity or changes a frozen asset");
         }

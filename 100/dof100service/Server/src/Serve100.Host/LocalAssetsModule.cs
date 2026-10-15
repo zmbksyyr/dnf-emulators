@@ -71,7 +71,7 @@ public static class LocalAssetsModule
         }
     }
     public static LocalBagItemView ItemView(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,
-        row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,row.Raw119.ToArray(),
+        row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row),
         row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,
         row.Attributes.AmplificationValue,row.Attributes.Binding);
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
@@ -80,9 +80,12 @@ public static class LocalAssetsModule
         list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray());
     public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
-        row.Attributes.QualitySeed,row.Attributes.Durability,row.Raw119.ToArray())
+        row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
     {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
         AmplificationValue=row.Attributes.AmplificationValue};
+    private static byte[] ProjectedCore(LocalItemAsset row)=>row.Attributes.MagicSeal is {} state
+        ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
+        :row.Raw119.ToArray();
     // Construct every body before the first send; recovery callers may encode these into one prepared batch.
     public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets)
     {
