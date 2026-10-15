@@ -51,7 +51,8 @@ internal static class SeriaWarpCatalog
             throw new InvalidDataException("Duplicate Seria warp menu control");
         var warps = ImmutableArray.CreateBuilder<Warp>();
         foreach (var (id, town, area, kind) in new (string, ushort, ushort, byte)[]
-                 { ("STR:TeleportBtn2", 39, 0, 5), ("STR:TeleportBtn4", 38, 0, 6), ("STR:TeleportBtn6", 117, 1, 5) })
+                 { ("STR:TeleportBtn2", 39, 0, 5), ("STR:TeleportBtn3", 39, 2, 5),
+                   ("STR:TeleportBtn4", 38, 0, 6), ("STR:TeleportBtn6", 117, 1, 5) })
         {
             var button = buttons.SingleOrDefault(button => (string?)button.Attribute("ID") == id)
                 ?? throw new InvalidDataException("Missing Seria warp menu control: " + id);

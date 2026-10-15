@@ -290,6 +290,7 @@ internal static class TownRouteCatalogTests
 
     private const string CatalogWarpXui = """
         <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn3" townIndex="NUM:39" areaIndex="NUM:2" requireLevel="NUM:40" clearQuest="NUM:0" townXPos="NUM:355" townYPos="NUM:204" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:23" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn6" townIndex="NUM:117" areaIndex="NUM:1" requireLevel="NUM:0" clearQuest="NUM:8927" townXPos="NUM:758" townYPos="NUM:228" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
@@ -303,6 +304,7 @@ internal static class TownRouteCatalogTests
             + "[town movable area with animation]\n[movable area]\n[area]\n363 327 150 40\n[is seria room warp]\n1\n[/movable area]\n[/town movable area with animation]\n";
         f.Add(39, 0, "menu_hendon", Ordinary() + Animated(38, 1),
             Permission("[need level]\n17\n" + Quests("need quest", 3156) + Quests("need quest or", 8101, 8102)));
+        f.Add(39, 2, "menu_moonlight", Ordinary(), Permission("[need level]\n17\n" + Quests("need quest", 3156)));
         f.Add(115, 54, "menu_origin", Ordinary() + Animated(38, 1), Permission("[need level]\n17\n" + Quests("need quest", 3161)));
         f.Add(117, 0, "menu_teaching_gate", Ordinary(), marker: "`[gate]` 474 234");
         f.Add(117, 1, "menu_teaching", Ordinary("340 341 100 50 117 2", "1045 163 50 100 38 1"), Permission("[need level]\n17\n"));
@@ -330,6 +332,17 @@ internal static class TownRouteCatalogTests
         Check.True(routes.AllowsTransition(actor, wuling, source));
         Check.Equal(routes.RoomEntryPoint, routes.RoomEntry(actor with { Town = 117, Area = 1 }));
         Check.True(!routes.RecordsRoomReturnFrom(117, 1) && routes.RecordsRoomReturnFrom(115, 54));
+        var moonlightActor = Character(40, 3156);
+        var moonlight = Point(39, 2, 355, 204);
+        foreach (var allowed in new[] { moonlight, Point(39, 2, 554, 283), Point(39, 2, 499, 209) })
+            Check.True(routes.AllowsSeriaWarp(moonlightActor, source, allowed, 5));
+        foreach (var denied in new[] { Character(39, 3156), Character(40), Character(40, 10100) })
+            Check.True(!routes.AllowsSeriaWarp(denied, source, moonlight, 5), "Moonlight needs menu level40 and target quest3156");
+        foreach (var outside in new[] { Point(39, 2, 354, 204), Point(39, 2, 355, 203), Point(39, 2, 555, 204), Point(39, 2, 355, 284) })
+            Check.True(!routes.AllowsSeriaWarp(moonlightActor, source, outside, 5));
+        Check.True(!routes.AllowsSeriaWarp(moonlightActor, source, moonlight, 6));
+        Check.True(!routes.AllowsSeriaWarp(moonlightActor, Point(38, 0), moonlight, 5));
+        Check.True(!routes.AllowsTransition(moonlightActor, source, moonlight), "Menu does not create an ordinary road");
         return Task.CompletedTask;
     }
 

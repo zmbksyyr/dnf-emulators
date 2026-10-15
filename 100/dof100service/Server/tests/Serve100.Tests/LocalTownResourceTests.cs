@@ -241,6 +241,7 @@ internal static class LocalTownResourceTests
     private const string TeachingMap = "[town movable area]\n340 341 100 50 117 2 1045 163 50 100 38 1\n[/town movable area]";
     private const string WarpXui = """
         <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn3" townIndex="NUM:39" areaIndex="NUM:2" requireLevel="NUM:40" clearQuest="NUM:0" townXPos="NUM:355" townYPos="NUM:204" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn6" townIndex="NUM:117" areaIndex="NUM:1" requireLevel="NUM:0" clearQuest="NUM:8927" townXPos="NUM:758" townYPos="NUM:228" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
@@ -345,7 +346,7 @@ internal static class LocalTownResourceTests
         Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(22,10100,8927),source,new(39,0,1769,269,5),5),"Menu quest does not replace target-area quest3156");
         Check.True(routes.AllowsTransition(ConnectionCharacter(22,3156),source,new(39,0,1769,269,5)),"The existing ordinary room exit does not inherit menu quest10100");
         Check.True(!routes.AllowsSeriaWarp(actor,source with {X=32768},new(117,1,898,255,5),5));
-        foreach(var unsupported in new[]{new LocalTownPoint(39,2,355,204,5),new LocalTownPoint(117,2,758,228,5),new LocalTownPoint(38,5,530,237,5)})
+        foreach(var unsupported in new[]{new LocalTownPoint(39,3,355,204,5),new LocalTownPoint(117,2,758,228,5),new LocalTownPoint(38,5,530,237,5)})
             Check.True(!routes.AllowsSeriaWarp(actor with {Level=100},source,unsupported,5));
         Check.True(!routes.AllowsTransition(actor,source,new(117,1,898,255,5)),"Menu does not add an ordinary road");
         Check.True(routes.AllowsTransition(actor,new(117,1,1045,163,5),Point(1,450,234)));
@@ -361,6 +362,9 @@ internal static class LocalTownResourceTests
         AssertSeriaWarpMenuRules(routes);
         var actor=ConnectionCharacter(22,3156,10100,8927);
         var source=Point(1,866,228);var wuling=new LocalTownPoint(117,1,898,255,5);
+        Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(40,3156),source,new(39,2,499,209,5),5));
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(39,3156),source,new(39,2,499,209,5),5));
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(40),source,new(39,2,499,209,5),5));
         Check.True(routes.AllowsSeriaWarp(actor,source,new(39,0,1769,269,5),5));
         Check.True(routes.AllowsSeriaWarp(actor,source,new(38,0,598,241,5),6));
         Check.True(routes.AllowsSeriaWarp(actor,source,wuling,5));
@@ -376,6 +380,7 @@ internal static class LocalTownResourceTests
     private static Task InvalidSeriaWarpDefinitions()
     {
         foreach(string bad in new[]{WarpXui.Replace("TeleportBtn2","MissingBtn2",StringComparison.Ordinal),
+            WarpXui.Replace("TeleportBtn3","MissingBtn3",StringComparison.Ordinal),
             WarpXui.Replace("</CONTROL>","<CNButton ID=\"STR:TeleportBtn2\" /></CONTROL>",StringComparison.Ordinal),
             WarpXui.Replace("<CNButton","<IControl",StringComparison.Ordinal),WarpXui.Replace("TeleportBtn2","TeleportBtn2x",StringComparison.Ordinal),
             WarpXui.Replace("NUM:39","NUM:40",StringComparison.Ordinal),WarpXui.Replace("STR:chn","STR:kor",StringComparison.Ordinal),

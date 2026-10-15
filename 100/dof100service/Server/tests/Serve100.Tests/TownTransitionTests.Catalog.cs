@@ -9,6 +9,41 @@ internal static partial class TownTransitionTests
         yield return ("Town catalog real TCP Sky Castle high-town roads and nonzero room source survive repeat and reconnect", CatalogRoadsAndRoom);
         yield return ("Town catalog real TCP missing quest and ordinary gate refusals preserve connection and durable position", CatalogRefusals);
         yield return ("Town catalog real TCP Wuling menu return and reconnect preserve the prior high-town complete origin", CatalogWulingReturn);
+        yield return ("Town catalog Moonlight warp real TCP rejection success repeat and reconnect preserve durable position", CatalogMoonlightWarp);
+    }
+
+    private static async Task CatalogMoonlightWarp()
+    {
+        await using var f = await Fixture.Create(townRoutes: TownRouteCatalogTests.CatalogWarpRoutes()); ushort id;
+        using (var initial = await Open(f)) { id = await CreateReady(initial, "MOONLIGHT"); }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        SeedTownCharacter(f, id, 40, new(38, 0, 650, 210, 7), 3156);
+        using (var client = await Open(f))
+        {
+            await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+            await RefusedTownChange(f, client, WarpBody(39, 2, 555, 209, 5), 370);
+            await RefusedTownChange(f, client, WarpBody(39, 2, 499, 209, 6), 372);
+            await RefusedTownChange(f, client, WarpBody(39, 2, 499, 209, 0), 374);
+            // Observed 2026-10-16 request body; only framing/account are synthetic.
+            byte[] body = Convert.FromHexString("2700000002F301D100052600000001000000000005");
+            await LocalEntryTests.Send(client, 36, body, 376);
+            await ReadAreaAndTown(client, 376, id, 39, 2, 499, 209, 5);
+            AssertCharacter(f, 39, 2, 499, 209, 5, 2);
+            int commits = f.Boundary.SuccessfulSaveCommits;
+            await LocalEntryTests.Send(client, 36, body, 377);
+            await ReadAreaAndTown(client, 377, id, 39, 2, 499, 209, 5);
+            Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
+            AssertReturnPoint(f, new(38, 0, 650, 210, 7));
+            await Heartbeat(client, 378);
+            Check.Equal(0, f.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Class == 1 && t.Opcode == 36
+                && Sequence(t.Raw) is 376 or 377));
+        }
+        await Check.Eventually(() => f.Server.ActiveConnections == 0);
+        using var reconnected = await Open(f);
+        await LocalEntryTests.List(reconnected);
+        await EnterTown(reconnected, 2, id, 39, 2, 499, 209, 5, state: 0);
+        AssertCharacter(f, 39, 2, 499, 209, 5, 2);
+        await Heartbeat(reconnected, 379);
     }
 
     private static async Task CatalogRoadsAndRoom()
