@@ -18,13 +18,17 @@ public static partial class LocalDungeonCombatRules
 {
     public const string PassiveVersion="TrustedLocalClientPassiveObjectDeath/v1";
     public const string WidePassiveVersion="TrustedLocalClientQuest3205PassiveDeath/v2";
-    public static string PassiveSourceVersion(uint code)=>code==80458?WidePassiveVersion:PassiveVersion;
+    public const string Quest3210PassiveVersion="TrustedLocalClientQuest3210PassiveDeath/v1";
+    public static string PassiveSourceVersion(uint code)=>code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
+    public static ushort WidePassiveQuest(uint code,uint dungeon,uint map)=>(code,dungeon,map) switch
+        {(80458,25,53493)=>3205,(80456,27,53508)=>3210,_=>0};
     public static bool SupportedWidePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
-        =>code==80458&&run.Definition is {Id:25} definition&&definition.QuestConnections.Contains(3205)&&room.MapId==53493;
+        =>run.Definition is {} definition&&WidePassiveQuest(code,definition.Id,room.MapId) is >0 and var quest
+            &&definition.QuestConnections.Contains(quest);
     public static string PassiveKey(LocalDungeonState run,LocalDungeonRoom room,uint code)=>
         $"dungeon-passive-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{code}";
     public static bool PassiveBodyMatches(LocalDungeonDeathCommand report)=>BodyMatches(report)
-        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458)&&report.ReportedOwnerKey==ushort.MaxValue
+        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456)&&report.ReportedOwnerKey==ushort.MaxValue
         &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
         &&report.CompleteBody.AsSpan(6,24).IndexOfAnyExcept((byte)0)<0;
     public static bool UniquePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
