@@ -40,6 +40,10 @@ internal static partial class LocalEntryTests
         yield return("Local entry duel195 retired owner cannot send a late selector reply",DuelChannelInfoStale);
         yield return("Local entry duel channels auto select both lobbies and return without changing saved town",DuelChannelsRoundTrip);
         yield return("Local entry duel channels reject characters below native level gate",DuelChannelLevelGate);
+        yield return("Local entry AI arcade button TCP navigation repeats and rejects invalid origins without saving character",DuelArcadeEntrance);
+        yield return("Local entry AI arcade three difficulties complete native room round and leave flow",ArcadeBattleRoundTrip);
+        yield return("Local entry AI arcade invalid reports and unavailable owners preserve durable facts",ArcadeBattleRejected);
+        yield return("Local entry AI arcade retired owner cannot publish late room creation",ArcadeBattleStale);
         yield return("Local entry independent synthetic exit frame and source-defined create tail boundaries",Vectors);
         yield return("Local entry synthetic scene124 actor9 complete frames CRC and independent field bounds",SceneControlVectors);
         yield return("Local entry real TCP scene controls require current selected owner and never repeat on synchronization",SceneControlOwners);
@@ -1096,7 +1100,8 @@ internal static partial class LocalEntryTests
         public ConcurrentQueue<GameSession> Sessions {get;}=new();
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
-        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null)
+        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1106,8 +1111,10 @@ internal static partial class LocalEntryTests
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                     AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},
-                RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(executorStore,new SyntheticTemplates(),towns)));result!.Sessions.Enqueue(session);return session;},module);
+                RouteRegistry.Foundation(arcadeCatalog is null?module.Routes():LocalArcadeModule.Routes(module.Routes()),preserveEntryEvidence:false),sink,NullLogger.Instance,
+                ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,new SyntheticTemplates(),towns);
+                    if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);
+                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;
         }
         public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0)return;await Server.DisposeAsync();Module.Dispose();await Sink.DisposeAsync();}

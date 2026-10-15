@@ -9,19 +9,23 @@ public enum LocalEntryStatus
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
-    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
-public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null) : IModuleState;
+public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
+    LocalSceneTransition? LastTransition=null) : IModuleState;
 public static class LocalDuelEntryRules
 {
     public const byte MinimumLevel=50;
-    // Matching Fair_PVP.twn gate; native ranked lobby requires area4.
+    // Native lobby Arcade button sends C36 to this point in the ranked lobby.
+    public static LocalTownPoint ArcadeEntrance { get; }=new(10,4,550,300,5);
+    // Matching Fair_PVP.twn gate. Area4 is the native Sizki Arcade window;
+    // area0 is this server's initial main-lobby location for both channels.
     // This is a session projection, never the character's saved town position.
     public static LocalTownPoint Spawn(LocalChannelKind kind)=>kind switch
     {
         LocalChannelKind.FreeDuel=>new(10,0,474,234,5),
-        LocalChannelKind.RankedDuel=>new(10,4,474,234,5),
+        LocalChannelKind.RankedDuel=>new(10,0,474,234,5),
         _=>throw new ArgumentOutOfRangeException(nameof(kind))
     };
 }
@@ -59,7 +63,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
-                ?[State,LocalDungeonState.Empty,LocalFateState.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
+                ?[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
     public ImmutableArray<IModuleState> StateChanges=>Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
 }
 public sealed record LocalLoginCommand(LocalChannelKind Channel=LocalChannelKind.Town) : SessionCommand;
@@ -161,6 +165,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             token.ThrowIfCancellationRequested();
             var channel=context.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town);
             bool duel=channel.Kind!=LocalChannelKind.Town;
+            bool arcade=context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcadeRun && arcadeRun.BelongsTo(before);
             switch(command)
             {
                 case LocalEmptyRosterProbeCommand:
@@ -225,9 +230,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             Revision=checked(selected.Revision+1)};
                         current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
                     }
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false,Position=null});
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false,Position=null,LastTransition=null});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
+                    if(duel && arcade)return Result(LocalEntryStatus.TownSyncIgnored);
                     // Duel lobby admission never promotes the durable town phase:
                     // durable town writes, shops and dungeon entry remain unavailable.
                     if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
@@ -259,6 +265,28 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
                     if(!LocalTownRules.ValidChangeFields(change))return Result(LocalEntryStatus.Invalid);
+                    if(duel)
+                    {
+                        if(arcade)return Result(LocalEntryStatus.InvalidPhase);
+                        if(channel.Kind!=LocalChannelKind.RankedDuel || !channel.Ready || channel.Position is not {} duelOrigin
+                            || before.Phase!=LocalEntryPhase.Selected || before.Selected is null)
+                            return Result(LocalEntryStatus.InvalidPhase);
+                        var entrance=LocalDuelEntryRules.ArcadeEntrance;
+                        if(change.NativeNpc || change.TransitionKind!=0 || change.TargetNpcId!=0
+                            || duelOrigin.Town!=entrance.Town || duelOrigin.Area is not (0 or 4)
+                            || change.Town!=entrance.Town || change.Area!=entrance.Area
+                            || change.X!=entrance.X || change.Y!=entrance.Y || change.Direction!=entrance.Direction)
+                            return Result(LocalEntryStatus.Invalid);
+                        bool sameOrigin=change.PreviousTown==duelOrigin.Town && change.PreviousArea==duelOrigin.Area;
+                        bool replay=channel.LastTransition is {} previous && previous.CharacterId==before.Selected.Id
+                            && previous.To==entrance && duelOrigin==entrance
+                            && previous.From.Town==change.PreviousTown && previous.From.Area==change.PreviousArea;
+                        if(!sameOrigin && !replay)return Result(LocalEntryStatus.Invalid);
+                        if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                        if(!towns.AllowsPosition(before.Selected,entrance))return Result(LocalEntryStatus.Invalid);
+                        return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelArcadeEntrance,before)
+                            {Channel=channel with {Position=entrance,LastTransition=replay?channel.LastTransition:new(before.Selected.Id,duelOrigin,entrance,false)}});
+                    }
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     var origin=LocalTownRules.Point(before.Selected!);
@@ -305,6 +333,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             {
                 if(!channel.Ready || channel.Position is not {} origin || before.Phase!=LocalEntryPhase.Selected || before.Selected==null)
                     return Result(LocalEntryStatus.InvalidPhase);
+                // Native local Arcade owns battlefield coordinates. Preserve the
+                // remembered lobby point until its confirmed room-leave event.
+                if(arcade)return Result(LocalEntryStatus.DuelMovementObserved);
                 if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                 var point=origin with {X=x,Y=y};
                 if(!towns.AllowsPosition(before.Selected,point))return Result(LocalEntryStatus.Invalid);

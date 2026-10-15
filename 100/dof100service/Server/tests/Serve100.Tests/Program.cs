@@ -59,6 +59,8 @@ internal static class Program
                 .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.FullCases()):[])
                 .Concat(Group(nameof(LocalDungeonCardRewardCatalogTests),LocalDungeonCardRewardCatalogTests.Cases()))
+                .Concat(Group(nameof(ArcadeResourceTests),ArcadeResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(ArcadeResourceTests),ArcadeResourceTests.FullCases()):[])
                 .Concat(Group(nameof(LocalDungeonPaidCardRewardCatalogTests),LocalDungeonPaidCardRewardCatalogTests.Cases()))
                 .Concat(Group(nameof(LocalDungeonPaidCardProtocolTests),LocalDungeonPaidCardProtocolTests.Cases()))
                 .Concat(Group(nameof(QuestCallbackReplayTests),QuestCallbackReplayTests.Cases()))

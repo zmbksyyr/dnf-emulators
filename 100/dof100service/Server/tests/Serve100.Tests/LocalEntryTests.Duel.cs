@@ -21,7 +21,7 @@ internal static partial class LocalEntryTests
         // blocked by the source ranked channel's obsolete level90 ceiling.
         Sql(f.Database,"UPDATE local_entry_characters SET level=100 WHERE id="+id);
         string characters=DatabaseRows(f.Database,charactersOnly:true);
-        foreach(var (channel,type,area,kind) in new[]{(501,(byte)13,(byte)0,LocalChannelKind.FreeDuel),(252,(byte)8,(byte)4,LocalChannelKind.RankedDuel)})
+        foreach(var (channel,type,area,kind) in new[]{(501,(byte)13,(byte)0,LocalChannelKind.FreeDuel),(252,(byte)8,(byte)0,LocalChannelKind.RankedDuel)})
         {
             using var client=await Client(f.Server.GameChannelPort(channel));
             var login=await ReadExpected(client,1,1,0);
@@ -61,7 +61,7 @@ internal static partial class LocalEntryTests
                 Check.Equal(LocalEntryStatus.Invalid,((LocalEntryOutcome)move.Outcome!).Status);
             }
             var transfer=await owner.SubmitAsync(new LocalTownChangeCommand(38,1,450,234,5,10,area),default);
-            Check.Equal(LocalEntryStatus.InvalidPhase,((LocalEntryOutcome)transfer.Outcome!).Status);
+            Check.Equal(kind==LocalChannelKind.RankedDuel?LocalEntryStatus.Invalid:LocalEntryStatus.InvalidPhase,((LocalEntryOutcome)transfer.Outcome!).Status);
             Check.Equal(new LocalTownPoint(10,area,450,234,5),owner.Snapshot.Get<LocalChannelState>()!.Position!);
             Check.Equal(initialized,DatabaseRows(f.Database));Check.Equal(characters,DatabaseRows(f.Database,charactersOnly:true));
             await Send(client,3,[1],6);Check.Bytes([1,0,0,0,0],(await ReadExpected(client,1,3,6)).Body);
