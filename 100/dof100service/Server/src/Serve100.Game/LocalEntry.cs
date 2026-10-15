@@ -8,7 +8,22 @@ public enum LocalEntryStatus
 {
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
-    PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved
+    PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady
+}
+public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
+public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false) : IModuleState;
+public static class LocalDuelEntryRules
+{
+    public const byte MinimumLevel=50;
+    // Matching Fair_PVP.twn gate; native ranked lobby requires area4.
+    // This is a session projection, never the character's saved town position.
+    public static LocalTownPoint Spawn(LocalChannelKind kind)=>kind switch
+    {
+        LocalChannelKind.FreeDuel=>new(10,0,474,234,5),
+        LocalChannelKind.RankedDuel=>new(10,4,474,234,5),
+        _=>throw new ArgumentOutOfRangeException(nameof(kind))
+    };
 }
 public sealed record LocalCharacterStats(ImmutableDictionary<string,long> Values)
 {
@@ -36,18 +51,21 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
 public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnapshot State, bool ApplyState=false,
     string? FailurePhase=null) : IModuleOutcome
 {
+    public LocalChannelState? Channel { get; init; }
     string IModuleOutcome.Status=>Status.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>!ApplyState ? []
+    private ImmutableArray<IModuleState> AccountChanges=>!ApplyState ? []
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ?[State,LocalDungeonState.Empty]:[State,LocalDungeonState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
+    public ImmutableArray<IModuleState> StateChanges=>Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
 }
-public sealed record LocalLoginCommand : SessionCommand;
+public sealed record LocalLoginCommand(LocalChannelKind Channel=LocalChannelKind.Town) : SessionCommand;
 public sealed record LocalListCommand : SessionCommand;
 public sealed record LocalEmptyRosterProbeCommand : SessionCommand;
 public sealed record LocalAccountInfoCommand : SessionCommand;
 public sealed record LocalHeartbeatCommand : SessionCommand;
+public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
 public sealed record LocalCreateCommand(byte Job,string Name) : SessionCommand;
 public sealed record LocalSelectCommand(ushort DisplayIndex) : SessionCommand;
@@ -101,7 +119,8 @@ public static class LocalEntryRules
     public static bool Owns(LocalAccountSnapshot state,Guid owner)=>state.Account==LocalAccountSnapshot.LocalAccount
         && state.OwnerGuid==owner && state.Epoch>0 && state.Phase!=LocalEntryPhase.Exited;
     public static bool CanManageRoster(LocalAccountSnapshot state)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList;
-    public static bool CanSelect(LocalAccountSnapshot state,ushort index)=>state.Phase==LocalEntryPhase.CharacterList && index<state.Characters.Length;
+    public static bool CanSelect(LocalAccountSnapshot state,ushort index)=>state.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
+        && index<state.Characters.Length;
     public static bool CanRejectEmptyRosterProbe(LocalAccountSnapshot state)=>state.Phase==LocalEntryPhase.CharacterList
         && state.Characters.IsEmpty && state.EmptyRosterProbe;
     public static bool CanTownSync(LocalAccountSnapshot state)=>state.Selected!=null
@@ -123,10 +142,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         var existing=context.Snapshot.Get<LocalAccountSnapshot>();
         var before=existing ?? LocalAccountSnapshot.Empty(context.SessionId);
         CommandEffect Result(LocalEntryStatus status,string? phase=null)=>new("LocalEntry",new LocalEntryOutcome(status,before,FailurePhase:phase));
-        if(command is LocalLoginCommand)
+        if(command is LocalLoginCommand login)
         {
             if(existing!=null)return Result(LocalEntryStatus.InvalidPhase);
-            try{return Prepared(await store.PrepareLoginAsync(context.SessionId,token),before,LocalEntryStatus.LoggedIn);}
+            if(!Enum.IsDefined(login.Channel))return Result(LocalEntryStatus.Invalid);
+            try{return Prepared(await store.PrepareLoginAsync(context.SessionId,token),before,LocalEntryStatus.LoggedIn,channel:new(login.Channel));}
             catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
         }
         if(existing==null)return Result(LocalEntryStatus.InvalidPhase);
@@ -136,6 +156,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             // Even reads must prove this connection still owns the durable account lease.
             var current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
             token.ThrowIfCancellationRequested();
+            var channel=context.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town);
+            bool duel=channel.Kind!=LocalChannelKind.Town;
             switch(command)
             {
                 case LocalEmptyRosterProbeCommand:
@@ -144,6 +166,12 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalAccountInfoCommand:
                     return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.AccountInfo,before with {Cera=current.Cera},ApplyState:true));
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
+                case LocalDuelChannelInfoCommand:
+                    // The selector is a read of the current owner, not a channel
+                    // transfer or a PvP admission. Do not save/reset the character.
+                    return Result((before.Phase==LocalEntryPhase.TownReady || duel && channel.Ready) && before.Selected!=null
+                        && (context.Snapshot.Get<LocalDungeonState>()?.Phase is null or LocalDungeonPhase.Idle)
+                        ? LocalEntryStatus.DuelChannelInfo : LocalEntryStatus.DuelChannelInfoUnavailable);
                 case LocalRejectQuestCommand quest:
                     if(!LocalEntryRules.CanRejectPendingQuest(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(quest.QuestId is 0 or >=30000)return Result(LocalEntryStatus.Invalid);
@@ -156,7 +184,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return Result(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(check.Name))?LocalEntryStatus.NameTaken:LocalEntryStatus.NameAvailable);
                 case LocalListCommand:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List);
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false});
                 case LocalCreateCommand create:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(create.Name) || create.Job>15)return Result(LocalEntryStatus.Invalid);
@@ -171,10 +199,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var displayed=before.Characters[select.DisplayIndex];
                     var selected=current.Characters.FirstOrDefault(c=>c.Id==displayed.Id);
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
+                    if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
                     // Character selection starts in the resource-backed home room.
                     // Preserve the last outdoor position as the room's exit point;
                     // dungeon movement and an interrupted login cannot choose it.
-                    if(towns?.RoomEntry(selected) is {} home
+                    if(!duel && towns?.RoomEntry(selected) is {} home
                         && !towns.IsRoom(selected.Town,selected.Area))
                     {
                         var outdoor=LocalTownRules.Point(selected);
@@ -187,9 +216,13 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             Revision=checked(selected.Revision+1)};
                         current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
                     }
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected);
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
+                    // Duel lobby admission never promotes the durable town phase:
+                    // town movement, shops and dungeon entry remain unavailable.
+                    if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
+                        {Channel=channel with {Ready=true}});
                     if(sync.BootstrapOnly && before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
                     var phase=before.Phase==LocalEntryPhase.Selected?LocalEntryPhase.TownLoading:LocalEntryPhase.TownReady;
@@ -248,7 +281,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return await SaveTown(before.Selected with {Town=exit.Town,Area=exit.Area,X=exit.X,Y=exit.Y,
                         Direction=exit.Direction,State=0,Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.RoomReturned);
                 case LocalReturnCommand:
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.Returned);
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.Returned,channel:channel with {Ready=false});
                 case LocalExitCommand:
                     // Opcode 3's one-byte reason is opaque; the original client sends 00.
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Exited,OwnerGuid=Guid.Empty,Selected=null},true,token),before,LocalEntryStatus.Exited);
@@ -274,9 +307,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,
-        byte transitionKind=0,uint targetNpcId=0)
+        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null)
     {
-        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId));}
+        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel));}
         catch{write.Dispose();throw;}
     }
     private sealed class LocalPrepared : IPreparedCommandEffect
@@ -285,7 +318,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         private readonly LocalAccountSnapshot _before;
         private int _disposed;
         public CommandEffect Success { get; }
-        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId)
+        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel)
         {
             _write=write;_before=before;
             var next=write.Proposed;
@@ -297,7 +330,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     {TransitionKind=transitionKind,TargetNpcId=targetNpcId}
                 : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
                     ? before.LastSceneTransition : null;
-            Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true));
+            Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true){Channel=channel});
         }
         public CommandEffect? Commit()
         {

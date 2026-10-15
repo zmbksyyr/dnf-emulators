@@ -8,6 +8,7 @@ public sealed class ServerOptions
     public string Address { get; set; } = "127.0.0.1";
     public int ChannelPort { get; set; } = 7001;
     public int GamePort { get; set; } = 10019;
+    public Dictionary<int,int> AdditionalGameChannels { get; set; } = [];
     public int MaximumConnections { get; set; } = 16;
     public int ReceiveChunkBytes { get; set; } = 8192;
     public int MaximumFrameBytes { get; set; } = WireRules.MaximumFrameBytes;
@@ -19,6 +20,10 @@ public sealed class ServerOptions
         if (!IPAddress.TryParse(Address,out var ip) || !IPAddress.IsLoopback(ip)) throw new InvalidOperationException("Local entry binds loopback only");
         if (ChannelPort is < 0 or > 65535 || GamePort is < 0 or > 65535
             || (ChannelPort == GamePort && ChannelPort != 0)) throw new InvalidOperationException("Use distinct channel/game ports");
+        if(AdditionalGameChannels.Count>16 || AdditionalGameChannels.Any(c=>c.Key is <=0 or >65535 or 19 || c.Value is <0 or >65535))
+            throw new InvalidOperationException("Invalid additional game channel endpoints");
+        var ports=AdditionalGameChannels.Values.Append(ChannelPort).Append(GamePort).Where(p=>p!=0).ToArray();
+        if(ports.Distinct().Count()!=ports.Length)throw new InvalidOperationException("Each channel needs a distinct endpoint");
         if (MaximumConnections is < 1 or > 128 || ReceiveChunkBytes is < 1 or > 65536
             || MaximumFrameBytes is < 16 or > WireRules.MaximumFrameBytes
             || ReceiveQueueCapacity is < 1 or > 1024 || SendQueueCapacity is < 1 or > 1024 || SessionQueueCapacity is < 1 or > 1024)

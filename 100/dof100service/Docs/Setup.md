@@ -8,7 +8,7 @@ Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提�
 2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动校验并准备本地副本。仅启动服务端时也可自行将原始Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认大小与SHA256。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
 3. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF由Git忽略，不纳入源码快照。
-5. 等实际日志出现ResourceReady和FoundationReady，服务端监听频道7001、游戏10019；停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
+5. 等实际日志出现ResourceReady和FoundationReady，服务端监听目录7001、普通游戏10019、自由决斗10501和排位10252；后两者可按[入口合同](Modules/Entry.md#决斗场选择入口)配置。停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
 
 不附.NET运行时或编译输出，源码首次使用仍必须编译，BAT替使用者完成这个步骤。已有Git但无提交时需要开发者先提交；源码ZIP不要嵌在其他Git仓库内。自身实例仍运行时拒绝覆盖在线DLL。启动失败的交互窗口等待回车，自动化调用返回非零退出码。
 

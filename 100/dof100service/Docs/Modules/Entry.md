@@ -16,6 +16,16 @@ ILocalEntryStore定义初始化、查询、PrepareLogin、PrepareCreate、Prepar
 
 存储表为local_entry_accounts和local_entry_characters，结构维护见[Storage](Storage.md)。跨模块新增货币或物品时需复用同一次业务事务，不能在成功回复后再补写资产。
 
+## 决斗场选择入口
+
+城镇就绪、没有活动副本的当前角色可请求195读取决斗场选择前置数据。读取经过原会话队列及持久化owner核对，不保存角色、不改变场景；重复点击逐次回应。本地尚无决斗记录或按类型覆盖项，返回零值和空覆盖表，随后由原生客户端继续选择入口。未选角或城镇加载中返回客户端已确认会抑制打开的error21；旧owner或坏包沿现有错误边界退出。
+
+目录发布普通19/type22、自由501/type13、排位252/type8，复用匹配脚本中的真实行并分别绑定独立游戏端点。默认端口为10019、10501、10252，追加端口可用Server:AdditionalGameChannels按频道ID配置；测试的GamePort=0时均动态绑定。所有监听复用TcpServer的连接配额、关闭等待及原账号owner，不另建在线状态。客户端按IP/port反查频道，因此不能把三行指向同一端点。
+
+两种决斗频道要求角色达到50级。新连接登录携带对应原生type，并允许客户端直接发送C4恢复缓存的角色索引，无须先C8；仍校验当前owner、角色存在和revision。自由频道使用本服资源落点town10/area0，排位使用原生大厅要求的town10/area4，均为474/234。决斗场景只做会话投影，角色存档位置、返回点、资产与revision不改写；退出或断线沿原lease释放，返回普通频道恢复普通选角流程。
+
+LocalChannelState由同一个GameSession持有。决斗同步后账号仍保持Selected，防止城镇移动、商店及副本命令借入场写入普通角色数据；重复同步重发确认，不重复投影或保存。当前范围到频道及大厅入场，空房间列表如实为零；未接入创建/加入对战房间、匹配、战斗、段位与结算，不能视为完整PvP玩法。195和切换字段及消费者见[Entry协议](../Protocols/Entry.md#决斗场选择前置195)；客户端UI为NOT_OBSERVED。
+
 ## 依赖与验收
 
 需要匹配频道脚本、PVF及该封装的外部profile；玩家模板字段由资源provider校验。协议与通知顺序见[Entry协议](../Protocols/Entry.md)。入口修复用TEST.bat --group entry及受影响用例；框架/存储变化扩展实际依赖边界，实际资源联调从full选择对应用例，原始兼容另需显式外部证据。完整套件按需要选择。客户端UI另行记录，缺失观察保持NOT_OBSERVED。

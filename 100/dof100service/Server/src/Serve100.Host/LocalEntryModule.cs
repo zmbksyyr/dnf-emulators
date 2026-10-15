@@ -7,17 +7,21 @@ using Serve100.Protocol;
 namespace Serve100.Host;
 
 /// <summary>Wire adaptation only. All account/character state is published by the existing session owner.</summary>
-public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort) : IConnectionLifecycle, IDisposable
+public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScript, Func<int> gamePort,
+    LocalChannelCatalog? channels=null,Func<int,int>? channelPort=null) : IConnectionLifecycle, IDisposable
 {
     private readonly SemaphoreSlim _admission=new(1,1);
     private readonly byte[] _channelScript=channelScript;
     private readonly Func<int> _gamePort=gamePort;
+    private readonly LocalChannelCatalog? _channels=channels;
+    private readonly Func<int,int> _channelPort=channelPort ?? (id=>id==19?gamePort():throw new InvalidOperationException("Channel endpoint is unavailable"));
     private GameSession? _active;
     public void Dispose()=>_admission.Dispose();
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,LocalEntryPackets.QuestAcceptOpcode,
-            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45})
+            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,
+            LocalDuelEntryPackets.ChannelInfoOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         foreach(ushort op in new ushort[]{11,9,17})
             yield return new(new(TransportKind.Channel,PacketDirection.ClientToServer,0,op),new Handler(this));
@@ -25,6 +29,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public async ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)
     {
         if(transport!=TransportKind.Game)return;
+        var (kind,type)=context.ChannelId switch
+        {
+            19=>(LocalChannelKind.Town,(byte)1),
+            501 when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
+            252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
+            _=>throw new InvalidOperationException("Unsupported game channel")
+        };
         await _admission.WaitAsync(token);
         try
         {
@@ -32,11 +43,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var old=_active;
             if(old!=null && old!=context.Session){old.Cancel();await old.Completion.WaitAsync(token);}
             _active=context.Session;
-            var result=await context.Session.SubmitAsync(new LocalLoginCommand(),token);
+            var result=await context.Session.SubmitAsync(new LocalLoginCommand(kind),token);
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,LocalEntryPackets.Login(checked((uint)_gamePort()))),token);
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
+                LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type)),token);
         }
         finally {_admission.Release();}
     }
@@ -108,6 +120,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case 143: _=LocalEntryPackets.ReadBootstrapRequest(packet.Body);command=new LocalTownSyncCommand(BootstrapOnly:true);break;
                 case 120: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalTownSyncCommand();break;
                 case 63: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalAccountInfoCommand();break;
+                case LocalDuelEntryPackets.ChannelInfoOpcode:
+                    LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalDuelChannelInfoCommand();break;
                 case 1715:
                     var ping=LocalEntryPackets.ReadPingRequest(packet.Body);
                     var heartbeat=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
@@ -179,7 +193,20 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();break;
                 case LocalEntryStatus.Selected:
                     var selected=View(state.Selected!);
-                    await Reply(4,LocalEntryPackets.Select(selected));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                    bool isDuel=context.Session.Snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
+                    await Reply(4,LocalEntryPackets.Select(selected,isDuel?10U:0U));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                case LocalEntryStatus.DuelLoading:
+                    await Sync();var duel=DuelView();
+                    await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
+                    await Notice(2,LocalEntryPackets.Mode0(duel));await Notice(2,LocalEntryPackets.Mode1(duel));
+                    await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel));
+                    await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
+                    await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
+                    await Notice(41,LocalDuelEntryPackets.EmptyRooms());
+                    await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
+                case LocalEntryStatus.DuelReady:
+                    await Sync();await Notice(2,LocalEntryPackets.Mode3(DuelView()));break;
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
@@ -199,8 +226,12 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.AccountInfo:
                     await Reply(63,LocalEntryPackets.Ack());
                     await Wallet();break;
+                case LocalEntryStatus.DuelChannelInfo:
+                    await Reply(LocalDuelEntryPackets.ChannelInfoOpcode,LocalDuelEntryPackets.ChannelInfo());break;
+                case LocalEntryStatus.DuelChannelInfoUnavailable:
+                    await Reply(LocalDuelEntryPackets.ChannelInfoOpcode,LocalDuelEntryPackets.Unavailable());break;
                 case LocalEntryStatus.Returned:await Reply(7,LocalEntryPackets.Ack());await Roster();break;
-                case LocalEntryStatus.Exited:await Reply(3,LocalEntryPackets.Ack());break;
+                case LocalEntryStatus.Exited:await Reply(3,LocalEntryPackets.ExitAccepted());break;
                 case LocalEntryStatus.PendingQuestRejected:
                     // Fixed fae rejection and captured op31 failure are 00 00
                     // on wire; the existing launcher expands error U8 to U16.
@@ -227,6 +258,13 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray()));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
+            LocalCharacterView DuelView()
+            {
+                var kind=context.Session.Snapshot.Get<LocalChannelState>()?.Kind ?? throw new ProtocolException("Duel channel identity is absent");
+                var spawn=LocalDuelEntryRules.Spawn(kind);
+                return View(state.Selected!) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
+                    X=spawn.X,Y=spawn.Y,Direction=spawn.Direction,AreaState=0};
+            }
         }
         private async ValueTask<RouteResult> Channel(WirePacket p,RouteContext context,CancellationToken token)
         {
@@ -242,10 +280,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             else if(p.Opcode==9){opcode=10;body=ChannelProtection.Protect(module._channelScript,outcome.State.Key);}
             else
             {
-                opcode=18;var w=new PacketWriter(60).U32(1).U32(0).U32(1);
-                var name=new byte[20];Encoding.ASCII.GetBytes("#ch.19").CopyTo(name,0);
-                var ip=new byte[16];Encoding.ASCII.GetBytes("127.0.0.1").CopyTo(ip,0);
-                body=ChannelProtection.Protect(w.Raw(name).U32(500).U32(0).Raw(ip).U32(checked((uint)module._gamePort())).Bytes(),outcome.State.Key);
+                opcode=18;
+                byte[] directory=module._channels?.Directory(id=>module._channelPort(id))
+                    ??ChannelDirectoryPackets.Directory([new(19,checked((uint)module._gamePort()))]);
+                body=ChannelProtection.Protect(directory,outcome.State.Key);
             }
             await context.SendAsync(PacketCodec.EncodeChannel(PacketDirection.ServerToClient,opcode,body),token);
             return new("ChannelHandshake","Confirmed AES→zlib outgoing order; directory uses actual bound Next game port");

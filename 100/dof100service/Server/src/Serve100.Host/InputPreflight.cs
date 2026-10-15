@@ -70,7 +70,7 @@ public static class InputPreflight
         {
             try
             {
-                byte[] channel=LocalEntryModule.ReadChannelScript(script.Path!);
+                byte[] channel=LocalChannelCatalog.Read(script.Path!).ChannelScript;
                 using var provider=new PvfResourceProvider(pvf.Path!,profile.Path!);
                 _ = provider.Probe(effective.PvfProbe);
                 if(new LocalCharacterTemplates(provider).Prepare()==0 || new LocalTownRoutes(provider).Prepare()==0 || channel.Length==0)

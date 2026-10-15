@@ -134,7 +134,7 @@ public sealed partial class SqliteStateStore
                 if(selected.Revision!=persisted.Revision)
                 {
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
-                    bool roomSelection=expected.Selected is null && expected.Phase==LocalEntryPhase.CharacterList
+                    bool roomSelection=expected.Selected is null && expected.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
                         && next.Phase==LocalEntryPhase.Selected
                         && !(persisted.Town==38 && persisted.Area==1)
                         && selected.Town==38 && selected.Area==1 && selected.State==0

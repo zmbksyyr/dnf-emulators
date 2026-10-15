@@ -19,7 +19,7 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 /// <summary>Real loopback TCP with synthetic resource templates; these tests do not observe the DNF UI.</summary>
-internal static class LocalEntryTests
+internal static partial class LocalEntryTests
 {
     // Source-defined job0 options; test identities and complete vectors are independently synthetic.
     private static readonly byte[] KnownCreateOptions=[0,0,0,0,0,0,255,0,1,0,0,0];
@@ -33,6 +33,10 @@ internal static class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Local entry duel195 native vectors and real TCP preflight repeats preserve character and connection",DuelChannelInfo);
+        yield return("Local entry duel195 retired owner cannot send a late selector reply",DuelChannelInfoStale);
+        yield return("Local entry duel channels auto select both lobbies and return without changing saved town",DuelChannelsRoundTrip);
+        yield return("Local entry duel channels reject characters below native level gate",DuelChannelLevelGate);
         yield return("Local entry independent synthetic exit frame and source-defined create tail boundaries",Vectors);
         yield return("Local entry synthetic scene124 actor9 complete frames CRC and independent field bounds",SceneControlVectors);
         yield return("Local entry real TCP scene controls require current selected owner and never repeat on synchronization",SceneControlOwners);
@@ -196,7 +200,7 @@ internal static class LocalEntryTests
         await Check.Eventually(()=>SceneSent(fixture,124)==1 && SceneSent(fixture,9)==1);
         foreach(var trace in fixture.Sink.Traces.Where(t=>t.Outcome=="Sent" && t.Class==0 && t.Opcode is 124 or 9))
             Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(trace.Raw.AsSpan(11))); // new owner's first143
-        await Send(current,3,[0],45);Check.Bytes([1],(await ReadExpected(current,1,3,45)).Body);
+        await Send(current,3,[0],45);Check.Bytes([1,0,0,0,0],(await ReadExpected(current,1,3,45)).Body);
         await Send(current,120,[],46);await Eof(current);await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
         Check.Equal(1,SceneSent(fixture,124));Check.Equal(1,SceneSent(fixture,9));
     }
@@ -235,7 +239,7 @@ internal static class LocalEntryTests
         // A repeat synchronization must reply only; an unexpected reset or
         // mode3 would be read instead of this next request's expected ACK.
         await Send(client,120,[],20);Check.Bytes([0,0],(await ReadExpected(client,1,120,20)).Body);
-        await Send(client,3,[0],21);Check.Bytes([1],(await ReadExpected(client,1,3,21)).Body);
+        await Send(client,3,[0],21);Check.Bytes([1,0,0,0,0],(await ReadExpected(client,1,3,21)).Body);
     }
 
     private static Task QuestRejectionVectors()
@@ -362,7 +366,7 @@ internal static class LocalEntryTests
         {
             LeaseReadGateStore? observed=null;await using var f=await Fixture.Create(storeFactory:s=>observed=new(s));using var client=await Open(f);
             if(phase!="Authenticated")await List(client);
-            if(phase=="Exited"){await Create(client,"EXITQUEST",2);await Send(client,3,[0],3);Check.Bytes([1],(await ReadExpected(client,1,3,3)).Body);}
+            if(phase=="Exited"){await Create(client,"EXITQUEST",2);await Send(client,3,[0],3);Check.Bytes([1,0,0,0,0],(await ReadExpected(client,1,3,3)).Body);}
             var owner=f.GameSessions.Last();var before=owner.Snapshot.Get<LocalAccountSnapshot>()!;string rows=DatabaseRows(f.Database),characters=DatabaseRows(f.Database,charactersOnly:true);int writes=observed!.PreparedWrites;
             observed.ReadRowsBeforeRelease=()=>DatabaseRows(f.Database);
             await Send(client,31,QuestBody(3145),51);await Eof(client);await Check.Eventually(()=>f.Server.ActiveConnections==0);
@@ -671,7 +675,7 @@ internal static class LocalEntryTests
             await Send(game,120,[],13);await ReadInitialization(game,13,id,519,247);
             await Send(game,120,[],14);await ReadConfirmation(game,14);
             // The independently synthetic exit vector exercises opaque reason=0 and CRC.
-            await CounterTests.Write(game,SyntheticExit);Check.Bytes([1],(await ReadExpected(game,1,3,2013)).Body);
+            await CounterTests.Write(game,SyntheticExit);Check.Bytes([1,0,0,0,0],(await ReadExpected(game,1,3,2013)).Body);
             Check.Equal(519L,Scalar(database,"SELECT x FROM local_entry_characters"));
             using var reconnect=await Open(f);AssertRoster(await List(reconnect,20),1,"ENTRYA");
             await Send(reconnect,4,[0,0],21);var selected=await ReadExpected(reconnect,1,4,21);
@@ -679,7 +683,7 @@ internal static class LocalEntryTests
             await Send(reconnect,120,[],22);await ReadInitialization(reconnect,22,id,519,247);
             await Send(reconnect,120,[],23);await ReadConfirmation(reconnect,23);
             AssertPosition(f,519,247,123);
-            await Send(reconnect,3,[0],24);Check.Bytes([1],(await ReadExpected(reconnect,1,3,24)).Body);
+            await Send(reconnect,3,[0],24);Check.Bytes([1,0,0,0,0],(await ReadExpected(reconnect,1,3,24)).Body);
             await Check.Eventually(()=>SceneSent(f,124)==3 && SceneSent(f,9)==3);
             foreach(var trace in f.Sink.Traces.Where(t=>t.Outcome=="Sent" && t.Class==0 && t.Opcode==9))Check.Equal(id,ReadActorRemove(trace.Raw[16..]));
         }
@@ -1089,14 +1093,16 @@ internal static class LocalEntryTests
         public ConcurrentQueue<GameSession> Sessions {get;}=new();
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
-        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null)
+        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
             string trace=Path.Combine(folder,"frames.jsonl");var sink=new DiagnosticTap(trace,traceGate);
             ILocalEntryStore executorStore=storeFactory?.Invoke(store) ?? store;TcpServer? server=null;Fixture? result=null;
-            var module=new LocalEntryModule(executorStore,Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort);
-            server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1},
+            var catalog=duelChannels?LocalChannelCatalog.Parse(SyntheticChannelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]`\n[/server]",StringComparison.Ordinal)):null;
+            var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
+            server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
+                    AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},
                 RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
                 ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(executorStore,new SyntheticTemplates())));result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;

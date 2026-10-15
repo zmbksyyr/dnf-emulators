@@ -6,6 +6,7 @@
 | --- | --- | --- | --- | --- |
 | ENTRY-ACCOUNT | 本地账号与频道流程 | ChannelEntry/LocalEntry/LocalEntryModule | 合成资源、真实TCP与SQLite；按交付收据记录实际执行 | NOT_OBSERVED |
 | ENTRY-CHARACTER | 名称、创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复 | NOT_OBSERVED |
+| ENTRY-DUEL-PREFLIGHT | 决斗场195选择、自由13/排位8独立频道、自动选角与大厅投影 | LocalEntry/LocalChannelCatalog/LocalDuelEntryPackets；[范围](Modules/Entry.md#决斗场选择入口) | 独立字节、真实TCP往返/重复/拒绝、旧owner、独立端点和存档位置不变 | NOT_OBSERVED；不包含匹配、对战和结算 |
 | TOWN-38 | 38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、任务资格与返回点恢复 | LocalTownRoutes/LocalEntry/Town测试 | 动态回环TCP、原生36拒绝保活、完成态资格、共享状态和事务 | 38/0→38/2已实测；新增桥/贝尔玛尔路线及拒绝画面NOT_OBSERVED，由用户验收 |
 | TOWN-SERIA-WARP | 赛丽亚传送阵三选项、五陵117/1返回与重连 | LocalTownRoutes/LocalEntry；[规则](Modules/Town.md#赛丽亚房间传送阵) | 独立原生36字节、XUI任务和矩形、SQLite与真实TCP、重复拒绝与恢复 | NOT_OBSERVED；菜单点击、五陵画面和返回由用户验收 |
 | TOWN-WEST-COAST | 39/0↔40/0、西海岸全声明区域资格与40/3↔40/7、共用房间和完整返回点 | LocalTownRoutes/TownRouteCatalog/LocalEntry；[规则与边界](Modules/Town.md#西海岸道路与共用房间) | PVF目录、真实TCP和SQLite、重复拒绝保活及重连 | NOT_OBSERVED；3160→3161任务资格保留，选图仍独立验收 |

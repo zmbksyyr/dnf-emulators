@@ -64,6 +64,12 @@ public static class Program
             var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
             var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
             var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
+            if(gameplay.LocalAccountEnabled)
+            {
+                options.AdditionalGameChannels.TryAdd(LocalChannelCatalog.FreeDuelId,options.GamePort==0?0:10501);
+                options.AdditionalGameChannels.TryAdd(LocalChannelCatalog.RankedDuelId,options.GamePort==0?0:10252);
+                options.Validate();
+            }
             string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
             if(testDatabase!=null && (!testDatabase.StartsWith(Path.Combine(root,"runtime","test-modules")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
@@ -134,8 +140,9 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonPaidCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonPaidCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>());
                 }
-                byte[] script=LocalEntryModule.ReadChannelScript(Path.GetFullPath(gameplay.ChannelScript,root));
-                builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),script,()=>sp.GetRequiredService<TcpServer>().GamePort));
+                var channels=LocalChannelCatalog.Read(Path.GetFullPath(gameplay.ChannelScript,root));
+                builder.Services.AddSingleton(sp=>new LocalEntryModule(sp.GetRequiredService<ILocalEntryStore>(),channels.ChannelScript,
+                    ()=>sp.GetRequiredService<TcpServer>().GamePort,channels,id=>sp.GetRequiredService<TcpServer>().GameChannelPort(id)));
                 builder.Services.AddSingleton(sp=>new LocalDeathLifecycle(sp.GetRequiredService<LocalEntryModule>()));
             }
             builder.Services.AddSingleton(_=>new JsonLinesDiagnosticSink(diagnostics,ownedRoot:root));

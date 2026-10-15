@@ -5,7 +5,10 @@ namespace Serve100.Host;
 
 public sealed record RouteResult(string Outcome, string? Detail = null);
 public sealed record RouteContext(GameSession Session, Func<byte[], CancellationToken, ValueTask> SendAsync,
-    Func<string,string?,ValueTask> RecordResultAsync);
+    Func<string,string?,ValueTask> RecordResultAsync)
+{
+    public int ChannelId { get; init; } = 19;
+}
 public interface IFrameHandler
 {
     ValueTask<RouteResult> HandleAsync(WirePacket packet, RouteContext context, CancellationToken cancellationToken);

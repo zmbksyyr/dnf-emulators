@@ -60,7 +60,7 @@ internal static class TestSelection
         ["test-tools"]=["BuildIdentity","TestSelectionTests"],
         ["protocol"]=["ProtocolTests","TownProtocolTests","DungeonDropProtocolTests"],
         ["framework"]=["ArchitectureTests","LifecycleTests","TcpTests","CounterTests","SharedBoundaryTests","LongTaskTests","PublicationTests","ConnectionQuotaTests"],
-        ["entry"]=["LocalEntryTests","InputPreflightTests","LocalEntryHostTests","ConfigurationTests"],
+        ["entry"]=["LocalEntryTests","LocalChannelTests","InputPreflightTests","LocalEntryHostTests","ConfigurationTests"],
         ["client-tools"]=["ClientSourcePackageTests","InputPreflightTests"],
         ["town"]=["TownTransitionTests","TownProtocolTests","LocalTownResourceTests"],
         ["quests"]=["QuestDungeonCompletionTests","QuestCallbackReplayTests","QuestCinematicTests","LocalGameplayRulesTests"],

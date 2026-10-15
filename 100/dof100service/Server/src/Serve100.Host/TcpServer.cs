@@ -31,6 +31,9 @@ public sealed class TcpServer : IAsyncDisposable
     private long _closed;
     public int ChannelPort { get; private set; }
     public int GamePort { get; private set; }
+    private readonly ConcurrentDictionary<int,int> _gameChannelPorts=new();
+    public int GameChannelPort(int channelId)=>_gameChannelPorts.TryGetValue(channelId,out int port)
+        ?port:throw new InvalidOperationException("Game channel is not listening: "+channelId);
     public int ActiveConnections => _connections.Count;
     public int ClosingConnections => _connections.Values.Count(c=>c.IsClosing);
     public int WaitingForConnectionSlot => Volatile.Read(ref _waitingForSlot);
@@ -52,13 +55,16 @@ public sealed class TcpServer : IAsyncDisposable
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var (kind,port) in new[]{(TransportKind.Channel,_options.ChannelPort),(TransportKind.Game,_options.GamePort)})
+            var endpoints=new[]{(TransportKind.Channel,_options.ChannelPort,0),(TransportKind.Game,_options.GamePort,19)}
+                .Concat(_options.AdditionalGameChannels.Select(c=>(TransportKind.Game,c.Value,c.Key)));
+            foreach (var (kind,port,channelId) in endpoints)
             {
                 var listener=new Socket(IPAddress.Parse(_options.Address).AddressFamily,SocketType.Stream,ProtocolType.Tcp);
                 _listeners.Add(listener); listener.Bind(new IPEndPoint(IPAddress.Parse(_options.Address),port)); listener.Listen(_options.MaximumConnections);
                 int actual=((IPEndPoint)listener.LocalEndPoint!).Port;
-                if(kind==TransportKind.Channel) ChannelPort=actual; else GamePort=actual;
-                _acceptors.Add(AcceptAsync(listener,kind));
+                if(kind==TransportKind.Channel) ChannelPort=actual;
+                else { if(!_gameChannelPorts.TryAdd(channelId,actual))throw new InvalidOperationException("Duplicate game channel listener");if(channelId==19)GamePort=actual; }
+                _acceptors.Add(AcceptAsync(listener,kind,channelId));
                 _log.LogInformation("ListenerReady {Transport} {Address} {Port}",kind,_options.Address,actual);
             }
         }
@@ -69,7 +75,7 @@ public sealed class TcpServer : IAsyncDisposable
             throw;
         }
     }
-    private async Task AcceptAsync(Socket listener,TransportKind kind)
+    private async Task AcceptAsync(Socket listener,TransportKind kind,int channelId)
     {
         try
         {
@@ -88,7 +94,7 @@ public sealed class TcpServer : IAsyncDisposable
                     _stop.Token.ThrowIfCancellationRequested();
                     session=_sessionFactory() ?? throw new InvalidOperationException("Session factory returned null");
                     _stop.Token.ThrowIfCancellationRequested();
-                    connection=new Connection(this,socket,kind,session);
+                    connection=new Connection(this,socket,kind,session,channelId);
                     if(!_connections.TryAdd(connection.Id,connection))throw new InvalidOperationException("Connection identity collision");
                     registered=true;
                     var running=connection;
@@ -204,6 +210,7 @@ public sealed class TcpServer : IAsyncDisposable
         private readonly TcpServer _server;
         private readonly Socket _socket;
         private readonly TransportKind _kind;
+        private readonly int _channelId;
         private readonly GameSession _session;
         private readonly CancellationTokenSource _closed;
         private sealed record Correlation(string TraceId,string? RequestTraceId,byte? RequestClass,ushort? RequestOpcode,ushort? RequestSequence,
@@ -225,9 +232,9 @@ public sealed class TcpServer : IAsyncDisposable
         public bool IsClosing=>Volatile.Read(ref _canceled)!=0 || _closed.IsCancellationRequested;
         public string Id { get; }=Guid.NewGuid().ToString("N");
         public Task Task { get; set; }=System.Threading.Tasks.Task.CompletedTask;
-        public Connection(TcpServer server,Socket socket,TransportKind kind,GameSession session)
+        public Connection(TcpServer server,Socket socket,TransportKind kind,GameSession session,int channelId)
         {
-            _server=server;_socket=socket;_kind=kind;_session=session;
+            _server=server;_socket=socket;_kind=kind;_session=session;_channelId=channelId;
             _localEndpoint=socket.LocalEndPoint?.ToString();_remoteEndpoint=socket.RemoteEndPoint?.ToString();
             _closed=CancellationTokenSource.CreateLinkedTokenSource(server._stop.Token);
             _received=Queue(server._options.ReceiveQueueCapacity);_outbound=Queue(server._options.SendQueueCapacity);
@@ -428,7 +435,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             if (_server._lifecycle != null)
                 await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
-                    (outcome,detail)=>Trace([],outcome,detail)),_closed.Token);
+                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId},_closed.Token);
             await DispatchAsync();
         }
         private async Task ReceiveAsync()
@@ -492,7 +499,7 @@ public sealed class TcpServer : IAsyncDisposable
                         using var scope=_server._log.BeginScope(RuntimeLogging.Context(_server._runId,_session.Id,frame.Correlation.TraceId,
                             frame.Correlation.RequestTraceId,_localEndpoint,_remoteEndpoint,packet.Class,packet.Opcode,
                             _kind==TransportKind.Game ? packet.Sequence : null,_session.Snapshot));
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)),_closed.Token);
+                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId},_closed.Token);
                         await Trace(raw,result.Outcome,result.Detail,payload:payload);
                         await DispatchCompleted(raw,result.Outcome,result.Detail,payload);
                     }
