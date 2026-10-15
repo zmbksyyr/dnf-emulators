@@ -5,7 +5,13 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public abstract record LocalCommerceCommand(ushort Sequence) : SessionCommand;
-public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq);
+public sealed record LocalCashPackageOpenCommand(ushort Seq,ushort Slot) : LocalCommerceCommand(Seq)
+{
+    public ImmutableArray<LocalGiftBoxSelection> Selections { get; init; }=[];
+    public ushort RequestOpcode { get; init; }=510;
+    public byte Category { get; init; }
+    public byte Subcategory { get; init; }
+}
 public sealed record LocalNpcBuyCommand(ushort Seq,uint Template,uint Count,uint Npc,uint Shop) : LocalCommerceCommand(Seq);
 public sealed record LocalCashBuyCommand(ushort Seq,ImmutableArray<uint> Commodities) : LocalCommerceCommand(Seq)
 {
@@ -37,6 +43,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 {
     public string Status=>Result.ToString();
     public bool RefreshPets { get; init; }
+    public uint OpenedBoxTemplate { get; init; }
+    public ImmutableDictionary<uint,byte> GiftRewardAttachTypes { get; init; }=ImmutableDictionary<uint,byte>.Empty;
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 
@@ -70,7 +78,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
-            if(commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefault || avatarInput.Choices.Length!=9 || avatarInput.Choices.Any(c=>c is null))
+            if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null))
+                || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefault || avatarInput.Choices.Length!=9 || avatarInput.Choices.Any(c=>c is null))
                 || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
                 || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
                 || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
@@ -86,6 +95,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 return new("LocalCommerce",replay.Result with {Result=LocalCommerceStatus.Replayed,Account=account,Assets=before,Apply=true,Replay=replay});
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
+            uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             LocalItemTemplate Template(uint id)=>templates.Get(id)??throw new InvalidDataException("Ordinary item template is unavailable or needs a special detail owner");
             LocalAssetGrant Grant(uint id,uint count)
             {
@@ -106,7 +116,21 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalCashPackageOpenCommand open:
                     var box=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==open.Slot)
                         ??throw new InvalidDataException("Cash package source slot is empty");
-                    next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),(clock??(()=>DateTimeOffset.UtcNow))());
+                    var openTime=clock?.Invoke()??DateTimeOffset.UtcNow;
+                    openedBoxTemplate=box.Template.TemplateId;
+                    if(catalog.FindGiftBox(box.Template.TemplateId) is {} gift)
+                    {
+                        if(open.RequestOpcode!=(gift.SelectionCount>=0?160:510))
+                            throw new InvalidDataException("Gift box request does not match its resource use type");
+                        next=LocalGiftBoxRules.Open(account,before,open.Slot,open.Selections,gift,openTime,open.Category,open.Subcategory);
+                        if(open.RequestOpcode==160)giftAttachments=gift.Categories.Single(c=>c.Index==open.Category && c.SubIndex==open.Subcategory)
+                            .Rewards.Where(r=>open.Selections.Any(s=>s.TemplateId==r.TemplateId)).ToImmutableDictionary(r=>r.TemplateId,r=>r.AttachType);
+                    }
+                    else
+                    {
+                        if(open.RequestOpcode!=510 || !open.Selections.IsEmpty)throw new InvalidDataException("Fixed cash package cannot accept choices");
+                        next=LocalCashPackageRules.Open(account,before,open.Slot,catalog.ResolvePackage(box.Template.TemplateId),openTime);
+                    }
                     status=LocalCommerceStatus.PackageOpened;break;
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
@@ -237,7 +261,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
             var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request,scene,refreshPets));}catch{write.Dispose();throw;}
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -273,14 +297,16 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
-            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets)
+            LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
+            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments)
         {
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
             ValidatePrepared(beforeAccount,before,plannedCharacter,planned,account,assets);
             var prior=LocalItemRules.All(before).ToDictionary(r=>r.InstanceId,r=>r.Count);
             var grants=LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
-            var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true){RefreshPets=refreshPets};
+            var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
+                {RefreshPets=refreshPets,OpenedBoxTemplate=openedBoxTemplate,GiftRewardAttachTypes=giftAttachments};
             var replay=request is null?null:new LocalCommerceReplay(request,assets.Revision,assets.AccountRevision,result){Scene=scene};
             Success=new("LocalCommerce",result with {Replay=replay});_failure=new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.PersistenceFailure,beforeAccount,before,Reason:"Commit"));
         }

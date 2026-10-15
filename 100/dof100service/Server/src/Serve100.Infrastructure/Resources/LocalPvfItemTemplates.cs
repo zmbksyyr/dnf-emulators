@@ -24,6 +24,24 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
+    {
+        var next=_templates.ToBuilder();
+        foreach(var template in templates)
+        {
+            if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
+            if(next.TryGetValue(template.TemplateId,out var existing) && existing!=template)
+                throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
+            if(existing is null && template.Kind!=LocalItemKind.Stackable)
+            {
+                // Registering a gift dependency must not bypass ordinary equipment preparation.
+                string path=_resources.Resolve("equipment",template.TemplateId);
+                _magicSeal.Prepare(template.TemplateId,_resources.Text(path),_resources.Hash(path));
+            }
+            next[template.TemplateId]=template;
+        }
+        _templates=next.ToImmutable();
+    }
     public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)

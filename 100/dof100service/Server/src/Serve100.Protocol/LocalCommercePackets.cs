@@ -9,10 +9,51 @@ public sealed record LocalDisassemblyRequest(byte List,ushort ToolSlot,uint Npc,
 public sealed record LocalMailRequest(long[] Ids,ushort State);
 public sealed record LocalCommerceItemView(ushort Slot,uint TemplateId,uint CountOrQuality,ushort Durability,byte[] Raw119);
 public sealed record LocalCashSelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel);
+public sealed record LocalGiftBoxChoice(uint TemplateId,byte Option);
+public sealed record LocalGiftBoxRequest(ushort Slot,LocalGiftBoxChoice[] Selections);
+public sealed record LocalSelectionBoxRequest(ushort Slot,byte Category,byte Subcategory,uint[] Items);
+public sealed record LocalSelectionBoxReward(uint TemplateId,uint QuantityOrSeed,byte AttachType);
 
 /// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
 public static class LocalCommercePackets
 {
+    public static LocalSelectionBoxRequest ReadSelectionBoxOpen(ReadOnlySpan<byte> body)
+    {
+        // Native160 uses the PVF selection count; there is no count byte before the U32 ID vector.
+        // Only the ordinary reward branch (zero attribute rows and zero conditional tail) is admitted.
+        if(body.Length<14 || body.Length>1030 || (body.Length-10)%4!=0 || body[^2]!=0 || body[^1]!=0)
+            throw new ProtocolException("Selection box requires complete ordinary item choices and zero attribute/tail fields");
+        var r=new PacketReader(body);ushort slot=r.U16();uint opens=r.U32();byte category=r.U8(),subcategory=r.U8();
+        if(slot is <65 or >120 || opens!=1)throw new ProtocolException("Selection box slot or open count is invalid");
+        var items=new uint[(body.Length-10)/4];var unique=new HashSet<uint>();
+        for(int i=0;i<items.Length;i++)
+        {
+            items[i]=r.U32();if(items[i] is 0 or uint.MaxValue || !unique.Add(items[i]))throw new ProtocolException("Selection box choice is invalid or duplicated");
+        }
+        r.U8();r.U8();r.End();return new(slot,category,subcategory,items);
+    }
+    public static byte[] SelectionBoxOpened(uint box,ushort slot,IReadOnlyList<LocalSelectionBoxReward> rewards)
+    {
+        if(box is 0 or uint.MaxValue || rewards.Count is <1 or >ushort.MaxValue)
+            throw new ProtocolException("Selection box result identity or reward count is invalid");
+        // Mode0 is the ordinary result presentation. Both request and committed operation open one box.
+        var writer=new PacketWriter().U8(1).U8(0).U32(box).U16(slot).U32(1).U32(0).U16((ushort)rewards.Count);
+        foreach(var reward in rewards)writer.U32(reward.TemplateId).U32(reward.QuantityOrSeed).U8(0).U8(reward.AttachType);
+        return writer.Bytes();
+    }
+    public static LocalGiftBoxRequest ReadGiftBoxOpen(ReadOnlySpan<byte> body)
+    {
+        var reader=new PacketReader(body);ushort slot=reader.U16();byte count=reader.U8();
+        if(slot is <65 or >120 || body.Length!=3+5*count)throw new ProtocolException("Gift box slot or choice length is invalid");
+        var choices=new LocalGiftBoxChoice[count];var ids=new HashSet<uint>();
+        for(int i=0;i<count;i++)
+        {
+            uint id=reader.U32();byte option=reader.U8();
+            if(id is 0 or uint.MaxValue || !ids.Add(id))throw new ProtocolException("Gift box item choice is invalid or duplicated");
+            choices[i]=new(id,option);
+        }
+        reader.End();return new(slot,choices);
+    }
     public static ushort ReadCashPackageOpen(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);ushort slot=reader.U16();byte selections=reader.U8();

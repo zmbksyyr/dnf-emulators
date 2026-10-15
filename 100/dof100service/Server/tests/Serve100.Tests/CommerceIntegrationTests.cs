@@ -52,6 +52,7 @@ internal static partial class CommerceIntegrationTests
         foreach(var test in CashAvatarCases())yield return test;
         foreach(var test in CashProductCases())yield return test;
         foreach(var test in CashPackageUseCases())yield return test;
+        foreach(var test in GiftBoxCases())yield return test;
     }
     private static SqliteConnection Open(string database)
     {

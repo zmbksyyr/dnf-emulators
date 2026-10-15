@@ -1,0 +1,210 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Startup-only, bounded dependency preparation of ordinary fixed and selection gifts.</summary>
+public sealed class LocalPvfGiftBoxCatalog
+{
+    private const int MaximumTemplates=32768;
+    private const int MaximumCategories=4096;
+    private const int MaximumRewards=32768;
+    private readonly object _prepareGate=new();
+    private readonly CommerceResourceTexts _resources;
+    private readonly HashSet<uint> _prepared=[];
+    private ImmutableDictionary<uint,LocalGiftBoxDefinition> _definitions=ImmutableDictionary<uint,LocalGiftBoxDefinition>.Empty;
+    private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private ImmutableDictionary<uint,byte> _attachTypes=ImmutableDictionary<uint,byte>.Empty;
+    private ImmutableDictionary<uint,string> _unavailable=ImmutableDictionary<uint,string>.Empty;
+    public LocalPvfGiftBoxCatalog(PvfResourceProvider resources):this(new CommerceResourceTexts(resources)) { }
+    internal LocalPvfGiftBoxCatalog(CommerceResourceTexts resources)=>_resources=resources;
+    public IEnumerable<LocalGiftBoxDefinition> Definitions=>_definitions.Values;
+    public IEnumerable<uint> TemplateIds=>_templates.Keys;
+    public IReadOnlyDictionary<uint,LocalItemTemplate> Templates=>_templates;
+    public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
+    public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
+
+    // The host supplies current stored/quest/shop/GM roots. No archive-wide scan and no request-time reads.
+    // The instance owns only these bounded immutable snapshots and borrows the provider lifetime.
+    public int Prepare(IEnumerable<uint> roots)
+    {
+        lock(_prepareGate)return PrepareCore(roots);
+    }
+    private int PrepareCore(IEnumerable<uint> roots)
+    {
+        var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
+        var attachTypes=_attachTypes.ToBuilder();
+        var prepared=new HashSet<uint>(_prepared);
+        var active=new HashSet<uint>();
+        void Visit(uint id)
+        {
+            if(prepared.Contains(id))return;
+            if(prepared.Count>=MaximumTemplates)throw new InvalidDataException("Gift dependency preparation exceeds its template budget");
+            prepared.Add(id);active.Add(id);
+            try
+            {
+                string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;
+                path??=_resources.TryResolve("stackable",id);
+                if(path is null){unavailable[id]="Gift template is absent from the resource indices";return;}
+                string text=_resources.Text(path),hash=_resources.Hash(path);
+                LocalItemTemplate template;
+                try{template=LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash);templates[id]=template;}
+                catch(InvalidDataException ex){unavailable[id]=ex.Message;return;}
+                var script=new GiftResourceScript(text);string attach=script.Section("attach type");
+                if(attach=="`[account]`")attachTypes[id]=5;
+                else if(attach is "" or "`[free]`")attachTypes[id]=0;
+                else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
+                if(equipment)return;
+                string type=script.Section("stackable type");
+                if(type is not ("`[booster selection]` 0" or "`[usable cera package]` 0"))return;
+                try
+                {
+                    var parsed=Parse(template,text,(target,count,forcedReason)=>
+                    {
+                        if(forcedReason is not null)return new(target,count,null,forcedReason);
+                        if(active.Contains(target))return new(target,count,null,"Gift dependency cycle cannot create an ordinary reward");
+                        if(active.Count>=64)return new(target,count,null,"Gift dependency chain exceeds its preparation depth budget");
+                        Visit(target);
+                        return templates.TryGetValue(target,out var reward) && attachTypes.TryGetValue(target,out byte attachType)
+                            ?new(target,count,reward){AttachType=attachType}:
+                            new(target,count,null,unavailable.GetValueOrDefault(target,"Gift reward acquisition is unavailable"));
+                    });
+                    definitions[id]=parsed;
+                }
+                catch(InvalidDataException ex){unavailable[id]=ex.Message;}
+            }
+            finally{active.Remove(id);}
+        }
+        foreach(uint id in roots.Distinct())Visit(id);
+        _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
+        _attachTypes=attachTypes.ToImmutable();
+        _prepared.UnionWith(prepared);return _definitions.Count;
+    }
+
+    public static LocalGiftBoxDefinition Parse(LocalItemTemplate template,string definition,
+        Func<uint,uint,string?,LocalGiftBoxReward> resolve)
+    {
+        var script=new GiftResourceScript(definition);string type=script.Section("stackable type");
+        if(type is not ("`[booster selection]` 0" or "`[usable cera package]` 0"))
+            throw new InvalidDataException("Gift use requires an unsupported fixed or selection type");
+        var categories=ImmutableArray.CreateBuilder<LocalGiftBoxCategory>();int rewardCount=0;
+        var coordinatesSeen=new HashSet<(uint Index,uint SubIndex)>();
+        var top=new List<GiftResourceScript.Field>();
+        for(int at=0;at<script.Fields.Count;at++)
+        {
+            var field=script.Fields[at];
+            if(field.Name!="booster select category"){top.Add(field);continue;}
+            int end=at+1;while(end<script.Fields.Count && script.Fields[end].Name!="/booster select category")end++;
+            if(end==script.Fields.Count)throw new InvalidDataException("Gift selection category is not closed");
+            if(categories.Count>=MaximumCategories)throw new InvalidDataException("Gift has too many selection categories");
+            var coordinates=GiftResourceScript.Integers(field.Value);
+            if(coordinates.Length!=2 || coordinates.Any(n=>n>byte.MaxValue)
+                || !coordinatesSeen.Add((coordinates[0],coordinates[1])))
+                throw new InvalidDataException("Gift selection category coordinates are unsupported or duplicated");
+            var rewards=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();var required=ImmutableArray.CreateBuilder<uint>();string? reason=null;
+            for(int inner=at+1;inner<end;inner++)
+            {
+                var child=script.Fields[inner];
+                if(child.Name.StartsWith('/'))
+                {
+                    if(child.Value.Length!=0)reason??="Gift category has content after a closing field";
+                    continue;
+                }
+                if(child.Name=="default select")
+                {
+                    try
+                    {
+                        uint[] defaultValues=GiftResourceScript.Integers(child.Value);
+                        if(defaultValues[0]!=defaultValues.Length-1 || defaultValues.Skip(1).Any(v=>v is 0 or uint.MaxValue)
+                            || defaultValues.Skip(1).Distinct().Count()!=defaultValues.Length-1)
+                            throw new InvalidDataException("Gift default-selection identities are invalid");
+                        required.AddRange(defaultValues.Skip(1));
+                    }
+                    catch(InvalidDataException ex){reason??=ex.Message;}
+                    continue;
+                }
+                bool pairs=child.Name is "etc" or "equipment" or "stackable";
+                bool avatars=child.Name=="avatar";
+                if(!pairs && !avatars){reason??="Gift category field is unsupported: "+child.Name;continue;}
+                if(inner+1>=end || script.Fields[inner+1].Name!="/"+child.Name)
+                {reason??="Gift category reward field is not closed: "+child.Name;continue;}
+                uint[] values;
+                try{values=GiftResourceScript.Integers(child.Value,true);}
+                catch(InvalidDataException ex){reason??=ex.Message;continue;}
+                int stride=avatars?4:2;
+                if(values.Length%stride!=0){reason??="Gift category reward tuple width is unsupported";continue;}
+                for(int i=0;i<values.Length;i+=stride)
+                {
+                    if(values[i] is 0 or uint.MaxValue || values[i+1]==0)
+                    {reason??="Gift category reward identity or quantity is invalid";continue;}
+                    if(++rewardCount>MaximumRewards)throw new InvalidDataException("Gift has too many rewards");
+                    rewards.Add(resolve(values[i],values[i+1],avatars?"Avatar reward requires its independent complete detail and option selection":null));
+                }
+            }
+            if(rewards.Count==0)reason??="Gift selection category has no supported reward syntax";
+            if(rewards.Select(r=>r.TemplateId).Distinct().Count()!=rewards.Count)
+                reason??="Gift category repeats a reward identity that the native selection cannot distinguish";
+            if(required.Any(id=>!rewards.Any(r=>r.TemplateId==id)))reason??="Gift default selection is absent from its reward category";
+            categories.Add(new(rewards.ToImmutable(),required.ToImmutable()){Index=(byte)coordinates[0],SubIndex=(byte)coordinates[1],UnavailableReason=reason});at=end;
+        }
+        foreach(var field in top.Where(f=>!f.Name.StartsWith('/')))
+            if(!AllowedSourceField(field.Name,type))throw new InvalidDataException("Gift use requires an unsupported source rule: "+field.Name);
+        if(top.Any(f=>f.Name.StartsWith('/') && f.Value.Length!=0))
+            throw new InvalidDataException("Gift source has content after a closing field");
+        ValidatePlace(script.Section("action usable place"));
+        if(type=="`[usable cera package]` 0")
+        {
+            if(categories.Count!=0)throw new InvalidDataException("Fixed gift unexpectedly has selection categories");
+            int packageAt=top.FindIndex(f=>f.Name=="package data");
+            if(packageAt<0 || packageAt+1>=top.Count || top[packageAt+1].Name!="/package data")
+                throw new InvalidDataException("Fixed gift package data is not closed");
+            uint[] values=GiftResourceScript.Integers(script.Section("package data"));
+            if(values.Length%2!=0 || values.Length/2>MaximumRewards)throw new InvalidDataException("Fixed gift reward tuple width or count is invalid");
+            var rewards=ImmutableArray.CreateBuilder<LocalGiftBoxReward>();
+            for(int i=0;i<values.Length;i+=2)
+            {
+                if(values[i] is 0 or uint.MaxValue || values[i+1]==0)throw new InvalidDataException("Fixed gift reward identity or quantity is invalid");
+                rewards.Add(resolve(values[i],values[i+1],null));
+            }
+            return new(template,-1,[new(rewards.ToImmutable(),[])]);
+        }
+        if(categories.Count==0)throw new InvalidDataException("Gift selection categories are absent");
+        uint[] count=GiftResourceScript.Integers(script.Section("booster selection num"));
+        if(count.Length!=1 || count[0]>255)throw new InvalidDataException("Gift selection count is unsupported");
+        string categoryShape=script.Section("booster category num");
+        if(categoryShape.Length!=0)
+        {
+            uint[] shape=GiftResourceScript.Integers(categoryShape);
+            if(shape[0]>2 || shape.Length!=shape[0]+1)throw new InvalidDataException("Gift category dimension grammar is unsupported");
+            uint first=shape[0]==0?1:Math.Max(1,shape[1]),second=shape[0]<2?1:Math.Max(1,shape[2]);
+            if(first>256 || second>256 || coordinatesSeen.Any(c=>c.Index>=first || c.SubIndex>=second))
+                throw new InvalidDataException("Gift category coordinates exceed their declared dimensions");
+        }
+        return new(template,(int)count[0],categories.ToImmutable());
+    }
+
+    private static bool AllowedSourceField(string name,string type)=>name switch
+    {
+        "name" or "name2" or "explain" or "flavor text" or "grade" or "rarity" or "usable job" or "attach type"
+            or "minimum level" or "icon" or "icon mark" or "field image" or "stackable type" or "item group name"
+            or "move wav" or "weight" or "price" or "stack limit" or "expiration date" or "booster category name"
+            or "default select auto job and growType" or "default select auto growType"
+            or "hide booster info" or "item category" or "impossible contents" or "npc gift disallowance"
+            or "color tag explain" or "confirm to use" or "open confirm window on use" or "additional effect ani"
+            or "item drop effect" or "item info to show together" or "recommend" or "recommand mark booster"
+            or "suitable job" or "action usable place"=>true,
+        "booster category num" or "booster selection num"=>type=="`[booster selection]` 0",
+        "package data"=>type=="`[usable cera package]` 0",
+        _=>false
+    };
+    private static void ValidatePlace(string place)
+    {
+        if(place.Length==0)return;
+        var matches=System.Text.RegularExpressions.Regex.Matches(place,@"`\[[^\]]+\]`");
+        string residue=System.Text.RegularExpressions.Regex.Replace(place,@"`\[[^\]]+\]`","");
+        if(!string.IsNullOrWhiteSpace(residue) || matches.Count==0
+            || matches.Any(m=>m.Value is not ("`[seria room]`" or "`[village]`" or "`[dont use assult]`"))
+            || !matches.Any(m=>m.Value=="`[village]`"))
+            throw new InvalidDataException("Gift usable-place restriction is unsupported");
+    }
+}

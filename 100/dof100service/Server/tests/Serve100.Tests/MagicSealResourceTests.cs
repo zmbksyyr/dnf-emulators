@@ -63,7 +63,10 @@ internal static class MagicSealResourceTests
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        var templates=new LocalPvfItemTemplates(provider);templates.Prepare([101010374U]);
+        var templates=new LocalPvfItemTemplates(provider);
+        var gifts=new LocalPvfGiftBoxCatalog(provider);gifts.Prepare([101010374U]);
+        templates.RegisterGiftTemplates(gifts.Templates.Values);
+        templates.Prepare([101010374U]);
         var definition=templates.GetMagicSeal(101010374)??throw new InvalidDataException("Screenshot magic-sealed katana did not prepare");
         Check.Equal(150U,definition.GoldCost);Check.Equal(templates.Get(101010374)!.ResourceHash,definition.ResourceHash);
         Check.Equal(3,definition.Tiers.Length);Check.True(definition.Tiers[0].Groups[2].Options.Any(x=>x.Value==15 && x.Weight==908));

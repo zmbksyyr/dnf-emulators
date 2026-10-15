@@ -63,6 +63,8 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 特殊资产保持完整153字节核心、独立详情Guid以及宠物原生uint32序号。新实例与详情Guid在相同事务分配；schema6序号表通过事务内UPDATE RETURNING分配非零pet serial，释放或SQL故障同时回滚序号。读写核对所有角色、普通表、邮箱reserved的UID/detail唯一和宠物serial唯一。统一 `LocalAssetMutations.PlanSpecialGrant`只接受完整pending baseline详情，未知特殊字段拒绝新增，旧实例只允许完整移动。回城共同变更允许State保持原值或清0，坐标与其他身份事实仍冻结，钱包/profile/receipt在一次提交内保存。
 
+新增礼盒普通消耗品使用 `PvfGiftItem` 显式区分完整获取策略：保留原PVF模板哈希、类别及绝对期限，期限写typed属性与Core56，其他未知核心和detail仍不允许新增。原来已支持的普通模板保持原值，不因礼盒预热改写存档。`AccountAfterFirstTrade` 仅用于已核证的一次交易后账号绑定资源，新获得时交易次数为0；不把交易上限1当作已交易次数。原生完整核心的交易次数位于offset120，在现有119兼容行之外；NOTI13/14原生初始化将其置0，适用于这些全新实例。非零交易状态的持久化和投影未因此实现，不能随意占用Raw119字节。具体获取与使用边界见 [Commerce](Commerce.md#pvf-固定礼盒与普通自选礼盒)。
+
 ## 请求与投影
 
 请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady，当前副本Loading/Ready拒绝。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。

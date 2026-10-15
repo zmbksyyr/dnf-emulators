@@ -81,7 +81,9 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
                 if(template.TemplateId!=request.Id||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared item template is invalid");
                 byte[] seed=SHA256.HashData(Encoding.UTF8.GetBytes($"gm:{operationId:N}:{request.Id}:{template.ResourceHash}"));
                 uint quality=template.Kind==LocalItemKind.Stackable?0:1+BinaryPrimitives.ReadUInt32LittleEndian(seed)%999_999_997;
-                grant=new(template,request.Count,new(quality,template.MaximumDurability));resourceHash=template.ResourceHash;
+                grant=template.PvfGiftItem || template.CashPackage || template.CashPackageReward
+                    ?LocalGiftBoxRules.Grant(template,request.Count,DateTimeOffset.UtcNow)
+                    :new(template,request.Count,new(quality,template.MaximumDurability));resourceHash=template.ResourceHash;
             }
             else
             {

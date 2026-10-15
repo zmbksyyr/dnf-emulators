@@ -6,6 +6,18 @@
 
 每个协议用例记录transport、方向、class/opcode、字段偏移/宽度、长度和条件尾、回复及通知顺序，并链接实际Protocol实现。
 
+## 礼盒使用160与510
+
+[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 接入C2S/Game/class1/opcode160的普通自选分支：`slot U16 / openCount U32(1) / category U8 / subcategory U8 / selectedId U32 × N / attributeRowCount U8(0) / tail U8(0)`。解码体长为10+4×N（N=1..255），选择ID前没有单独数量字段；两个类别坐标、完整长度、不同有效ID和零属性尾均严格校验。带属性行的变体未接入，不能截断后按普通请求执行。
+
+成功ACK160（S2C/Game/class1）为 `01 / hint U8(0) / boxId U32 / sourceSlot U16 / opaqueCount U32(1) / displayMode U32(0) / rewardCount U16 / rewards`，固定头18B，每奖励10B：`itemId U32 / quantityOrSeed U32 / usedTradeCount U8(0) / attachType U8`。数量使用实际已提交的堆叠增量，普通装备使用已提交QualitySeed；账号绑定attach=5，自由交易attach=0。两个末字节不是稀有度。opaqueCount/displayMode字段保留未知命名，1/0是本服普通单次开盒呈现政策，不宣称来自官方抓包。失败为 `00 / error U16`。先ACK160，再完整NOTI13，消费者仍需读取旧来源槽。
+
+510固定包请求为 `slot U16 / selectionCount U8 / (itemId U32 / option U8) × selectionCount`；当前固定包只允许selectionCount=0，自选资源不接受510替代。成功ACK510为 `01 / sourceSlot U16`，然后完整NOTI13；失败同为00+U16错误。两种开盒的资产原子性与支持范围见 [Commerce](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒)。
+
+依据为映像基址0x140000000、SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E` 的客户端原始字节：160发送RVA38B9AFD..38B9CDF，ACK注册33CD863..33CD872→33C8060；38EFC00将第二U32写临时字段，与38EEBB5..38EEBFD读取Core6后的字段相同，再经38F4010/30DED39进入实例，证明quantity/seed语义。新实例交易次数0的初始化链为3402299→398D70→398E05/09→52539D0，14对应3418432/39。REA/Ghidra因本机运行依赖不足未完成，使用同哈希PE有界反汇编复核；36份必要输出、11998条指令与原始字节一致。静态分析和合成TCP通过不代表客户端UI已验收。
+
+## 证据边界
+
 区分线上原始帧、解压/解密后的包体和启动器适配后的原生分发视图。未知字段保留，不按名称猜用途。重复请求是否重放、拒绝或再次执行，由具体玩法定义。
 
 | 依据 | 可以证明的范围 |

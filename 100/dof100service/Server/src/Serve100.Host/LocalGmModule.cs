@@ -7,13 +7,15 @@ namespace Serve100.Host;
 
 public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,Action<uint> prepareItem)
 {
-    public LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,LocalPvfItemTemplates items,LocalPlayerMailPolicy carrying)
+    public LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,LocalPvfItemTemplates items,LocalPlayerMailPolicy carrying,
+        LocalCommerceCatalog? commerce=null)
         :this(policy,quests,id=>
         {
             // A GM item may be absent from startup rewards, shops and saved bags.
             // Prepare both catalogs before entering the owner or SQLite writer.
+            commerce?.PrepareGiftBoxes([id],items);
             items.Prepare([id]);
-            carrying.Prepare([id]);
+            carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
         }) { }
     private readonly object _preparation=new();
     private readonly LocalGmPolicy _policy=policy;

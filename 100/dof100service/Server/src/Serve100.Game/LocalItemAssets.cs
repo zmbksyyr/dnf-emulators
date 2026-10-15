@@ -14,6 +14,10 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     // Acquisition of an intact PVF account-bound cash box; opening is a separate operation.
     public bool CashPackage { get; init; }
     public bool CashPackageReward { get; init; }
+    // Explicit plain PVF gift/consumable acquisition; use effects have their own commands.
+    public bool PvfGiftItem { get; init; }
+    // Matched PVF [trade limit] 1 [account]. Only fresh, never-traded creation is supported.
+    public bool AccountAfterFirstTrade { get; init; }
     public long? ResourceExpiration { get; init; }
 }
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
@@ -48,7 +52,9 @@ public static class LocalItemRules
         && Enum.IsDefined(t.Kind) && t.FirstBagSlot<=t.LastBagSlot && t.FirstBagSlot>=3 && (t.LastBagSlot<=344||LocalEmblemRules.IsEmblem(t))
         && t.StackLimit>0 && t.MinimumLevel>0 && t.UsableJobs>0 && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit)
         && (!(t.CashPackage || t.CashPackageReward) || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
-        && (t.CashPackage || t.CashPackageReward || t.ResourceExpiration is null)
+        && (!t.PvfGiftItem || t.Kind==LocalItemKind.Stackable && (t.ResourceExpiration is null or >0 and <=int.MaxValue))
+        && (!t.AccountAfterFirstTrade || t.PvfGiftItem)
+        && (t.CashPackage || t.CashPackageReward || t.PvfGiftItem || t.ResourceExpiration is null)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
             : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Location switch
@@ -112,9 +118,10 @@ public static class LocalItemRules
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.Binding==0 && !row.Attributes.Locked
         && row.Raw119.Length==119
-        && (row.Template.CashPackage || row.Template.CashPackageReward
-            ? row.Attributes.ExpiresAt==row.Template.ResourceExpiration && row.Template.ResourceExpiration is >0 and <=int.MaxValue
-                && BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==row.Attributes.ExpiresAt
+        && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
+            ? row.Attributes.ExpiresAt==row.Template.ResourceExpiration
+                && (row.Template.ResourceExpiration is >0 and <=int.MaxValue || row.Template.PvfGiftItem && row.Template.ResourceExpiration is null)
+                && BinaryPrimitives.ReadInt32LittleEndian(row.Raw119.AsSpan(56,4))==(row.Attributes.ExpiresAt??0)
                 && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12) and not (>=56 and <=59)).All(value=>value==0)
             : row.Attributes.ExpiresAt is null && row.Raw119.Where((_,index)=>index is not (>=0 and <=9) and not (11 or 12)).All(value=>value==0));
 }

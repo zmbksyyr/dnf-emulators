@@ -43,7 +43,18 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));await Bag();break;
+                    if(opcode==160)
+                    {
+                        var rewards=outcome.Grants.Select(grant=>
+                        {
+                            var item=LocalItemRules.All(assets).Single(r=>r.InstanceId==grant.InstanceId);
+                            return new LocalSelectionBoxReward(grant.TemplateId,item.Template.Kind==LocalItemKind.Stackable?grant.Granted:item.Attributes.QualitySeed,
+                                outcome.GiftRewardAttachTypes[grant.TemplateId]);
+                        }).ToArray();
+                        await Ack(LocalCommercePackets.SelectionBoxOpened(outcome.OpenedBoxTemplate,open.Slot,rewards));
+                    }
+                    else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
+                    await Bag();break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
@@ -95,7 +106,11 @@ public static class LocalCommerceModule
                 case 160 when packet.Body.Length==91:var avatarBox=LocalAvatarBoxPackets.Read(packet.Body);return new LocalAvatarBoxCommand(packet.Sequence,avatarBox.Slot,avatarBox.Category,avatarBox.Color,
                     avatarBox.Choices.Select(c=>new LocalAvatarBoxChoice(c.TemplateId,c.Ability)).ToImmutableArray());
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
-                case 510:return new LocalCashPackageOpenCommand(packet.Sequence,LocalCommercePackets.ReadCashPackageOpen(packet.Body));
+                case 160:var selected=LocalCommercePackets.ReadSelectionBoxOpen(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)
+                    {RequestOpcode=160,Category=selected.Category,Subcategory=selected.Subcategory,
+                        Selections=selected.Items.Select(id=>new LocalGiftBoxSelection(id,0)).ToImmutableArray()};
+                case 510:var box=LocalCommercePackets.ReadGiftBoxOpen(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,box.Slot)
+                    {Selections=box.Selections.Select(s=>new LocalGiftBoxSelection(s.TemplateId,s.Option)).ToImmutableArray()};
                 case 21:var buy=LocalCommercePackets.ReadBuy(packet.Body);return new LocalNpcBuyCommand(packet.Sequence,buy.TemplateId,buy.Count,buy.Npc,buy.Shop);
                 case 22:var sale=LocalCommercePackets.ReadSale(packet.Body);return new LocalSellCommand(packet.Sequence,sale.Npc,sale.Shop,sale.Rows.Select(r=>new LocalSaleInput(r.List,r.Slot,r.Count)).ToImmutableArray());
                 case 26:var dis=LocalCommercePackets.ReadDisassembly(packet.Body);return new LocalDisassembleCommand(packet.Sequence,dis.List,dis.ToolSlot,dis.Npc,dis.Slots.ToImmutableArray());
