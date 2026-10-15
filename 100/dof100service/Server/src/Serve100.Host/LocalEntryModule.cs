@@ -242,6 +242,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(LocalEntryPackets.QuestAcceptOpcode,LocalEntryPackets.Failure(0));
                     await context.RecordResultAsync("PENDING_QuestRejected",$"quest={((LocalRejectQuestCommand)command).QuestId}; not accepted; no state/database change");break;
                 case LocalEntryStatus.PositionSaved:break; // Native C2S35 has no class1 ACK.
+                case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
                 case LocalEntryStatus.DungeonMotionObserved:break; // Dungeon motion must not overwrite the durable town return point.
                 case LocalEntryStatus.MotionSaved:break; // Fixed fae623 has no gameplay reply.
                 case LocalEntryStatus.TownAreaChanged:
@@ -264,8 +265,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
             LocalCharacterView DuelView()
             {
-                var kind=context.Session.Snapshot.Get<LocalChannelState>()?.Kind ?? throw new ProtocolException("Duel channel identity is absent");
-                var spawn=LocalDuelEntryRules.Spawn(kind);
+                var channel=context.Session.Snapshot.Get<LocalChannelState>() ?? throw new ProtocolException("Duel channel identity is absent");
+                var spawn=channel.Position ?? LocalDuelEntryRules.Spawn(channel.Kind);
                 return View(state.Selected!) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
                     X=spawn.X,Y=spawn.Y,Direction=spawn.Direction,AreaState=0};
             }

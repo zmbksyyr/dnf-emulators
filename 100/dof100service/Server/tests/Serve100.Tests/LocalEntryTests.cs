@@ -1096,7 +1096,7 @@ internal static partial class LocalEntryTests
         public ConcurrentQueue<GameSession> Sessions {get;}=new();
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
-        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false)
+        public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1107,7 +1107,7 @@ internal static partial class LocalEntryTests
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                     AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},
                 RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(executorStore,new SyntheticTemplates())));result!.Sessions.Enqueue(session);return session;},module);
+                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(executorStore,new SyntheticTemplates(),towns)));result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;
         }
         public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0)return;await Server.DisposeAsync();Module.Dispose();await Sink.DisposeAsync();}

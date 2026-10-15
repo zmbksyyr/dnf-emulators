@@ -9,10 +9,10 @@ public enum LocalEntryStatus
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
-    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
-public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false) : IModuleState;
+public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null) : IModuleState;
 public static class LocalDuelEntryRules
 {
     public const byte MinimumLevel=50;
@@ -193,7 +193,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return Result(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(check.Name))?LocalEntryStatus.NameTaken:LocalEntryStatus.NameAvailable);
                 case LocalListCommand:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false});
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false,Position=null});
                 case LocalCreateCommand create:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(create.Name) || create.Job>15)return Result(LocalEntryStatus.Invalid);
@@ -225,13 +225,13 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             Revision=checked(selected.Revision+1)};
                         current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
                     }
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false});
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false,Position=null});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
                     // Duel lobby admission never promotes the durable town phase:
-                    // town movement, shops and dungeon entry remain unavailable.
+                    // durable town writes, shops and dungeon entry remain unavailable.
                     if(duel)return new("LocalEntry",new LocalEntryOutcome(channel.Ready?LocalEntryStatus.DuelReady:LocalEntryStatus.DuelLoading,before)
-                        {Channel=channel with {Ready=true}});
+                        {Channel=channel with {Ready=true,Position=channel.Ready?channel.Position:LocalDuelEntryRules.Spawn(channel.Kind)}});
                     if(sync.BootstrapOnly && before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
                     var phase=before.Phase==LocalEntryPhase.Selected?LocalEntryPhase.TownLoading:LocalEntryPhase.TownReady;
@@ -239,6 +239,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         phase==LocalEntryPhase.TownLoading?LocalEntryStatus.TownLoading:LocalEntryStatus.TownReady);
                 case LocalPositionCommand position:
                     if(!LocalEntryRules.ValidPosition(position))return Result(LocalEntryStatus.Invalid);
+                    if(duel)return MoveDuel(position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns!=null && !towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
@@ -249,6 +250,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return await SaveTown(moved,LocalEntryStatus.PositionSaved);
                 case LocalMotionCommand motion:
                     if(!LocalTownRules.ValidMotion(motion))return Result(LocalEntryStatus.Invalid);
+                    if(duel)return MoveDuel(motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     if(!towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
@@ -293,11 +295,23 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return await SaveTown(before.Selected with {Town=exit.Town,Area=exit.Area,X=exit.X,Y=exit.Y,
                         Direction=exit.Direction,State=0,Revision=checked(before.Selected.Revision+1)},LocalEntryStatus.RoomReturned);
                 case LocalReturnCommand:
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.Returned,channel:channel with {Ready=false});
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.Returned,channel:channel with {Ready=false,Position=null});
                 case LocalExitCommand:
                     // Opcode 3's one-byte reason is opaque; the original client sends 00.
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Exited,OwnerGuid=Guid.Empty,Selected=null},true,token),before,LocalEntryStatus.Exited);
                 default:return await _foundation.ExecuteAsync(command,context,token);
+            }
+            CommandEffect MoveDuel(ushort x,ushort y)
+            {
+                if(!channel.Ready || channel.Position is not {} origin || before.Phase!=LocalEntryPhase.Selected || before.Selected==null)
+                    return Result(LocalEntryStatus.InvalidPhase);
+                if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                var point=origin with {X=x,Y=y};
+                if(!towns.AllowsPosition(before.Selected,point))return Result(LocalEntryStatus.Invalid);
+                // Only the channel owner projection moves. The persisted town,
+                // return point, character revision and account phase stay intact.
+                return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelMovementObserved,before)
+                    {Channel=channel with {Position=point}});
             }
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status)
             {

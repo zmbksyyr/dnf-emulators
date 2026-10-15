@@ -9,7 +9,8 @@ internal static partial class LocalEntryTests
 {
     private static async Task DuelChannelsRoundTrip()
     {
-        await using var f=await Fixture.Create(duelChannels:true);ushort id;
+        LeaseReadGateStore? observed=null;
+        await using var f=await Fixture.Create(duelChannels:true,towns:new SyntheticDuelRoutes(),storeFactory:s=>observed=new(s));ushort id;
         using(var seed=await Open(f))
         {
             await List(seed);id=await Create(seed,"DUELCHANNEL",2);
@@ -30,18 +31,38 @@ internal static partial class LocalEntryTests
             Check.Equal(10U,BinaryPrimitives.ReadUInt32LittleEndian(selected.Body.AsSpan(206)));
             Check.Bytes([100,0,0,0],(await ReadExpected(client,0,1378,2)).Body);
             var owner=f.GameSessions.Last();Check.Equal(kind,owner.Snapshot.Get<LocalChannelState>()!.Kind);
+            var premature=await owner.SubmitAsync(new LocalPositionCommand(450,234,5),default);
+            Check.Equal(LocalEntryStatus.InvalidPhase,((LocalEntryOutcome)premature.Outcome!).Status);
             await Send(client,120,[],3);await ReadDuelInitialization(client,3,id,area);
             Check.Equal(LocalEntryPhase.Selected,owner.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
             Check.True(owner.Snapshot.Get<LocalChannelState>()!.Ready);
             string initialized=DatabaseRows(f.Database);
+            int writes=observed!.PreparedWrites;
+            var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            // Independent seven-byte failure body from the reported position;
+            // 623 uses the same axes but its complete thirteen-byte grammar.
+            await Send(client,35,[0xC2,1,0xEA,0,5,0x68,0],20);
+            await Send(client,623,[0xCC,1,0xEB,0,9,0x68,0,0,0,0,0,0,0],21);
+            await Send(client,35,[0xC2,1,0xEA,0,5,0x68,0],20);
             foreach(ushort sequence in new ushort[]{4,4})
             {
                 await Send(client,120,[],sequence);Check.Bytes([0,0],(await ReadExpected(client,1,120,sequence)).Body);
                 await ReadExpected(client,0,2,sequence);
             }
+            // Sync is a dispatch/send barrier: movement must not invent ACKs.
+            Check.Equal(new LocalTownPoint(10,area,450,234,5),owner.Snapshot.Get<LocalChannelState>()!.Position!);
+            Check.True(ReferenceEquals(account,owner.Snapshot.Get<LocalAccountSnapshot>()));
+            Check.Equal(writes,observed.PreparedWrites);
             await Send(client,195,[],5);Check.Bytes([1,0,0,0,0,0],(await ReadExpected(client,1,195,5)).Body);
-            var move=await owner.SubmitAsync(new LocalPositionCommand(999,999,5),default);
-            Check.Equal(LocalEntryStatus.InvalidPhase,((LocalEntryOutcome)move.Outcome!).Status);
+            foreach(var invalid in new SessionCommand[]{new LocalPositionCommand(999,999,5),new LocalPositionCommand(450,234,0),
+                new LocalMotionCommand(450,234,5,100,0,1)})
+            {
+                var move=await owner.SubmitAsync(invalid,default);
+                Check.Equal(LocalEntryStatus.Invalid,((LocalEntryOutcome)move.Outcome!).Status);
+            }
+            var transfer=await owner.SubmitAsync(new LocalTownChangeCommand(38,1,450,234,5,10,area),default);
+            Check.Equal(LocalEntryStatus.InvalidPhase,((LocalEntryOutcome)transfer.Outcome!).Status);
+            Check.Equal(new LocalTownPoint(10,area,450,234,5),owner.Snapshot.Get<LocalChannelState>()!.Position!);
             Check.Equal(initialized,DatabaseRows(f.Database));Check.Equal(characters,DatabaseRows(f.Database,charactersOnly:true));
             await Send(client,3,[1],6);Check.Bytes([1,0,0,0,0],(await ReadExpected(client,1,3,6)).Body);
         }
@@ -52,6 +73,15 @@ internal static partial class LocalEntryTests
         await Send(town,120,[],4);await ReadConfirmation(town,4);
         Check.Equal(LocalChannelKind.Town,f.GameSessions.Last().Snapshot.Get<LocalChannelState>()!.Kind);
         Check.Equal(characters,DatabaseRows(f.Database,charactersOnly:true));
+    }
+
+    private sealed class SyntheticDuelRoutes:ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>false;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>
+            town==10 && area is 0 or 4 && level>=50 && x<=1000 && y is >=200 and <=300;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
     }
 
     private static async Task DuelChannelLevelGate()
