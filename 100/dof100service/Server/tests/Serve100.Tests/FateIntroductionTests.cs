@@ -13,6 +13,7 @@ internal static class FateIntroductionTests
     {
         yield return("Fate introduction source shapes retain exact NPC prerequisite and gold restrictions",SourceShapes);
         yield return("Fate introduction real quest transactions complete both NPC objectives once at level100",Completion);
+        yield return("Fate introduction capped gold discards only overflow and never refills on replay or reconnect",GoldOverflow);
         yield return("Fate introduction SQLite prepare and deferred COMMIT failures preserve objective wallet and receipt",Rollback);
     }
     // Independent minimal structural fixtures. Source probe contains
@@ -103,7 +104,7 @@ internal static class FateIntroductionTests
         Check.Equal((byte)100,f.Account.Selected!.Level);Check.Equal(before.Gameplay.Progression.Experience,f.Account.Selected.Gameplay.Progression.Experience);
         await f.Replay(8884);await f.Replay(8885);Check.Equal(original.Gold+200,(await f.Assets()).Gold);
     }
-    private static void AssertClaim(LocalGameplayOutcome outcome,ushort id,long gold,LocalCharacter before)
+    private static void AssertClaim(LocalGameplayOutcome outcome,ushort id,long gold,LocalCharacter before,uint awarded=100)
     {
         Check.Equal(LocalGameplayStatus.Completed,outcome.Result);Check.Equal(0U,outcome.ExperienceAward);Check.Equal(gold,outcome.Assets!.Gold);
         var selected=outcome.Account.Selected!;Check.Equal((byte)100,selected.Level);
@@ -113,14 +114,44 @@ internal static class FateIntroductionTests
         Check.True(outcome.Assets.Items.IsEmpty&&outcome.Assets.Weapons.IsEmpty);Check.Equal(0L,outcome.Assets.Coin);Check.Equal(0L,outcome.Assets.Cera);
         var receipt=outcome.Assets.Receipts["quest:"+id];Check.Equal(selected.Revision,receipt.Revision);
         var frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(receipt.Result)!;
-        Check.Equal(id,frozen.QuestId);Check.Equal(100U,frozen.GoldAward);Check.Equal(0U,frozen.ExperienceAward);
+        Check.Equal(id,frozen.QuestId);Check.Equal(awarded,frozen.GoldAward);Check.Equal(100U-awarded,frozen.DiscardedGoldAward);Check.Equal(0U,frozen.ExperienceAward);
         Check.Equal((byte)100,frozen.Level);Check.Equal(before.Gameplay.Progression.Sp,frozen.Sp);Check.True(frozen.Rewards.IsEmpty);
+    }
+    private sealed class CarryPolicy : ILocalAssetCarryPolicy
+    {
+        public long GoldCarryLimit(byte level)=>level==100?400_000_000:300_000_000;
+        public long ItemWeight(uint id)=>0;
+    }
+    private static async Task GoldOverflow()
+    {
+        foreach(var (balance,awarded) in new (long,uint)[]{(399_999_800,100),(399_999_900,100),(399_999_950,50),
+            (400_000_000,0),(2_100_000_000,0),(uint.MaxValue,0)})
+        {
+            await using var f=await Fixture.Create(balance,new CarryPolicy());
+            await f.Apply(new LocalQuestAcceptCommand(8884));await f.Apply(new LocalQuestTriggerCommand(8884,0,0));
+            var before=f.Account.Selected!;var assets=await f.Assets();
+            // The completed character's level determines the cap, including a quest that levels up.
+            Check.Equal(0U,LocalQuestsRules.GoldReward(before with {Level=99},assets,100));
+            Check.Equal(awarded,LocalQuestsRules.GoldReward(before,assets,100));
+            var effect=await f.Execute(new LocalQuestCompleteCommand(8884));Check.True(effect.Prepared is not null);
+            using(effect.Prepared!)AssertClaim((LocalGameplayOutcome)effect.Prepared!.Success.Outcome!,8884,balance+awarded,before,awarded);
+            Check.True(LocalItemRules.SameAssets(assets,await f.Assets()));
+            var claimed=await f.Apply(new LocalQuestCompleteCommand(8884));AssertClaim(claimed,8884,balance+awarded,before,awarded);
+            await f.Replay(8884,claimed);
+            // Free space after claiming: the discarded portion must never become claimable later.
+            await f.Spend(balance+awarded-200_000_000);
+            await f.Replay(8884,claimed);await f.Reconnect();await f.Replay(8884,claimed);
+            Check.Equal(200_000_000L,(await f.Assets()).Gold);
+            Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[8884]);
+        }
     }
     private static async Task Rollback()
     {
         foreach(bool commit in new[]{false,true})
+        foreach(long balance in new[]{0L,399_999_950L,2_100_000_000L})
         {
-            await using var f=await Fixture.Create();await f.Apply(new LocalQuestAcceptCommand(8884));await f.Apply(new LocalQuestTriggerCommand(8884,0,0));
+            uint awarded=balance==0?100U:balance==399_999_950?50U:0U;
+            await using var f=await Fixture.Create(balance,new CarryPolicy());await f.Apply(new LocalQuestAcceptCommand(8884));await f.Apply(new LocalQuestTriggerCommand(8884,0,0));
             var account=f.Account;var assets=await f.Assets();
             if(commit)Sql(f.File,"CREATE TABLE intro_fault_parent(id INTEGER PRIMARY KEY); CREATE TABLE intro_fault_child(id INTEGER REFERENCES intro_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);"+
                 "CREATE TRIGGER intro_fault AFTER UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN INSERT INTO intro_fault_child VALUES(999); END;");
@@ -131,7 +162,7 @@ internal static class FateIntroductionTests
                 Check.True(effect.Prepared is not null);
                 using(effect.Prepared!)
                 {
-                    var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal(assets.Gold+100,preview.Assets!.Gold);
+                    var preview=(LocalGameplayOutcome)effect.Prepared!.Success.Outcome!;Check.Equal(assets.Gold+awarded,preview.Assets!.Gold);
                     var failure=effect.Prepared.Commit();Check.True(failure is not null);failed=(LocalGameplayOutcome)failure!.Outcome!;
                 }
             }
@@ -144,7 +175,7 @@ internal static class FateIntroductionTests
             Check.True(!durable.Selected.Gameplay.Quests.Cleared.ContainsKey(8884));Check.True(LocalItemRules.SameAssets(assets,await f.Assets()));
             Check.Equal(0,(await f.Assets()).Receipts.Count);Check.Equal(assets.Gold,(await f.Assets()).Gold);
             if(commit)Check.Equal(0L,Scalar(f.File,"SELECT COUNT(*) FROM intro_fault_child"));
-            Sql(f.File,"DROP TRIGGER intro_fault");var retried=await f.Apply(new LocalQuestCompleteCommand(8884));AssertClaim(retried,8884,assets.Gold+100,account.Selected);
+            Sql(f.File,"DROP TRIGGER intro_fault");var retried=await f.Apply(new LocalQuestCompleteCommand(8884));AssertClaim(retried,8884,assets.Gold+awarded,account.Selected,awarded);
             await f.Replay(8884,retried);
         }
     }
@@ -159,9 +190,9 @@ internal static class FateIntroductionTests
         public string File {get;}=file;
         private readonly LocalQuestsExecutor _executor=new(store,new Catalog(),new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
         private LocalQuestAcceptReplay _replay=LocalQuestAcceptReplay.Empty;
-        public static async Task<Fixture> Create()
+        public static async Task<Fixture> Create(long gold=0,ILocalAssetCarryPolicy? policy=null)
         {
-            string file=Path.Combine(Program.Work,"fate-intro-"+Guid.NewGuid().ToString("N")+".db");var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);
+            string file=Path.Combine(Program.Work,"fate-intro-"+Guid.NewGuid().ToString("N")+".db");var store=new SqliteStateStore(file,policy);await store.InitializeLocalEntryAsync(default);
             LocalAccountSnapshot account;
             using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
             try
@@ -175,12 +206,20 @@ internal static class FateIntroductionTests
                 var selected=account.Characters.Single();
                 using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=selected,Characters=[selected]},false,default)){write.Commit();account=write.Proposed;}
                 var fixture=new Fixture(store,account,file);await fixture.Character(c=>c with {Level=100,Town=38,Area=1,X=450,Y=234,Direction=5});
+                // Isolated fixture setup includes legacy excess balances; no player database is used.
+                if(gold!=0)Sql(file,"UPDATE local_entry_characters SET gold="+gold.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 var durable=await store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
                 Check.Equal((byte)100,durable.Selected!.Level);Check.Equal((byte)1,durable.Selected.Area);return fixture;
             }
             catch{await store.ReleaseOwnerAsync(account.OwnerGuid,default);throw;}
         }
         public Task<LocalAssetsSnapshot> Assets()=>Store.ReadAssetsAsync(Account,default);
+        public async Task Spend(long gold)
+        {
+            var assets=await Assets();var next=LocalAssetMutations.PlanChange(Account,assets,[],[],new(Gold:-gold));
+            using var write=await Store.PrepareGameplayChangeAsync(Account,assets,Account.Selected!,next,default);
+            write.Commit();Account=write.ProposedAccount;
+        }
         public async Task<CommandEffect> Execute(SessionCommand command)
         {
             var assets=await Assets();var context=new CommandContext(Account.OwnerGuid,new(true,0,null,

@@ -4,6 +4,8 @@
 
 入口：[任务领域与执行器](../../Server/src/Serve100.Game/LocalQuests.cs)、[只读PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.cs)、[Host](../../Server/src/Serve100.Host/LocalQuestsModule.cs)、[协议](../../Server/src/Serve100.Protocol/LocalQuestsPackets.cs)和[共同执行合同](../../Server/src/Serve100.Game/LocalGameplayExecution.cs)。
 
+任务金币奖励采用本服的超限丢弃政策：按本次领取完成后的等级及已准备的携带上限，只发放剩余可携带数量，其余直接丢弃，不转邮件、不留待补领。已有余额等于或超过上限时，本次金币发放为0，原余额保持不变；任务及其他合法奖励仍可共同提交。父子任务联合领取依次使用同一计划中的最新余额。永久完成回执的 `GoldAward` 记录实际到账，`DiscardedGoldAward` 记录丢弃量；旧回执缺少该字段按0读取。任务完成标志、材料、其他奖励、钱包和回执保持原子性，其他物品容量或资格失败仍整笔回滚。重复请求及重连读取已提交回执，即使后来腾出金币空间也不补发。
+
 ## 完成过去的任务
 
 任务手册的“完成过去的任务”先发送class1/op1422、4字节U32LE目标0。成功回复体为`01`，失败为`00 + U16LE错误码`；客户端收到成功后发送class1/op1449、空包体。非零目标属于其他入口，本服此路径拒绝；不猜测1449专用ACK。成功提交后按356完成标记、561活动列表、21任务手册的顺序刷新，356沿既有压缩格式，压缩帧不携带普通sequence。

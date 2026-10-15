@@ -67,10 +67,20 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort TerminalQuestId { get; init; }
     public uint GoldAward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint DiscardedGoldAward { get; init; }
 }
 
 public static class LocalQuestsRules
 {
+    public static uint GoldReward(LocalCharacter character,LocalAssetsSnapshot assets,uint requested)
+    {
+        long limit=assets.CarryLimits?.Policy.GoldCarryLimit(character.Level)??uint.MaxValue;
+        if(limit<0)throw new InvalidDataException("Prepared quest gold carrying limit is negative");
+        long capacity=Math.Max(0,Math.Min(limit,uint.MaxValue)-assets.Gold);
+        return (uint)Math.Min(requested,capacity);
+    }
+
     public static string? AcceptanceIssue(LocalCharacter c,LocalQuestDefinition q,ILocalQuestCatalog catalog)
     {
         var state=c.Gameplay.Quests;
@@ -849,12 +859,15 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 experience=(uint)Math.Min(uint.MaxValue,character.Gameplay.Progression.Experience-selected.Gameplay.Progression.Experience);
                 foreach(var claim in claims)
                 {
+                    // Use the final reward level and the preceding joint claim's balance.
+                    // Overflow is discarded only for quest gold; other asset limits still reject atomically.
+                    uint gold=LocalQuestsRules.GoldReward(character,next,claim.Quest.GoldAward);
                     string result=JsonSerializer.Serialize(new LocalQuestCompletionReceipt(claim.Quest.Id,claim.Quest.Hash,
                         claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
                         {QuestionAnswer=claim.Quest.Kind==LocalQuestKind.Question?LocalQuestQuestions.RequireAnswered(selected,claim.Quest):null,
                             DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
-                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=claim.Quest.GoldAward});
-                    next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(Gold:claim.Quest.GoldAward),
+                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=gold,DiscardedGoldAward=claim.Quest.GoldAward-gold});
+                    next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(Gold:gold),
                         new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;
