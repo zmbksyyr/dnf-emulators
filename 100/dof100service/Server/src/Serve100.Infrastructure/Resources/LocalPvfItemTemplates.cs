@@ -77,6 +77,16 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         int sharedSubtype=id switch {3033 or 3034 or 3035 or 3036=>4,3037=>2,3262=>8,3051 or 3052=>10,
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
+        bool elementCrystal=id is 3166 or 3167;
+        // The pinned rare/unique disassembly products use ordinary material
+        // cores and personal bag slots; subtype 1 is not a special detail owner.
+        if(elementCrystal && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`"
+            || CommerceResourceTexts.Section(definition,"item group name").Trim()!="`element stuff`"
+            || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
+            throw new InvalidDataException("Element crystal requires its exact pinned ordinary material shape");
         if(sharedMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
             || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
             || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
@@ -99,7 +109,9 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         else
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
+            if(match.Groups[2].Value=="1" && !elementCrystal)
+                throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
                 || match.Groups[2].Value!=sharedSubtype.ToString(CultureInfo.InvariantCulture)))
                 throw new InvalidDataException("Shared material type differs from its exact pinned template");

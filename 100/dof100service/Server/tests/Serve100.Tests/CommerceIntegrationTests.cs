@@ -22,6 +22,7 @@ internal static partial class CommerceIntegrationTests
     internal sealed class Items : ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>id switch {10=>new(10,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash),
+            3166=>LocalPvfItemTemplates.Parse(id,false,DisassemblyMaterialTests.Definition,Hash),
             490708126 or 490708133 or 490708134=>LocalPvfItemTemplates.Parse(id,false,CashDisguiseResourceTests.Definitions()[id],Hash),
             490704427=>LocalPvfItemTemplates.Parse(id,false,CashMaterialResourceTests.Definition,Hash),
             20=>new(20,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash),
@@ -108,13 +109,23 @@ internal static partial class CommerceIntegrationTests
     }
     private static async Task Disassembly()
     {
-        string path=Path.Combine(Program.Work,"commerce-disassembly.db");await Seed(path);var store=new SqliteStateStore(path);await using var owner=Owner(store,true);await Enter(owner);
+        string path=Path.Combine(Program.Work,"commerce-disassembly.db");await Seed(path);var store=new SqliteStateStore(path);
+        var catalog=CommerceTests.FixtureCatalog(equipment:true,change:(texts,indices)=>
+        {
+            texts["etc/disjoint.etc"]=texts["etc/disjoint.etc"].Replace("[additional result]\n0 0 0 0 0 0 0 0","[additional result]\n1 3166 0 0 0 0 0 0 0")
+                .Replace("[additional result const]\n0 0 0 0 0 0 0 0","[additional result const]\n50 50 8 10 0 0 0 0 0 0 0");
+            texts["stackable/crystal.stk"]=DisassemblyMaterialTests.Definition;
+            ((Dictionary<long,string>)indices["stackable"])[3166]="stackable/crystal.stk";
+        });
+        await using var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters())));await Enter(owner);
         var bought=await Run(owner,new LocalNpcBuyCommand(60,20,0,1,2));Check.Equal(LocalCommerceStatus.Bought,bought.Result);var input=bought.Assets!.Weapons.Single();Check.Equal((ushort)9,input.Slot);Check.Equal(400L,bought.Assets.Gold);
         Sql(path,"CREATE TRIGGER reject_disassembly_reward BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'disassembly rollback'); END");
         var rejected=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.PersistenceFailure,rejected.Result);
         var restored=await store.ReadAssetsAsync(Account(owner),default);Check.Equal(input.Weapon.InstanceId,restored.Weapons.Single().Weapon.InstanceId);Check.Equal(0,restored.Items.Length);Check.Equal(400L,restored.Gold);
         Sql(path,"DROP TRIGGER reject_disassembly_reward");var result=await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]));Check.Equal(LocalCommerceStatus.Disassembled,result.Result);
-        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(2u,result.Assets.Items.Single().Count);Check.Equal(400L,result.Assets.Gold);
+        Check.Equal(0,result.Assets!.Weapons.Length);Check.Equal(2u,result.Assets.Items.Single(x=>x.Template.TemplateId==10).Count);Check.Equal(400L,result.Assets.Gold);
+        var crystal=result.Assets.Items.Single(x=>x.Template.TemplateId==3166);Check.Equal(1u,crystal.Count);Check.Equal((ushort)121,crystal.Slot);
+        Check.True(LocalItemRules.SameAssets(result.Assets,await store.ReadAssetsAsync(Account(owner),default)));
         Check.Equal(LocalCommerceStatus.Replayed,(await Run(owner,new LocalDisassembleCommand(61,0,ushort.MaxValue,1,[9]))).Result);
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalDisassembleCommand(62,0,ushort.MaxValue,1,[9]))).Result);
     }
