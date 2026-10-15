@@ -12,6 +12,7 @@
 | 已保存武器不显示/重连后丢失 | [Equipment](Modules/Equipment.md) | [LocalEquippedWeapon](../Server/src/Serve100.Game/LocalEquippedWeapon.cs) | LocalEntry存储 → Host角色适配 → Roster/Mode0/Mode1/Mode3 |
 | 普通武器穿脱/包格交换/背包刷新 | [Assets](Modules/Assets.md) | [LocalAssets](../Server/src/Serve100.Game/LocalAssets.cs) | op19请求与11/9字节ACK → 单owner prepared事务 → NOTI13/14/Mode1；未知119字节保留，首次城镇投影与重复同步分开 |
 | 面板或普通攻击伤害异常 | [Combat](Modules/Combat.md) | 先核对角色/武器初始化与匹配客户端计算 | 区域增益、动作倍率、目标属性、取整、压缩及同次扣血；服务端战斗计算尚未实现 |
+| 普通药水不恢复、未扣除或冷却异常 | [Potions](Modules/Potions.md) | [LocalPotionModule](../Server/src/Serve100.Host/LocalPotionModule.cs) | 44请求/回调 → 冻结PVF恢复规则 → 来源与场景资格 → 数量/恢复/冷却共同事务 |
 | 半包/粘包/坏CRC/收发队列 | [Framework](Modules/Framework.md) | [PacketCodec](../Server/src/Serve100.Protocol/PacketCodec.cs) | FrameAccumulator → TcpServer → Routing |
 | 保存失败/重连不一致 | [Storage](Modules/Storage.md) | [SqliteStateStore.LocalEntry](../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs) | owner/epoch/revision、COMMIT、GameSession发布 |
 | 资源缺失/职业属性/区域定义 | [Resources](Modules/Resources.md) | [PvfResourceProvider](../Server/src/Serve100.Infrastructure/Resources/PvfResourceProvider.cs) | LocalCharacterTemplates / Infrastructure LocalTownRoutes |

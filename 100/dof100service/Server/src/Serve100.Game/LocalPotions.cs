@@ -1,0 +1,135 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds);
+public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
+    ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup);
+public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
+public sealed partial record LocalGameplayProfile
+{
+    // A missing PVF group is item-specific. Group 0 is a real shared group.
+    public ImmutableDictionary<string,long> PotionCooldowns { get; init; }=ImmutableDictionary<string,long>.Empty;
+}
+public sealed record LocalPotionUseCommand(ushort Sequence,ushort Slot,byte List,uint NativeReference,uint TemplateId,uint Reserved=0) : SessionCommand;
+public enum LocalPotionStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
+public sealed record LocalPotionReplay(string Scene,LocalPotionUseCommand Request,long Revision,long AccountRevision) : IModuleState;
+public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
+{
+    public string Status=>Result.ToString();
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
+}
+public sealed record LocalPotionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
+
+public static class LocalPotionRules
+{
+    // Existing character/native HP and MP use tenths of a displayed point.
+    public const uint HealthUnitsPerPoint=10;
+    public static bool CanUse(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery,
+        LocalDungeonSettlementState? settlement)
+    {
+        if(account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {Gameplay.Initialized:true} character
+            ||recovery?.Current(account)==true||character.Gameplay.Progression.Hp==0)return false;
+        if(run is null||run.Phase==LocalDungeonPhase.Idle)return true;
+        return LocalRevivalRules.Active(account,run)&&run.Death is null
+            &&settlement?.Current(account,run)!=true;
+    }
+    public static string Scene(LocalAccountSnapshot account,LocalDungeonState? run)
+        =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}";
+    public static LocalPotionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
+        LocalPotionDefinition definition,long now)
+    {
+        var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
+        if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
+            ||definition.Hp is null&&definition.Mp is null||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
+            ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
+            ||character.Job>15||character.Level<definition.MinimumLevel||character.Level>definition.MaximumLevel
+            ||(definition.UsableJobs&(1<<character.Job))==0||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
+            throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
+        var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
+            ??throw new InvalidDataException("Potion source slot is empty");
+        if(source.Template.TemplateId!=use.TemplateId||source.Template.Kind!=LocalItemKind.Stackable
+            ||source.Template.ResourceHash!=definition.ResourceHash||source.InstanceId==Guid.Empty||source.Count==0
+            ||source.Slot<65||source.Slot>LocalItemRules.BagLastSlot(source,before)||source.Template.FirstBagSlot!=65
+            ||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
+            ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
+            ||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
+            throw new InvalidDataException("Potion source, resource identity, expiry, lock or core is not qualified");
+        string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
+        var cooldowns=character.Gameplay.PotionCooldowns;
+        if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidKey(p.Key)))
+            throw new InvalidDataException("Saved potion cooldown state is invalid");
+        if(cooldowns.GetValueOrDefault(key)>now)throw new InvalidDataException("Potion cooldown has not elapsed");
+        var progression=character.Gameplay.Progression;
+        uint hp=Recover(progression.Hp,character.Stats.Get("hp_max"),definition.Hp);
+        uint mp=Recover(progression.Mp,character.Stats.Get("mp_max"),definition.Mp);
+        cooldowns=cooldowns.Where(p=>p.Value>now).ToImmutableDictionary();
+        if(definition.CooldownMilliseconds>0)
+        {
+            if(cooldowns.Count>=4096&&!cooldowns.ContainsKey(key))throw new InvalidDataException("Potion cooldown capacity is full");
+            cooldowns=cooldowns.SetItem(key,checked(now+definition.CooldownMilliseconds));
+        }
+        var next=character with {Gameplay=character.Gameplay with
+            {Progression=progression with {Hp=hp,Mp=mp},PotionCooldowns=cooldowns}};
+        // This is an inventory decrement, not a one-time reward. Quantity and
+        // cooldown are the durable facts; do not grow a permanent reward ledger
+        // on every potion use or pretend the native reference is a business ID.
+        var assets=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next);
+        return new(next,assets);
+    }
+    private static bool ValidKey(string key)
+    {
+        int at=key.StartsWith("group:",StringComparison.Ordinal)?6:key.StartsWith("item:",StringComparison.Ordinal)?5:-1;
+        return at>0&&uint.TryParse(key.AsSpan(at),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out _);
+    }
+    private static uint Recover(uint current,long maximum,LocalPotionRecovery? effect)
+    {
+        if(maximum is <0 or >uint.MaxValue||current>maximum)throw new InvalidDataException("Potion health snapshot is outside its maximum");
+        if(effect is null)return current;
+        if(effect.Amount<=0||effect.Percent&&effect.Amount>100||effect.DurationMilliseconds>int.MaxValue)
+            throw new InvalidDataException("Potion recovery definition is invalid");
+        decimal amount=effect.Percent?maximum*effect.Amount/100:effect.Amount*HealthUnitsPerPoint;
+        return checked((uint)Math.Min(maximum,current+decimal.Floor(amount)));
+    }
+}
+
+public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCatalog catalog,ICommandExecutor inner,
+    Func<long>? clock=null) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalPotionUseCommand use)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Reject(LocalPotionStatus status,string? reason=null)=>new("LocalPotion",new LocalPotionOutcome(status,account,assets,reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalPotionStatus.LeaseLost);
+        var run=context.Snapshot.Get<LocalDungeonState>();
+        if(!LocalPotionRules.CanUse(account,run,context.Snapshot.Get<LocalTownRecovery>(),context.Snapshot.Get<LocalDungeonSettlementState>()))
+            return Reject(LocalPotionStatus.Rejected,"Potion requires a living character in a ready town or loaded dungeon");
+        try
+        {
+            assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
+            string scene=LocalPotionRules.Scene(account,run);
+            if(context.Snapshot.Get<LocalPotionReplay>() is {} replay&&replay.Scene==scene&&replay.Request==use
+                &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
+                return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native healing callback twice");
+            var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion recovery resource is unavailable or requires unsupported effects");
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))());
+            var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
+                var next=write.ProposedAccount;var items=write.ProposedAssets;
+                var saved=new LocalPotionReplay(scene,use,items.Revision,items.AccountRevision);
+                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved));
+                return new("LocalPotion",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalPotionStatus.PersistenceFailure,"Commit rolled back")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Reject(LocalPotionStatus.LeaseLost);}
+        catch(LocalEntryPersistenceException ex){return Reject(LocalPotionStatus.PersistenceFailure,ex.Phase);}
+        catch(InvalidDataException ex){return Reject(LocalPotionStatus.Rejected,ex.Message);}
+        catch(OverflowException){return Reject(LocalPotionStatus.Rejected,"Potion values exceed supported bounds");}
+    }
+}

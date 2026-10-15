@@ -68,11 +68,21 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 ## 普通物品使用20的拒绝回复
 
+普通恢复药剂的实际消耗由下面的**44**协议处理。20保留既有protobuf拒绝合同，Parameter3/4未被推断为药剂槽位/模板。
+
 C2S/Game/class1/opcode20使用U32小端长度加protobuf。当前只识别原生发送器按序写出的三个varint字段：2为物品栏类别（仅0普通栏），3、4保留为Parameter3/Parameter4，不据数值推断或执行使用效果；长度必须完整匹配，未知类别、字段、截断和UInt32溢出走协议错误并关闭连接，不向原生指针查询回显未经核对的类别。现场解码包体`06 00 00 00 10 00 18 01 20 00`此前因UnsupportedOpcode没有回复。
 
 有效请求明确失败且不提交资产命令，S2C/class1/20为`00 00 00 04 00 00 00 08 00 10 00`：公共U8失败、U16错误0，再U32长度4、protobuf字段1=普通栏0、字段2=错误0。不能只发公共三字节失败前缀：专用消费者失败时也无条件读长度和protobuf，并按字段1取得库存对象，弹出一次pending use。重复请求每次回复失败，不扣物品或钱包。字段2=0进入无特殊消息的通用失败分支，未冒充成功或已实现药水效果。
 
 依据为下节同SHA256、基址的匹配客户端原始字节：RVA03B2D870发送器、00152B80序列化字段2/3/4、03B2DAF3发送20、03B2DB02将9加入库存pending；分解入口03B2A605..03B2A71B检查pending并显示dstr1659“正在使用物品栏”。033CD036..033CD044注册ACK20到033C4310，033C43BC读取U32长度、033C43FA解析protobuf；001503C0将字段1/2写对象+20/+24，033C456F..033C457E失败仍按类别调用03B1F420，03B1F430..03B1F43D弹出pending。公共解析仍由03A41FD2/03A4201E消费失败前缀。原始字节、有界Capstone分析和dstr定向解码留仓库外；REA doctor因Node22.17不满足版本要求、缺完整JDK21失败，未取得新的Ghidra结果。自动TCP验证拒绝后继续393解封及26分解，不代表客户端UI已验收，UI为NOT_OBSERVED。
+
+## 普通恢复药剂44
+
+C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / template U32 / reserved U32`。普通药水仅接受list0、非零引用、正signed32模板及reserved0。nativeReference用于原生回调绑定，按不透明引用回显，不作为服务端UID或发放资格；来源身份由owner按实际槽、模板、实例及资源重新校验。未知库存类别或损坏结构走协议错误，不向原生库存指针查询回显危险类别。
+
+成功ACK44为12B：`01 / slot U16 / list U8 / nativeReference U32 / template U32`。失败也是12B，但无slot：`00 / error U16(0) / list U8 / nativeReference U32 / template U32`，不能只发公共三字节。提交后先发成功回调，让客户端读取旧来源并执行PVF效果，再发完整普通NOTI13。立即重放发送失败尾与已提交背包，避免原生成功回调重复回血；规则见[药水](Modules/Potions.md)。
+
+静态依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址`0x140000000`的匹配研究映像。发送RVA03B34836..03B34935写44及上述15B；033CD1F5..033CD203将44注册至033CA7C0。成功消费者033CA7E3..033CA818读取slot/list/两个U32，033CAB43..033CAB98执行库存使用；失败033CABE3..033CAC22无条件读取list和两个U32。固定生命单位与既有Serve100 ItemUseService及CharacterService的hpTenths/mpTenths一致。该轮REA/Ghidra环境检查通过Node与引擎检查，但缺java.exe，未取得Ghidra反编译；使用同哈希原始PE字节的有界反汇编补证。原始字节和工具输出保存在仓库外，不宣称存在原服成功抓包或游戏内验收。
 
 ## 魔法封印393
 

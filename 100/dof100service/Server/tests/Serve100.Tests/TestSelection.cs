@@ -67,6 +67,7 @@ internal static class TestSelection
         ["dungeon"]=["GranForestTests","DungeonCombatTests","LocalDungeonSettlementTests","LocalDungeonSelectionReturnTests","DungeonDropProtocolTests","DungeonDropTests","DungeonDropResourceTests","DungeonDropIntegrationTests","LocalDungeonCardRewardCatalogTests","DungeonPassiveCombatTests","RevivalMigrationTests"],
         ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","SharedMaterialStorageTests","SharedMaterialRulesTests","SharedMaterialSourcesTests","SharedMaterialResourceTests","EmblemResourceTests","EmblemPurchaseTests","AssetCarryingTests","GoldExpansionTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
         ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests","WestCoastSaleTests","TownCommerceTests"],
+        ["potions"]=["PotionTests"],
         ["mail"]=["PlayerMailTests","MailboxManagementTests"],
         ["fate"]=["CommonInventoryTests","FateBoxProtocolTests","FateBoxTests","FateExchangeGameTests","FateExchangeProtocolTests",
             "FateExchangeResourceTests","FateExchangeStorageTests","FateExchangeTcpTests","FateHostTests","FateIntroductionTests",

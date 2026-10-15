@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog
+public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
@@ -18,6 +18,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     internal static bool HasQualificationField(string definition)=>QualificationField.IsMatch(definition);
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
+    private readonly LocalPvfPotionCatalog _potions=new();
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
     public int Prepare(IEnumerable<uint> ids)
@@ -33,10 +34,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
             if(equipment && next.ContainsKey(id))_magicSeal.Prepare(id,definition,hash);
+            if(next.TryGetValue(id,out var prepared))_potions.Prepare(prepared,definition);
         }
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
         var next=_templates.ToBuilder();
@@ -57,6 +60,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 _magicSeal.Prepare(template.TemplateId,_resources.Text(path),_resources.Hash(path));
             }
             next[template.TemplateId]=template;
+            if(template.Kind==LocalItemKind.Stackable && template.FirstBagSlot==65)
+                _potions.Prepare(template,_resources.Text(_resources.Resolve("stackable",template.TemplateId)));
         }
         _templates=next.ToImmutable();
     }
@@ -134,7 +139,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal)
+            if(match.Groups[2].Value=="1" && !elementCrystal &&
+                !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
                 || match.Groups[2].Value!=sharedSubtype.ToString(CultureInfo.InvariantCulture)))
@@ -198,13 +204,18 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     // This qualifies acquisition and storage; item-use effects are a separate command.
     private static bool BasicRecoveryPotion(string definition)
     {
-        if(CommerceResourceTexts.Section(definition,"item group name").Trim()!="`potion`" ||
+        if(CommerceResourceTexts.Section(definition,"item group name").Trim() is not ("" or "`potion`") ||
             CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`")return false;
         string hp=CommerceResourceTexts.Section(definition,"hp recovery").Trim();
         string mp=CommerceResourceTexts.Section(definition,"mp recovery").Trim();
         if((hp.Length==0 && Regex.IsMatch(definition,@"(?im)^\[hp recovery\][ \t]*$")) ||
             (mp.Length==0 && Regex.IsMatch(definition,@"(?im)^\[mp recovery\][ \t]*$")))return false;
-        bool Recovery(string value)=>value.Length==0 || Regex.IsMatch(value,@"^`\+`\s+[1-9]\d*\s+[1-9]\d*\s+`myself`$");
+        bool Recovery(string value)
+        {
+            if(value.Length==0)return true;
+            var match=Regex.Match(value,@"^`[+%]`\s+(\d+(?:\.\d+)?)\s+\d+\s+`myself`$");
+            return match.Success&&decimal.TryParse(match.Groups[1].Value,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal amount)&&amount>0;
+        }
         return (hp.Length!=0 || mp.Length!=0) && Recovery(hp) && Recovery(mp);
     }
     private static uint Integer(string value,uint minimum,uint maximum,uint? fallback=null)
