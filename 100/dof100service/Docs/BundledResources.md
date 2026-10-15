@@ -1,12 +1,12 @@
-# 配套资源与本地PVF校验
+# 配套资源与本地PVF
 
-当前Git仓库提供三个精确配套资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Script.pvf` 不随Git提供，但仍是服务端运行必需的本地只读输入。全新检出或Git源码ZIP需要用户自行提供匹配的原始PVF，放到 `Server/Data/Pvf/Script.pvf`；本仓库不提供PVF下载链接。普通启动不需要旧服务器目录、脱壳研究材料或原始抓包。
+当前Git仓库提供三个精确配套资源：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Script.pvf` 不随Git提供，但仍是服务端运行必需的本地只读输入。全新检出或Git源码ZIP需要用户自行提供与客户端一致的PVF（可自行修改），放到 `Server/Data/Pvf/Script.pvf`；本仓库不提供PVF下载链接。普通启动不需要旧服务器目录、脱壳研究材料或原始抓包。
 
-当前匹配的Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，大小302793466字节，封装识别为 `client100_sk_nkpi`。已核对配套客户端与服务端文件的完整大小和SHA256一致，并使用现有sk.dat及封装读取配置完成只读解析和full资源回归。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，四个运行输入仍要求登记的原始字节。
+已验证的参考Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，大小302793466字节，封装识别为 `client100_sk_nkpi`。已核对配套客户端与服务端文件的完整大小和SHA256一致，并使用现有sk.dat及封装读取配置完成只读解析和full资源回归。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，三个Git配套输入仍要求登记的原始字节，本地PVF允许编辑，其历史大小与SHA256只作来源参考。
 
 此前登记的300635816字节、SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348` 是历史NKPI输入；它与当前SK输入的完整字节身份不同，不宣称整份资源等价。历史研究预检及冻结原始证据仍保留原身份，具体边界见[Setup](Setup.md#客户端与可选研究输入)。当前资源登记更新不改写PVF、sk.dat或读取配置，也不代表客户端UI已验收。
 
-精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)，其中 `IncludedInGit` 区分Git交付资源与本地PVF；四项均保留大小与SHA256运行校验。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失或损坏时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
+精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)，其中 `IncludedInGit` 区分Git交付资源与本地PVF；PVF只检查存在且非空，不限制固定大小与SHA256；三个默认配套文件保留大小与SHA256校验。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失、空文件或配套文件校验失败时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
 
 默认配置相对Server解析，服务端不读取本机DNF.exe。local.json和环境变量仍可指定其他只读资源路径；检查工具对自定义路径检查文件存在性，最终封装解析和业务资源验证由Host执行。替换资源不代表已经完成相应客户端的兼容/UI验收。
 
@@ -20,7 +20,7 @@
 
 保留 `.gitignore` 和 `Server/Data` 的三个精确资源例外。`Script.pvf` 由Git忽略，普通 `git add .` 不应加入PVF，禁止使用 `git add -f` 或修改忽略规则重新跟踪它；该边界不扩展到其他资源。Git检出与 `git archive` 源码ZIP均不包含PVF，运行前按上面的路径自行补齐。
 
-此前含四个资源的Repository交接包属于历史交付范围，本次Git范围调整不表示历史包已被更改。原包 Checks、file-manifest.json 和 SourceOrigin 的历史文件摘要不参与运行，不能当作当前Git文件清单。当前本地[程序发布工具](Distribution.md)仍会校验并复制四个运行输入到程序包，前提是本地已提供匹配PVF；这种本地程序包与Git源码分发的资源集合不同。
+此前含四个资源的Repository交接包属于历史交付范围，本次Git范围调整不表示历史包已被更改。原包 Checks、file-manifest.json 和 SourceOrigin 的历史文件摘要不参与运行，不能当作当前Git文件清单。当前本地[程序发布工具](Distribution.md)会复制四个运行输入到程序包，PVF允许本地编辑版本，另三个文件仍按清单校验；发布清单记录实际打包文件摘要；这种本地程序包与Git源码分发的资源集合不同。
 
 客户端EXE/DLL、启动器二进制、NPK、玩家数据、原始抓包、dump及个人配置不随Git交付。使用配套客户端是独立事项；只启动服务端无需安装客户端。
 

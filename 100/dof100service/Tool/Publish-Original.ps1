@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([ValidateSet('win-x64')][string]$Rid='win-x64',
     [string]$Root='',[string]$Output='')
 $ErrorActionPreference='Stop'
@@ -72,7 +72,9 @@ try {
         $taskRelativeResource=[string]$taskResource.Path
         if($taskRelativeResource -notin @('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json')){throw 'Unexpected resource manifest path'}
         $taskBundledInput=Join-Path $taskNext ('Data/'+$taskRelativeResource)
-        if((Get-Item -LiteralPath $taskBundledInput).Length -ne [long]$taskResource.Bytes -or (Get-FileHash -LiteralPath $taskBundledInput -Algorithm SHA256).Hash -ne [string]$taskResource.SHA256){throw 'Bundled publish resource size/SHA256 mismatch'}
+        if($taskRelativeResource -eq 'Pvf/Script.pvf') {
+            if(!(Test-Path -LiteralPath $taskBundledInput -PathType Leaf) -or (Get-Item -LiteralPath $taskBundledInput).Length -le 0){throw 'Local publish PVF is missing or empty'}
+        } elseif((Get-Item -LiteralPath $taskBundledInput).Length -ne [long]$taskResource.Bytes -or (Get-FileHash -LiteralPath $taskBundledInput -Algorithm SHA256).Hash -ne [string]$taskResource.SHA256){throw 'Bundled publish resource size/SHA256 mismatch'}
         Copy-Item -LiteralPath (Join-Path $taskNext ('Data/'+$taskRelativeResource)) -Destination (Join-Path $taskOutput ('Data/'+$taskRelativeResource))
     }
     Copy-Item -LiteralPath (Join-Path $taskNext 'Data/resource-manifest.json') -Destination (Join-Path $taskOutput 'Data/resource-manifest.json')

@@ -1,11 +1,11 @@
 # 服务端构建、配置与运行
 
-Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提供Script.pvf。运行前需要自行提供匹配的原始PVF作为本地只读输入；补齐后服务端可以在没有DNF.exe或游戏启动器的机器上独立运行。客户端启动另见[ClientStartup](ClientStartup.md)。
+Git仓库自带服务端需要的频道脚本、sk.dat和解码配置，不提供Script.pvf。运行前需要自行提供与客户端一致的PVF作为本地只读输入，支持自行编辑；补齐后服务端可以在没有DNF.exe或游戏启动器的机器上独立运行。客户端启动另见[ClientStartup](ClientStartup.md)。
 
 ## 首次准备与启动
 
 1. 安装Git与.NET 10 SDK，重新打开终端。Windows系统PowerShell 5.1用于BAT入口；首次编译需访问NuGet。
-2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动校验并准备本地副本。仅启动服务端时也可自行将原始Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认大小与SHA256。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
+2. 准备匹配的完整客户端，DNF.exe与Script.pvf在同一目录。一键启动选择客户端后，在服务端缺少PVF时自动准备非空文件的本地副本，不限制固定大小或SHA256。仅启动服务端时也可自行将Script.pvf放到 `Server/Data/Pvf/Script.pvf`，运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)确认文件存在且非空。Git检出和Git源码ZIP均不包含该文件，本仓库不提供PVF下载链接。
 3. 日常使用直接双击[一键启动.bat](../一键启动.bat)，使用说明见[开始使用](../开始使用.md)。只需前台服务端时用 [START_SERVER.bat](../Tool/Commands/START_SERVER.bat)。
 4. 脚本先核对资源，自动生成缺失的config/local.json；无.git的源码ZIP会建立本地源码导入快照并检查Git对象完整性，再自动编译并运行Host。已有Git仓库、配置与数据保留，本地PVF由Git忽略，不纳入源码快照。
 5. 等实际日志出现ResourceReady和FoundationReady，服务端监听目录7001、普通游戏10019、自由决斗10501和排位10252；后两者可按[入口合同](Modules/Entry.md#决斗场选择入口)配置。停止用[STOP_SERVER.bat](../Tool/Commands/STOP_SERVER.bat)或前台Ctrl+C。
@@ -26,7 +26,7 @@ Data/
     Client100Profile.json
 ```
 
-上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。当前匹配PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查四个输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
+上述布局中Script.pvf由用户在本地补齐，其余三个资源及清单随Git提供。已验证的参考PVF为SK封装的302793466字节，SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，服务端只读其副本。现有本地PVF保留，禁止用 `git add` 或 `git add -f` 重新纳入跟踪。运行[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)检查PVF存在且非空，以及三个默认配套输入的大小与SHA256；高级 Tool/Commands/START_SERVER会自动调用同样检查。资源来源与交付边界见[BundledResources](BundledResources.md)。
 
 ## 配置与数据库
 
@@ -46,7 +46,7 @@ Data/
 }
 ```
 
-ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源位置才修改这三个字段；sk.dat放在PVF旁边。资源检查对自定义路径确认文件存在性，Host随后验证封装和必需业务资源。换资源后的实际兼容仍需重新验收。
+ClientProfile是PVF封装解码配置的历史字段名。需要自定义资源位置才修改这三个字段；sk.dat放在PVF旁边。资源检查对自定义路径确认文件存在性，Host随后验证封装和必需业务资源。PVF清单摘要仅作来源参考，自行编辑不必更新清单。修改后重启服务端以重新加载；客户端和服务端应使用一致版本。首次准备只在服务端缺少PVF时复制，后续修改客户端副本不会自动覆盖已有服务端副本。Host仍检查封装可解析性及必需业务字段，换资源后的实际兼容仍需重新验收。
 
 ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计算伤害与怪物HP，服务端校验当前生成对象并共同保存死亡、经验、任务和收据。此模式依赖LocalAccountEnabled和127.0.0.1入口，未开启时报告只作观察；它不提供逐击服务端伤害裁决。具体范围见[Combat](Modules/Combat.md)。
 

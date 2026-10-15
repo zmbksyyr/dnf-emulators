@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Root='', [Parameter(Mandatory=$true)][string]$PackagePath)
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
@@ -119,18 +119,19 @@ try{
         Rejected {Prepare $f -NonInteractive};Original-Config $f
         Assert ($script:buildCalls -eq 0 -and $script:pickerNames.Count -eq 0) 'Invalid noninteractive client invoked picker or build'
     }
-    Check 'PVF mismatch rejected before tool build' {
-        $f=Fixture 'mismatch';[IO.File]::AppendAllText((Join-Path $f.Client 'Script.pvf'),'wrong version')
-        Rejected {Prepare $f -NonInteractive};Original-Config $f
-        Assert ($script:buildCalls -eq 0 -and ![IO.File]::Exists($f.Pvf)) 'Mismatched PVF was installed'
+    Check 'edited PVF copied without a manifest version restriction' {
+        $f=Fixture 'edited';[IO.File]::AppendAllText((Join-Path $f.Client 'Script.pvf'),'local edit')
+        $null=Prepare $f -NonInteractive
+        Assert ($script:buildCalls -eq 1 -and $script:pickerNames.Count -eq 0) 'Edited PVF triggered client reselection'
+        Assert ((Get-FileHash $f.Pvf).Hash -ceq (Get-FileHash (Join-Path $f.Client 'Script.pvf')).Hash) 'Edited PVF copy differs'
     }
-    Check 'PVF mismatch reselects complete client instead of another PVF' {
+    Check 'empty PVF reselects complete client instead of another PVF' {
         $f=Fixture 'reselect' -Tools;$bad=Join-Path $run 'wrong client'
         [void][IO.Directory]::CreateDirectory($bad)
         foreach($file in Get-ChildItem $f.Client -File){[IO.File]::Copy($file.FullName,(Join-Path $bad $file.Name))}
-        [IO.File]::AppendAllText((Join-Path $bad 'Script.pvf'),'wrong version')
+        [IO.File]::WriteAllBytes((Join-Path $bad 'Script.pvf'),[byte[]]@())
         $script:choices.Enqueue((Join-Path $f.Client 'DNF.exe'));$result=Prepare $f -Client $bad
-        Assert ($result.Client -ceq $f.Client -and ($script:pickerNames -join ',') -ceq 'DNF.exe') 'Mismatch did not reselect DNF'
+        Assert ($result.Client -ceq $f.Client -and ($script:pickerNames -join ',') -ceq 'DNF.exe') 'Empty PVF did not reselect DNF'
     }
     Check 'tool build failure preserves configuration and PVF destination' {
         $f=Fixture 'build-failure';$script:failBuild=$true
@@ -153,6 +154,29 @@ try{
         $plan=Get-StartupPvfPlan $f.Root $config $f.Client -NonInteractive
         [IO.File]::WriteAllText($f.Pvf,'Concurrent original');Rejected {Save-StartupPvf $plan}
         Assert ([IO.File]::ReadAllText($f.Pvf) -ceq 'Concurrent original') 'Concurrent destination overwritten'
+    }
+    Check 'resource precheck accepts changed PVF but rejects empty missing and changed bundled inputs' {
+        $f=Fixture 'resource-check';$framework=Join-Path $f.Root 'Server'
+        $rows=@()
+        foreach($name in @('channel_info.etc','Pvf/Script.pvf','Pvf/sk.dat','Pvf/Client100Profile.json')) {
+            $path=Join-Path $framework ('Data/'+$name);[IO.File]::WriteAllText($path,('Synthetic resource '+$name),$utf8)
+            $rows+=@{Path=$name;Bytes=(Get-Item $path).Length;SHA256=(Get-FileHash $path).Hash;IncludedInGit=($name -ne 'Pvf/Script.pvf')}
+        }
+        Json (Join-Path $framework 'Data/resource-manifest.json') @{Schema=1;Files=$rows}
+        Json $f.Local @{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json'};Gameplay=@{ChannelScript='Data/channel_info.etc'}}
+        $shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+        $checker=Join-Path $Root 'Tool/Check-Resources.ps1'
+        function Check-ResourceExit([int]$Expected) {
+            $process=Start-Process -FilePath $shell -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$checker+'"'),'-Root',('"'+$f.Root+'"')) -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput (Join-Path $f.Root 'stdout.txt') -RedirectStandardError (Join-Path $f.Root 'stderr.txt')
+            Assert ($process.ExitCode -eq $Expected) ('Unexpected resource check exit: '+[IO.File]::ReadAllText((Join-Path $f.Root 'stderr.txt')))
+        }
+        Check-ResourceExit 0
+        [IO.File]::WriteAllText($f.Pvf,('X'*(Get-Item $f.Pvf).Length),$utf8);Check-ResourceExit 0
+        [IO.File]::AppendAllText($f.Pvf,'changed length');Check-ResourceExit 0
+        [IO.File]::WriteAllBytes($f.Pvf,[byte[]]@());Check-ResourceExit 1
+        [IO.File]::Delete($f.Pvf);Check-ResourceExit 1
+        [IO.File]::WriteAllText($f.Pvf,'User editable PVF',$utf8)
+        [IO.File]::AppendAllText((Join-Path $framework 'Data/Pvf/sk.dat'),'bad');Check-ResourceExit 1
     }
 }catch{$failure=$_.Exception.Message;[Console]::Error.WriteLine($failure)}finally{
     [Environment]::SetEnvironmentVariable('SERVE100_NEXT_Resources__Pvf',$savedPvf)

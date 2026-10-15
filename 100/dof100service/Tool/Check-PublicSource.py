@@ -36,7 +36,7 @@ if (manifest.get("Schema") != 1
     raise SystemExit("Invalid resource distribution manifest")
 for relative, row in resource_rows.items():
     if relative in external_resources:
-        continue  # Runtime integrity is checked locally; PVF is never a public input.
+        continue  # Local PVF is user-editable and is never a public input.
     path = root / relative
     if relative not in paths or not path.is_file():
         findings.append({"Path": relative, "Rule": "Required bundled resource missing or not included by Git"})

@@ -27,9 +27,8 @@ function Select-StartupFile([string]$Title,[string]$Name,[string]$InitialDirecto
         }finally{$owner.Dispose()}
     }finally{$dialog.Dispose()}
 }
-function Test-StartupPvfFile([string]$Path,$Expected){
-    return [IO.File]::Exists($Path) -and ([IO.FileInfo]::new($Path)).Length -eq [long]$Expected.Bytes -and
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -eq [string]$Expected.SHA256
+function Test-StartupPvfFile([string]$Path){
+    return [IO.File]::Exists($Path) -and ([IO.FileInfo]::new($Path)).Length -gt 0
 }
 function Get-StartupPvfPlan([string]$Root,$Config,[string]$Client,[switch]$NonInteractive){
     $framework=Join-Path $Root 'Server'
@@ -39,25 +38,19 @@ function Get-StartupPvfPlan([string]$Root,$Config,[string]$Client,[switch]$NonIn
     if([string]::IsNullOrWhiteSpace([string]$value)){throw 'Resources.Pvf 未配置，请按 Docs/Setup.md 补齐配置。'}
     $destination=Resolve-StartupPath ([string]$value) $framework
     if([IO.File]::Exists($destination)){return $null}
-    $manifestPath=Join-Path $framework 'Data/resource-manifest.json'
-    if(![IO.File]::Exists($manifestPath)){throw '缺少 Server/Data/resource-manifest.json，请下载完整源码。'}
-    $manifest=[IO.File]::ReadAllText($manifestPath)|ConvertFrom-Json
-    $rows=@($manifest.Files|Where-Object {$_.Path -ceq 'Pvf/Script.pvf'})
-    if($manifest.Schema -ne 1 -or $rows.Count -ne 1 -or [long]$rows[0].Bytes -le 0 -or
-        [string]$rows[0].SHA256 -notmatch '^[A-Fa-f0-9]{64}$' -or $rows[0].IncludedInGit){throw 'PVF 资源清单无效，请恢复仓库原文件。'}
-    $expected=$rows[0]
     if($Client){
         $source=Join-Path $Client 'Script.pvf'
-        if(!(Test-StartupPvfFile $source $expected)){throw [IO.InvalidDataException]::new('客户端同目录的 Script.pvf 与服务端资源清单不匹配，请选择匹配的完整客户端')}
+        if(!(Test-StartupPvfFile $source)){throw [IO.InvalidDataException]::new('客户端同目录的 Script.pvf 缺失或为空，请选择完整客户端')}
     }else{
         if($NonInteractive){throw ('缺少服务端 PVF：'+$destination+'。请提供匹配的 Script.pvf 后重试。')}
         do{
-            $source=Select-StartupFile '请选择与资源清单匹配的 Script.pvf' 'Script.pvf' ([IO.Path]::GetDirectoryName($destination))
-            $valid=Test-StartupPvfFile $source $expected
-            if(!$valid){Write-Host '选择的 PVF 大小或 SHA256 不匹配，请重新选择。'}
+            $source=Select-StartupFile '请选择要使用的 Script.pvf' 'Script.pvf' ([IO.Path]::GetDirectoryName($destination))
+            $valid=Test-StartupPvfFile $source
+            if(!$valid){Write-Host '选择的 PVF 缺失或为空，请重新选择。'}
         }while(!$valid)
     }
-    return [pscustomobject]@{Source=$source;Destination=$destination;Expected=$expected}
+    $sourceInfo=[IO.FileInfo]::new($source)
+    return [pscustomobject]@{Source=$source;Destination=$destination;Bytes=$sourceInfo.Length;ModifiedUtcTicks=$sourceInfo.LastWriteTimeUtc.Ticks}
 }
 function Save-StartupPvf($Plan){
     if(!$Plan){return}
@@ -68,18 +61,20 @@ function Save-StartupPvf($Plan){
     }
     if([IO.File]::Exists($destination)){throw 'PVF 目标在准备期间已出现；保留原文件，请重新启动。'}
     $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($destination))
-    if($drive.AvailableFreeSpace -lt ([long]$Plan.Expected.Bytes+64MB)){throw '磁盘空间不足，无法准备完整 PVF 副本。'}
+    if($drive.AvailableFreeSpace -lt ([long]$Plan.Bytes+64MB)){throw '磁盘空间不足，无法准备完整 PVF 副本。'}
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
     $pending=Join-Path ([IO.Path]::GetDirectoryName($destination)) ('.startup-'+[Guid]::NewGuid().ToString('N')+'.pvf')
     try{
         $pvfInput=[IO.File]::Open($Plan.Source,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
         try{
+            if($pvfInput.Length -le 0 -or $pvfInput.Length -ne [long]$Plan.Bytes -or
+                [IO.File]::GetLastWriteTimeUtc($Plan.Source).Ticks -ne [long]$Plan.ModifiedUtcTicks){throw 'PVF 在准备期间发生变化；请重新启动以读取修改后的文件。'}
             $pvfOutput=[IO.File]::Open($pending,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
             try{$pvfInput.CopyTo($pvfOutput)}finally{$pvfOutput.Dispose()}
         }finally{$pvfInput.Dispose()}
-        if(!(Test-StartupPvfFile $pending $Plan.Expected)){throw 'PVF 在复制期间发生变化；未安装该副本。'}
+        if(([IO.FileInfo]::new($pending)).Length -ne [long]$Plan.Bytes){throw 'PVF 副本不完整；未安装该副本。'}
         [IO.File]::Move($pending,$destination)
-        Write-Host ('已准备匹配的服务端 PVF 副本：'+$destination)
+        Write-Host ('已准备服务端 PVF 副本：'+$destination)
     }finally{if([IO.File]::Exists($pending)){[IO.File]::Delete($pending)}}
 }
 function Invoke-StartupClientToolsBuild([string]$Root,[string]$Client){

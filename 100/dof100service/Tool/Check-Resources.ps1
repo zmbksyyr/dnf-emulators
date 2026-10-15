@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$Root='', [string]$FrameworkRoot='')
 $ErrorActionPreference='Stop'
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
@@ -44,6 +44,10 @@ try {
         }
         $resourceFile=[IO.FileInfo]::new($resourcePath)
         if($resourceFile.Length -le 0){throw ('Required resource is empty: '+$resourcePath)}
+        if($resourceName -eq 'Pvf/Script.pvf') {
+            Write-Host ('Local PVF present: '+$resourceName+' ('+$resourceFile.Length+' bytes); no pinned size/SHA256 restriction.')
+            continue
+        }
         $resourceDefault=[IO.Path]::GetFullPath((Join-Path $resourceNext ('Data/'+$resourceName)))
         if([string]::Equals($resourcePath,$resourceDefault,[StringComparison]::OrdinalIgnoreCase)) {
             $resourceExpected=$resourceRows[$resourceName]
