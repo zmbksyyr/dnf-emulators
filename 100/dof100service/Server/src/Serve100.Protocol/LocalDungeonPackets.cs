@@ -12,6 +12,7 @@ public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte 
 {
     public IReadOnlyList<LocalDungeonWireCompanion> Companions { get; init; }=[];
     public byte Difficulty { get; init; }
+    public byte TransitionMode { get; init; }
 }
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
 /// <summary>The native client's death report. ReportedOwnerKey and the statistics
@@ -32,8 +33,12 @@ public static class LocalDungeonPackets
     public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
-    public static (byte X,byte Y) ReadMove(ReadOnlySpan<byte> body)
-    {if(body.Length is not (64 or 100))throw new ProtocolException("Room movement must contain64 or100 bytes");return(body[0],body[1]);}
+    public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
+    {
+        if(body.Length is not (64 or 100))throw new ProtocolException("Room movement must contain64 or100 bytes");
+        if(body[10]>1)throw new ProtocolException("Room movement layer flag is not a native boolean");
+        return(body[0],body[1],body[10]==1);
+    }
     public static LocalDungeonDeathReport ReadDeathReport(ReadOnlySpan<byte> body)
     {
         // Matched native sender3CE2680: fixed74 bytes plus14 per entry.
@@ -61,6 +66,11 @@ public static class LocalDungeonPackets
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
     {
+        if(run.TransitionMode>2)throw new ProtocolException("Unsupported native scene transition");
+        // Native33E3042/33E363E skips map/spawn data for a cached scene and
+        // immediately consumes group count then owner. It is not a zero-spawn create.
+        if(!run.CreateRoom)return new PacketWriter(16).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
+            .U8(2).U8(0).U32(1).U8(0).U8(0).U8(255).Bytes();
         foreach(var monster in run.Monsters)
             if(monster.AiScriptIndex is {} index
                 ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (0 or 3)
@@ -74,7 +84,7 @@ public static class LocalDungeonPackets
         int count=(int)total;
         if(count>byte.MaxValue || count>0&&(run.ActorBase<402 || (uint)run.ActorBase+count>ushort.MaxValue))
             throw new ProtocolException("Dungeon actors exceed their reserved native identity range");
-        var w=new PacketWriter(23+count*21).U8(run.X).U8(run.Y).U8(0).U32(run.Seed)
+        var w=new PacketWriter(23+count*21).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(run.CreateRoom?(byte)1:(byte)0).U32(run.Map).U8((byte)count);
         for(int i=0;run.CreateRoom&&i<run.Monsters.Count;i++)
         {

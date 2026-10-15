@@ -22,6 +22,8 @@ public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte S
 }
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
+    // A separately cached, noncombat cinematic scene at the same grid cell.
+    public LocalDungeonRoom? CinematicLayer { get; init; }
     public ImmutableHashSet<uint> MapAliases { get; init; }=ImmutableHashSet<uint>.Empty;
     public ImmutableArray<uint> PassiveObjectCodes { get; init; }=[];
     public ImmutableHashSet<uint> NpcTemplates { get; init; }=ImmutableHashSet<uint>.Empty;
@@ -60,12 +62,13 @@ public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IMod
         if(Owner!=owner || NextActor is <402 or >ushort.MaxValue)
             throw new InvalidDataException("Dungeon actor allocator does not belong to this connection");
         var rooms=LocalDungeonNavigation.OrderedRooms(definition);
-        int count=Math.Max(1,rooms.Sum(r=>r.Monsters.Length+r.Companions.Length));
+        var scenes=LocalDungeonNavigation.Scenes(rooms).ToArray();
+        int count=Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
         int first=NextActor;
         // Native passive deaths use their template code in the same notice key
         // space as generated actors. Keep the entire run's contiguous allocation
         // clear of those keys, including later rooms and companions.
-        foreach(uint code in rooms.SelectMany(r=>r.PassiveObjectCodes).Distinct().Order())
+        foreach(uint code in scenes.SelectMany(r=>r.PassiveObjectCodes).Distinct().Order())
         {
             if(code<(uint)first)continue;
             if(code>=(long)first+count)break;
@@ -100,7 +103,12 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     // Native START_MAP restores the client's cached scene after the first
     // confirmed load. A visit alone does not prove that the scene was created.
     public ImmutableHashSet<(byte X,byte Y)> InitializedRooms { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
-    public bool CreateCurrentRoom => (Room??Definition?.Start) is {} room && !InitializedRooms.Contains((room.X,room.Y));
+    public bool InCinematicLayer { get; init; }
+    public byte TransitionMode { get; init; }
+    public ushort? LastLayerSequence { get; init; }
+    public ImmutableHashSet<(byte X,byte Y)> InitializedLayers { get; init; }=ImmutableHashSet<(byte,byte)>.Empty;
+    public LocalDungeonRoom? Scene => InCinematicLayer?(Room??Definition?.Start)?.CinematicLayer:Room??Definition?.Start;
+    public bool CreateCurrentRoom => Scene is {} room && !(InCinematicLayer?InitializedLayers:InitializedRooms).Contains((room.X,room.Y));
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
@@ -129,9 +137,12 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
 { public byte Difficulty { get; init; } }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
-public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand;
+public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
+{ public bool Layer { get; init; } public ushort Sequence { get; init; } }
 public static class LocalDungeonNavigation
 {
+    public static IEnumerable<LocalDungeonRoom> Scenes(IEnumerable<LocalDungeonRoom> rooms)
+        =>rooms.SelectMany(r=>r.CinematicLayer is {} layer?new[]{r,layer}:new[]{r});
     public static ImmutableArray<LocalDungeonRoom> OrderedRooms(LocalDungeonDefinition definition)
     {
         if(definition.Rooms.GroupBy(r=>(r.X,r.Y)).Any(g=>g.Count()!=1)
@@ -141,12 +152,16 @@ public static class LocalDungeonNavigation
             .OrderBy(r=>r.Y).ThenBy(r=>r.X)).ToImmutableArray();
         // FFFF is a native sentinel; reserve it instead of wrapping a later
         // room's actors onto a previously allocated network key.
-        if(rooms.Length>256 || rooms.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
+        var scenes=Scenes(rooms).ToArray();
+        if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty||layer.Companions.Any(c=>c.CreditsPlayerKills))))
+            throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
+        if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
                 ||r.Monsters.Where(m=>m.AiScriptIndex is not null).Select(m=>m.AiScriptIndex!.Value)
                     .Concat(r.Companions.Select(c=>c.ScriptIndex)).GroupBy(index=>index).Any(group=>group.Count()!=1))
-            || rooms.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)
+            || scenes.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)
             throw new InvalidDataException("Dungeon actor identity space is exhausted");
         return rooms;
     }
@@ -168,12 +183,14 @@ public static class LocalDungeonNavigation
         var room=run.Room??run.Definition!.Start;
         var rooms=OrderedRooms(run.Definition!);
         int offset=run.ActorFirst;
-        if(offset<402 || (long)offset+rooms.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue)
+        if(offset<402 || (long)offset+Scenes(rooms).Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue)
             throw new InvalidDataException("Dungeon run actor range is invalid");
         foreach(var item in rooms)
-        {if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);offset=checked(offset+item.Monsters.Length+item.Companions.Length);}
+        {if(item.X==room.X&&item.Y==room.Y)return checked((ushort)offset);offset=checked(offset+item.Monsters.Length+item.Companions.Length+(item.CinematicLayer?.Companions.Length??0));}
         throw new InvalidDataException("Room actor range is unavailable");
     }
+    public static ushort SceneActorBase(LocalDungeonState run)=>checked((ushort)(ActorBase(run)
+        +(run.InCinematicLayer?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
 }
 
 /// <summary>Transient run owned by the existing serial session. Town is the durable reconnect point;
@@ -269,6 +286,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     DeadPassiveObjects=ImmutableHashSet<(byte,byte,uint)>.Empty,
                     ClearedRooms=ImmutableHashSet<(byte,byte)>.Empty,DungeonCleared=false,ClearElapsedMilliseconds=0,MonsterExperienceTotals=[0,0,0,0],
                     Room=definition.Start,Visited=ImmutableHashSet.Create((definition.Start.X,definition.Start.Y)),InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty,
+                    InCinematicLayer=false,TransitionMode=0,LastLayerSequence=null,InitializedLayers=ImmutableHashSet<(byte,byte)>.Empty,
                     Seed=seed};
                 if(assetsStore is not null)
                 {
@@ -287,13 +305,24 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(!current||!loading||run.Death is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"No living player in the current room");
                 if(run.Definition?.Tournament is not null)return Result(LocalDungeonStatus.Rejected,run,reason:"Tournament rounds share one arena and do not use room movement");
                 var room=run.Room??run.Definition!.Start;
-                if(move.X==room.X&&move.Y==room.Y)return Result(LocalDungeonStatus.RoomReplay,run);
+                if(move.Layer)
+                {
+                    if(move.X!=room.X||move.Y!=room.Y||room.CinematicLayer is null||run.Phase!=LocalDungeonPhase.Ready
+                        ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
+                        ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y)))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
+                    return Result(LocalDungeonStatus.RoomStarted,run with {InCinematicLayer=!run.InCinematicLayer,
+                        TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,Phase=LocalDungeonPhase.Loading},true);
+                }
+                if(run.InCinematicLayer)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
+                    :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
                 if(run.Phase!=LocalDungeonPhase.Ready)return Result(LocalDungeonStatus.Rejected,run,reason:"Room is still loading");
                 LocalDungeonRoom destination;
                 try{destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                var changed=run with {Room=destination,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y))};
+                var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y))};
                 if(assetsStore is not null&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
@@ -308,6 +337,10 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(!current || run.Phase is not (LocalDungeonPhase.Loading or LocalDungeonPhase.Ready))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"No run is awaiting load completion");
                 var loadedRoom=run.Room??run.Definition!.Start;
+                if(run.InCinematicLayer)
+                    return run.Phase==LocalDungeonPhase.Ready?Result(LocalDungeonStatus.LoadReplay,run)
+                        :Result(LocalDungeonStatus.Loaded,run with {Phase=LocalDungeonPhase.Ready,
+                            InitializedLayers=run.InitializedLayers.Add((loadedRoom.X,loadedRoom.Y))},true);
                 var ready=run with {Phase=LocalDungeonPhase.Ready,InitializedRooms=run.InitializedRooms.Add((loadedRoom.X,loadedRoom.Y))};
                 var loadedStatus=run.Phase==LocalDungeonPhase.Ready?LocalDungeonStatus.LoadReplay:LocalDungeonStatus.Loaded;
                 if(clientDelegatedCombat&&assetsStore is not null&&quests is not null&&loadedRoom.Monsters.All(m=>!m.BlocksRoom)

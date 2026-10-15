@@ -11,7 +11,7 @@ internal static class LocalDungeonFlow
         var actor=LocalEntryModule.View(selected);
         await context.RecordResultAsync("LocalDungeon"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
         {outcome.Reason,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
-            Map=(outcome.Run.Room??outcome.Run.Definition?.Start)?.MapId,
+            Map=outcome.Run.Scene?.MapId,outcome.Run.InCinematicLayer,outcome.Run.TransitionMode,
             Monsters=(outcome.Run.Room??outcome.Run.Definition?.Start)?.Monsters.Length,UI="NOT_OBSERVED"}));
         if(outcome.Result==LocalDungeonStatus.Rejected)
         {
@@ -56,11 +56,11 @@ internal static class LocalDungeonFlow
                 await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));
                 await Notice(120,LocalEntryPackets.TownScene());break;
             case LocalDungeonStatus.RoomStarted:
-                var next=outcome.Run.Room!;var dungeon=outcome.Run.Definition!;
+                var next=outcome.Run.Scene!;var dungeon=outcome.Run.Definition!;
                 await Reply(45,LocalEntryPackets.Ack());
                 await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
-                    {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray()}));
+                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+                    {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
                 await Notice(36,LocalEntryPackets.Fatigue(actor));break;
             case LocalDungeonStatus.RoomReplay:await Reply(45,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.Loaded:

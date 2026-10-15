@@ -273,7 +273,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
-            ||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||run.InCinematicLayer||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey is 0 or >=ushort.MaxValue)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");

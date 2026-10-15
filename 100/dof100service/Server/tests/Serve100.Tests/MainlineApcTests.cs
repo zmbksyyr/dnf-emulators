@@ -64,7 +64,7 @@ internal static class MainlineApcTests
             Check.Equal((ushort)(402+i),BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(at+6)));
             Check.Equal(codes[i],BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(at+8)));Check.Equal(kinds[i],body[at+13]);
         }
-        Check.Equal(23,LocalDungeonPackets.Start(run with {CreateRoom=false}).Length);
+        Check.Bytes(Convert.FromHexString("0000002A0000000200010000000000FF"),LocalDungeonPackets.Start(run with {CreateRoom=false}));
         return Task.CompletedTask;
     }
     private static Task Rejected()

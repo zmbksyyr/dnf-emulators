@@ -52,6 +52,8 @@ internal static partial class GranForestTests
         yield return("Gran cached-room wire restores the scene without recreating actors and reserves native sentinel keys",CachedRoomWire);
         yield return("Gran room identities reject ambiguous coordinates and exhausted actor ranges before entry",RoomIdentities);
         yield return("Gran real TCP first visits create scenes and loaded revisits restore the native cache",CachedRoomLoop);
+        yield return("Gran cinematic layer resource hash actors and unsupported combat fail closed",CinematicResources);
+        yield return("Gran real TCP cinematic enter return duplicates and ordinary movement preserve room ownership",CinematicLoop);
         yield return("Gran connection actor high-water rejects exhaustion and a different connection owner",ActorHighWater);
         yield return("Gran real SQLite rollback and real TCP roster reselection preserve nonreused run actor ranges",ActorHighWaterLoop);
         yield return("Gran native death-report grammar retains opaque fields and rejects inconsistent complete lengths",DeathReportGrammar);
@@ -106,8 +108,9 @@ internal static partial class GranForestTests
     private static Task CachedRoomWire()
     {
         var restored=new LocalDungeonWireRun(3,0,3,0,1,1,76126,0x11223344,[new(1,5,0),new(2,5,3)],410,CreateRoom:false);
-        // Independent native header: create=0, map=76126, actor count=0.
-        Check.Bytes(Convert.FromHexString("01010044332211020001000000005E29010000000000FF"),LocalDungeonPackets.Start(restored));
+        // Native33E3042 skips map/spawn fields for cache mode0, then reads groups/owner.
+        Check.Bytes(Convert.FromHexString("010100443322110200010000000000FF"),LocalDungeonPackets.Start(restored));
+        Check.Bytes(Convert.FromHexString("010102443322110200010000000000FF"),LocalDungeonPackets.Start(restored with {TransitionMode=2}));
         var last=restored with {CreateRoom=true,ActorBase=65533};
         byte[] created=LocalDungeonPackets.Start(last);
         Check.Equal((ushort)65533,BinaryPrimitives.ReadUInt16LittleEndian(created.AsSpan(25)));
@@ -265,7 +268,8 @@ internal static partial class GranForestTests
             var body=new byte[100];body[0]=x;body[1]=y;await LocalEntryTests.Send(socket,45,body,sequence);
             await LocalEntryTests.ReadExpected(socket,1,45,sequence);var map=await LocalEntryTests.ReadExpected(socket,0,29,sequence);
             Check.Equal(x,map.Body[0]);Check.Equal(y,map.Body[1]);Check.Equal(create?(byte)1:(byte)0,map.Body[13]);
-            Check.Equal((byte)0,map.Body[18]);Check.Equal(23,map.Body.Length);
+            if(create){Check.Equal((byte)0,map.Body[18]);Check.Equal(23,map.Body.Length);}
+            else {Check.Bytes([0,255],map.Body[14..]);Check.Equal(16,map.Body.Length);}
             await LocalEntryTests.ReadExpected(socket,0,36,sequence);
         }
     }

@@ -223,6 +223,15 @@ internal static partial class DungeonCombatTests
         ushort actor=companion?(ushort)406:actorFirst,owner=companion?ushort.MaxValue:account.Selected.Id;
         byte[] body=companion?CompanionBody():new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=companion?(byte)2:(byte)1;body[^1]=0xA5;
         var command=new LocalDungeonDeathCommand(actor,owner,body.ToImmutableArray());
+        if(experienceMultiplier==1&&!companion&&!rewardRestricted&&!hostileApc&&!passiveCollision)
+        {
+            run=run with {InCinematicLayer=true};
+            var cinematicDeath=await combat.ExecuteAsync(command,Context(),default);
+            Check.True(cinematicDeath.Prepared is null);
+            Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)cinematicDeath.Outcome!).Result);
+            Check.Equal(0,(await store.ReadAssetsAsync(account,default)).Receipts.Count);
+            run=run with {InCinematicLayer=false};
+        }
         foreach(var invalid in new[]{command with {ReportedOwnerKey=0},command with {ActorKey=(uint)(actor+1)},command with {CompleteBody=[]}})
         {var denied=await combat.ExecuteAsync(invalid,Context(),default);Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)denied.Outcome!).Result);Check.True(denied.Prepared is null);}
         var disabled=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor());

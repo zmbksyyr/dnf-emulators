@@ -55,10 +55,10 @@ internal static class DungeonCompanionProtocolTests
         Check.Bytes(expected,LocalDungeonPackets.Start(ordinary));
         Check.Equal(0,ordinary.Companions.Count);
         var cached=Sky() with {CreateRoom=false};
-        byte[] restore=Convert.FromHexString("040100443322110200010000000017E2000000000000FF");
+        byte[] restore=Convert.FromHexString("040100443322110200010000000000FF");
         Check.Bytes(restore,LocalDungeonPackets.Start(cached));
         Check.Bytes(restore,LocalDungeonPackets.Start(cached));
-        Check.Equal((byte)0,restore[18]);Check.Equal(23,restore.Length);
+        Check.Bytes([0,255],restore[14..]);Check.Equal(16,restore.Length);
         return Task.CompletedTask;
     }
 

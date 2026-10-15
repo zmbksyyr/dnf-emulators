@@ -340,10 +340,28 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             int at=(y*width+x)*stride;char gate=grid[at];
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
+            LocalDungeonRoom? cinematic=null;
+            // Matched White Night quest3204: CHANGE MAP enters53501 then returns
+            // to the cached53480. Other layered combat/script rules remain unsupported.
+            if(mainline&&id==24&&maze==2&&map==53480)
+            {
+                if(!aliases.SetEquals(new uint[]{53501}))throw new InvalidDataException("White Night cinematic layer declaration changed");
+                string layerText=readMap(53501);
+                hash.AppendData(BitConverter.GetBytes(53501U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                var layerActors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
+                var layerCompanions=MainlineCompanions(layerText,basis,layerActors,knownAic);
+                if(!string.IsNullOrWhiteSpace(Block(layerText,"monster",optional:true))||layerActors.Count!=0
+                    ||!layerCompanions.Select(c=>c.Code).SequenceEqual(new uint[]{55423,2010}))
+                    throw new InvalidDataException("White Night cinematic must contain only its two friendly APCs");
+                cinematic=new(Width(x),Width(y),53501,[],0)
+                    {Companions=layerCompanions.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
+                        PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+                aliases=aliases.Remove(53501); // Cinematic loading is not a combat clear fact.
+            }
             if(specification.Kind=="boss"&&firstSpec.Map!=map)aliases=aliases.Add(firstSpec.Map);
             rooms.Add(new(Width(x),Width(y),map,actors.ToImmutable(),(byte)(gate-'A'))
                 {MapAliases=aliases.Remove(map),PassiveObjectCodes=PassiveObjects(mapText,allowZero:mainline),NpcTemplates=UnconditionalNpcs(mapText),
-                    Companions=companions});
+                    Companions=companions,CinematicLayer=cinematic});
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
