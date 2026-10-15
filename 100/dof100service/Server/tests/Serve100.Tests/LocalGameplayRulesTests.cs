@@ -15,6 +15,9 @@ internal static partial class LocalGameplayRulesTests
     {
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
         foreach(var test in SkillResetCases())yield return test;
+        foreach(var test in ClassReplacementSkillCases())yield return test;
+        yield return("Gameplay class replacement resource range prices and independent native777 wire",ClassReplacementResource);
+        yield return("Gameplay class replacement shared transaction disposal rollback payment retry and replacement owner restore",ClassReplacementTransaction);
         yield return("Gameplay advancement skills use native branch stage caps and preserve free grants",AdvancementSkills);
         yield return("Gameplay first class change atomic branch grants stats rollback replay and owner fence",ClassChangeTransaction);
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);

@@ -36,6 +36,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay native483 reset then automatic29 preserves SP rollback order repeat and reconnect",SkillAutoResetTcp);
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
         yield return("Class change native1880 real TCP publishes committed branch skills before ACK and restores once",ClassChangeTcp);
+        yield return("Class replacement native777 real TCP free paid replay failure projections and reconnect retain count gold SP",ClassReplacementTcp);
         yield return("Awakening native34 real TCP publishes grow before kind2 skill presets and persists third-stage refund once",AwakeningTcp);
     }
     private static async Task ClassChangeTcp()
@@ -517,15 +518,17 @@ internal static partial class GameplayFullFlowTests
         .U8(3).U16(14).U32(0).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
     private static async Task Barrier(Socket socket,ushort seq)
     {await LocalEntryTests.Send(socket,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,seq)).Body);}
-    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq,IReadOnlyDictionary<ushort,byte>? expectedCleared=null)
+    private static async Task<List<WirePacket>> SelectTown(Fixture f,Socket socket,ushort id,ushort seq,IReadOnlyDictionary<ushort,byte>? expectedCleared=null,uint expectedGold=0)
     {
         await LocalEntryTests.Send(socket,4,[0,0],seq);var selected=await LocalEntryTests.ReadExpected(socket,1,4,seq);
         Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(selected.Body.AsSpan(9)));await LocalEntryTests.ReadExpected(socket,0,1378,seq);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
         var initialized=await Until(socket,seq,19);
+        var replacementState=await LocalEntryTests.ReadExpected(socket,0,1141,seq);initialized.Add(replacementState);
+        Check.Bytes([f.Character.Gameplay.ClassReplacementCount,f.Character.Gameplay.Progression.GrowType>5?(byte)50:(byte)0,0,0,0,0],replacementState.Body);
         var town=initialized.Single(p=>p.Opcode==24);Check.Equal((byte)38,town.Body[0]);Check.Equal((byte)1,town.Body[1]);
         Check.Equal((ushort)450,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));
-        AssertBag(initialized.First(p=>p.Opcode==13).Body,0,checked((uint)f.Assets.Coin));
+        AssertBag(initialized.First(p=>p.Opcode==13).Body,expectedGold,checked((uint)f.Assets.Coin));
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
         AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest),expectedCleared);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
@@ -768,7 +771,7 @@ internal static partial class GameplayFullFlowTests
             TcpServer? server=null;Fixture? fixture=null;var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalRevivalModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
                 .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())))),quests))),quests)
-                .Concat(new LocalClassChangeModule(quests).Routes());
+                .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {

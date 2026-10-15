@@ -7,6 +7,7 @@ public sealed partial record LocalGameplayProfile(ImmutableArray<LocalLearnedSki
     LocalProgressionState Progression, LocalQuestState Quests, bool Initialized=false)
 {
     public static LocalGameplayProfile Empty { get; }=new([],LocalProgressionState.Empty,LocalQuestState.Empty);
+    public byte ClassReplacementCount { get; init; }
 }
 public sealed record LocalLearnedSkill(ushort Id,byte Level,ushort Slot);
 public sealed record LocalProgressionState(ulong Experience,ushort Sp,ushort Tp,byte GrowType,

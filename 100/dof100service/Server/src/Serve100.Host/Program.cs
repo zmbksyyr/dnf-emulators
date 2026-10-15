@@ -239,7 +239,8 @@ public static class Program
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
-            .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(new LocalClassChangeModule(quests).Routes());
+            .Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes())
+            .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));

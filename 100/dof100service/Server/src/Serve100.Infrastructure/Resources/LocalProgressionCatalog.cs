@@ -12,6 +12,7 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
     private ImmutableDictionary<byte,ushort>? _sp;
     private ImmutableDictionary<byte,ushort>? _tp;
     private readonly Dictionary<byte,LocalGrowthTable> _growth=[];
+    public LocalClassReplacementPolicy? ClassReplacementPolicy { get; private set; }
     public int Prepare(IEnumerable<byte> jobs)
     {
         lock(_gate)
@@ -31,7 +32,17 @@ public sealed class LocalProgressionCatalog(PvfResourceProvider resources) : ILo
         if(!_thresholds.IsDefault)return;
         var thresholds=ValidateThresholds(resources.ReadExperienceThresholds(1024*1024));
         var points=ParsePointTables(resources.ReadText("etc/sptable.etc",1024*1024));
-        _thresholds=thresholds;_sp=points.Sp;_tp=points.Tp;
+        var replacement=ParseClassReplacement(resources.ReadText("character/growup.etc",1024*1024));
+        _thresholds=thresholds;_sp=points.Sp;_tp=points.Tp;ClassReplacementPolicy=replacement;
+    }
+    public static LocalClassReplacementPolicy ParseClassReplacement(string text)
+    {
+        var levels=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"grow up change lv"));
+        var gold=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,"grow up change gold"));
+        if(levels.Length!=2 || levels[0]<1 || levels[1]<levels[0] || levels[1]>LocalProgressionRules.MaximumLevel
+            || gold.IsDefaultOrEmpty || gold.Any(value=>value<0))
+            throw new InvalidDataException("Class replacement requires a valid level range and gold table");
+        return new((byte)levels[0],(byte)levels[1],gold.Select(value=>(uint)value).ToImmutableArray());
     }
     public long ThresholdForNext(byte level)
     {lock(_gate){if(_thresholds.IsDefault)throw new InvalidOperationException("Progression tables must be prepared outside the owner");return level is 0 || level>_thresholds.Length ? long.MaxValue : _thresholds[level-1];}}

@@ -20,7 +20,7 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 /// <summary>Full-only external resource and independent Generic Host process verification. No client UI is launched.</summary>
-internal static class LocalEntryHostTests
+internal static partial class LocalEntryHostTests
 {
     // Independent synthetic reference fields. Full still reads actual PVF and
     // starts a real Host; original capture correspondence stays in external tests.
@@ -35,6 +35,7 @@ internal static class LocalEntryHostTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery",ActualResourcesAndHost);
+        yield return("Actual readonly class replacement policy and all ordinary PVF branch round trips",ClassReplacementResources);
     }
     private static async Task ActualResourcesAndHost()
     {
@@ -221,7 +222,7 @@ internal static class LocalEntryHostTests
                 ActualDefaultSkills=initial,
                 SceneIndexEvidence=new{ReferenceOrigin="Synthetic",ReferenceFrameHex=Convert.ToHexString(SyntheticSceneIndexFrame),
                     SourceRule="InitialTown sends376 zero flags before actor modes; original wire validation is external",
-                    InitialOrder="ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19",NativeLauncherOpcode=362},
+                    InitialOrder="ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19 ->classReplacement1141",NativeLauncherOpcode=362},
                 SceneCompletionEvidence=new{ReferenceOrigin="Synthetic",ReferenceCompleteHex=Convert.ToHexString(SyntheticSceneCompleteFrame),
                     ReferenceDisplayHex=Convert.ToHexString(SyntheticActorDisplayFrame),
                     SceneCompleteRawBytes=16,ActorDisplayRawBytes=26,IndependentCrcVerifiedOnTcpRead=true,ClientUI="NOT_OBSERVED"},
@@ -663,8 +664,9 @@ internal static class LocalEntryHostTests
         byte[] clearPlain=new byte[30004];clearZlib.ReadExactly(clearPlain);Check.Equal(-1,clearZlib.ReadByte());
         var clearedReader=new InitialCursor(clearPlain);clearedReader.Dword(30000);clearedReader.Zero(30000);clearedReader.End();
         var skills=await LocalEntryTests.ReadExpected(socket,0,19,sequence);AssertInitialSkills(skills.Body,initial);
+        Check.Bytes([0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1141,sequence)).Body);
         return new{Entry=entry,Sequence=sequence,InitialOrder=new[]{"ACK120","376","Mode0","Mode1","124","9","120","22","23","53","24",
-                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","19skills"},
+                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","19skills","1141replacement"},
             AckRawHex=Convert.ToHexString(ack.Raw),IndexRawHex=Convert.ToHexString(index.Raw),
             Mode0RawHex=Convert.ToHexString(mode0.Raw),Mode1RawHex=Convert.ToHexString(mode1.Raw),
             SceneCompleteRawHex=Convert.ToHexString(completed.Raw),ActorDisplayRawHex=Convert.ToHexString(display.Raw),

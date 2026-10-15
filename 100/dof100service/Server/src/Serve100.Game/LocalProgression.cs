@@ -2,6 +2,7 @@ namespace Serve100.Game;
 
 public interface ILocalProgressionCatalog
 {
+    LocalClassReplacementPolicy? ClassReplacementPolicy=>null;
     long ThresholdForNext(byte level);
     ushort SkillPointsAtLevel(byte level);
     ushort TraitPointsAtLevel(byte level)=>0;
