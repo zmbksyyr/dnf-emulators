@@ -61,6 +61,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             }
         }
         PrepareEmblemShop(supported,npcCatalog);
+        PrepareSkyCastleMerchant();
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -130,6 +131,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void RequireNpc(LocalCharacter character,uint npc)
     {
         Ready();
+        if(character.Town==40&&character.Area==7&&npc==317)
+        {RequireSkyCastleMerchant(character);return;}
         if(character.Town==40&&character.Area==3&&npc==30)
         {RequireEmblemArea(character);return;}
         if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");
