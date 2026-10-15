@@ -78,11 +78,18 @@ public static class LocalFateModule
                 // Native NPC21 fields differ from the legacy ordinary21 opaque tail.
                 // The existing entry owner rechecks the exact source/target route and lease before COMMIT.
                 var request=packet.Body.Length==21?LocalFatePackets.ReadNpcTown21(packet.Body):LocalFatePackets.ReadNpcTown24(packet.Body);
+                // Obes sends -1/-1 and zero coordinates for the return button.
+                // Resolve only that exact marker; Game still checks the actual and
+                // declared camp, level, phase, owner and the frozen NPC0 route.
+                var returnPoint=definition!.Town.Seria;
+                var target=LocalFatePackets.IsNpcReturnSentinel(request)?request with
+                    {Town=returnPoint.Town,Area=checked((byte)returnPoint.Area),X=returnPoint.X,
+                        Y=returnPoint.Y,Direction=returnPoint.Direction}:request;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
-                var effect=await context.Session.SubmitAsync(new LocalTownChangeCommand(request.Town,request.Area,request.X,request.Y,
-                    request.Direction,request.PreviousTown,request.PreviousArea){TargetNpcId=request.DestinationNpc,NativeNpc=true},token);
+                var effect=await context.Session.SubmitAsync(new LocalTownChangeCommand(target.Town,target.Area,target.X,target.Y,
+                    target.Direction,request.PreviousTown,request.PreviousArea){TargetNpcId=request.DestinationNpc,NativeNpc=true},token);
                 if(effect.Outcome is not LocalEntryOutcome outcome || outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
                     throw new ProtocolException("NPC activity town transition was not authorized");
                 var actor=LocalEntryModule.View(outcome.State.Selected!);

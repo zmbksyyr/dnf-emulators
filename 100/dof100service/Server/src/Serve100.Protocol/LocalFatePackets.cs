@@ -248,6 +248,11 @@ public static class LocalFatePackets
     {Width(body,21);return NpcTownFields(body);}
     public static LocalFateNpcTownRequest ReadNpcTown24(ReadOnlySpan<byte> body)
     {Width(body,24);Zero(body[21..]);return NpcTownFields(body);}
+    // Observed Obes return21: -1/-1 is a return marker, not a wire destination.
+    // The caller must still resolve the frozen event route and submit it to the owner.
+    public static bool IsNpcReturnSentinel(LocalFateNpcTownRequest request)
+        =>request.Town==uint.MaxValue && request.Area==byte.MaxValue && request.X==0 && request.Y==0
+            && request.Direction==5 && request.DestinationNpc==0 && request.Mode==0;
     private static LocalFateNpcTownRequest NpcTownFields(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);uint town=r.U32();byte area=r.U8();ushort x=r.U16(),y=r.U16();byte direction=r.U8();

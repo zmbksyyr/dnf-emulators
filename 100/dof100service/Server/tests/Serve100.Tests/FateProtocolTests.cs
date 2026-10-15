@@ -328,6 +328,18 @@ internal static class FateProtocolTests
         Check.Equal((ushort)450,returnedRequest.X);Check.Equal((ushort)234,returnedRequest.Y);Check.Equal(135U,returnedRequest.PreviousTown);
         Check.Equal((byte)0,returnedRequest.PreviousArea);Check.Equal(0U,returnedRequest.DestinationNpc);Check.Equal((byte)0,returnedRequest.Mode);
         Check.Equal(0U,LocalFatePackets.ReadNpcTown24([..returned,0,0,0]).DestinationNpc);
+        byte[] returnMarker=Convert.FromHexString("FFFFFFFFFF00000000058700000000000000000000");
+        var sentinel=LocalFatePackets.ReadNpcTown21(returnMarker);
+        Check.Equal(uint.MaxValue,sentinel.Town);Check.Equal(byte.MaxValue,sentinel.Area);
+        Check.True(LocalFatePackets.IsNpcReturnSentinel(sentinel));
+        Check.True(LocalFatePackets.IsNpcReturnSentinel(LocalFatePackets.ReadNpcTown24([..returnMarker,0,0,0])));
+        Check.True(!LocalFatePackets.IsNpcReturnSentinel(returnedRequest));
+        foreach(int offset in new[]{0,4,5,7,9,16})
+        {
+            var invalid=returnMarker.ToArray();invalid[offset]^=1;
+            Check.True(!LocalFatePackets.IsNpcReturnSentinel(LocalFatePackets.ReadNpcTown21(invalid)));
+        }
+        Check.Bytes(returnMarker,sentinel.CompleteBody.ToArray());
         Check.Equal(true,LocalFatePackets.IsNpcActivityTownRequest(body,135,400001286));
         Check.Equal(true,LocalFatePackets.IsNpcActivityTownRequest(native,135,400001286));
         Check.Equal(true,LocalFatePackets.IsNpcActivityTownRequest(returned,135,400001286));
