@@ -96,6 +96,61 @@ Write-Output ('Synthetic compilation: ' + $Mode)
     Assert-Fixture ((Get-LocalCandidateFileHash $hostFile) -ceq $hostHash) 'Atomic installation failure did not restore previous artifacts'
     Assert-Fixture ((Get-LocalCandidateFileHash $receiptFile) -ceq $receiptHash) 'Atomic installation failure changed the receipt'
     $passed++; Write-Output 'PASS: receipt replacement failure rolls back installed artifacts'
+    $copyCandidate = Join-Path $run 'copy-source'
+    [void](Invoke-LocalCandidateGit $fixture @('worktree', 'add', '--detach', $copyCandidate, 'HEAD'))
+    $originalHash = ${function:Get-LocalCandidateFileHash}
+    try {
+        $beforeCopy = Get-LocalCandidateSourceState $fixture
+        Write-Fixture 'Server/src/example.cs' 'edited between manifest and copy'
+        $copied = Copy-LocalCandidateSource $beforeCopy $copyCandidate
+        Assert-Fixture ($copied.SourceDigest -eq (Get-LocalCandidateSourceState $fixture).SourceDigest) 'Retry did not freeze the updated source'
+        Assert-Fixture ([IO.File]::ReadAllText((Join-Path $copyCandidate 'Server/src/example.cs')) -ceq 'edited between manifest and copy') 'Retry copied stale source'
+        $passed++; Write-Output 'PASS: source edited between manifest and copy automatically refreezes'
+
+        Write-Fixture 'Server/src/stale.cs' 'untracked before rename'
+        $beforeCopy = Get-LocalCandidateSourceState $fixture
+        $script:copyTrigger = Join-Path $copyCandidate 'Server/src/stale.cs'
+        $script:copyChanges = 0
+        $script:copyFault = 'Rename'
+        function Get-LocalCandidateFileHash([string]$Path) {
+            $hash = & $originalHash $Path
+            if ([IO.Path]::GetFullPath($Path) -eq [IO.Path]::GetFullPath($script:copyTrigger)) {
+                $script:copyChanges++
+                if ($script:copyFault -eq 'Rename') {
+                    [IO.File]::Delete((Join-Path $fixture 'Server/src/stale.cs'))
+                    Write-Fixture 'Server/src/renamed.cs' 'untracked after rename'
+                    Write-Fixture 'Server/src/example.cs' 'same snapshot as renamed file'
+                } elseif ($script:copyFault -eq 'Continuous') {
+                    Write-Fixture 'Server/src/example.cs' ('concurrent edit ' + $script:copyChanges)
+                } else { throw [UnauthorizedAccessException]::new('synthetic denied destination') }
+            }
+            return $hash
+        }
+        $copied = Copy-LocalCandidateSource $beforeCopy $copyCandidate
+        Assert-Fixture ($script:copyChanges -eq 1 -and ![IO.File]::Exists((Join-Path $copyCandidate 'Server/src/stale.cs'))) 'Retry retained a removed untracked file'
+        Assert-Fixture ([IO.File]::ReadAllText((Join-Path $copyCandidate 'Server/src/renamed.cs')) -ceq 'untracked after rename') 'Retry missed an added source file'
+        Assert-Fixture ($copied.SourceDigest -eq (Get-LocalCandidateSourceState $fixture).SourceDigest) 'Rename retry mixed source versions'
+        $passed++; Write-Output 'PASS: edits and untracked rename during copy retry the complete manifest without stale files'
+
+        $script:copyTrigger = Join-Path $copyCandidate 'Server/src/example.cs'
+        $script:copyChanges = 0; $script:copyFault = 'Continuous'
+        $refused = $false
+        try { Copy-LocalCandidateSource (Get-LocalCandidateSourceState $fixture) $copyCandidate | Out-Null }
+        catch { $refused = $_.Exception.Message.Contains('Source kept changing during 5 snapshot attempts') }
+        Assert-Fixture ($refused -and $script:copyChanges -eq 5) 'Continuous edits did not stop at the snapshot retry boundary'
+        Assert-Fixture ((& $originalHash $hostFile) -ceq $hostHash -and (& $originalHash $receiptFile) -ceq $receiptHash) 'Failed copy changed the installed artifacts or receipt'
+        $passed++; Write-Output 'PASS: continuous edits stop before compilation and preserve the installed version'
+
+        $script:copyChanges = 0; $script:copyFault = 'Denied'; $refused = $false
+        try { Copy-LocalCandidateSource (Get-LocalCandidateSourceState $fixture) $copyCandidate | Out-Null }
+        catch { $refused = $_.Exception.Message.Contains('synthetic denied destination') }
+        Assert-Fixture ($refused -and $script:copyChanges -eq 1) 'A permissions failure was retried or hidden as a source edit'
+        $passed++; Write-Output 'PASS: unrelated permission failures retain their original error without retry'
+    } finally {
+        Set-Item Function:\Get-LocalCandidateFileHash $originalHash
+        Assert-LocalCandidateNoReparse $run $copyCandidate
+        [void](Invoke-LocalCandidateGit $fixture @('worktree', 'remove', '--force', $copyCandidate))
+    }
     [IO.File]::WriteAllText((Join-Path $run 'result.json'), ([ordered]@{ Passed = $passed; Failed = 0; Fixture = 'Synthetic'; ClientUI = 'NOT_OBSERVED' } | ConvertTo-Json), $utf8)
     Write-Output ('Local candidate tests: ' + $passed + '/'+ $passed + '; evidence=' + $run)
 } finally {

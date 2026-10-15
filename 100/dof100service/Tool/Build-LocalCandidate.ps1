@@ -202,6 +202,58 @@ function Assert-LocalCandidateBuildReady($Snapshot, $Deployment) {
     }
 }
 
+function Copy-LocalCandidateSource($Initial, [string]$Candidate) {
+    # Reuse this private checkout across retries; never restart compilation for
+    # a main-checkout edit after a complete snapshot has already been frozen.
+    $known = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    $names = Invoke-LocalCandidateGit $Candidate @('ls-files', '--cached', '-z', '--', '.')
+    foreach ($name in $names.Split([char[]]@([char]0), [StringSplitOptions]::RemoveEmptyEntries)) { [void]$known.Add($name.Replace('\', '/')) }
+    $sourceRoot = $Initial.Root
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            if ($attempt -gt 1) { $Initial = Get-LocalCandidateSourceState $sourceRoot }
+            $wanted = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+            foreach ($record in $Initial.Files) { [void]$wanted.Add($record.Path) }
+            # Include prior copied untracked files so a removed/renamed source
+            # cannot survive in the candidate from an unsuccessful attempt.
+            foreach ($relative in $known) {
+                if (!$wanted.Contains($relative) -or !(Test-LocalCandidateSourcePath $relative)) {
+                    $target = Get-LocalCandidateChildPath $Candidate $relative
+                    if ([IO.Directory]::Exists($target)) { throw ('Refusing to remove a candidate source directory: ' + $relative) }
+                    if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
+                }
+            }
+            foreach ($record in $Initial.Files) {
+                [void]$known.Add($record.Path)
+                $target = Get-LocalCandidateChildPath $Candidate $record.Path
+                if (!$record.Exists) {
+                    if ([IO.Directory]::Exists($target)) { throw ('Refusing to remove a candidate source directory: ' + $record.Path) }
+                    if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
+                    continue
+                }
+                $source = Get-LocalCandidateChildPath $sourceRoot $record.Path
+                [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+                Assert-LocalCandidateNoReparse $Candidate $target
+                [IO.File]::Copy($source, $target, $true)
+                if ((Get-LocalCandidateFileHash $target) -ne $record.SHA256) { throw ('Source changed while copying the candidate: ' + $record.Path) }
+            }
+            Assert-LocalCandidateSourceFrozen $Initial
+            return $Initial
+        } catch {
+            $failure = $_.Exception
+            while ($failure.InnerException) { $failure = $failure.InnerException }
+            $code = $failure.HResult -band 0xffff
+            $race = $failure.Message.StartsWith('Source changed while copying the candidate: ') -or
+                $failure.Message.StartsWith('Source snapshot changed: ') -or
+                ($failure -is [IO.IOException] -and $code -in @(2,3,32,33))
+            if (!$race) { throw }
+            if ($attempt -eq 5) { throw ('Source kept changing during 5 snapshot attempts; no compilation or installation was performed. Retry after current edits finish. Last conflict: ' + $failure.Message) }
+            Write-Host ('源码在复制期间发生变化，正在重新冻结候选（'+($attempt+1)+'/5）；尚未开始编译。')
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
 function Assert-LocalCandidateStoppedDataBackup([string]$Root, [string]$Backup) {
     # Callers hold the existing LocalRun lifecycle lock. This is a deployment
     # prerequisite for the default database, not an online maintenance API.
@@ -374,33 +426,7 @@ try {
     [void](Invoke-LocalCandidateGit $initial.Root @('worktree', 'add', '--detach', $candidate, $initial.SourceCommit))
     Assert-LocalCandidateNoReparse $run $candidate
 
-    # Remove HEAD entries absent from the current index, plus tracked private
-    # outputs. This also handles staged removals and renames before overlaying.
-    $wanted = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-    foreach ($record in $initial.Files) { [void]$wanted.Add($record.Path) }
-    $candidateNames = Invoke-LocalCandidateGit $candidate @('ls-files', '--cached', '-z', '--', '.')
-    foreach ($relative in $candidateNames.Split([char[]]@([char]0), [StringSplitOptions]::RemoveEmptyEntries)) {
-        $relative = $relative.Replace('\', '/')
-        $target = Get-LocalCandidateChildPath $candidate $relative
-        if (!$wanted.Contains($relative) -or !(Test-LocalCandidateSourcePath $relative)) {
-            if ([IO.Directory]::Exists($target)) { throw ('Refusing to recursively remove a candidate tracked directory: ' + $relative) }
-            if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
-        }
-    }
-    foreach ($record in $initial.Files) {
-        $target = Get-LocalCandidateChildPath $candidate $record.Path
-        if (!$record.Exists) {
-            if ([IO.Directory]::Exists($target)) { throw ('Refusing to recursively remove a deleted source directory: ' + $record.Path) }
-            if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
-            continue
-        }
-        $source = Get-LocalCandidateChildPath $initial.Root $record.Path
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-        Assert-LocalCandidateNoReparse $candidate $target
-        [IO.File]::Copy($source, $target, $true)
-        if ((Get-LocalCandidateFileHash $target) -ne $record.SHA256) { throw ('Source changed while copying the candidate: ' + $record.Path) }
-    }
-    Assert-LocalCandidateSourceFrozen $initial
+    $initial = Copy-LocalCandidateSource $initial $candidate
     $snapshot = Get-LocalCandidateSourceState $candidate
     [IO.File]::WriteAllText((Get-LocalCandidateChildPath $run 'source-snapshot.json'),
         ([ordered]@{ Schema = 1; SourceCommit = $initial.SourceCommit; SourceDigest = $initial.SourceDigest; Files = $initial.Files; CandidateDigest = $snapshot.SourceDigest; Deployment = $deployment } | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
