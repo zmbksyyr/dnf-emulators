@@ -159,11 +159,11 @@ public static class LocalEntryPackets
     }
     public static bool IsSupportedCreateOptions(byte job,ReadOnlySpan<byte> options)
     {
-        // Independently recorded C2S5 body (job0) has this exact twelve-byte
+        // Independently recorded C2S5 bodies (job0 and job2) have this exact twelve-byte
         // opaque tail. It is not a recovered grammar for gender/grow type/etc.
         // Empty tails retain the fixed fae local request form; every other
         // nonempty value remains PENDING and must be rejected by the owner.
-        return job<=15 && (options.IsEmpty || job==0
+        return job<=15 && (options.IsEmpty || job is 0 or 2
             && options.SequenceEqual(new byte[]{0,0,0,0,0,0,255,0,1,0,0,0}));
     }
     public static LocalSelectCharacterRequest ReadSelectRequest(ReadOnlySpan<byte> body)

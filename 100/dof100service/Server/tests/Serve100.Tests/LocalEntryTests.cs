@@ -21,7 +21,7 @@ namespace Serve100.Tests;
 /// <summary>Real loopback TCP with synthetic resource templates; these tests do not observe the DNF UI.</summary>
 internal static partial class LocalEntryTests
 {
-    // Source-defined job0 options; test identities and complete vectors are independently synthetic.
+    // Recorded job0/job2 options; test identities and complete vectors are independently synthetic.
     private static readonly byte[] KnownCreateOptions=[0,0,0,0,0,0,255,0,1,0,0,0];
     private static readonly byte[] SyntheticExit=ProtocolTests.Sample("synthetic_C2S_exit.bin");
     private static readonly byte[] SyntheticQuestRequest=ProtocolTests.Sample("synthetic_C2S_quest.bin");
@@ -63,6 +63,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry real TCP channel account create select town exit reconnect and restart",RoundTrip);
         yield return("Local entry real TCP split and coalesced requests preserve order and complete diagnostics",SplitAndCoalesced);
         yield return("Local entry real TCP invalid names options jobs and phases leave characters unchanged",Invalid);
+        yield return("Local entry male gunner native create tail accepts available name and preserves duplicate rejection on reconnect",GunnerCreate);
         yield return("Local entry source-derived empty roster probe rejects once with original sample PENDING",EmptyRosterProbe);
         yield return("Local entry real TCP 32 slots dense roster indices and fixed local database ownership",CapacityAndRosterOwnership);
         yield return("Local entry real SQLite create prepare and deferred COMMIT failures roll back owner publication",CreateRollback);
@@ -81,9 +82,17 @@ internal static partial class LocalEntryTests
         byte[] body=CreateBody("ENTRYA");var create=LocalEntryPackets.ReadCreateRequest(body);
         Check.Equal((byte)0,create.Job);Check.Equal("ENTRYA",create.Name);Check.Bytes(KnownCreateOptions,create.Options);
         Check.True(LocalEntryPackets.IsSupportedCreateOptions(0,create.Options));
+        Check.True(LocalEntryPackets.IsSupportedCreateOptions(2,create.Options));
         Check.True(!LocalEntryPackets.IsSupportedCreateOptions(1,create.Options));
         var changed=(byte[])KnownCreateOptions.Clone();changed[0]=1;
         Check.True(!LocalEntryPackets.IsSupportedCreateOptions(0,changed));
+        for(int i=0;i<KnownCreateOptions.Length;i++)
+        {
+            var invalid=(byte[])KnownCreateOptions.Clone();invalid[i]^=1;
+            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,invalid));
+        }
+        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions[..^1]));
+        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([0,0]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadCreateRequest([0,31,0,0,0]));
@@ -643,6 +652,35 @@ internal static partial class LocalEntryTests
     // speedU16. This input axis is not the stored scene direction control.
     internal static byte[] Position(ushort x,ushort y=346,byte gridDirection=5,ushort speed=100)=>new PacketWriter(7).U16(x).U16(y).U8(gridDirection).U16(speed).Bytes();
 
+    private sealed class GunnerTemplates : ILocalCharacterTemplates
+    {
+        public LocalCharacterTemplate? Get(byte job)=>job==2?new SyntheticTemplates().Get(0)! with {Job=2}:null;
+    }
+    private static async Task GunnerCreate()
+    {
+        await using var f=await Fixture.Create(templates:new GunnerTemplates());
+        using(var socket=await Open(f))
+        {
+            await List(socket);
+            await Send(socket,692,NameBody("GUNNER"),2);Check.Bytes([1],(await ReadExpected(socket,1,692,2)).Body);
+            // Independent synthetic identity with the complete observed job2 shape.
+            byte[] body=Convert.FromHexString("020600000047554E4E4552000000000000FF0001000000");
+            var invalid=(byte[])body.Clone();invalid[^1]=1;
+            await Send(socket,5,invalid,3);Check.Bytes([0,18],(await ReadExpected(socket,1,5,3)).Body);
+            Check.Equal(0L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+            await Send(socket,5,body,4);Check.Equal((byte)1,(await ReadExpected(socket,1,5,4)).Body[0]);
+            AssertRoster(await ReadExpected(socket,0,2,4),1,"GUNNER");
+            Check.Equal(2L,Scalar(f.Database,"SELECT job FROM local_entry_characters"));
+            await Send(socket,692,NameBody("GUNNER"),5);Check.Bytes([0,20],(await ReadExpected(socket,1,692,5)).Body);
+            await Send(socket,5,body,6);Check.Bytes([0,18],(await ReadExpected(socket,1,5,6)).Body);
+            Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+        }
+        using var reconnect=await Open(f);AssertRoster(await List(reconnect),1,"GUNNER");
+        await Send(reconnect,4,[0,0],7);Check.Equal((byte)1,(await ReadExpected(reconnect,1,4,7)).Body[0]);
+        await ReadExpected(reconnect,0,1378,7);
+        Check.Equal((byte)2,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
+    }
+
     private static async Task RoundTrip()
     {
         string database;
@@ -1102,7 +1140,7 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1113,7 +1151,7 @@ internal static partial class LocalEntryTests
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                     AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},
                 RouteRegistry.Foundation(arcadeCatalog is null?module.Routes():LocalArcadeModule.Routes(module.Routes()),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,new SyntheticTemplates(),towns);
+                ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns);
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);
                     var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;

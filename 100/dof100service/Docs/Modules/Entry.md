@@ -14,6 +14,8 @@
 
 创建从实际模板生成保存属性及资源hash。选角、位置和退出以存档为准；资源变化不默认重算玩家属性。账号lease和角色revision约束保存，旧owner不能覆盖新登录数据。
 
+普通男神枪手（job2）创建已接入本版实测的12字节选项尾，与job0的已知尾一致；仍从job2实际资源模板初始化，不因创建画面的职业预览直接授予转职或觉醒。姓名检查692只检查名称资格，创建5还检查职业模板及选项；未知选项仍拒绝。重名保护在实际创建事务中再次校验，不能用先前名字可用的结果替代。
+
 ## 接口与事务
 
 ILocalEntryStore定义初始化、查询、PrepareLogin、PrepareCreate、PrepareSave和ReleaseOwner。prepared write拥有连接/事务及Proposed快照；GameSession确定COMMIT后一次发布，Host随后组织回复。提交后发送失败，重连读取已提交结果；未知COMMIT退休该owner并保留原异常。
