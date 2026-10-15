@@ -50,6 +50,9 @@ internal static class QuestTicketResourceTests
             var ticket=LocalQuestTicketResources.Parse(row.Item,resources.ReadText(path,1024*1024),resources.Probe(path).Sha256);
             Check.Equal(130u,ticket.NativeAction);Check.True(!ticket.ActionPacket);
             Check.True(ticket.Arguments.Contains(row.First)&&ticket.Arguments.Contains(row.Last));
+            var terminal=quests.TicketQuests.Single(q=>q.Id==row.Last);
+            Check.Equal("slot expansion",terminal.RewardType);
+            Check.Equal(row.Last==649?0:row.Last==650?1:2,terminal.RewardArguments.Single());
             var partial=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(row.First,1)}}};
             Check.True(LocalQuestTicketRules.EquipmentSlotCandidates(partial,quests).Contains(row.Last));
             var completion=LocalQuestTicketRules.Complete(c,ticket,quests.TicketQuests,new NoSkills());
@@ -62,6 +65,7 @@ internal static class QuestTicketResourceTests
         }
         Check.Bytes(LocalQuestsPackets.Available(100,[]),Manual(c));
         Check.Equal(6,c.Gameplay.Quests.Cleared.Count);
+        Check.Equal((byte)0x13,LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests));
         return Task.CompletedTask;
     }
 

@@ -85,7 +85,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
         FatigueLimit:c.Gameplay.Progression.FatigueLimit,
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
-        {Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray()});
+        {Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)});
     private static byte[] Stats(LocalCharacterStats s)
     {
         return LocalEntryPackets.Stats(new LocalStatsView(checked((uint)s.Get("hp_max")),checked((uint)s.Get("mp_max")),

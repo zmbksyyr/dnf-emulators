@@ -16,6 +16,7 @@ internal static class QuestTicketProtocolTests
         yield return("Quest ticket native507 nineteen-byte fields ACK tails and1422 template boundary",Wire);
         yield return("Quest ticket routes preserve communicator239 and past1422 zero and adapt every owner field",Routes);
         yield return("Quest ticket Host publishes ACK before committed projections and keeps preview rejection and send failure bounded",Projection);
+        yield return("Equipment unlock facts survive profile reload and project native masks in both actor formats",SlotUnlockProjection);
     }
     private static Task Wire()
     {
@@ -120,6 +121,7 @@ internal static class QuestTicketProtocolTests
             {(1,507),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53)}));
         Check.Bytes(Convert.FromHexString("0169000082000000"),frames[0].Body);
         Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
+        Check.Equal((byte)1,frames[2].Body[127]); // Committed649 unlocks support immediately after ACK507.
         Check.True(frames.All(f=>f.Compressed?f.Opcode==356&&f.Sequence==0:f.Sequence==Sequence));
         Check.True(frames.Single(f=>f.Opcode==356).Compressed);Check.True(frames.All(f=>f.Opcode!=34));
 
@@ -145,5 +147,34 @@ internal static class QuestTicketProtocolTests
         Check.Equal(0,frames.Count);owner.Status=LocalQuestTicketStatus.LeaseLost;
         await Check.ThrowsAsync<ProtocolException>(async()=>await handlers.Routes[507].HandleAsync(packet,context,default));
         Check.Equal(0,frames.Count);
+    }
+
+    private static Task SlotUnlockProjection()
+    {
+        var c=Facts(Guid.NewGuid()).Account.Selected!;
+        foreach(byte mask in new byte[]{0,1,2,3,16,17,18,19})
+        {
+            // Level100 and the first halves alone must not unlock equipment.
+            var cleared=ImmutableDictionary<ushort,byte>.Empty.Add(674,1).Add(675,1).Add(2635,1).Add(999,1);
+            if((mask&1)!=0)cleared=cleared.Add(649,1);
+            if((mask&2)!=0)cleared=cleared.Add(650,1);
+            if((mask&16)!=0)cleared=cleared.Add(2636,1);
+            var profile=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=cleared}};
+            string stored=System.Text.Json.JsonSerializer.Serialize(profile);
+            var restored=System.Text.Json.JsonSerializer.Deserialize<LocalGameplayProfile>(stored)!;
+            var view=LocalEntryModule.View(c with {Level=100,Gameplay=restored});
+            Check.Equal(mask,view.EquipmentSlotMask);
+            foreach(bool full in new[]{false,true})
+            {
+                var expected=LocalEntryPackets.Mode1(view with {EquipmentSlotMask=0},full);
+                Check.Equal((byte)0,expected[127]);expected[127]=mask;
+                Check.Bytes(expected,LocalEntryPackets.Mode1(view,full));
+            }
+            var mode3=LocalEntryPackets.Mode3(view with {EquipmentSlotMask=0});
+            Check.Equal((byte)0,mode3[119]);mode3[119]=mask;
+            Check.Bytes(mode3,LocalEntryPackets.Mode3(view));
+            Check.Equal(stored,System.Text.Json.JsonSerializer.Serialize(restored));
+        }
+        return Task.CompletedTask;
     }
 }

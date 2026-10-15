@@ -44,6 +44,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public LocalCreatureView? Pet { get; init; }
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
+    public byte EquipmentSlotMask { get; init; }
 }
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
 
@@ -360,7 +361,7 @@ public static class LocalEntryPackets
     public static byte[] Mode1(LocalCharacterView character,bool full=false)
     {
         Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(0).U8(0).Raw(new byte[16])
-            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
+            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[]);
         // Binding retains the existing actor; full creates the saved weapon.
         writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255);
@@ -372,7 +373,7 @@ public static class LocalEntryPackets
     public static byte[] Mode3(LocalCharacterView character)
     {
         Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(0).U8(0).Raw(new byte[8])
-            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(0);
+            .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,Equipment(character));
         return writer.U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)

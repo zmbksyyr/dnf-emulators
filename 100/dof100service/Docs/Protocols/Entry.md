@@ -2,6 +2,8 @@
 
 当前actor Mode1的累计经验位于body偏移23，Mode3位于偏移15，均为U64；技能树、属性块及条件尾按完整宽度顺延。原生消费者与NOTI37的U64读取由匹配客户端原始字节及独立向量核对。后端必须与包含经验兼容的资源工具成对使用，恢复启动器旧EXP32 shim覆盖的两处原生读取；安装证明和游戏内经验条验收分别记录。存储兼容旧U32 JSON数值，不改历史任务/死亡单笔U32奖励收据。
 
+Mode1/Mode3在92字节stats后紧接U8装备栏解锁掩码，正文偏移分别127/119；后续装备数量及条件尾不移位。辅助、魔法石、耳环分别为0x01、0x02、0x10，全开是0x13，不能将PVF奖励参数2直接当作bit2。匹配SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000的消费者RVA0374C665/0374DCEE读取经验，0374C66D/0374DCF6读取stats；随后0374C67F/0374DD0A读1字节，经虚表+19A0得到属性对象并写入+1E8。装备窗口0397ECA0按UI槽10/11/13检查该字段的1/2/10hex，再分别定位674→649、675→650、2635→2636任务，直接证实位与部位的对应关系。原始字节切片保存于仓库外`rea-runtime/analysis/equipment-unlock-20261016`；REA doctor仍因Node版本及完整JDK21缺失失败，采用Capstone原字节分析，未宣称Ghidra或客户端UI通过。
+
 入口：Host/LocalEntryModule.cs、Protocol/LocalEntryPackets.cs、Protocol/ChannelProtection.cs（均在Server/src对应项目）。语义见[Entry](../Modules/Entry.md)。下表为Game C2S class1的包体，帧头不计入长度；名称GB18030块使用U32字节长度前缀，按PacketReader.Block读取。
 
 游戏选项：C2S/class1/197严格为`U32(372)+372字节`，包含186个U16，普通攻击连发位于索引52（块内偏移104）。原生保存按钮RVA04A3E695..04A3E6BB读取复选框15、设置配置52并调用036CCEF0；发送器036CCF09..036CCF38生成197和完整块。本地2026-10-15抓包也观察到376字节保存体，旧实现将其视作UnsupportedOpcode。

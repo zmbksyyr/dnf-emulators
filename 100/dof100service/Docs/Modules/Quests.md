@@ -16,6 +16,8 @@
 
 协议与原生证据见[完成券协议](../Protocol.md#任务完成券507与预检1422)。代码测试和实际PVF探针不代表客户端UI通过，开盒、各类完成券提示、装备栏与技能界面由用户游戏内验收。
 
+装备栏解锁以终点任务649（辅助）、650（魔法石）、2636（耳环）的持久完成标志为唯一事实，由[解锁投影规则](../../Server/src/Serve100.Game/LocalEquipmentSlotRules.cs)生成原生掩码0x01/0x02/0x10。完成前半段、持有券或单纯升到100级不会解锁。角色Mode1/Mode3均发送该掩码，不再固定发送0；完成券成功后的既有Mode1立即同步，选角、重连、换装及其他角色属性刷新沿统一View保留解锁。此前已经扣券并完成终点任务的存档无需写库修补或再次扣券，重新登录即可投影已有资格。原生字段依据见[角色协议](../Protocols/Entry.md)。
+
 任务状态与技能、成长、邮箱保存在同一 `LocalCharacter.Gameplay`。当前接入接受31、放弃32、条件回调33、完成34，以及下述完成过去任务1422/1449；任务材料扣除、奖励、经验升级、SP和有限觉醒变化共同提交到共享资产事务。城镇与副本领取的资格分别核对。
 
 入口：[任务领域与执行器](../../Server/src/Serve100.Game/LocalQuests.cs)、[只读PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalQuestCatalog.cs)、[Host](../../Server/src/Serve100.Host/LocalQuestsModule.cs)、[协议](../../Server/src/Serve100.Protocol/LocalQuestsPackets.cs)和[共同执行合同](../../Server/src/Serve100.Game/LocalGameplayExecution.cs)。
