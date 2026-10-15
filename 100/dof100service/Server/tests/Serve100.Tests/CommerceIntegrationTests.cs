@@ -40,6 +40,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Commerce real file SQLite gold/CERA grant rollback and bounded immediate replay",Storage);
         yield return("Mail real SQLite delivery/claim UID gold receipt rollback deletion and restart",Mail);
         yield return("Commerce real TCP17B NPC purchase171B ACK wallet full bag and reconnect",Tcp);
+        yield return("Town commerce real TCP regional buy single batch sale wrong shop replay and reconnect",TownShopTcp);
         yield return("Mail real TCP open153 summary claim95 state134 and committed wallet inventory",MailTcp);
         yield return("Player mail real TCP94/315/324 cross-character debit escrow reconnect and full64bit claim",PlayerMailTcp);
         yield return("Quests real TCP town and completion clearflags retain marker16 and independent native plaintext",QuestProjectionTcp);

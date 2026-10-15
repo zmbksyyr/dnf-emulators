@@ -66,7 +66,7 @@ internal static class TestSelection
         ["quests"]=["QuestDungeonCompletionTests","QuestCallbackReplayTests","QuestCinematicTests","LocalGameplayRulesTests"],
         ["dungeon"]=["GranForestTests","DungeonCombatTests","LocalDungeonSettlementTests","LocalDungeonSelectionReturnTests","DungeonDropProtocolTests","DungeonDropTests","DungeonDropResourceTests","DungeonDropIntegrationTests","LocalDungeonCardRewardCatalogTests","DungeonPassiveCombatTests","RevivalMigrationTests"],
         ["assets"]=["AssetsTests","EquipmentAssetsTests","GameplayAssetsTests","SharedMaterialStorageTests","SharedMaterialRulesTests","SharedMaterialSourcesTests","SharedMaterialResourceTests","EmblemResourceTests","EmblemPurchaseTests","AssetCarryingTests","InventoryExpansionTests","RewardCarryingTests","LocalWeaponTests","SpecialAssetsTests","SpecialAssetsIntegrationTests"],
-        ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests"],
+        ["commerce"]=["CommerceTests","CommerceIntegrationTests","DungeonCommerceTests","WestCoastSaleTests","TownCommerceTests"],
         ["mail"]=["PlayerMailTests","MailboxManagementTests"],
         ["storage"]=["DatabaseMigrationTests","SqlitePathBoundaryTests","CommitDiagnosticTests","SharedBoundaryTests","RevivalMigrationTests"],
         ["resources"]=["ResourceCacheTests","ResourceProfileTests","LocalTownResourceTests","DungeonDropResourceTests","InputPreflightTests"],

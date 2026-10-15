@@ -521,18 +521,23 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         bool includeEventVariants = true)
     {
         if (PhaseExempt(area.Key)) return [area.Path];
-        int? completed = null;
         var rules = snapshot.Phases[area.Key.Town];
-        if (character is not null)
-            foreach (var rule in rules)
-                if (rule.Kind == "completed quest" && rule.Index > -1 && rule.Id <= ushort.MaxValue
-                    && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)rule.Id) != 0) completed = rule.Index;
+        int? completed = CompletedPhase(rules,character);
         string Variant(int index) => index < 0 || area.Phases.IsEmpty ? area.Path
             : index < area.Phases.Length ? area.Phases[index] : $"unavailable-phase/{area.Key.Town}/{area.Key.Area}/{index}";
         return completed is { } selected ? [Variant(selected)]
             : !includeEventVariants ? [area.Path]
             : rules.Where(rule => rule.Kind is "by event" or "depend townarea event").Select(rule => Variant(rule.Index))
                 .Prepend(area.Path).Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+    private static int? CompletedPhase(ImmutableArray<PhaseRule> rules,LocalCharacter? character)
+    {
+        int? result=null;
+        if(character is not null)
+            foreach(var rule in rules)
+                if(rule.Kind=="completed quest" && rule.Index>-1 && rule.Id<=ushort.MaxValue
+                    && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)rule.Id)!=0)result=rule.Index;
+        return result;
     }
     private static bool PhaseExempt(AreaKey key) => key == Home || key.Area == 0 && PhaseExemptAreaZero.Contains(key.Town);
     private static bool RoomReturnSource(Snapshot snapshot, AreaKey source) =>

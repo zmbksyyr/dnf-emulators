@@ -82,6 +82,8 @@ internal static class Program
                 .Concat(Group(nameof(EmblemResourceTests),EmblemResourceTests.Cases()))
                 .Concat(Group(nameof(EmblemPurchaseTests),EmblemPurchaseTests.Cases()))
                 .Concat(Group(nameof(WestCoastSaleTests),WestCoastSaleTests.Cases()))
+                .Concat(Group(nameof(TownCommerceTests),TownCommerceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(TownCommerceTests),TownCommerceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(WestCoastSaleTests),WestCoastSaleTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(EmblemResourceTests),EmblemResourceTests.FullCases()):[])
                 .Concat(Group(nameof(SharedMaterialResourceTests),SharedMaterialResourceTests.Cases()))

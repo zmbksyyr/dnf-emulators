@@ -22,9 +22,9 @@ internal static class WestCoastSaleTests
     {
         var texts=new Dictionary<string,string>
         {
-            ["town/local.twn"]="[area]\n0 `local.map`\n[need level]\n1\n[/area]\n",
+            ["town/local.twn"]="[area]\n0 `local.map`\n[permission]\n[need level]\n1\n[/permission]\n[/area]\n",
             ["map/local.map"]="[NPC]\n[/NPC]\n",
-            ["town/west.twn"]="[area]\n7 `west.map`\n[need level]\n17\n[need quest]\n3161\n[/need quest]\n[phase]\n"+
+            ["town/west.twn"]="[area]\n7 `west.map`\n[permission]\n[need level]\n17\n[need quest]\n3161\n[/need quest]\n[/permission]\n[phase]\n"+
                 string.Join(" ",Enumerable.Range(0,7).Select(i=>$"`phase{i}.map`"))+"\n[/phase]\n[/area]\n"+
                 string.Join("\n",Enumerable.Range(0,7).Select(i=>$"[phase shift]\n[condition]\n"+
                     (i<4?$"`[completed quest]` {new[]{6352,12151,12301,12312}[i]}":$"`[depend townarea event]` {i-3}")+$"\n[phase Index]\n{i}\n[/phase shift]\n")),
@@ -56,9 +56,9 @@ internal static class WestCoastSaleTests
             Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(id,1)}}},317));
         Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(c,100000425));
         foreach(var (path,oldText,newText) in new[]{("map/west.map","317","100000425"),("map/west.map","544 119 0","544 119 0 [condition] 1"),
-            ("npc/machine.npc","95","96"),("itemshop/machine.shp","317","318"),("town/west.twn","3161","3160"),
-            ("town/west.twn","6352","6353"),("town/west.twn","[phase Index]\n6","[phase Index]\n7")})
-            Check.Throws<InvalidDataException>(()=>Fixture(t=>t[path]=t[path].Replace(oldText,newText,StringComparison.Ordinal)).RequireNpc(c,317));
+            ("npc/machine.npc","95","96"),("itemshop/machine.shp","317","318"),("town/west.twn","3161","3160")})
+            Check.Throws<InvalidDataException>(()=>Fixture(t=>t[path]=t[path].Replace(oldText,newText,StringComparison.Ordinal)).RequireSale(c,317,95));
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,317,96));
         return Task.CompletedTask;
     }
     private static async Task Sale()

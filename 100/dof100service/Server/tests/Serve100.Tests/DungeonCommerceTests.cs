@@ -138,7 +138,7 @@ internal static class DungeonCommerceTests
         {
             var texts=new Dictionary<string,string>
             {
-                ["town/catalog.twn"]="[area]\n0 `catalog.map`\n[need level]\n1\n[/area]\n",
+                ["town/catalog.twn"]="[area]\n0 `catalog.map`\n[permission]\n[need level]\n1\n[/permission]\n[/area]\n",
                 ["map/catalog.map"]="[NPC]\n[/NPC]\n",
                 ["npc/delilah.npc"]="[role]\n"+role+"\n[/role]\n[visible on dungeon clear]\n"+clearFlag+"\n",
                 ["itemshop/delilah.shp"]="[NPC]\n"+boundNpc+"\n[type]\n`[weapon shop]`\n[sell info]\n[item list]\n"

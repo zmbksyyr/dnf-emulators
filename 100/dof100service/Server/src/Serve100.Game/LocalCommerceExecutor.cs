@@ -184,7 +184,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     next=LocalAssetMutations.PlanChange(account,before,[],cashGrants.ToImmutable(),new(Coin:coinCredit,Cera:-cashDebit),nextCharacter:nextCharacter)
                         with {CashPurchases=purchases};status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
-                    if(dungeonRoom is null)catalog.RequireNpc(character,sale.Npc);
+                    if(dungeonRoom is null)catalog.RequireSale(character,sale.Npc,sale.Shop);
                     if(sale.Rows.IsDefault || sale.Rows.Length is <1 or >255 || sale.Rows.Select(r=>(r.List,r.Slot)).Distinct().Count()!=sale.Rows.Length)throw new InvalidDataException("Sale sources invalid or repeated");
                     var debits=ImmutableArray.CreateBuilder<LocalAssetDebit>();long credit=0;
                     foreach(var line in sale.Rows)
@@ -196,7 +196,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     }
                     next=LocalAssetMutations.PlanChange(account,before,debits.ToImmutable(),[],new(Gold:credit));status=LocalCommerceStatus.Sold;break;
                 case LocalDisassembleCommand dis:
-                    catalog.RequireNpc(character,dis.Npc);
+                    catalog.RequireDisassembly(character,dis.Npc);
                     if(dis.List!=0 || dis.Tool!=ushort.MaxValue || dis.Slots.IsDefault || dis.Slots.Length is <1 or >56 || dis.Slots.Distinct().Count()!=dis.Slots.Length)
                         throw new InvalidDataException("Unsupported NPC disassembly list/tool/source");
                     var consumes=ImmutableArray.CreateBuilder<LocalAssetDebit>();var rewards=new Dictionary<uint,uint>();

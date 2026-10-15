@@ -24,12 +24,20 @@ internal sealed class CommerceResourceTexts
         catch(InvalidDataException ex){throw new IOException("PVF commerce index could not be loaded: "+category,ex);}
     }
     public string Resolve(string category,long id)=>TryResolve(category,id)??throw new InvalidDataException("PVF commerce template is absent");
+    public IReadOnlyDictionary<long,string> OptionalIndex(string category)=>_provider is null&&!_indices.ContainsKey(category)
+        ?ImmutableDictionary<long,string>.Empty:Index(category);
     public string? TryResolve(string category,long id)=>Index(category).GetValueOrDefault(id);
     public string Text(string path)
     {
         if(_provider is null)return _syntheticTexts.TryGetValue(path,out var value)?value:throw new InvalidDataException("Synthetic catalog text is absent: "+path);
         try{return _texts.Get(path,()=>_provider.ReadCommerceText(path).Replace("\r",""));}
         catch(InvalidDataException ex){throw new IOException("PVF commerce text could not be loaded: "+path,ex);}
+    }
+    public string? OptionalText(string path)
+    {
+        if(_provider is null)return _syntheticTexts.GetValueOrDefault(path);
+        try{return Text(path);}catch(FileNotFoundException){return null;}
+        catch(IOException ex) when(ex.InnerException is FileNotFoundException){return null;}
     }
     public string Hash(string path)
     {

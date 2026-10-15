@@ -4,11 +4,17 @@
 
 ## 实际范围
 
-NPC 购买证明当前 town38 已支持区域的 NPC 放置、NPC 的 item-shop role、shop 的 NPC 绑定、当前基础职业分类和普通金币货品白名单；价格来自物品 PVF。装备数量 0/1 均表示一件，堆叠数量必须为 1..65535。区域条件、阶段、特殊货币、交换、期限、限购和陌生目录语法拒绝。目录在监听前 `Prepare`，已保存输入与额外奖励模板通过 `PreheatItem` 预热；请求内不重新解析 PVF，也不在持有 writer 时读资源。`LocalPvfItemTemplates.Prepare(ids)` 只解析普通武器、普通装备与确认类别的堆叠模板，`Get` 仅读取已准备的不可变事实。
+城镇 NPC 交易使用 [共用目录](../../Server/src/Serve100.Infrastructure/Resources/LocalCommerceCatalog.Towns.cs)，遍历 town 索引及区域默认/phase 地图，从显式、无条件的五字段 `[NPC]` 放置取得 NPC，再建立地图 NPC 的 `[item shop]` role → shop → shop 的 `[NPC]` 网络身份映射。购买继续核对当前职业货品表、物品普通金币价格及可用完整模板；购买、单件和批量出售共同核对请求中的商店网络 NPC/shop，并要求当前场景确有引用该商店的可见地图 NPC；普通分解额外要求 `[disjoint item] 0` role。移除只遍历 Town38 及修理机、达芙妮各自特判的旧目录，不按 NPC 名字或客户端错误提示放宽资格。
 
-西海岸天空之城入口的阿拉德分解修理机317/shop95补入普通交易资格，修复单件和批量出售均被“NPC不存在或区域不合格”拒绝的问题。仅接入Town40/Area7的初始主线地图：等级至少17、已领取3161，尚未完成6352/12151/12301/12312。启动时核对区域前置、七项phase配置、默认地图的无条件NPC317放置、NPC商店role和shop95绑定；后续storm等地图使用的100000425及其他剧情阶段仍不因此开放。出售沿用完整批量预检和同一次资产事务，物品锁、数量、价格、余额上限及失败回滚保持原规则；没有修改22包体或客户端资源。资格也复用于原有普通NPC分解，仍须通过其既有装备和奖励限制。真实PVF与隔离SQLite验证见[WestCoastSaleTests](../../Server/tests/Serve100.Tests/WestCoastSaleTests.cs)，客户端单件/一键出售及重登数量由用户验收。
+区域等级、need quest 的 AND、need quest or 的 OR、except quest 及已完成 phase 复用城镇目录解析。完成标志必须非零，Active 或目标剩余0不等于完成；多个 completed quest 按原生键序最后命中项选图，不取最大的 phase Index。阶段豁免场景复用原有清单。没有完成阶段时，未知 by-event 状态仅准许默认与可能变体中共同存在的 NPC；depend-townarea-event 必须先有原生事件条目，而本服尚无 NOTI589 发布者，按未激活处理。未知条件、缺失地图和未支持的放置形式不授予该场景交易资格。
 
-达芙妮普通徽章购买额外接入Town40/Area3、NPC30/shop33：要求等级17且已领取3159。启动前核对默认及storm图中的唯一无条件NPC30、店铺role/绑定与价格；联盟阶段及后继12151/12301/12312清除后不授予该NPC资格，townarea事件没有另建假owner。仅2500000～2500004、2510000～2510004、2520000～2520004、2530000～2530004的20个已匹配`avatar emblem/subtype0`普通金币商品，单位10000；礼包、升级券、装扮等另外8件商店物品仍按原资格拒绝。徽章购入和保存不执行镶嵌、合成或资源中的属性效果。
+隐藏目录与 quest `[npc visibility]` 共同约束交易。已接入 accept/clear 的可判定事实；accept-hide 在任务完成后仍保守保持拒绝，不因 Active 被移除就假定历史隐藏效果已撤销；clearable、quest sequence、升级替换、动态触发、旧式 visible-npc 动作和未知 token 所关联的商人保守拒绝。多个可适用效果冲突时隐藏优先，这是服务端的保守政策，并非已证明客户端所有事件的历史优先顺序。地图 import 仅记录缺口，不凭缺失导入文件推断额外 NPC。启动输出 `LocalTownCommerceReady`、`LocalTownCommerceSceneGap` 和 `LocalTownCommerceMerchantGap`，可分别查看目录规模与未接入原因。
+
+本版真实 PVF 扫描92城镇、462区域，登记165个商人、129组商店网络身份绑定，其中40条地图 NPC 引用共用商店。登记不表示绕过下述剧情和动态可见性限制。已验证西海岸 Town40/Area1 卡坤11/shop4（等级17、完成3156），Area4 修理机317/shop95（等级24、完成3194），Area7 修理机317/shop95（等级17、完成3161）及 Area3 达芙妮30/shop33（等级17、完成3159）；实际阶段图使用100000425/shop400000106时按该图绑定切换，不继续授予旧修理机资格。克洛诺斯岛地图 NPC354 也引用shop95，实际购买/出售应验证网络NPC317/shop95，再反查该区可见的354，不能要求地图必须放置317。商品价格由资源决定。达芙妮20种普通徽章沿用既有完整实例支持，礼包、升级券、装扮或特殊货币不因补齐商人目录而变成普通物品。
+
+目录在监听前 `Prepare`，已保存输入与额外奖励模板通过 `PreheatItem` 预热；请求内不解析 PVF，不在 writer 事务内读取资源。购买、单件/批量出售继续完整预检并使用同一次资产事务；锁、数量、价格、余额上限及失败回滚保持原规则。未修改 op21/op22 字节或客户端/PVF。实际资源与剧情边界见 [TownCommerceTests](../../Server/tests/Serve100.Tests/TownCommerceTests.cs)，跨区域买卖、错误商店拒绝、重放与重连见 [TCP 用例](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.TownShops.cs)。
+
+依据为302793466字节的 PVF（SHA256 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`）与匹配客户端 EXE（SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址 `0x140000000`）。复核原始字节：区域前置 RVA03A28C00、阶段选择04F529F0及04F4C670；任务显示依据597F695～597FA86、条件枚举596ED90与完成标志消费者33F65B5→2FFC410→2FFD460。商店上下文02FCA4B9从shop+0C读NPC，02FCA4D2写全局A2114B0；购买04A9D717/720和出售04AA99B5/9BE均将它写入请求。此调用链与40条真实共用商店引用交叉确认，不能把shop的NPC误当成唯一地图放置身份。当前 REA doctor 因 Node22.17/完整JDK21环境不满足而失败，本次复用同哈希的汇编与原始字节证据，没有新 Ghidra 结果。当前目录明确记录6个缺失地图引用、25个缺失NPC引用和4个缺失商店引用，以及动态显隐、特殊定价和导入资源缺口；这些边界未伪造成功。静态分析与自动测试不代表游戏内 UI 已验收。
 
 本版徽章独立固定72格，list0槽289～360，不受32+BagExpansion裁剪。购买依旧在一次资产事务里预检类别容量、扣金币并分配真实UID；失败完整回滚，重连读同一数量。实际19:02:06的购买2500000原先因`NPC is absent or current area is not eligible`而拒绝，并非已测得满格；ACK21错误4在本版消费者0339DE9D选择dstr746“物品栏空间不足”，因此地域缺口也显示该提示。成功仍采用原153字节购买行及119字节库存投影，不缩短ACK行或伪造成功。
 

@@ -12,28 +12,10 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
 {
     public sealed record Offer(long ItemId, long UnitPrice, bool Equipment);
 
-    public Offer Resolve(LocalCharacter c, uint npc, uint shop, long item)
+    // Caller has already validated role, shop ownership and the parsed job item list.
+    public Offer ReadProduct(long item)
     {
-        if (npc == 0 || shop == 0 || item is <= 0 or > uint.MaxValue)
-            throw new InvalidDataException("Invalid NPC purchase identity");
-        RequireNpcInCurrentArea(c, npc);
-        return ResolveProduct(c.Job,npc,shop,item);
-    }
-
-    // Startup callers have already frozen and checked the scene placement.
-    // This method still proves NPC role, shop binding, job category and price.
-    public Offer ResolveProduct(byte job,uint npc,uint shop,long item)
-    {
-        if(npc==0||shop==0||item is <=0 or >uint.MaxValue)throw new InvalidDataException("Invalid NPC product identity");
-        string npcScript = resources.Text(resources.Resolve("npc", npc));
-        var roles = Regex.Matches(CommerceResourceTexts.Block(npcScript, "role"), @"`\[item shop\]`\s+(\d+)", RegexOptions.IgnoreCase);
-        if (!roles.Any(m => uint.TryParse(m.Groups[1].Value, out uint id) && id == shop))
-            throw new InvalidDataException("NPC does not own the requested shop");
-        string script = resources.Text(resources.Resolve("itemshop", shop));
-        if (OneInteger(CommerceResourceTexts.Section(script, "NPC")) != npc)
-            throw new InvalidDataException("Shop NPC binding differs from current PVF");
-        if (!ParseProducts(script, job).Contains(item))
-            throw new InvalidDataException("Item is not offered in the character's shop category");
+        if(item is <=0 or >uint.MaxValue)throw new InvalidDataException("Invalid NPC product identity");
         string? path = resources.TryResolve("equipment", item);
         bool equipment = path != null;
         path ??= resources.Resolve("stackable", item);
@@ -81,38 +63,6 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
             if (Regex.IsMatch(key, @"purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date"))
                 throw new InvalidDataException("Special-currency or limited item purchase is not supported");
         }
-    }
-
-    private void RequireNpcInCurrentArea(LocalCharacter c, uint npc)
-    {
-        int town = checked((int)c.Town), area = checked((int)c.Area);
-        if (town is < 0 or > byte.MaxValue || area is < 0 or > byte.MaxValue)
-            throw new InvalidDataException("NPC purchase requires a valid current town area");
-        string path = resources.Resolve("town", town), script = resources.Text(path);
-        var candidates = Regex.Matches(script, @"(?ims)^\[area\]\s*(.*?)^\[/area\]")
-            .Select(m => m.Groups[1].Value)
-            .Where(body => Regex.IsMatch(body, @"^\s*" + area.ToString(CultureInfo.InvariantCulture) + @"\s+`", RegexOptions.CultureInvariant)).ToArray();
-        if (candidates.Length != 1) throw new InvalidDataException("Ambiguous current PVF town area");
-        string body = candidates[0];
-        if (Regex.IsMatch(body, @"(?im)^\[(?:need quest|need quest or|except quest)\]")
-            || OneInteger(CommerceResourceTexts.Section(body,"need level"))>c.Level)
-            throw new InvalidDataException("NPC area permission is not satisfied");
-        // Conditional area phases require the scene's proven phase resolver.
-        if (Regex.IsMatch(body, @"(?im)^\[phase\]"))
-            throw new InvalidDataException("Conditional NPC shop town phase is not supported");
-        var map = Regex.Match(body, @"^\s*\d+\s+`([^`]+\.map)`", RegexOptions.IgnoreCase);
-        if (!map.Success) throw new InvalidDataException("Current town area has no PVF map");
-        string mapPath = map.Groups[1].Value.Replace('\\', '/');
-        if (!mapPath.StartsWith("map/", StringComparison.OrdinalIgnoreCase)) mapPath = "map/" + mapPath;
-        string block = CommerceResourceTexts.Block(resources.Text(mapPath), "NPC");
-        int consumed = 0; bool present = false;
-        foreach (Match row in Regex.Matches(block, @"\G\s*(\d+)\s+`\[(?:left|right)\]`\s+-?\d+\s+-?\d+\s+-?\d+", RegexOptions.IgnoreCase))
-        {
-            present |= uint.TryParse(row.Groups[1].Value, out uint id) && id == npc;
-            consumed = row.Index + row.Length;
-        }
-        if (!string.IsNullOrWhiteSpace(block[consumed..]) || !present)
-            throw new InvalidDataException("NPC is absent from the current town area or uses an unsupported placement rule");
     }
 
     public static HashSet<long> ParseProducts(string script, int job)

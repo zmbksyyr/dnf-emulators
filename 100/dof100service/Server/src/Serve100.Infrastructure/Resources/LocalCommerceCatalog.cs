@@ -8,8 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
 {
     private readonly CommerceResourceTexts _resources;
-    private readonly Dictionary<(ushort Town,ushort Area,uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
-    private readonly Dictionary<(ushort Town,ushort Area,uint Npc),byte> _placements=[];
+    private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _npc=[];
     private readonly HashSet<(uint Npc,uint Shop)> _dungeonShops=[];
     private readonly Dictionary<(uint Npc,uint Shop,byte Job,uint Item),LocalNpcOffer> _dungeonNpc=[];
     private readonly Dictionary<uint,LocalCashOffer> _cash=[];
@@ -28,40 +27,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public int Prepare()
     {
         if(_prepared)return _npc.Count+_dungeonNpc.Count+_cash.Count;
-        string town=_resources.Text(_resources.Resolve("town",38));var npcCatalog=new LocalPvfNpcShopCatalog(_resources);
         var supported=new HashSet<uint>();
-        foreach(Match block in Regex.Matches(town,@"(?ims)^\[area\]\s*(.*?)^\[/area\]"))
-        {
-            string body=block.Groups[1].Value;var header=Regex.Match(body,@"^\s*(\d+)\s+`([^`]+\.map)`");
-            if(!header.Success || !ushort.TryParse(header.Groups[1].Value,out ushort area) || area>2 || Regex.IsMatch(body,@"(?im)^\[(?:phase|need quest|need quest or|except quest)\]"))continue;
-            double level=CommerceResourceTexts.Number(body,"need level",-1);if(level is <1 or >255 || level!=Math.Truncate(level))continue;
-            string path=header.Groups[2].Value.Replace('\\','/');if(!path.StartsWith("map/",StringComparison.OrdinalIgnoreCase))path="map/"+path;
-            string placement=CommerceResourceTexts.Block(_resources.Text(path),"NPC");
-            var placementRows=Regex.Matches(placement,@"\G\s*(\d+)\s+`\[(?:left|right)\]`\s+-?\d+\s+-?\d+\s+-?\d+");
-            int consumed=placementRows.Count==0?0:placementRows[^1].Index+placementRows[^1].Length;
-            if(!string.IsNullOrWhiteSpace(placement[consumed..]))continue;
-            foreach(Match row in placementRows)
-            {
-                uint npc=uint.Parse(row.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);_placements[(38,area,npc)]=(byte)level;
-                string script=_resources.Text(_resources.Resolve("npc",npc));
-                foreach(Match role in Regex.Matches(CommerceResourceTexts.Block(script,"role"),@"`\[item shop\]`\s+(\d+)",RegexOptions.IgnoreCase))
-                {
-                    uint shop=uint.Parse(role.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture);string shopScript=_resources.Text(_resources.Resolve("itemshop",shop));
-                    for(byte job=0;job<16;job++)
-                    {
-                        HashSet<long> items;try{items=LocalPvfNpcShopCatalog.ParseProducts(shopScript,job);}catch(InvalidDataException){continue;}
-                        var character=new LocalCharacter(1,0,"catalog",job,255,0,0,new(ImmutableDictionary<string,long>.Empty),38,area,0,0,0,0,"");
-                        foreach(long id in items)
-                        {
-                            try{var offer=npcCatalog.Resolve(character,npc,shop,id);_npc[(38,area,npc,shop,job,(uint)id)]=new((uint)id,checked((uint)offer.UnitPrice),offer.Equipment);supported.Add((uint)id);}
-                            catch(InvalidDataException){/* Unsupported products remain unavailable; no partial delivery. */}
-                        }
-                    }
-                }
-            }
-        }
-        PrepareEmblemShop(supported,npcCatalog);
-        PrepareSkyCastleMerchant();
+        PrepareTownMerchants(supported);
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -131,14 +98,23 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void RequireNpc(LocalCharacter character,uint npc)
     {
         Ready();
-        if(character.Town==40&&character.Area==7&&npc==317)
-        {RequireSkyCastleMerchant(character);return;}
-        if(character.Town==40&&character.Area==3&&npc==30)
-        {RequireEmblemArea(character);return;}
-        if(!_placements.TryGetValue((character.Town,character.Area,npc),out byte minimum) || character.Level<minimum)throw new InvalidDataException("NPC is absent or current area is not eligible");
+        if(_townScenes is null || !_townScenes.HasNpc(character,npc) || !_merchantNpcs.Contains(npc) || !_visibility!.Allows(character,npc))
+            throw new InvalidDataException("NPC is absent, hidden or current area/story phase is not eligible");
+    }
+    public void RequireSale(LocalCharacter character,uint npc,uint shop)
+    {
+        Ready();
+        if(!_townShops.TryGetValue((npc,shop),out var placements)
+            || !placements.Any(placed=>_townScenes!.HasNpc(character,placed)&&_visibility!.Allows(character,placed)))
+            throw new InvalidDataException("Shop wire NPC has no visible qualified placement in the current area/story phase");
+    }
+    public void RequireDisassembly(LocalCharacter character,uint npc)
+    {
+        RequireNpc(character,npc);
+        if(!_disassemblers.Contains(npc))throw new InvalidDataException("NPC has no ordinary disassembly role");
     }
     public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)
-    {RequireNpc(character,npc);return _npc.GetValueOrDefault((character.Town,character.Area,npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
+    {RequireSale(character,npc,shop);return _npc.GetValueOrDefault((npc,shop,character.Job,template))??throw new InvalidDataException("NPC/shop/job/product is unavailable or has unsupported rules");}
     public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
     {
         Ready();
