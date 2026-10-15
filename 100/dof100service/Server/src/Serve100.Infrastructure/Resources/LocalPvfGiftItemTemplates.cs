@@ -7,12 +7,13 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
-    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash)
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         // Reuse every existing acquisition contract verbatim, including shared materials.
         // New gift metadata must not reinterpret already persisted ordinary templates.
-        try{return LocalPvfItemTemplates.Parse(id,equipment,definition,hash);}
-        catch(InvalidDataException){/* Only previously unsupported intact gift items enter the fallback. */}
+        try{return LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);}
+        catch(InvalidDataException) when(tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition))
+        {/* Only previously unsupported intact gift items enter the fallback; qualification failures never do. */}
         if(equipment)throw new InvalidDataException("Gift equipment requires unsupported acquisition metadata");
         var script=new GiftResourceScript(definition);
         string attach=script.Section("attach type"),tradeLimit=script.Section("trade limit");

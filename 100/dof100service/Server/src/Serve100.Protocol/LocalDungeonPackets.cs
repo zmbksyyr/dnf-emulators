@@ -57,6 +57,11 @@ public static class LocalDungeonPackets
     // already complete and must not use the launcher's two-byte expansion.
     public static byte[] EntryRejected()=>[0,4,0,0];
     public static byte[] EntryAccepted(ushort actor)=>new PacketWriter(4).U8(1).U8(3).U16(actor).Bytes();
+    // Matched AF044 N27 callback34281C0 switches scene2 at342821D before
+    // any body read. Twenty fixed reads cover47 bytes when every list count
+    // and optional flag is0; opaque scalar fields keep the existing solo
+    // selector's zero projection. This prepares the scene, not a loaded ACK.
+    public static byte[] SelectorPreparation47()=>new byte[47];
     public static byte[] DeathRejected(uint actor)=>new PacketWriter(3).U8(0).U16(actor<ushort.MaxValue?(ushort)actor:ushort.MaxValue).Bytes();
     public static byte[] DeathNotice(ushort actor)=>new PacketWriter(8).U16(actor).U16(0).Raw([0,0,255,0]).Bytes();
     public static byte[] Permissions(IReadOnlyList<uint> ids)

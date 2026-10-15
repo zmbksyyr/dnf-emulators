@@ -54,6 +54,7 @@ internal static partial class LocalEntryHostTests
         using var resources=new PvfResourceProvider(pvf,profile);
         var resourceProbe=resources.Probe(effective.PvfProbe);
         Level100ResourceTests.ActualResources(resources);
+        await FateResourceTests.ActualResources(resources);
         var templates=new LocalCharacterTemplates(resources);int prepared=templates.Prepare();
         var template=templates.Get(0) ?? throw new InvalidDataException("Actual matching PVF has no job0 template");
         var actualStarterQuests=LocalGameplayRulesTests.ActualStarterQuests(resources,template);
@@ -171,10 +172,18 @@ internal static partial class LocalEntryHostTests
                     && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
                     && d.RootElement.GetProperty("Opcode").GetInt32()==13).ToArray();
                 Check.Equal(6,sceneNotifications.Length);Check.Equal(6,displayNotifications.Length);
-                Check.Equal(24,bagNotifications.Length);
-                foreach(byte bagList in new byte[]{0,1,2,7})
+                Check.Equal(36,bagNotifications.Length);
+                foreach(byte bagList in new byte[]{0,1,2,7,44,45})
                     Check.Equal(6,bagNotifications.Count(n=>Convert.FromHexString(n.RootElement.GetProperty("RawHex").GetString()!)[16]==bagList));
-                foreach(var notification in bagNotifications)AssertInitialContainer(Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!)[16..]);
+                foreach(var notification in bagNotifications)
+                {
+                    byte[] body=Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!)[16..];
+                    if(body[0] is 44 or 45)Check.Bytes([body[0],0,0],body);else AssertInitialContainer(body);
+                }
+                foreach(int activityOpcode in new[]{108,2055})
+                    Check.Equal(6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="Sent"
+                        && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
+                        && d.RootElement.GetProperty("Opcode").GetInt32()==activityOpcode));
                 ushort persistedId=checked((ushort)Scalar(database,"SELECT id FROM local_entry_characters"));
                 foreach(var notification in sceneNotifications)
                     AssertSceneCompleteFrame(Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!));
@@ -222,7 +231,7 @@ internal static partial class LocalEntryHostTests
                 ActualDefaultSkills=initial,
                 SceneIndexEvidence=new{ReferenceOrigin="Synthetic",ReferenceFrameHex=Convert.ToHexString(SyntheticSceneIndexFrame),
                     SourceRule="InitialTown sends376 zero flags before actor modes; original wire validation is external",
-                    InitialOrder="ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19 ->classReplacement1141",NativeLauncherOpcode=362},
+                    InitialOrder="108event ->ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19 ->classReplacement1141 ->collection44 ->common45 ->2055fate",NativeLauncherOpcode=362},
                 SceneCompletionEvidence=new{ReferenceOrigin="Synthetic",ReferenceCompleteHex=Convert.ToHexString(SyntheticSceneCompleteFrame),
                     ReferenceDisplayHex=Convert.ToHexString(SyntheticActorDisplayFrame),
                     SceneCompleteRawBytes=16,ActorDisplayRawBytes=26,IndependentCrcVerifiedOnTcpRead=true,ClientUI="NOT_OBSERVED"},
@@ -361,7 +370,7 @@ internal static partial class LocalEntryHostTests
                 await LocalEntryTests.Send(client,120,[],13);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,13)).Body);
                 await HeartbeatBarrier(client,14);
                 // Ordinary exit proves the preceding owner command committed before its ACK.
-                await LocalEntryTests.Send(client,3,[0],15);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,3,15)).Body);
+                await LocalEntryTests.Send(client,3,[0],15);Check.Bytes([1,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,3,15)).Body);
                 Check.Equal(519L,Scalar(database,"SELECT x FROM local_entry_characters"));
             }
             using(var reconnect=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true})
@@ -376,7 +385,7 @@ internal static partial class LocalEntryHostTests
                 await LocalEntryTests.Send(reconnect,120,[],23);await ReadTownConfirmation(reconnect,23,characterId,template);
                 questRejections.Add(await RejectQuest(reconnect,75,database,trace,LocalEntryPhase.TownReady,"NewSessionRestoreReady",23,passStarted));
                 await HeartbeatBarrier(reconnect,24);
-                await LocalEntryTests.Send(reconnect,3,[0],25);Check.Bytes([1],(await LocalEntryTests.ReadExpected(reconnect,1,3,25)).Body);
+                await LocalEntryTests.Send(reconnect,3,[0],25);Check.Bytes([1,0,0,0,0],(await LocalEntryTests.ReadExpected(reconnect,1,3,25)).Body);
                 var stopped=await BatTests.ExitWithOutput(Path.Combine(root,"STOP_SERVER.bat"),"",cwd);
                 Check.True(stopped.Exit==0,"STOP failed: "+stopped.Output+stopped.Error);
                 await Eof(reconnect);
@@ -620,6 +629,10 @@ internal static partial class LocalEntryHostTests
     private static async Task<object> ReadInitialTown(Socket socket,ushort sequence,ushort id,ushort x,ushort y,LocalCharacterTemplate template,string entry,
         InitialSkills initial,PvfResourceProvider resources,ResourceIndex questIndex)
     {
+        // The actual matched PVF enables event4171. Verify its independent
+        // minimal native visibility vector before the ordinary town frames.
+        var eventVisibility=await LocalEntryTests.ReadExpected(socket,0,108,sequence);
+        Check.Bytes(Convert.FromHexString("01004B100000000000000000000000000000"),eventVisibility.Body);
         var ack=await LocalEntryTests.ReadExpected(socket,1,120,sequence);Check.Bytes([0,0],ack.Body);
         var index=await LocalEntryTests.ReadExpected(socket,0,376,sequence);
         byte[] reference=SyntheticSceneIndexFrame;
@@ -665,13 +678,23 @@ internal static partial class LocalEntryHostTests
         var clearedReader=new InitialCursor(clearPlain);clearedReader.Dword(30000);clearedReader.Zero(30000);clearedReader.End();
         var skills=await LocalEntryTests.ReadExpected(socket,0,19,sequence);AssertInitialSkills(skills.Body,initial);
         Check.Bytes([0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1141,sequence)).Body);
-        return new{Entry=entry,Sequence=sequence,InitialOrder=new[]{"ACK120","376","Mode0","Mode1","124","9","120","22","23","53","24",
-                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","19skills","1141replacement"},
+        var fateCollection=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([44,0,0],fateCollection.Body);
+        var fateCommon=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([45,0,0],fateCommon.Body);
+        var fateState=await LocalEntryTests.ReadExpected(socket,0,2055,sequence);
+        var emptyFateState=new byte[178];
+        for(int rank=0;rank<7;rank++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(emptyFateState.AsSpan(17+rank*8),rank+1);
+            BinaryPrimitives.WriteInt32LittleEndian(emptyFateState.AsSpan(77+rank*8),rank+1);
+        }
+        Check.Bytes(emptyFateState,fateState.Body);
+        return new{Entry=entry,Sequence=sequence,InitialOrder=new[]{"108event","ACK120","376","Mode0","Mode1","124","9","120","22","23","53","24",
+                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","19skills","1141replacement","13collection44","13common45","2055fate"},
             AckRawHex=Convert.ToHexString(ack.Raw),IndexRawHex=Convert.ToHexString(index.Raw),
             Mode0RawHex=Convert.ToHexString(mode0.Raw),Mode1RawHex=Convert.ToHexString(mode1.Raw),
             SceneCompleteRawHex=Convert.ToHexString(completed.Raw),ActorDisplayRawHex=Convert.ToHexString(display.Raw),
             ActorDisplayId=id,TownRawHex=Convert.ToHexString(town.Raw),BagRawHex=Convert.ToHexString(bag.Raw),
-            GameplayFrames=new[]{worn,assetsWallet,cargo,avatar,pet,creatures,artifacts,avatarWorn,mailbox,alarm,active,available,cleared,skills}
+            GameplayFrames=new[]{eventVisibility,worn,assetsWallet,cargo,avatar,pet,creatures,artifacts,avatarWorn,mailbox,alarm,active,available,cleared,skills,fateCollection,fateCommon,fateState}
                 .Select(frame=>new{frame.Opcode,RawHex=Convert.ToHexString(frame.Raw)}).ToArray(),AvailableQuestIds=availableIds,
             IndependentConsumer="Every complete body consumed; actual character grants and job-list skill types; no production writer golden",ClientUI="NOT_OBSERVED"};
     }

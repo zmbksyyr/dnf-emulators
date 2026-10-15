@@ -32,6 +32,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
         yield return("Gameplay synthetic real TCP quest accept replay is ACK-only once then silent without blocking town movement",QuestAcceptReplay);
+        yield return("Gameplay synthetic real TCP unbound skill swap clear shortcut and refused move persist through reconnect",SkillSlots);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
         yield return("Gameplay native483 reset then automatic29 preserves SP rollback order repeat and reconnect",SkillAutoResetTcp);
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
@@ -124,6 +125,46 @@ internal static partial class GameplayFullFlowTests
         public ushort TraitPointsAtLevel(byte level)=>level==100?(ushort)1:(ushort)0;
         public LocalCharacterStats Growth(byte job,byte level,byte grow,LocalCharacterStats saved)=>_low.Growth(job,level,grow,saved);
     }
+    private static async Task SkillSlots()
+    {
+        await using var f=await Fixture.Create(unboundSkills:true);using var socket=await f.Open();
+        await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"SLOTTCP",2);
+        await SelectTown(f,socket,id,3);var before=f.Character.Gameplay;
+        async Task Move(byte tree,byte source,byte destination,ushort sequence,bool accepted)
+        {
+            byte[] business=new PacketWriter(8).U8(tree).U8(source).U8(destination).I32(-1).U8(0).Bytes();
+            await LocalEntryTests.Send(socket,28,[..business,..VerificationTail.Compute(business)],sequence);
+            Check.Bytes(accepted?new byte[]{1,tree,source,destination}:new byte[]{0,7,0},
+                (await LocalEntryTests.ReadExpected(socket,1,28,sequence)).Body);
+            // ACK28 itself updates the native slot pointers. A full NOTI19
+            // after it would rebuild skill objects and undo the drag operation.
+            if(accepted)await Barrier(socket,checked((ushort)(sequence+100)));
+        }
+        await Move(0,122,7,6,true);
+        Check.Equal((ushort)7,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Slot);
+        Check.Equal((ushort)122,f.Character.Gameplay.Skills.Single(s=>s.Id==10).Slot);
+        await Move(255,7,8,7,true);await Move(0,8,124,8,true);
+        Check.True(!f.Character.Gameplay.Skills.Any(s=>s.Slot==8));
+        Check.Equal((ushort)124,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Slot);
+        await Move(0,124,4,16,true);
+        // Dragging a shortcut to the unbound tree uses slot21 and persists it.
+        await LocalEntryTests.Send(socket,28,Convert.FromHexString("000415FFFFFFFF00FA3FBEC6"),17);
+        Check.Bytes([1,0,4,21],(await LocalEntryTests.ReadExpected(socket,1,28,17)).Body);await Barrier(socket,117);
+        Check.True(!f.Character.Gameplay.Skills.Any(s=>s.Slot==4));
+        Check.Equal((ushort)21,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Slot);
+        Check.Equal(before.Skills.Single(s=>s.Id==12).Level,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Level);
+        Check.True(LocalItemRules.SameProfile(before with {Skills=f.Character.Gameplay.Skills},f.Character.Gameplay));
+        string committed=CharacterFacts(f.Database);long revision=f.Character.Revision;
+        await Move(0,101,7,9,false);await Barrier(socket,10);
+        Check.Equal(committed,CharacterFacts(f.Database));Check.Equal(revision,f.Character.Revision);
+        socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var reconnected=await f.Open();await LocalEntryTests.List(reconnected);await SelectTown(f,reconnected,id,12);
+        Check.Equal((ushort)21,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Slot);
+        Check.True(!f.Character.Gameplay.Skills.Any(s=>s.Slot==4));
+        Check.Equal((ushort)122,f.Character.Gameplay.Skills.Single(s=>s.Id==10).Slot);
+        Check.True(LocalItemRules.SameProfile(before with {Skills=f.Character.Gameplay.Skills},f.Character.Gameplay));
+        await Barrier(reconnected,15);
+    }
     private static async Task SkillSlotDrag()
     {
         await using var f=await Fixture.Create(skillCatalog:new LocalGameplayRulesTests.SlotSkillsCatalog());using var socket=await f.Open();
@@ -142,7 +183,7 @@ internal static partial class GameplayFullFlowTests
         await Reject(Convert.FromHexString("01011A01000100"),18,29,217);
         await Reject(Convert.FromHexString("0001FFFF000100"),20,29,21);
         // Both final shortcut positions accept active skills; swapping them
-        // preserves the entire learned set and both displayed NOTI19 trees.
+        // preserves the entire learned set; reconnect projects the saved NOTI19 trees.
         await Move(Convert.FromHexString("00020CFFFFFFFF00D4188AE0"),[1,0,2,12],22,12,5);
         await Move(Convert.FromHexString("01050DFFFFFFFF00D4188AE0"),[1,1,5,13],24,12,13);
         await Move(Convert.FromHexString("FF0C0DFFFFFFFF00D4188AE0"),[1,255,12,13],26,13,12);
@@ -157,7 +198,6 @@ internal static partial class GameplayFullFlowTests
         async Task Move(byte[] request,byte[] ack,ushort seq,byte active,byte other)
         {
             await LocalEntryTests.Send(socket,28,request,seq);Check.Bytes(ack,(await LocalEntryTests.ReadExpected(socket,1,28,seq)).Body);
-            Projection((await LocalEntryTests.ReadExpected(socket,0,19,seq)).Body,active,other);
             await Barrier(socket,checked((ushort)(seq+1)));
             Check.Equal((ushort)active,f.Character.Gameplay.Skills.Single(s=>s.Id==10).Slot);
             Check.Equal((ushort)other,f.Character.Gameplay.Skills.Single(s=>s.Id==11).Slot);
@@ -564,11 +604,20 @@ internal static partial class GameplayFullFlowTests
     private static async Task Move(Fixture f,Socket socket,byte x,byte y,ushort seq,bool created,uint map,byte count)
     {
         var b=new byte[64];b[0]=x;b[1]=y;await LocalEntryTests.Send(socket,45,b,seq);
-        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,45,seq)).Body);AssertMap((await LocalEntryTests.ReadExpected(socket,0,29,seq)).Body,created,map,count);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,45,seq)).Body);AssertMap((await LocalEntryTests.ReadExpected(socket,0,29,seq)).Body,created,map,count);Check.Equal(map,f.Run.Room!.MapId);
         await LocalEntryTests.ReadExpected(socket,0,36,seq);Check.Equal(LocalDungeonPhase.Loading,f.Run.Phase);
     }
     private static void AssertMap(byte[] body,bool create,uint map,byte count)
-    {Check.Equal(create?(byte)1:(byte)0,body[13]);Check.Equal(map,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(14)));Check.Equal(count,body[18]);Check.Equal(23+count*21,body.Length);}
+    {
+        Check.Equal(create?(byte)1:(byte)0,body[13]);
+        if(!create)
+        {
+            // Cached scenes omit the map/spawn vector; the fixed suffix is
+            // mode2, reserved0, group1, create0, groupCount0, ownerFF.
+            Check.Equal(16,body.Length);Check.Equal((byte)0,count);
+            Check.Bytes(Convert.FromHexString("0200010000000000FF"),body[7..]);return;
+        }
+        Check.Equal(map,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(14)));Check.Equal(count,body[18]);Check.Equal(23+count*21,body.Length);}
     private static async Task RejectDeath(Fixture f,Socket socket,byte[] body,ushort seq)
     {
         string before=CharacterFacts(f.Database);await LocalEntryTests.Send(socket,39,body,seq);
@@ -672,7 +721,7 @@ internal static partial class GameplayFullFlowTests
         foreach(ushort op in new ushort[]{53,13})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         var completeActor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1);
         if(item!=null)Check.Equal(RewardItem,completeActor.Wear[14]);
-        foreach(ushort op in new ushort[]{13,13,105,14,14,97,99})await LocalEntryTests.ReadExpected(socket,0,op,seq);
+        foreach(ushort op in new ushort[]{13,13,105,14,14,97})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         AssertSkills((await LocalEntryTests.ReadExpected(socket,0,19,seq)).Body,sp??(item is null?(byte)13:(byte)23),tp);
         await QuestProjection(socket,seq,active,remaining,cleared);await LocalEntryTests.ReadExpected(socket,0,120,seq);
         Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);Check.Equal((byte)0,f.Character.State);
@@ -725,6 +774,11 @@ internal static partial class GameplayFullFlowTests
         public LocalCharacterTemplate? Get(byte job)=>inner.Get(job) is not {} template?null:template with
             {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {Experience=experience,Tp=tp}}};
     }
+    private sealed class UnboundInitialSkills(ILocalSkillCatalog inner) : ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)=>inner.Get(job,id);
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[new(12,1,122),new(10,1,7)];
+    }
     private sealed class TournamentTownRoutes(ILocalTownRoutes inner) : ILocalTownRoutes
     {
         public bool IsRoom(ushort town,ushort area)=>inner.IsRoom(town,area);
@@ -751,7 +805,7 @@ internal static partial class GameplayFullFlowTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -760,7 +814,7 @@ internal static partial class GameplayFullFlowTests
                 LocalQuestCatalog.Parse(FirstQuest,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal).Replace("100\n[/int data]","76126\n[/int data]",StringComparison.Ordinal)
                     +"[dungeon info]\n3 -1\n[/dungeon info]\n[reward type]\n`[item]`\n[reward int data]\n10165055 1\n[/reward int data]\n"),
                 LocalQuestCatalog.Parse(NextQuest,LocalGameplayRulesTests.MeetNpc+"[pre required quest]\n3145\n[/pre required quest]\n"));
-            var skills=skillCatalog??new LocalGameplayRulesTests.SkillsCatalog();var progress=progressionCatalog??new LocalGameplayRulesTests.ProgressionCatalog();
+            ILocalSkillCatalog skills=skillCatalog??new LocalGameplayRulesTests.SkillsCatalog();if(unboundSkills)skills=new UnboundInitialSkills(skills);var progress=progressionCatalog??new LocalGameplayRulesTests.ProgressionCatalog();
             var templates=new InitialProgressionTemplates(new LocalGameplayCharacterTemplates(new LocalEntryTests.SyntheticTemplates(),skills,progress),initialExperience,initialTp);
             ILocalTownRoutes towns=LocalTownRoutes.Parse("[area]\n0 `synthetic/outdoor.map`\n[need level]\n1\n`[normal]`\n[/area]\n[area]\n1 `synthetic/seria_room.map`\n[need level]\n1\n`[gate]` 450 234\n[/area]\n[area]\n2 `synthetic/entrance.map`\n[need level]\n1\n`[dungeon gate]` 2\n[/area]",
                 "[town movable area]\n10 196 90 142 38 2 622 196 0 0 38 1\n[/town movable area]",

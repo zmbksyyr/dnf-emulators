@@ -39,7 +39,9 @@ public sealed partial class SqliteStateStore
             command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Authenticated);command.Parameters.AddWithValue("$oldEpoch",before.Epoch);
             command.Parameters.AddWithValue("$oldOwner",before.OwnerGuid==Guid.Empty?DBNull.Value:before.OwnerGuid.ToString("N"));
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
-            var proposed=await ReadLocalSnapshot(db,transaction,token);token.ThrowIfCancellationRequested();
+            var proposed=await ReadLocalSnapshot(db,transaction,token);
+            if(!SameSharedAccount(before,proposed))throw new InvalidDataException("Login cannot change shared account facts");
+            token.ThrowIfCancellationRequested();
             return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
@@ -77,7 +79,9 @@ public sealed partial class SqliteStateStore
             command.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(template.Gameplay));
             LocalExpected(command,expected);
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
-            var proposed=await ReadLocalSnapshot(db,transaction,token);token.ThrowIfCancellationRequested();
+            var proposed=await ReadLocalSnapshot(db,transaction,token);
+            if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Character creation cannot change shared account facts");
+            token.ThrowIfCancellationRequested();
             return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
@@ -106,6 +110,7 @@ public sealed partial class SqliteStateStore
             || (!releaseOwner && next.OwnerGuid!=expected.OwnerGuid)
             || (releaseOwner && (next.OwnerGuid!=Guid.Empty || next.Phase!=LocalEntryPhase.Exited || next.Selected!=null)))
             throw new ArgumentException("Invalid local ownership transition");
+        if(!SameSharedAccount(expected,next))throw new InvalidDataException("Entry and position saves cannot change shared account facts");
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
@@ -177,7 +182,9 @@ public sealed partial class SqliteStateStore
             account.Parameters.AddWithValue("$nextOwner",releaseOwner?DBNull.Value:expected.OwnerGuid.ToString("N"));
             account.Parameters.AddWithValue("$beforeSelected",expected.Selected is { } old?(object)(long)old.Id:DBNull.Value);LocalExpected(account,expected);
             if(await account.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
-            var proposed=await ReadLocalSnapshot(db,transaction,token);token.ThrowIfCancellationRequested();
+            var proposed=await ReadLocalSnapshot(db,transaction,token);
+            if(!SameSharedAccount(expected,proposed))throw new InvalidDataException("Entry and position saves changed shared account facts");
+            token.ThrowIfCancellationRequested();
             return new LocalWrite(db,transaction,proposed);
         }
         catch(Exception ex)
@@ -210,9 +217,9 @@ public sealed partial class SqliteStateStore
     private static void Fence(LocalAccountSnapshot actual,LocalAccountSnapshot expected)
     {
         Fence(actual,expected.OwnerGuid,expected.Epoch);
-        if(actual.Phase!=expected.Phase || actual.Selected?.Id!=expected.Selected?.Id)throw new LocalEntryLeaseException();
+        if(actual.Phase!=expected.Phase || actual.Selected?.Id!=expected.Selected?.Id || !SameSharedAccount(actual,expected))throw new LocalEntryLeaseException();
     }
-    private static async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
+    private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
         Guid owner;long epoch,cera,assetRevision;LocalEntryPhase phase;ushort? selectedId;
         using(var account=db.CreateCommand())
@@ -243,7 +250,8 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=reader.GetString(21)=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(reader.GetString(21))??throw new InvalidDataException("Gameplay aggregate is absent")});
+                    {Gameplay=(reader.GetString(21)=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(reader.GetString(21))??throw new InvalidDataException("Gameplay aggregate is absent"))
+                        .MapReservedAssets(RestoreReservedWeapon)});
             }
         }
         // The weapon and character are read under the same transaction and become
@@ -252,7 +260,7 @@ public sealed partial class SqliteStateStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
-                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail
+                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json
                 FROM local_weapon_assets w JOIN local_entry_characters c ON c.id=w.character_id
                 WHERE c.account='local' AND w.location=3 ORDER BY w.character_id,w.slot;
                 """;
@@ -264,7 +272,9 @@ public sealed partial class SqliteStateStore
                 if(index<0)throw new InvalidDataException("Weapon owner is absent");
                 var weapon=new LocalEquippedWeapon(Guid.ParseExact(reader.GetString(1),"N"),checked((uint)reader.GetInt64(2)),
                     checked((uint)reader.GetInt64(3)),checked((ushort)reader.GetInt32(4)),checked((ushort)reader.GetInt32(5)),
-                    checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)),reader.GetString(8));
+                    checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)),reader.GetString(8))
+                    {Qualification=WeaponQualification(checked((uint)reader.GetInt64(2)),reader.GetString(8),reader.GetString(12),
+                        checked((ushort)reader.GetInt32(5)),checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)))};
                 var character=characters[index];
                 if(!weapon.IsValidFor(character.Job,character.Level))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 var attributes=reader.GetString(10)=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(10));
@@ -301,7 +311,8 @@ public sealed partial class SqliteStateStore
             }
         }
         var entries=characters.ToImmutable();LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision);
+        var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

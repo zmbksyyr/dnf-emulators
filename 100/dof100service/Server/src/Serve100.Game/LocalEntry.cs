@@ -46,6 +46,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public static LocalAccountSnapshot Empty(Guid owner)=>new(LocalAccount,owner,0,LocalEntryPhase.Exited,[],null);
 }
 public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnapshot State, bool ApplyState=false,
@@ -57,7 +58,7 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
         : Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Created or LocalEntryStatus.Selected
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
-                ?[State,LocalDungeonState.Empty]:[State,LocalDungeonState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
+                ?[State,LocalDungeonState.Empty,LocalFateState.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty] : [State];
     public ImmutableArray<IModuleState> StateChanges=>Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
 }
 public sealed record LocalLoginCommand(LocalChannelKind Channel=LocalChannelKind.Town) : SessionCommand;
@@ -164,7 +165,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(!LocalEntryRules.CanRejectEmptyRosterProbe(before))return Result(LocalEntryStatus.InvalidPhase);
                     return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.EmptyRosterProbeRejected,before with {EmptyRosterProbe=false},ApplyState:true));
                 case LocalAccountInfoCommand:
-                    return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.AccountInfo,before with {Cera=current.Cera},ApplyState:true));
+                    if(before.Cera!=current.Cera || before.AssetRevision!=current.AssetRevision
+                        || !LocalFateExchangeRules.Same(before.Exchange,current.Exchange))return Result(LocalEntryStatus.LeaseLost);
+                    return Result(LocalEntryStatus.AccountInfo);
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
                 case LocalDuelChannelInfoCommand:
                     // The selector is a read of the current owner, not a channel
@@ -253,8 +256,11 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var origin=LocalTownRules.Point(before.Selected!);
                     var target=new LocalTownPoint((ushort)change.Town,change.Area,change.X,change.Y,change.Direction);
                     var declared=new LocalTownPoint((ushort)change.PreviousTown,change.PreviousArea,0,0,0);
-                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId))return Result(LocalEntryStatus.TownAreaReplay);
-                    bool allowed=change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
+                    if(LocalTownRules.Replay(before,target,declared,false,change.TransitionKind,change.TargetNpcId,change.NativeNpc))
+                        return !change.NativeNpc || towns.AllowsNpcTransition(before.LastSceneTransition!.From,target,before.Selected!,change.TargetNpcId)
+                            ?Result(LocalEntryStatus.TownAreaReplay):Result(LocalEntryStatus.Invalid);
+                    bool allowed=change.NativeNpc?towns.AllowsNpcTransition(origin,target,before.Selected!,change.TargetNpcId)
+                        :change.TargetNpcId!=0?towns.AllowsNpcWarp(before.Selected!,origin,target,change.TargetNpcId)
                         :change.TransitionKind==0?towns.AllowsTransition(before.Selected!,origin,target)
                         :towns.AllowsSeriaWarp(before.Selected!,origin,target,change.TransitionKind);
                     if(!LocalTownRules.SameArea(origin,declared) || !allowed)return Result(LocalEntryStatus.Invalid);
@@ -298,7 +304,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     :await store.PrepareSaveAsync(before,next,false,token);
                 return Prepared(write,before,status,
                     command is LocalTownChangeCommand transition?transition.TransitionKind:(byte)0,
-                    command is LocalTownChangeCommand npcTransition?npcTransition.TargetNpcId:0);
+                    command is LocalTownChangeCommand npcTransition?npcTransition.TargetNpcId:0,
+                    nativeNpc:command is LocalTownChangeCommand {NativeNpc:true});
             }
         }
         catch(LocalEntryLeaseException){return Result(LocalEntryStatus.LeaseLost);}
@@ -307,9 +314,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         catch(LocalEntryPersistenceException ex){return Result(LocalEntryStatus.PersistenceFailure,ex.Phase);}
     }
     private static CommandEffect Prepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,
-        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null)
+        byte transitionKind=0,uint targetNpcId=0,LocalChannelState? channel=null,bool nativeNpc=false)
     {
-        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel));}
+        try{return new("LocalEntry",Prepared:new LocalPrepared(write,before,status,transitionKind,targetNpcId,channel,nativeNpc));}
         catch{write.Dispose();throw;}
     }
     private sealed class LocalPrepared : IPreparedCommandEffect
@@ -318,7 +325,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
         private readonly LocalAccountSnapshot _before;
         private int _disposed;
         public CommandEffect Success { get; }
-        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel)
+        public LocalPrepared(IPreparedLocalEntryWrite write,LocalAccountSnapshot before,LocalEntryStatus status,byte transitionKind,uint targetNpcId,LocalChannelState? channel,bool nativeNpc)
         {
             _write=write;_before=before;
             var next=write.Proposed;
@@ -327,7 +334,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 ? next.Characters.IsEmpty : next.Phase==LocalEntryPhase.CharacterList && before.EmptyRosterProbe;
             var trace=status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ? new LocalSceneTransition(next.Selected!.Id,LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
-                    {TransitionKind=transitionKind,TargetNpcId=targetNpcId}
+                    {TransitionKind=transitionKind,TargetNpcId=targetNpcId,NativeNpc=nativeNpc}
                 : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
                     ? before.LastSceneTransition : null;
             Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true){Channel=channel});

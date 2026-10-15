@@ -21,10 +21,32 @@ internal static class ResourceCacheTests
         yield return ("PVF adapter closing waits for shared archive opening before releasing its handle", CloseOpening);
         yield return ("PVF adapter failures retry without cache poison and fixed archive identity rejects source changes", Failures);
         yield return ("PVF startup commerce exact paths retain bounded larger resources without weakening public budgets", CommerceBounds);
+        yield return ("PVF path prefixes match literal separators and preserve ignorable member characters across cultures", LiteralPrefixes);
     }
 
     private static Task<T> Start<T>(Func<T> action) => Task.Factory.StartNew(action, CancellationToken.None,
         TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    private static Task LiteralPrefixes()
+    {
+        var original=System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            foreach(string culture in new[]{"en-US","tr-TR","zh-CN"})
+            {
+                System.Globalization.CultureInfo.CurrentCulture=System.Globalization.CultureInfo.GetCultureInfo(culture);
+                foreach(var row in new (string Input,string Expected)[]{
+                    (@"./Npc\Test.NPC","Npc/Test.NPC"),
+                    ("///./npc//a/../test.npc","npc/test.npc"),
+                    ("\u00AD/npc/test.npc","\u00AD/npc/test.npc"),
+                    ("\u00AD./npc/test.npc","\u00AD./npc/test.npc"),
+                    ("npc/\u00AD/test.npc","npc/\u00AD/test.npc")})
+                    Check.Equal(row.Expected,PvfArchive.NormalizePath(row.Input));
+            }
+        }
+        finally{System.Globalization.CultureInfo.CurrentCulture=original;}
+        return Task.CompletedTask;
+    }
 
     private static void Pause(ManualResetEventSlim entered, ManualResetEventSlim release)
     {

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Storage;
@@ -9,12 +10,23 @@ public sealed partial class SqliteStateStore
     private static async Task<(HashSet<Guid> Identities,HashSet<uint> Serials)> ReadGlobalAssetIdentityIndex(
         SqliteConnection db,SqliteTransaction tx,LocalAccountSnapshot account,CancellationToken token)
     {
-        var identities=new HashSet<Guid>();var serials=new HashSet<uint>();
+        var identities=new HashSet<Guid>();var owned=new HashSet<Guid>();var serials=new HashSet<uint>();
         using(var command=db.CreateCommand())
         {
             command.Transaction=tx;command.CommandText="SELECT instance_id FROM local_weapon_assets UNION ALL SELECT instance_id FROM local_item_assets UNION ALL SELECT instance_id FROM local_shared_material_assets";
             using var reader=await command.ExecuteReaderAsync(token);
-            while(await reader.ReadAsync(token))Identity(Guid.ParseExact(reader.GetString(0),"N"));
+            while(await reader.ReadAsync(token)){var id=Guid.ParseExact(reader.GetString(0),"N");Identity(id);owned.Add(id);}
+        }
+        using(var command=db.CreateCommand())
+        {
+            command.Transaction=tx;command.CommandText="SELECT receipt_grants_json FROM local_fate_exchange_purchases WHERE account='local'";
+            using var reader=await command.ExecuteReaderAsync(token);
+            while(await reader.ReadAsync(token))
+            {
+                var grants=JsonSerializer.Deserialize<LocalAssetGrantResult[]>(reader.GetString(0))
+                    ??throw new InvalidDataException("Fate exchange grant history is absent");
+                foreach(var grant in grants)if(!owned.Contains(grant.InstanceId))Identity(grant.InstanceId);
+            }
         }
         foreach(var character in account.Characters)
         {

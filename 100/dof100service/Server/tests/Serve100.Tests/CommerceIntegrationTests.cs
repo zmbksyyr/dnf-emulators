@@ -306,7 +306,8 @@ internal static partial class CommerceIntegrationTests
             var routes=LocalAssetsModule.Routes(entry.Routes());
             if(townMail)routes=LocalSpecialAssetsModule.Routes(routes);
             if(quests is not null)routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(routes));
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes.Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes()),false),sink,NullLogger.Instance,
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalFateBoxModule.Routes(
+                routes.Concat(LocalCommerceModule.Routes()).Concat(LocalPlayerMailModule.Routes())),false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()));

@@ -116,6 +116,8 @@ internal static class DatabaseMigrationTests
     }
     private static string CharacterValues(string path) => Values(path,
         "SELECT id,account,storage_slot,name,name_key,job,level,created,revision,stats_json,resource_hash,town,area,x,y,direction,state,wire_tail FROM local_entry_characters");
+    private static string WeaponAssetValues(string path) => Values(path,
+        "SELECT character_id,instance_id,template_id,quality_seed,durability,maximum_durability,minimum_level,usable_jobs,resource_hash,location,slot,raw119,attributes_json,detail FROM local_weapon_assets");
     private static string LeaseValues(string path) => Values(path, "SELECT account,owner,epoch,phase,selected_id,cera FROM local_entry_accounts");
     private static long ModuleVersion(string path, string module) => Number(path, "SELECT version FROM next_schema_modules WHERE module='" + module + "'");
 
@@ -478,7 +480,7 @@ internal static class DatabaseMigrationTests
             update.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));
             update.Parameters.AddWithValue("$receipts","{\"old-reward\":{\"Key\":\"old-reward\",\"Input\":\"original\",\"Result\":\"frozen\",\"Revision\":7,\"Grants\":[]}}");update.ExecuteNonQuery();
         }
-        string facts=Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"),lease=LeaseValues(path),characters=CharacterValues(path),oldWeapon=Values(path,"SELECT * FROM local_weapon_assets");
+        string facts=Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"),lease=LeaseValues(path),characters=CharacterValues(path),oldWeapon=WeaponAssetValues(path);
         string original=Image(path);var published=steps[6];
         steps[6]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_entry_characters SET revision=99,gold=0",tx);throw new InvalidOperationException("capacity DDL fault");}};
         using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
@@ -487,7 +489,7 @@ internal static class DatabaseMigrationTests
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));Check.Equal(24L,Number(path,"SELECT bag_expansion FROM local_entry_characters"));
         Check.Equal(facts,Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"));
-        Check.Equal(lease,LeaseValues(path));Check.Equal(characters,CharacterValues(path));Check.Equal(oldWeapon,Values(path,"SELECT * FROM local_weapon_assets"));
+        Check.Equal(lease,LeaseValues(path));Check.Equal(characters,CharacterValues(path));Check.Equal(oldWeapon,WeaponAssetValues(path));
         var restored=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(restored,default);
         Check.Equal(delivery.MailId,restored.Selected!.Gameplay.Mailbox.DeliveryReceipts["v6-preserved-system"].MailId);
         Check.Equal(profile.Mailbox.Mails.Single().Attachments.Single().Asset.InstanceId,restored.Selected.Gameplay.ReservedAssets().Single().InstanceId);
@@ -509,7 +511,7 @@ internal static class DatabaseMigrationTests
         }
         Check.Equal(8L,ModuleVersion(path,"local-entry"));
         string[] tables=["local_entry_accounts","local_entry_characters","local_weapon_assets","local_item_assets","local_asset_sequences","local_shared_material_assets"];
-        var facts=tables.ToDictionary(table=>table,table=>Values(path,"SELECT * FROM "+table));
+        var facts=tables.ToDictionary(table=>table,table=>table=="local_weapon_assets"?WeaponAssetValues(path):Values(path,"SELECT * FROM "+table));
         string original=Image(path);var published=steps[8];
         steps[8]=published with {Apply=async(db,tx,token)=>
         {
@@ -525,7 +527,7 @@ internal static class DatabaseMigrationTests
 
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));
-        foreach(string table in tables)Check.Equal(facts[table],Values(path,"SELECT * FROM "+table));
+        foreach(string table in tables)Check.Equal(facts[table],table=="local_weapon_assets"?WeaponAssetValues(path):Values(path,"SELECT * FROM "+table));
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
         var account=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(account,default);
         Check.Equal(0,assets.CashPurchases.Count);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);

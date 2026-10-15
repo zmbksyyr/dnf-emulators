@@ -27,6 +27,8 @@ Server/runtime/diagnostics/sessions/<RunId>/bundles/<IncidentId>/
 
 `session.json` 记录本次 RunId、启动时间、客户端目录、服务端/启动器的 PID、完整路径和启动时间，以及 HostPath、BuildId、DLL SHA256 和各日志开始偏移。每份 `incident.json` 记录客户端进程身份、退出码、退出种类、原因、时间线、观察器健康、模块身份、新证据路径及缺口。不要只凭同名进程或 PID 关联；PID 可复用。
 
+会话更新先写同目录临时文件，再原子替换 `session.json`；观察器以共享读写和删除的只读句柄读取一次完整快照，替换期间读到的是完整旧文档或完整新文档。读取后仍核对 RunId、项目根、服务端根和已绑定的客户端目录；无效 UTF-8、坏 JSON、身份变化和实际读取失败仍使观察失败，不吞错或循环重试。
+
 包收集本次帧、服务端标准输出/错误、结构化服务端事件、客户端观察器、启动器和实时窗口日志；服务端同 RunId 的 `runtime/logs/server/<RunId>/run.json` 及同步 emergency 文件 `fatal-*.json` 也按白名单收集，核对内容 RunId，不扫描其他运行目录。启动器每次启动会重建日志，因此先在新 session 归档启动前旧日志，再记录新日志；归档在 manifest 标作 `PreviousRunArchive`，只能提供背景，不能当作本次原因。帧与 stdout/stderr 根据启动收据的字节偏移排除之前会话的数据。详见[完整帧说明](Capture.md)。
 
 Windows Application 事件仅收集观察器按客户端 PID、完整路径和事故时间匹配的原始 XML；不导出整个 Application 日志。客户端 Crash.cra/dmp 仅使用本次会话新发现的材料；旧文件不自动归到当前事故。配置不原样收集，包只白名单导出身份和诊断设置；不读取 profile、密钥、玩家数据库或整个客户端目录。
@@ -70,6 +72,8 @@ Windows Application 事件仅收集观察器按客户端 PID、完整路径和�
 
 Status 默认只读。Enable/Restore 对指定应用的 HKLM LocalDumps 设置执行有所有者和备份的改动，需要相应权限及显式 `-ConfirmMachineChange`；`-RegistryView Registry64|Registry32` 指定视图，原值被改变时 Restore 会拒绝覆写别人的设置。日常诊断观察现有 WER，不自动更改整机设置。启用 WER 不保证所有退出都有 dump：正常退出、直接杀进程、客户端自己的异常处理、收集延迟、路径权限和系统策略都可能使 dump 缺失。Read-MiniDump 只解析已有 dump，不读取正在运行的客户端内存，不安装符号或调用调试器。缺少 dump、精确事件或匹配符号时，读取 `MissingEvidence`，按提示补证据；状态错误或 `CollectIncomplete=true` 不能写成“已经定位”。
 
+dump 目录允许多个 `StreamType=0, DataSize=0, Rva=0` 的全零未使用槽位，读取器跳过这些槽位；[Microsoft 的流类型定义](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ne-minidumpapiset-minidump_stream_type)将类型0列为保留的 `UnusedStream`。类型0带非零大小或 RVA、重复的其他流类型、越界描述符仍拒绝；4096项目录与8 MiB元数据读取预算保持不变。跳过空槽不补造缺失的系统架构、进程身份、符号或根因，原 dump 始终只读。
+
 ## AI 读取顺序与证据边界
 
 1. `summary.json`：确认 RootCause、CollectIncomplete、进程身份、时间、BuildId、当前源码提交与实际 Host DLL 哈希。当前源码可能已经变动，不能把当前提交自动当作事故运行的源码；以启动时 BuildId/哈希为准。
@@ -86,6 +90,9 @@ Status 默认只读。Enable/Restore 对指定应用的 HKLM LocalDumps 设置�
 
 ```powershell
 .\Tool\Test-DiagnosticBundle.ps1
+.\Tool\Test-ClientDiagnostics.ps1 -MiniDumpOnly
 ```
 
 测试只在本仓库忽略的 `Work/DiagnosticBundleTests/<随机号>` 建合成日志、假 dump、假 DLL 和收据，使用 Windows PowerShell 5 子进程调用真实包脚本。覆盖两次事故不覆盖、精确偏移、坏完整 JSON、未完整中文尾部、日志预算、dump 引用/复制、共享锁/缺文件、secret 配置与数据库排除、父路径穿越和错误 sidecar；还验证原生日志窗口字段、真实文件链接来源拒绝与删除原来源后保留快照。文件链接用例需要本机创建符号链接的权限，未能创建会明确失败，不伪报已验证。它不读取玩家数据、真实客户端内存或 PVF，不启动游戏、Host，不证明实际闪退或 UI 行为。结果绑定两个脚本 SHA256，按[Testing](Testing.md)单独记录实际运行结果。
+
+`Test-ClientDiagnostics -MiniDumpOnly` 在忽略的 `Work/ClientDiagnosticsTests` 中运行现有 dump 合成段，验证系统/异常/上下文、多个全零未使用槽、真实流重复、非空未使用槽、越界、缺架构及读取后原字节 SHA256。该选项不运行进程观察夹具；默认不带选项仍执行整个客户端诊断夹具，包含同一组 dump 回归。

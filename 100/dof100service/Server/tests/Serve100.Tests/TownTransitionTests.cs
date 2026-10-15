@@ -8,6 +8,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Host;
 using Serve100.Infrastructure.Diagnostics;
 using Serve100.Infrastructure.Storage;
@@ -623,7 +624,7 @@ internal static partial class TownTransitionTests
             await LocalEntryTests.Send(client,623,MotionBody(500,350),88);await Heartbeat(client,89);
             await LocalEntryTests.Send(client,36,TownBody(),87);await ReadAreaAndTown(client,87,id,38,1,450,234,5);
             AssertCharacter(first,38,1,450,234,5,3);AssertReturnPoint(first,new(38,0,500,350,5));
-            await LocalEntryTests.Send(client,3,[0],91);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,3,91)).Body);
+            await LocalEntryTests.Send(client,3,[0],91);Check.Bytes([1,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,3,91)).Body);
             channel=first.Server.ChannelPort;game=first.Server.GamePort;await first.Server.StopAsync().WaitAsync(TimeSpan.FromSeconds(10));await Eof(client);
         }
         Bind(channel);Bind(game);string before=CharacterRows(database);
@@ -953,6 +954,8 @@ internal static partial class TownTransitionTests
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>IsRoom(town,area) && level>=1?new(38,0,433,311,5):null;
         public LocalTownPoint? RoomEntry(ushort town,byte level)=>homeEntry && town==38 && level>=1?new(38,1,450,234,5):null;
     }
+    private sealed class ActivityCatalog : ILocalFateCatalog
+    {public LocalFateDefinition? Definition {get;}=FateRulesTests.Definition();}
     private sealed class Fixture : IAsyncDisposable
     {
         public required SqliteStateStore Store {get;init;}
@@ -976,7 +979,7 @@ internal static partial class TownTransitionTests
             var module=new LocalEntryModule(boundary,Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort);
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1},
                 RouteRegistry.Foundation(module.Routes(),preserveEntryEvidence:false),sink,NullLogger.Instance,
-                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(boundary,new LocalEntryTests.SyntheticTemplates(),routesAvailable?townRoutes??new SyntheticRoutes(homeEntry):null)));
+                ()=>{var session=new GameSession(1,new ChannelEntryExecutor(new LocalEntryExecutor(boundary,new LocalEntryTests.SyntheticTemplates(),routesAvailable?new LocalFateTownRoutes(townRoutes??new SyntheticRoutes(homeEntry),new ActivityCatalog()):null)));
                     result!.Sessions.Enqueue(session);return session;},module);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Boundary=boundary,Database=database,TracePath=trace,Gate=traceGate};
             try{await server.StartAsync();return result;}catch{await result.DisposeAsync();throw;}

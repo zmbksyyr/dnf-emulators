@@ -26,6 +26,8 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     [System.Text.Json.Serialization.JsonIgnore]
     public LocalAssetCarryLimits? CarryLimits { get; init; }
     public ImmutableDictionary<string,LocalRewardReceipt> Receipts { get; init; } = ImmutableDictionary<string,LocalRewardReceipt>.Empty;
+    public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
+    public LocalFateExchangeInput? PendingExchange { get; init; }
     public bool Current(LocalAccountSnapshot account)=>account.Selected is {} character
         && Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==character.Id && Revision==character.Revision;
     public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3)?.Weapon;
@@ -70,6 +72,9 @@ public static partial class LocalAssetsRules
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
+        LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
+        if(assets.PendingExchange is not null || !LocalFateExchangeRules.Same(assets.Exchange,account.Exchange))
+            throw new InvalidDataException("Assets and account exchange facts disagree");
         if(!assets.Current(account) || assets.Weapons.IsDefault || assets.Weapons.Length>721)
             throw new LocalEntryLeaseException();
         var selected=account.Selected!;
@@ -118,7 +123,8 @@ public static partial class LocalAssetsRules
             && row.Slot==other.Slot && row.Raw119.AsSpan().SequenceEqual(other.Raw119.AsSpan())));
     public static bool SameAccountFacts(LocalAccountSnapshot left,LocalAccountSnapshot right)
     {
-        if((left with {Characters=right.Characters,Selected=right.Selected})!=right || left.Characters.Length!=right.Characters.Length
+        if((left with {Characters=right.Characters,Selected=right.Selected,Exchange=right.Exchange})!=right
+            || !LocalFateExchangeRules.Same(left.Exchange,right.Exchange) || left.Characters.Length!=right.Characters.Length
             || (left.Selected is null)!=(right.Selected is null))return false;
         if(left.Selected is {} selected && !SameCharacter(selected,right.Selected!))return false;
         return left.Characters.Zip(right.Characters).All(pair=>SameCharacter(pair.First,pair.Second));

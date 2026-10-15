@@ -9,6 +9,8 @@ public static partial class LocalAssetsRules
         var previous=account.Selected!;
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         LocalSharedMaterialRules.ValidateImports(previous,character,before,next);
+        LocalFateExchangeRules.ValidateTransition(account,before,character,next);
+        LocalFateRules.ValidateCollectionTransition(account,before,character,next);
         LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
         if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
             || character.State!=previous.State && character.State!=0
@@ -39,6 +41,12 @@ public static partial class LocalAssetsRules
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
         var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
+            .Select(row=>row.InstanceId).ToHashSet();
+        foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon
+            &&!previouslyWornWeapons.Contains(row.InstanceId)))
+            if(!row.Template.WeaponQualification.Allows(character.Job,character.Gameplay.Skills))
+                throw new InvalidDataException("A newly worn weapon requires its current positive job skill");
         foreach(var row in inventory.Where(a=>a.Location==0 && a.Slot>LocalItemRules.BagLastSlot(a,next)))
         {
             var old=oldItems.SingleOrDefault(a=>a.InstanceId==row.InstanceId && a.Location==0 && a.Slot==row.Slot);
@@ -163,7 +171,7 @@ public static partial class LocalAssetsRules
             && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
                 pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
                 && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(grants)));
-        static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>x.Location==12||LocalSharedMaterialRules.IsShared(x))
+        static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
     }
     private static bool Frozen(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template && a.Attributes==b.Attributes
