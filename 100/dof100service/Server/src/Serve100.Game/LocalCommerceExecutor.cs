@@ -186,7 +186,19 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     if(dungeonRoom is not null && (character.Level<Template(offer.TemplateId).MinimumLevel
                         || (Template(offer.TemplateId).UsableJobs&(1<<character.Job))==0))
                         throw new InvalidDataException("Dungeon product does not permit selected character");
-                    next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[Grant(offer.TemplateId,count)],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
+                    LocalAssetGrant npcGrant;
+                    if(offer.TemplateId is 490016725 or 490016727)
+                    {
+                        var product=Template(offer.TemplateId);
+                        long expiry=new DateTimeOffset(2030,11,30,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+                        if(dungeonRoom is not null||buy.Npc!=2||buy.Shop!=15||offer.UnitPrice!=1||offer.Equipment||offer.Materials.IsDefault||!offer.Materials.IsEmpty
+                            ||product.Kind!=LocalItemKind.Stackable||!product.PvfGiftItem||product.ResourceExpiration!=expiry
+                            ||product.RelativeLifetimeSeconds!=0||product.DailyDeletion||product.WeeklyDeletionDay is not null)
+                            throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
+                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
+                    }
+                    else npcGrant=Grant(offer.TemplateId,count);
+                    next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[npcGrant],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
                     var purchaseTime=clock?.Invoke()??DateTimeOffset.UtcNow;
                     var cashLines=cash.Lines;

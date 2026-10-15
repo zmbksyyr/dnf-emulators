@@ -20,13 +20,22 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         bool equipment = path != null;
         path ??= resources.Resolve("stackable", item);
         string definition = resources.Text(path);
-        return new(item, GoldPrice(definition), equipment);
+        if(equipment&&(item is 490016725 or 490016727))
+            throw new InvalidDataException("Seria DPL products require their original stackable resource");
+        return new(item, GoldPrice(definition,(uint)item), equipment);
     }
 
-    internal static long GoldPrice(string definition)
+    internal static long GoldPrice(string definition,uint item=0)
     {
         // A positive price alone must not bypass an exchange/limited-item rule.
-        ValidatePurchaseRules(definition,false);
+        bool dpl=item is 490016725 or 490016727;
+        if(dpl)
+        {
+            var script=new GiftResourceScript(definition);
+            if(script.Section("price")!="1"||script.Section("expiration date")!="`2030-11-30 06:00:00`")
+                throw new InvalidDataException("Seria DPL purchase requires its one-gold price and frozen 2030 expiration");
+        }
+        ValidatePurchaseRules(definition,false,dpl);
         long price = OneInteger(CommerceResourceTexts.Section(definition, "price"));
         if (price is <= 0 or > uint.MaxValue)
             throw new InvalidDataException("Item has no supported positive ordinary gold price");
@@ -54,12 +63,13 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
         if(price>uint.MaxValue)throw new InvalidDataException("Dungeon shop gold price is outside native range");
         return new(item,(uint)price,false){Materials=materials};
     }
-    private static void ValidatePurchaseRules(string definition,bool materials)
+    private static void ValidatePurchaseRules(string definition,bool materials,bool seriaDpl=false)
     {
         foreach (Match tag in Tags(definition))
         {
             string key = tag.Groups[1].Value.ToLowerInvariant();
             if(materials && key=="need material")continue;
+            if(seriaDpl&&key=="expiration date")continue;
             if (Regex.IsMatch(key, @"purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date"))
                 throw new InvalidDataException("Special-currency or limited item purchase is not supported");
         }

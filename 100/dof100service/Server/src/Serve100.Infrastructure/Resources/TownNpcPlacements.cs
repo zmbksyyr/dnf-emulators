@@ -16,6 +16,11 @@ internal static class TownNpcPlacements
     // upgrade/visibility policies. Changed NPC scripts require new evidence.
     internal const string Quest3162NpcHash = "029A698EA133C1A2328B894A9D7053383EAF72966FAD42730DE73970B4E2E933";
     internal sealed record Placement(uint Id, ushort X, ushort Y);
+    internal const string SeriaRoomMap="map/cataclysm/town/elvengard/new_seria_room.map";
+    private const string SeriaImport="map/common/gate_seria.map";
+    private const string SeriaResourceImport="map/common/(r)gate_seria.map";
+    internal const string SeriaResourceHash="75B9C318A530F039632B7549A867FB37B7ACAAC110EF1C6D03ABA594FD8B0C0F";
+    internal sealed record CommercePlacement(ImmutableArray<Placement> Npcs,string ResourceHash);
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(1);
     internal static ImmutableArray<Placement> Read(string text)
     {
@@ -67,6 +72,81 @@ internal static class TownNpcPlacements
             else if (closing.Contains(name)) enclosing.Add(name);
         }
         return result.ToImmutable();
+    }
+
+    // Only the confirmed Seria commerce scene borrows one resource import.
+    // Roads, gates and general NPC range objectives retain their existing owner.
+    internal static CommercePlacement ReadSeriaCommerce(string path,string text,string hash,
+        Func<string,(string Text,string Hash)?> readImport)
+    {
+        if(!path.Equals(SeriaRoomMap,StringComparison.OrdinalIgnoreCase)||text.Length>1024*1024)
+            throw new InvalidDataException("Seria commerce import source is outside its confirmed scope");
+        var script=new GiftResourceScript(text);RequireUnconditional(script);
+        var imports=script.Fields.Where(f=>f.Name.Equals("import script",StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(imports.Length!=1||!imports[0].Value.Equals("`Common/Gate_Seria.map`",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Seria commerce requires its single confirmed import");
+        // Native resolver evidence: literal first, then its (r) resource member.
+        // A missing or changed resource never falls through to the different (f) scene.
+        string dependency=SeriaImport;var imported=readImport(dependency);
+        if(imported is null){dependency=SeriaResourceImport;imported=readImport(dependency);}
+        if(imported is not {} resource)throw new FileNotFoundException("Seria commerce import is unavailable",dependency);
+        if(hash.Length!=64||!hash.All(Uri.IsHexDigit)||resource.Hash!=SeriaResourceHash
+            ||Encoding.UTF8.GetByteCount(text)+Encoding.UTF8.GetByteCount(resource.Text)>1024*1024)
+            throw new InvalidDataException("Seria commerce dependency hash or combined byte budget is invalid");
+        var importedScript=new GiftResourceScript(resource.Text);RequireUnconditional(importedScript);
+        if(importedScript.Fields.Any(f=>f.Name.Equals("import script",StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Seria commerce import is cyclic or exceeds its one-dependency depth");
+        var blocks=importedScript.Fields.Where(f=>f.Name.Equals("NPC",StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(blocks.Length!=1)throw new InvalidDataException("Seria resource requires one frozen NPC block");
+        var tokens=Regex.Matches(blocks[0].Value,@"`[^`]*`|[^\s]+",RegexOptions.CultureInvariant,Timeout).Select(m=>m.Value).ToArray();
+        if(tokens.Length%5!=0)throw new InvalidDataException("Seria imported NPC rows have an unsupported shape");
+        var seria=new List<Placement>();
+        for(int at=0;at<tokens.Length;at+=5)
+        {
+            if(!uint.TryParse(tokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint id)||id==0
+                ||tokens[at+1] is not ("`[left]`" or "`[right]`")
+                ||!short.TryParse(tokens[at+2],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out short x)
+                ||!short.TryParse(tokens[at+3],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out short y)
+                ||!int.TryParse(tokens[at+4],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
+                throw new InvalidDataException("Seria imported NPC row has an unsupported condition or coordinate");
+            // Other signed/off-screen placements do not authorize another merchant.
+            if(id==2)
+            {
+                if(x!=455||y!=125)throw new InvalidDataException("Seria resource NPC2 differs from its frozen placement");
+                seria.Add(new(2,(ushort)x,(ushort)y));
+            }
+        }
+        if(seria.Count!=1)throw new InvalidDataException("Seria resource NPC2 is absent or ambiguous");
+        ImmutableArray<Placement> npcs=seria.ToImmutableArray();
+        // Imports are visited first. A later main-map NPC block replaces the
+        // imported set, including an explicit empty block; never union them.
+        foreach(var local in script.Fields.Where(f=>f.Name.Equals("NPC",StringComparison.OrdinalIgnoreCase)))
+            npcs=Read("[NPC]\n"+local.Value+"\n[/NPC]\n");
+        string combined=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            path.ToLowerInvariant()+"\n"+hash+"\n"+dependency+"\n"+resource.Hash)));
+        return new(npcs,combined);
+    }
+
+    private static void RequireUnconditional(GiftResourceScript script)
+    {
+        var paired=script.Fields.Where(f=>f.Name.StartsWith('/')).Select(f=>f.Name[1..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scope=new Stack<string>();
+        foreach(var field in script.Fields)
+        {
+            string name=field.Name;
+            if(name.StartsWith('/'))
+            {
+                if(scope.Count==0||!scope.Pop().Equals(name[1..],StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Seria map has an unmatched block scope");
+                continue;
+            }
+            if(scope.Any(s=>s.Equals("NPC",StringComparison.OrdinalIgnoreCase))
+                ||(name.Equals("NPC",StringComparison.OrdinalIgnoreCase)||name.Equals("import script",StringComparison.OrdinalIgnoreCase))&&scope.Count!=0
+                ||name.Equals("condition",StringComparison.OrdinalIgnoreCase)&&!paired.Contains(name))
+                throw new InvalidDataException("Seria map contains conditional NPCs, nested imports or unknown scope");
+            if(paired.Contains(name))scope.Push(name);
+        }
+        if(scope.Count!=0)throw new InvalidDataException("Seria map has an incomplete block scope");
     }
 
     internal static void ValidateQuest3162Visibility(string hiddenText, string npcText, string npcHash)

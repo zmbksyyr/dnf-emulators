@@ -28,6 +28,7 @@ public sealed class LocalPvfGiftBoxCatalog
     public IEnumerable<uint> TemplateIds=>_templates.Keys;
     public IReadOnlyDictionary<uint,LocalItemTemplate> Templates=>_templates;
     public ImmutableDictionary<uint,LocalQuestTicketDefinition> Tickets=>_tickets;
+    public LocalLevel100CapsuleDefinition? Level100Capsule {get;private set;}
     public IEnumerable<LocalGiftSpecialProduct> SpecialProducts=>_specialProducts.Values;
     public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
     public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
@@ -66,6 +67,7 @@ public sealed class LocalPvfGiftBoxCatalog
         var attachTypes=_attachTypes.ToBuilder();
         var specialProducts=_specialProducts.ToBuilder();
         var tickets=_tickets.ToBuilder();
+        var capsule=Level100Capsule;
         var prepared=new HashSet<uint>(_prepared);
         var active=new HashSet<uint>();
         void Visit(uint id)
@@ -99,6 +101,7 @@ public sealed class LocalPvfGiftBoxCatalog
                 else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
                 if(equipment)return;
                 if(LocalQuestTicketResources.IsTicket(text))tickets[id]=LocalQuestTicketResources.Parse(id,text,hash);
+                if(id==LocalLevel100CapsuleRules.TemplateId) capsule=LocalLevel100CapsuleResources.Parse(template,text);
                 string type=script.Section("stackable type");
                 if(!IsSelectionType(type) && type!="`[usable cera package]` 0"
                     && !LocalPvfRandomGiftPools.IsRandomType(type))return;
@@ -174,6 +177,7 @@ public sealed class LocalPvfGiftBoxCatalog
         _attachTypes=attachTypes.ToImmutable();
         _specialProducts=specialProducts.ToImmutable();
         _tickets=tickets.ToImmutable();
+        Level100Capsule=capsule;
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 

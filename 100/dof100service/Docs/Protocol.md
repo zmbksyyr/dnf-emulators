@@ -2,6 +2,14 @@
 
 原生金币扩充请求972、状态938与完整成功/失败尾见[金币扩充](Protocols/GoldExpansion.md)，基础4亿、八阶段最高12亿的资源与客户端证据由该页维护。
 
+## 直升100胶囊507/action193
+
+490016725的`[jumping lv]`使用class1/C2S507，19B为`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`，action193，list/reserved/argument1均0。已转职及职业9/10直接argument0=0；普通未转职角色经原生UI318 kind5选择分支后仍发507，argument0为选择的grow1～5，不经过1880/494。仅允许资源确认的有效职业分支。
+
+ACK507成功8B为`01 / slot U16 / list U8 / action U32`，失败10B为`00 / error U16(0) / slot U16 / list U8 / action U32`，193无附加尾。客户端成功回调扣旧源一个，故ACK先于完整库存13；之后同步角色Mode0/Mode1（U64经验）、技能19、任务及资产。与任务券共用字节解析器，独立业务owner命令处理193，其余action透传既有模块。
+
+证据绑定客户端SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000：标签RVA0536ED66→05370989、注册039F22C7/039F22DA→039FCBA0，直接发送039FCCD7..039FCD62；UI表01F58EA8[kind5]→01F58A5C、01F58B48读取grow；ACK回调表00032F00无193回调，39EC600[193-64]重映射26→039EB00E。16段原字节/1065条指令复核，复用同哈希分析，未获得新的REA/Ghidra结果或游戏内UI验收。
+
 ## 任务完成券507与预检1422
 
 [LocalQuestTicketPackets](../Server/src/Serve100.Protocol/LocalQuestTicketPackets.cs)接入C2S/Game/class1/op507，解码体严格19B：`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`。当前只接受list0、reserved和两个argument均0，来源资源与action须匹配。已证动作119一觉、122二觉、241三觉、130指定任务、77外传、99成就、101全部、137辅助、181主线、183侧线、171GM券。`use action packet=0`不代表无需请求；130有独立确认回调，仍发送同一507。239通讯器继续交原处理器。

@@ -12,6 +12,8 @@ internal sealed partial class TownRouteCatalog
         private readonly Dictionary<AreaKey,Area> _areas=[];
         private readonly Dictionary<ushort,ImmutableArray<PhaseRule>> _phases=[];
         private readonly Dictionary<string,ImmutableHashSet<uint>> _maps=new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string,string> _importHashes=new(StringComparer.OrdinalIgnoreCase);
+        internal string? ImportedResourceHash(string path)=>_importHashes.GetValueOrDefault(path);
         private readonly Gaps _gaps=new();
         public int TownCount=>_phases.Count;
         public int AreaCount=>_areas.Count;
@@ -68,10 +70,25 @@ internal sealed partial class TownRouteCatalog
                         string? script=resources.OptionalText(mapPath);
                         if(script is null){result._gaps.Add(key,mapPath,"Map is unavailable; NPC placement stays closed");continue;}
                         var placements=TownNpcPlacements.Read(script);
+                        bool seriaImport=key==Home&&mapPath.Equals(TownNpcPlacements.SeriaRoomMap,StringComparison.OrdinalIgnoreCase);
+                        if(seriaImport)
+                        {
+                            try
+                            {
+                                var imported=TownNpcPlacements.ReadSeriaCommerce(mapPath,script,resources.Hash(mapPath),dependency=>
+                                {
+                                    string? importedText=resources.OptionalText(dependency);
+                                    return importedText is null?null:(importedText,resources.Hash(dependency));
+                                });
+                                placements=imported.Npcs;result._importHashes[mapPath]=imported.ResourceHash;
+                            }
+                            catch(InvalidDataException ex){placements=[];result._gaps.Add(key,mapPath,ex.Message);}
+                            catch(FileNotFoundException ex){placements=[];result._gaps.Add(key,mapPath,ex.Message);}
+                        }
                         result._maps.Add(mapPath,placements.Select(row=>row.Id).ToImmutableHashSet());
                         if(placements.IsEmpty && BareTagCount(script,"NPC")>0)
                             result._gaps.Add(key,mapPath,"No supported unconditional NPC placement");
-                        if(BareTagCount(script,"import script")>0)
+                        if(!seriaImport&&BareTagCount(script,"import script")>0)
                             result._gaps.Add(key,mapPath,"Imported NPC placements require their own resolved resource; only explicit local placements are admitted");
                     }
                 }
