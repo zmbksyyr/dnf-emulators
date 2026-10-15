@@ -700,6 +700,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalPastQuestsCommand past)return await LocalPastQuestsExecutor.ExecuteAsync(past,context,store,quests,token);
         if(command is not (LocalQuestAcceptCommand or LocalQuestAbandonCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand))return await inner.ExecuteAsync(command,context,token);
         ushort id=command switch {LocalQuestAcceptCommand c=>c.Id,LocalQuestAbandonCommand c=>c.Id,LocalQuestTriggerCommand c=>c.Id,LocalQuestCompleteCommand c=>c.Id,_=>0};
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);var old=context.Snapshot.Get<LocalAssetsSnapshot>();

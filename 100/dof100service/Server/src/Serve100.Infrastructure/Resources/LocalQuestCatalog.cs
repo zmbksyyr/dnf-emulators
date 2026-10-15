@@ -7,7 +7,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog
+public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalQuestCatalog,ILocalPastQuestCatalog
 {
     private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private ImmutableDictionary<ushort,LocalQuestDefinition> _quests=ImmutableDictionary<ushort,LocalQuestDefinition>.Empty;
@@ -22,11 +22,14 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
         // into n_quest/; the script directory is not the index category.
         var index=resources.ReadIndex("quest",1024*1024);var selected=ids?.ToHashSet();
         var rows=ImmutableDictionary.CreateBuilder<ushort,LocalQuestDefinition>();var policies=ImmutableDictionary.CreateBuilder<ushort,LocalQuestExperiencePolicy>();
+        var past=ImmutableArray.CreateBuilder<LocalPastQuestDefinition>();
         _table=LocalQuestExperienceTable.Parse(resources.ReadText("n_quest/questparameter.etc",1024*1024));
         foreach(var entry in index.Entries)
         {
             if(entry.Key is <=0 or >=30000 || selected is not null&&!selected.Contains((ushort)entry.Key))continue;
             ushort id=(ushort)entry.Key;string text=resources.ReadText(entry.Value,1024*1024);
+            try{if(ParsePast(id,text) is {} skippable)past.Add(skippable);}
+            catch(InvalidDataException){/* Unknown skip qualification remains ineligible. */}
             try
             {
                 var quest=Parse(id,text);
@@ -80,7 +83,7 @@ public sealed class LocalQuestCatalog(PvfResourceProvider resources,int experien
             catch(InvalidDataException ex){rows.Add(id,Unsupported(id,text,ex.Message));}
             catch(FileNotFoundException ex) when(id is 3162 or 3868 or 3869 or 12122||MainlineNpcRangeResources.IsKnown(id)||LocalQuestChildRangeResources.IsKnown(id)){rows.Add(id,Unsupported(id,text,ex.Message));}
         }
-        _quests=rows.ToImmutable();_experience=policies.ToImmutable();return _quests.Count;
+        _quests=rows.ToImmutable();_experience=policies.ToImmutable();PastQuests=past.OrderBy(q=>q.Id).ToImmutableArray();return _quests.Count;
     }
     public uint ExperienceReward(LocalQuestDefinition quest,byte level)
     {

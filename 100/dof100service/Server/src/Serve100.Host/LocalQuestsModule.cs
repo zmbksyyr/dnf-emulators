@@ -16,6 +16,34 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
         foreach(ushort opcode in new ushort[]{32,33,34})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
+        foreach(ushort opcode in new ushort[]{1422,1449})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new PastHandler(this));
+    }
+    private sealed class PastHandler(LocalQuestsModule module) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            bool preview=packet.Opcode==1422;uint target=0;
+            if(preview)target=LocalPastQuestsPackets.ReadPreview(packet.Body);
+            else LocalPastQuestsPackets.ReadComplete(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalPastQuestsCommand(preview,target),token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Unexpected past quest owner result");
+            await context.RecordResultAsync("LocalPastQuests"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {Preview=preview,Target=target,outcome.Reason,Revision=outcome.Account.Selected?.Revision,
+                    Cleared=outcome.Account.Selected?.Gameplay.Quests.Cleared.Count,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Past quest account lease lost");
+            bool success=outcome.Result is LocalGameplayStatus.Unchanged or LocalGameplayStatus.Completed;
+            if(preview)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1422,packet.Sequence,LocalPastQuestsPackets.PreviewResult(success)),token);
+            else if(success&&outcome.Account.Selected is {} character&&outcome.Assets is {} assets)
+            {
+                // 1449 has no registered command-result consumer. Publish the
+                // committed flags before rebuilding the active/manual views.
+                foreach(var projected in ProjectionPackets(character,assets,module._quests).OrderBy(p=>p.Opcode==356?0:1))
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projected.Opcode,packet.Sequence,
+                        projected.Body,compressed:projected.Opcode==356),token);
+            }
+            return new("LocalPastQuests"+outcome.Result,outcome.Reason);
+        }
     }
     private sealed class ArrivalProjection(LocalQuestsModule module,IFrameHandler entry) : IFrameHandler
     {

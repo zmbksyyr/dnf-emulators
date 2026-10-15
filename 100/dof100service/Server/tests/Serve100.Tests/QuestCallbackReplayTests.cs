@@ -12,10 +12,11 @@ using Serve100.Infrastructure.Storage;
 namespace Serve100.Tests;
 
 // Isolated synthetic quests and SQLite files. No player data or client process.
-internal static class QuestCallbackReplayTests
+internal static partial class QuestCallbackReplayTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in PastCases())yield return test;
         yield return("Quest callback replay keeps twenty active confirmations bounded and revalidates changes failures cancellation and owners",Lifecycle);
         yield return("Real TCP repeated readonly quest33 sends one ACK without projections and retains rejection and fresh owner replies",TcpReplay);
     }
