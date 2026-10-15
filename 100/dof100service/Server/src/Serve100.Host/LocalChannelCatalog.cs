@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Serve100.Game;
 using Serve100.Protocol;
 
 namespace Serve100.Host;
@@ -53,9 +54,22 @@ public sealed class LocalChannelCatalog
             bool typeMatches=required.Id==TownId?row.Type is 1 or 22:row.Type==required.Type;
             if(!typeMatches)throw new InvalidDataException("Unexpected type for local channel "+required.Id);
         }
-        var published=Required.Select(channel=>Regex.Replace(rows[channel.Id].Text,@"^(\d+\s+`[^`]*`\s+)\d+",
-            match=>match.Groups[1].Value+channel.Type.ToString(CultureInfo.InvariantCulture)));
+        var published=Required.Select(channel=>PublishRow(rows[channel.Id].Text,channel));
         return new(Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+string.Join("\n",published)+"\n[/server]\n"));
+    }
+
+    private static string PublishRow(string row,LocalChannelCatalogEntry channel)
+    {
+        row=Regex.Replace(row,@"^(\d+\s+`[^`]*`\s+)\d+",
+            match=>match.Groups[1].Value+channel.Type.ToString(CultureInfo.InvariantCulture));
+        if(channel.Id!=RankedDuelId)return row;
+        // Native auto-select checks the sixth/seventh integers after the category
+        // against the character level. The matching source still advertises 50..90.
+        // Publish this server's supported range without modifying the resource.
+        var limits=Regex.Match(row,@"^(\d+\s+`[^`]*`\s+\d+\s+`[^`]*`(?:\s+-?\d+){5}\s+)-?\d+(\s+)-?\d+(?=\s|$)(.*)$");
+        if(!limits.Success)throw new InvalidDataException("Ranked channel level limits are missing or malformed");
+        return limits.Groups[1].Value+LocalDuelEntryRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)
+            +limits.Groups[2].Value+LocalProgressionRules.MaximumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups[3].Value;
     }
 
     public byte[] Directory(Func<ushort,int> actualPort)

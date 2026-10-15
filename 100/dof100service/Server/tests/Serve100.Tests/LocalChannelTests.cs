@@ -15,7 +15,9 @@ internal static class LocalChannelTests
     private const string Prefix="[dungeon]\n`[pvp]`\n`Synthetic duel`\n[/dungeon]\n";
     private const string Town="19 `Synthetic town` 1 `[town]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
     private const string Free="501 `Synthetic free` 13 `[pvp]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
-    private const string Ranked="252 `Synthetic ranked` 8 `[pvp]` 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ``";
+    // Distinct opaque fields catch off-by-one edits around the native min/max columns.
+    private const string Ranked="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 90 8 9 10 11 ``";
+    private const string RankedPublished="252 `Synthetic ranked` 8 `[pvp]` 1 2 3 4 5 50 100 8 9 10 11 ``";
     private static string Script=>Prefix+"[server] 1\n"+Town+"\n251 `Synthetic unused` 40 `[crack]` 0\n"+Free+"\n"+Ranked+"\n[/server]\n";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -30,7 +32,16 @@ internal static class LocalChannelTests
         var catalog=LocalChannelCatalog.Parse(Script);
         Check.True(catalog.Entries.Select(c=>(c.Id,c.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(501,13),(252,8)}));
         string published=Encoding.UTF8.GetString(catalog.ChannelScript);
-        Check.Equal(Prefix+"[server]\n0\n"+Town.Replace(" 1 "," 22 ",StringComparison.Ordinal)+"\n"+Free+"\n"+Ranked+"\n[/server]\n",published);
+        Check.Equal(Prefix+"[server]\n0\n"+Town.Replace(" 1 "," 22 ",StringComparison.Ordinal)+"\n"+Free+"\n"+RankedPublished+"\n[/server]\n",published);
+        // Independently read the native level columns; the old 50..90 row must
+        // reject level100 while the published row admits both supported edges.
+        var fields=published.Split('\n').Single(line=>line.StartsWith("252 ",StringComparison.Ordinal))
+            .Split("`[pvp]`",StringSplitOptions.None)[1].Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        int minimum=int.Parse(fields[5]),maximum=int.Parse(fields[6]);
+        int legacyMaximum=int.Parse(Ranked.Split("`[pvp]`",StringSplitOptions.None)[1]
+            .Split(' ',StringSplitOptions.RemoveEmptyEntries)[6]);
+        Check.True(100>legacyMaximum && 50>=minimum && 50<=maximum && 100>=minimum && 100<=maximum);
+        Check.True(49<minimum && 101>maximum);
         Check.Bytes(catalog.ChannelScript,LocalChannelCatalog.Parse(published).ChannelScript);
         var mutable=catalog.ChannelScript;mutable[0]=0;Check.Equal((byte)'[',catalog.ChannelScript[0]);
         foreach(string invalid in new[]{Script.Replace(Free+"\n","",StringComparison.Ordinal),
@@ -39,6 +50,8 @@ internal static class LocalChannelTests
             Script.Replace("8 `[pvp]`","15 `[pvp]`",StringComparison.Ordinal),
             Script.Replace("1 `[town]`","8 `[town]`",StringComparison.Ordinal),
             Script.Replace(Free,"501 malformed",StringComparison.Ordinal),
+            Script.Replace(Ranked,"252 `ranked` 8 `[pvp]`",StringComparison.Ordinal),
+            Script.Replace("50 90","50 bad",StringComparison.Ordinal),
             Script.Replace("[/server]","",StringComparison.Ordinal),Script+"[server] 2\n[/server]\n"})
             Check.Throws<InvalidDataException>(()=>LocalChannelCatalog.Parse(invalid));
         string path=Path.Combine(Program.Work,"synthetic-channel-"+Guid.NewGuid().ToString("N")+".etc");

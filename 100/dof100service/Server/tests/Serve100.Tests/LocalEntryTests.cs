@@ -1102,7 +1102,7 @@ internal static partial class LocalEntryTests
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
             string trace=Path.Combine(folder,"frames.jsonl");var sink=new DiagnosticTap(trace,traceGate);
             ILocalEntryStore executorStore=storeFactory?.Invoke(store) ?? store;TcpServer? server=null;Fixture? result=null;
-            var catalog=duelChannels?LocalChannelCatalog.Parse(SyntheticChannelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]`\n[/server]",StringComparison.Ordinal)):null;
+            var catalog=duelChannels?LocalChannelCatalog.Parse(SyntheticChannelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal)):null;
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
                     AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},

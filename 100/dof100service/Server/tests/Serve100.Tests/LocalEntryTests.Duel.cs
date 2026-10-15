@@ -16,8 +16,9 @@ internal static partial class LocalEntryTests
             await Send(seed,3,[1],3);Check.Bytes([1,0,0,0,0],(await ReadExpected(seed,1,3,3)).Body);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        // Test-owned SQLite only: native channel selection and PVF both require level50.
-        Sql(f.Database,"UPDATE local_entry_characters SET level=50 WHERE id="+id);
+        // Test-owned SQLite only: reproduce the level100 character that was
+        // blocked by the source ranked channel's obsolete level90 ceiling.
+        Sql(f.Database,"UPDATE local_entry_characters SET level=100 WHERE id="+id);
         string characters=DatabaseRows(f.Database,charactersOnly:true);
         foreach(var (channel,type,area,kind) in new[]{(501,(byte)13,(byte)0,LocalChannelKind.FreeDuel),(252,(byte)8,(byte)4,LocalChannelKind.RankedDuel)})
         {
@@ -27,7 +28,7 @@ internal static partial class LocalEntryTests
             // Native ACK1 resume path sends C4 directly, without a roster request.
             await Send(client,4,[0,0],2);var selected=await ReadExpected(client,1,4,2);
             Check.Equal(10U,BinaryPrimitives.ReadUInt32LittleEndian(selected.Body.AsSpan(206)));
-            Check.Bytes([50,0,0,0],(await ReadExpected(client,0,1378,2)).Body);
+            Check.Bytes([100,0,0,0],(await ReadExpected(client,0,1378,2)).Body);
             var owner=f.GameSessions.Last();Check.Equal(kind,owner.Snapshot.Get<LocalChannelState>()!.Kind);
             await Send(client,120,[],3);await ReadDuelInitialization(client,3,id,area);
             Check.Equal(LocalEntryPhase.Selected,owner.Snapshot.Get<LocalAccountSnapshot>()!.Phase);
