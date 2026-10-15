@@ -83,6 +83,10 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(101040708u,definition.Categories.Single().Rewards.Single().TemplateId);
         var (account,before)=GiftState(definition.Template);
         account=account with {Selected=account.Selected! with {Level=100}};
+        // Reproduce pre-qualification saved stackables against the actual current PVF.
+        var saved=before.Items.Single();
+        before=before with {Items=[saved with {Template=saved.Template with {WeaponQualification=LocalWeaponQualification.Unknown}}]};
+        Check.True(before.Items.Single().Template!=definition.Template);
         foreach(var (draw,rank) in new (ulong,byte)[]{(0,1),(35,2),(60,3),(75,4),(85,5)})
         {
             var plan=LocalGiftBoxRules.Plan(account,before,65,[new(101040708,0)],definition,GiftNow,random:_=>draw);

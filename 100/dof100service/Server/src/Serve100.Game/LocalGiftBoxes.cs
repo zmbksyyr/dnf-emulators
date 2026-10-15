@@ -66,7 +66,7 @@ public static partial class LocalGiftBoxRules
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==slot)
             ??throw new InvalidDataException("Gift box source slot is empty");
         var character=account.Selected??throw new LocalEntryLeaseException();
-        if(source.Template!=definition.Template || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
+        if(!LocalItemRules.SameBoxSourceTemplate(source.Template,definition.Template) || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
             || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
             || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel

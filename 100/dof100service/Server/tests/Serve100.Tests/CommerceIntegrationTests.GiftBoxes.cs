@@ -30,6 +30,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box complete-category SQLite exact set rollback replay and reconnect facts",()=>GiftBoxStorage(0));
         yield return("Gift upgrade PVF weighted ranks complete cores and invalid metadata refuse",GiftUpgradeRules);
         yield return("Gift upgrade TCP rollback persisted core and reconnect",GiftUpgradeTcp);
+        yield return("Gift legacy stackable source qualification compatibility remains narrow",LegacyGiftSourceRules);
+        yield return("Gift legacy missing qualification SQLite TCP upgrade rollback and reconnect",LegacyGiftSourceTcp);
         foreach(var test in RandomGiftBoxCases())yield return test;
         foreach(var test in GiftBoxUsageCases())yield return test;
         foreach(var test in GiftLifetimeCases())yield return test;

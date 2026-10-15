@@ -181,3 +181,5 @@ ImmediateReplay 还绑定当前场景；副本作用域包含 run、maze、房�
 实际PVF礼盒490018414发放101040708（飘零之花光剑），改造1～5阶权重为35/25/15/10/15，原封装状态及48点耐久保留。失败日志中的 `Gift category field is unsupported: booster equipment upgrade` 曾被通用拒绝码4显示为“物品栏空间不足”；这不是该次真实容量结论。本次接入该奖励路径，未把所有业务拒绝码重新映射。其他装备品质、锻造等类别字段继续按各自已实现范围处理，不能忽略未知字段发出不完整装备。
 
 [升级礼盒回归](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftUpgrades.cs)覆盖全部权重边界、固定等级、非法表、typed/core一致性、真实TCP、SQLite回滚及重连；实际PVF回归只读验证490018414的五种结果。客户端弹窗、装备提示及改造战斗效果未做游戏内验收，不能据发放成功宣称伤害公式已完整接入。
+
+旧消耗品礼盒源模板兼容：在普通礼盒、装扮盒和固定商城礼包的来源校验中，仅允许已保存Stackable的 `WeaponQualification.Unknown` 与当前资源的已验证空资格 `None` 对应；编号、资源摘要、类别、绑定、期限、容量和其余模板字段必须全部相等。武器及装备不使用该例外，非空技能资格不允许绕过。比较不改写旧模板或玩家库，扣源仍核对原实例的完整冻结事实。该规则覆盖字段引入前取得的490018414旧礼盒；旧JSON重连、实际PVF五档改造、失败回滚与重复领取由[旧礼盒回归](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.LegacyGiftSource.cs)及实际资源用例验证。

@@ -14,7 +14,7 @@ public static class LocalCashPackageRules
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==slot)
             ??throw new InvalidDataException("Cash package source slot is empty");
         var character=account.Selected!;long seconds=now.ToUnixTimeSeconds();
-        if(!source.Template.CashPackage || source.Template!=offer.Template || source.Attributes.Locked
+        if(!source.Template.CashPackage || !LocalItemRules.SameBoxSourceTemplate(source.Template,offer.Template) || source.Attributes.Locked
             || source.Attributes.ExpiresAt is not {} expiry || expiry<=seconds || !LocalItemRules.OrdinaryNew(source)
             || character.Level<source.Template.MinimumLevel || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
             || offer.Contents.IsDefaultOrEmpty || offer.Contents.Length>255)

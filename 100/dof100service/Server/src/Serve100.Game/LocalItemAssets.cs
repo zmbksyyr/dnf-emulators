@@ -97,6 +97,14 @@ public static class LocalItemRules
         3=>WearSlot(item),
         _=>false
     };
+    // Old stackable JSON predates weapon-only qualification metadata. Match
+    // only Unknown -> verified empty; preserve every other frozen template field.
+    // This neither rewrites saved facts nor authorizes an unknown weapon.
+    public static bool SameBoxSourceTemplate(LocalItemTemplate saved,LocalItemTemplate prepared)
+        =>saved==prepared || saved.Kind==LocalItemKind.Stackable && prepared.Kind==LocalItemKind.Stackable
+            && LocalWeaponQualification.Unknown.Equals(saved.WeaponQualification)
+            && LocalWeaponQualification.None.Equals(prepared.WeaponQualification)
+            && saved with {WeaponQualification=prepared.WeaponQualification}==prepared;
     public static bool Same(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId && a.Template==b.Template
         && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
