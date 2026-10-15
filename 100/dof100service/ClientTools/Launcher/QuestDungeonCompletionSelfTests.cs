@@ -42,7 +42,7 @@ internal static class QuestDungeonCompletionSelfTests
             BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3177DCE);
             Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3177DCE, stack), "completed frame permits installation");
             Execute(Check);
-            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; frozen quest 3204, native CALL/CMP/JNE and Win64 ABI; no game launched");
+            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; frozen quests 3204/3206, native CALL/CMP/JNE and Win64 ABI; no game launched");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -78,13 +78,13 @@ internal static class QuestDungeonCompletionSelfTests
             check(probe.AsSpan(site + 5, 5).SequenceEqual(Convert.FromHexString("83F8037506")),
                 "original scene CMP and conditional branch follow the replaced CALL");
 
-            void Reset()
+            void Reset(int quest = 3204)
             {
                 Marshal.Copy(new byte[0x600], 0, resource, 0x600);
                 Marshal.WriteInt32(resource, 0x480, 3);
                 Marshal.WriteInt32(resource, 0x4B0, -1);
-                Marshal.WriteInt32(resource, 0x2A8, 358);
-                Marshal.WriteInt32(resource, 0x2AC, 358);
+                Marshal.WriteInt32(resource, 0x2A8, quest == 3206 ? 308 : 358);
+                Marshal.WriteInt32(resource, 0x2AC, quest == 3206 ? 11 : 358);
             }
             void WriteSite(byte[] bytes)
             {
@@ -123,20 +123,30 @@ internal static class QuestDungeonCompletionSelfTests
                     name + " getter volatile register and XMM effects retained");
             }
 
-            Reset(); Case("3204 clear-map no-NPC entry", admitted: true);
-            foreach (int scene in new[] { -1, 0, 1, 2, 4, 9, 10, 11, 13, int.MaxValue })
-            { Reset(); Case("native scene " + scene, scene); }
-            foreach (int quest in new[] { -1, 0, 3145, 3203, 3205, int.MaxValue })
-            { Reset(); Case("other quest " + quest, quest: quest); }
-            Reset(); Case("missing quest resource", nullResource: true);
-            foreach (var (offset, values) in new (int, int[])[]
+            foreach (int supported in new[] { 3204, 3206 })
             {
-                (0x480, [0,1,2,6,int.MaxValue]), (0x4B0, [0,2,6,11]),
-                (0x598, [-1,1,2,3]), (0x29C, [-1,1,2]),
-                (0x2A8, [-1,0,308,359]), (0x2AC, [-1,0,308,359])
-            })
-                foreach (int value in values)
-                { Reset(); Marshal.WriteInt32(resource, offset, value); Case($"resource +{offset:X} mismatch {value}"); }
+                Reset(supported); Case($"{supported} clear-map entry", quest: supported, admitted: true);
+                foreach (int scene in new[] { -1, 0, 1, 2, 4, 9, 10, 11, 13, int.MaxValue })
+                { Reset(supported); Case("native scene " + scene, scene, supported); }
+                foreach (int quest in new[] { -1, 0, 3145, 3203, 3205, 3207, 3210, int.MaxValue })
+                { Reset(supported); Case("other quest " + quest, quest: quest); }
+                Reset(supported); Case("missing quest resource", quest: supported, nullResource: true);
+                foreach (var (offset, values) in new (int, int[])[]
+                {
+                    (0x480, [0,1,2,6,int.MaxValue]), (0x4B0, [0,2,6,11]),
+                    (0x598, [-1,1,2,3]), (0x29C, [-1,1,2]),
+                    (0x2A8, [-1,0,11,308,358,359]), (0x2AC, [-1,0,11,308,358,359])
+                })
+                    foreach (int value in values)
+                    {
+                        Reset(supported);
+                        if (Marshal.ReadInt32(resource, offset) == value) continue;
+                        Marshal.WriteInt32(resource, offset, value);
+                        Case($"{supported} resource +{offset:X} mismatch {value}", quest: supported);
+                    }
+                Reset(supported == 3204 ? 3206 : 3204);
+                Case($"{supported} cannot use the other quest's NPC shape", quest: supported);
+            }
         }
         finally
         {

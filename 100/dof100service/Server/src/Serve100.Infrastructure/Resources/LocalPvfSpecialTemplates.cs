@@ -45,4 +45,37 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
         var result=new LocalSpecialTemplate(id,kind,slot,kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)Read("durability",45,ushort.MaxValue),(byte)Read("minimum level",1,255),jobs,hash);
         if(!LocalSpecialAssetsRules.ValidTemplate(result))throw new InvalidDataException("Special template is invalid");return result;
     }
+    public static LocalSpecialTemplate ParseGift(uint id,string definition,string hash,out long resourcePeriod,uint verifiedLifetimeSeconds=0)
+    {
+        definition=definition.Replace("\r","");
+        var script=new GiftResourceScript(definition);string period=script.Section("usable period");resourcePeriod=0;
+        if(period.Length>0 && (!long.TryParse(period,NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out resourcePeriod)
+            || resourcePeriod is <int.MinValue or >int.MaxValue))
+            throw new InvalidDataException("Gift special relative period grammar is unsupported");
+        string expiration=script.Section("expiration date");long? absolute=null;
+        if(expiration.Length>0)
+        {
+            if(!Regex.IsMatch(expiration,@"^`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`$")
+                || !DateTime.TryParseExact(expiration.Trim('`'),"yyyy-MM-dd HH:mm:ss",CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
+                throw new InvalidDataException("Gift special absolute expiration grammar is unsupported");
+            absolute=new DateTimeOffset(DateTime.SpecifyKind(date,DateTimeKind.Unspecified),TimeSpan.FromHours(8)).ToUnixTimeSeconds();
+            if(absolute is <=0 or >int.MaxValue)throw new InvalidDataException("Gift special absolute expiration is outside the native core range");
+        }
+        bool daily=false;byte? weekly=null;
+        if(script.Fields.Any(f=>f.Name=="daily delete item"))
+        {
+            if(script.Section("daily delete item")!="1")throw new InvalidDataException("Gift special daily deletion mode is unsupported");
+            daily=true;
+        }
+        if(script.Fields.Any(f=>f.Name=="weekly delete item"))
+            weekly=script.Section("weekly delete item") switch
+            {"0"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift special weekly deletion day requires its verified calendar mapping")};
+        if(script.Fields.Any(f=>f.Name=="monthly delete item"))throw new InvalidDataException("Gift special monthly deletion calendar is unverified");
+        string plain=definition;
+        foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date" or "daily delete item" or "weekly delete item").OrderByDescending(f=>f.Start))
+            plain=plain.Remove(field.Start,field.End-field.Start);
+        var result=Parse(id,plain,hash) with {ResourceExpiration=absolute,RelativeLifetimeSeconds=verifiedLifetimeSeconds,
+            DailyDeletion=daily,WeeklyDeletionDay=weekly,InitialSealed=script.Section("attach type") is "`[sealing]`" or "`[sealing trade]`"};
+        if(!LocalSpecialAssetsRules.ValidTemplate(result))throw new InvalidDataException("Gift special lifetime is invalid");return result;
+    }
 }

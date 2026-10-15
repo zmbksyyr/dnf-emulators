@@ -6,7 +6,8 @@ using static Native;
 
 // The native parser replaces complete-NPC -1 with the start NPC. Therefore the
 // raw no-NPC policy cannot be inferred from runtime NPC equality in general.
-// Only the frozen quest 3204 and its exact native shape are admitted here.
+// Only frozen quests 3204 and 3206 with their individual NPC shapes are admitted.
+// Quest 3206 uses the existing server combat-claim policy despite complete-NPC 11.
 internal static class QuestDungeonCompletionCompatibility
 {
     internal const int Site = 0x3177CC4;
@@ -98,7 +99,7 @@ internal static partial class Program
                 throw;
             }
             installed = target.QuestDungeonCompletion = true;
-            Log("QUEST_3204_DUNGEON_COMPLETION_ENTRY: frozen no-NPC clear-map quest opens native completion window; active checks and C34 validation retained");
+            Log("QUEST_DUNGEON_COMPLETION_ENTRY: frozen clear-map quests 3204/3206 open native completion window; active checks and C34 validation retained");
         }
         finally
         {

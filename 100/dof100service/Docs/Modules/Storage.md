@@ -6,6 +6,8 @@
 
 已保存普通武器使用local_weapon_assets统一表，按character_id关联独立实例、资源校验事实、位置和119字节记录；local_equipped_weapons兼容视图投影穿戴list3/slot12的九个原字段，随角色在同一事务读取。普通位置保存不会覆盖武器资产，玩法范围见[装备](Equipment.md)。
 
+新获取武器的完整冻结模板保存在既有attributes_json对象的可选FrozenWeaponTemplate成员，不增加schema版本。读取同时核对武器类别、模板号、包格、穿戴格、堆叠上限、耐久、等级、职业和资源hash与独立列一致；不匹配明确拒绝。旧JSON无此成员时仍使用原canonical模板，不查询PVF或重算旧属性。普通资产读取与选角穿戴读取采用同一合同，模板中的相对/绝对/每日/每周期限及封装初始化事实随完整实例保存。
+
 ## 提交与并发
 
 prepared write持有实际连接/事务，提供Proposed状态；GameSession在提交前核对有效性并构造发布状态，确定COMMIT后一次发布，再由Host发送。已提交而发送失败，重连读实际保存结果；未知COMMIT保留原异常、结束owner，不猜测结果后重放。
@@ -24,7 +26,7 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
 
-LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表、v9商城账号限购周期记录、v10命运收藏与账号共用背包容器、v11武器职业技能资格、v12命运兑换永久回执；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
+LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表、v9商城账号限购周期记录、v10账号客户端游戏选项（空或372字节BLOB）、v11命运收藏与账号共用背包容器、v12武器职业技能资格、v13命运兑换永久回执；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
 
 v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归属，不修改角色revision；旧穿戴实例复制到location=3/slot=12。旧表没有119字节记录，迁移只把已有证据的slot、template、quality、durability写入相应位置，其余字节置零，不能称为恢复了历史未知字段。统一表保护实例唯一、角色位置唯一、有效包格9..64/穿戴格12、外键和BLOB类型/119字节长度。兼容视图的INSERT/UPDATE/DELETE触发器延续原九字段离线维护与测试；UPDATE保留119字节记录，独立列是已保存事实，协议输出覆写已证实字段。迁移精确验收视图与三个兼容触发器；旧武器表若挂有额外自定义索引或触发器，明确拒绝并回滚，因为表改为视图后无法原样保留它们。其他受保护表上的辅助对象不受此限制。
 
@@ -71,4 +73,4 @@ WAL模式下主库、`-wal`、`-shm`属于同一数据库；不能把在线主�
 
 v9 新增 local_cash_purchases，以账号、限制ID、周期开始秒为主键保存次数，既有角色、钱包、UID、共享材料及历史收据不变。购买次数、CERA和完整商品在既有prepared事务中共同提交；读取快照采用每个限制的最新周期，旧周期记录继续保留。角色切换或删除不清除账号记录。周周期与851投影合同见[商城](Commerce.md)。
 
-v10 在既有资产表上追加活动账号容器location44（24格收藏）与location45（50格共用材料），重建受保护表时保留rowid及现有行/辅助对象；不在DDL中导入、合并或删除旧资产。v11为穿戴武器保存职业技能资格JSON，并让兼容视图更新在模板或资源身份变化时清除旧资格。v12新增命运账号兑换永久receipt，记录产品/周期、买家、资源输入和实际授予UID；更新和删除由数据库触发器拒绝。三个步骤追加到LocalEntry历史之后，失败与版本更新仍由同一升级事务回滚。活动资产及业务边界见[命运](Fate.md)，容器投影见[资产](Assets.md)。
+v11 在既有资产表上追加活动账号容器location44（24格收藏）与location45（50格共用材料），重建受保护表时保留rowid及现有行/辅助对象；不在DDL中导入、合并或删除旧资产。v12为穿戴武器保存职业技能资格JSON，并让兼容视图更新在模板或资源身份变化时清除旧资格。v13新增命运账号兑换永久receipt，记录产品/周期、买家、资源输入和实际授予UID；更新和删除由数据库触发器拒绝。三个步骤追加到LocalEntry历史之后，失败与版本更新仍由同一升级事务回滚。活动资产及业务边界见[命运](Fate.md)，容器投影见[资产](Assets.md)。

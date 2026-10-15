@@ -61,7 +61,7 @@ internal static class FateStorageTests
         using(var db=Open(path))before=Rows(db,"SELECT * FROM local_item_assets");
         await new SqliteStateStore(path).InitializeLocalEntryAsync(default);
         using var after=Open(path);Check.Equal(before,Rows(after,"SELECT * FROM local_item_assets"));
-        Check.Equal(12L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(13L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal(9L,Scalar(after,"SELECT revision FROM local_entry_characters WHERE id=1"));
         Check.Equal(1L,Scalar(after,"SELECT next FROM local_asset_sequences WHERE name='pet_serial'"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('retained_item_audit','retained_item_view','retained_item_count') AND sql NOT LIKE '%next_item_assets_v6%'"));
@@ -72,8 +72,8 @@ internal static class FateStorageTests
     {
         string path=await V6();string before;
         using(var db=Open(path))before=Rows(db,"SELECT name,type,tbl_name,sql FROM sqlite_schema ORDER BY name")+Rows(db,"SELECT * FROM local_item_assets");
-        var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[9];
-        steps[6]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_item_assets SET count=7",tx);throw new InvalidOperationException("injected post-DDL failure");}};
+        var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[10];
+        steps[10]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_item_assets SET count=7",tx);throw new InvalidOperationException("injected post-DDL failure");}};
         using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
         using(var db=Open(path))
         {

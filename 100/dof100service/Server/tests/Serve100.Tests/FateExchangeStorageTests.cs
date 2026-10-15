@@ -11,8 +11,8 @@ internal static class FateExchangeStorageTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Fate exchange schema10 appends empty ledger preserving complete v9 data and objects",Upgrade);
-        yield return("Fate exchange schema10 DDL fault cancellation and protected definition rejection preserve database",MigrationFailures);
+        yield return("Fate exchange schema13 appends empty ledger preserving complete v12 data and objects",Upgrade);
+        yield return("Fate exchange schema13 DDL fault cancellation and protected definition rejection preserve database",MigrationFailures);
         yield return("Fate exchange SQLite account quota permanent receipts dual revisions merge and pure reload",Purchases);
         yield return("Fate exchange original prepared transaction rejects write faults hidden history and deferred COMMIT",WriteFailures);
         yield return("Fate exchange prepared disposal cancellation stale shared facts and reconnect preserve atomic purchase",PreparedRollback);
@@ -52,14 +52,14 @@ internal static class FateExchangeStorageTests
             rows.Add(Rows(db,"SELECT rowid,* FROM local_fate_exchange_purchases ORDER BY rowid"));
         return string.Join('\n',rows);
     }
-    private static async Task<string> V9()
+    private static async Task<string> V12()
     {
         string path=NewPath();using var db=Open(path);
         Sql(db,"CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));INSERT INTO next_schema_metadata VALUES('serve100-next',1);PRAGMA user_version=1;");
         using(var transaction=db.BeginTransaction())
         {
-            foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(11))await step.Apply(db,transaction,default);
-            Sql(db,"INSERT INTO next_schema_modules VALUES('local-entry',11)",transaction);transaction.Commit();
+            foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(12))await step.Apply(db,transaction,default);
+            Sql(db,"INSERT INTO next_schema_modules VALUES('local-entry',12)",transaction);transaction.Commit();
         }
         Sql(db,"""
             INSERT INTO local_entry_characters(id,account,storage_slot,name,name_key,job,level,created,revision,stats_json,
@@ -89,7 +89,7 @@ internal static class FateExchangeStorageTests
     }
     private static async Task Upgrade()
     {
-        string path=await V9();string before;using(var db=Open(path))before=Rows(db,"SELECT rowid,* FROM local_weapon_assets")+Rows(db,"SELECT rowid,* FROM local_item_assets")
+        string path=await V12();string before;using(var db=Open(path))before=Rows(db,"SELECT rowid,* FROM local_weapon_assets")+Rows(db,"SELECT rowid,* FROM local_item_assets")
             +Rows(db,"SELECT * FROM local_entry_accounts")+Rows(db,"SELECT * FROM local_entry_characters")+Rows(db,"SELECT * FROM local_asset_sequences");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using(var db=Open(path))
@@ -99,7 +99,7 @@ internal static class FateExchangeStorageTests
             Check.Equal(1,Rows(db,"PRAGMA foreign_key_list('local_fate_exchange_purchases')").Split('\n').Length);
             Check.True(Rows(db,"PRAGMA foreign_key_list('local_fate_exchange_purchases')").Contains("local_entry_accounts"));
         }
-        Check.Equal(12L,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(13L,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_fate_exchange_purchases"));
         Check.Equal(3L,Number(path,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('exchange_retained_view','exchange_retained_index','exchange_retained_trigger')"));
         using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);login.Commit();
@@ -110,10 +110,10 @@ internal static class FateExchangeStorageTests
     {
         foreach(bool cancel in new[]{false,true})
         {
-            string path=await V9();string before=Durable(path,true);using var cts=new CancellationTokenSource();
-            var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[11];
-            steps[11]=published with {Apply=async(db,transaction,token)=>{await published.Apply(db,transaction,token);
-                Sql(db,"UPDATE local_asset_sequences SET next=23",transaction);if(cancel)cts.Cancel();else throw new InvalidOperationException("injected after schema12 DDL");}};
+            string path=await V12();string before=Durable(path,true);using var cts=new CancellationTokenSource();
+            var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[12];
+            steps[12]=published with {Apply=async(db,transaction,token)=>{await published.Apply(db,transaction,token);
+                Sql(db,"UPDATE local_asset_sequences SET next=23",transaction);if(cancel)cts.Cancel();else throw new InvalidOperationException("injected after schema13 DDL");}};
             using(var db=Open(path))
                 if(cancel)await Check.ThrowsAsync<OperationCanceledException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,cts.Token));
                 else await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
@@ -127,7 +127,7 @@ internal static class FateExchangeStorageTests
             string before=Durable(path,true);await Check.ThrowsAsync<InvalidDataException>(()=>store.InitializeLocalEntryAsync(default));Check.Equal(before,Durable(path,true));
         }
         string future=NewPath();var futureStore=new SqliteStateStore(future);await futureStore.InitializeLocalEntryAsync(default);
-        Sql(future,"UPDATE next_schema_modules SET version=13 WHERE module='local-entry'");string unchanged=Durable(future,true);
+        Sql(future,"UPDATE next_schema_modules SET version=14 WHERE module='local-entry'");string unchanged=Durable(future,true);
         await Check.ThrowsAsync<InvalidDataException>(()=>futureStore.InitializeLocalEntryAsync(default));Check.Equal(unchanged,Durable(future,true));
     }
     internal sealed class Fixture

@@ -22,9 +22,15 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift item PVF preserves ordinary templates and rejects malformed absolute expiration",GiftItemResources);
         yield return("Gift box independent native160 request and ordinary result vectors",GiftBoxWire);
         yield return("Gift box real TCP160 ACK before inventory wrong choice full bag and reconnect",GiftBoxTcp);
+        yield return("Gift special complete eight-piece clone aura weapon choices and pet artifact details",GiftSpecialModels);
+        yield return("Gift special resource mixed sockets absolute and resolved relative core153 lifetimes",GiftSpecialResources);
+        yield return("Gift special SQLite mixed sockets lifetime full detail and pet serial rollback restoration",GiftSpecialStorage);
         yield return("Gift box fixed SQLite all rewards rollback immediate replay and reconnect facts",()=>GiftBoxStorage(-1));
         yield return("Gift box selected SQLite opcode160 all rewards rollback replay and reconnect facts",()=>GiftBoxStorage(2));
         yield return("Gift box complete-category SQLite exact set rollback replay and reconnect facts",()=>GiftBoxStorage(0));
+        foreach(var test in RandomGiftBoxCases())yield return test;
+        foreach(var test in GiftBoxUsageCases())yield return test;
+        foreach(var test in GiftLifetimeCases())yield return test;
     }
 
     private static LocalItemTemplate GiftTemplate(uint id)=>id switch
@@ -159,6 +165,8 @@ internal static partial class CommerceIntegrationTests
         var (account,before)=GiftState();
         var accepted=LocalGiftBoxRules.Open(account,before,65,[new(GiftStackId,0),new(20,0)],definition,GiftNow);
         Check.Equal(8L,LocalItemRules.All(accepted).Sum(row=>(long)row.Count));
+        var limited=Parse(source+category+"[maximum level]\n19\n");Check.Equal((byte)19,limited.MaximumLevel);
+        Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[new(GiftStackId,0),new(20,0)],limited,GiftNow));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[new(GiftStackId,0),new(999999,0)],definition,GiftNow));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before,65,[new(20,0),new(999999,0)],definition,GiftNow));
         Check.Throws<InvalidDataException>(()=>Parse(source+category+"[unsupported use condition]\n1\n"));
@@ -183,12 +191,136 @@ internal static partial class CommerceIntegrationTests
         string selection=ordinary.Replace("`[waste]`","`[booster selection]`");
         var intact=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection,Hash);
         Check.True(intact.PvfGiftItem);Check.True(intact.ResourceExpiration is null);Check.Equal((ushort)65,intact.FirstBagSlot);
+        foreach(string attach in new[]{"`[trade limit]`","`[trade limit account]`"})
+        {
+            var noTrade=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection.Replace("`[account]`",attach)+"[trade limit max]\n0\n",Hash);
+            Check.True(noTrade.PvfGiftItem);Check.Equal((byte)0,LocalGiftBoxRules.Grant(noTrade,1,GiftNow).Attributes.Binding);
+        }
         var expiring=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection+"[expiration date]\n`2030-10-28 06:00:00`\n",Hash);
         Check.True(expiring.PvfGiftItem);Check.Equal(GiftExpiry,expiring.ResourceExpiration!.Value);
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Grant(expiring,1,DateTimeOffset.FromUnixTimeSeconds(GiftExpiry)));
         foreach(string invalid in new[]{"2030 10 28","`2030-02-30 06:00:00`","`2030-10-28`","`2100-10-28 06:00:00`","`1970-01-01 00:00:00`"})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection+"[expiration date]\n"+invalid+"\n",Hash));
         return Task.CompletedTask;
+    }
+    private static Task GiftSpecialModels()
+    {
+        string Source(int count,string tuples)=>"[stackable type]\n`[booster selection]` 0\n[attach type]\n`[account]`\n[minimum level]\n1\n[usable job]\n`[all]`\n[stack limit]\n10\n"
+            +"[booster category num]\n1 1\n[booster selection num]\n"+count+"\n[booster select category]\n0 0\n[avatar]\n"+tuples+"\n[/avatar]\n[/booster select category]\n";
+        var emptyCases=ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty;
+        var clone=LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,Source(0,string.Join(" ",Enumerable.Range(0,8).Select(i=>$"{60100+i} 1 3 0"))),Hash,BoxEquipment,emptyCases);
+        Check.Equal(8,clone.Categories.Single().Products.Length);Check.Equal(0,clone.SelectionCount);
+        foreach(string policy in new[]{"[need material]\n10 1\n[/need material]\n","[impossible contents]\n`delete booster`\n",
+            "[usable datetime]\n`2030-10-28 06:00:00`\n"})
+        {
+            string restricted=Source(1,"60100 1 3 0")+policy;
+            Check.Throws<InvalidDataException>(()=>LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,restricted,Hash,BoxEquipment,emptyCases));
+            var generic=LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),restricted,(id,count,reason)=>new(id,count,null,reason));
+            Check.True(generic.Materials.Length!=0 || generic.Usage is {ConsumeSource:false} || generic.UsableFrom is not null);
+        }
+        var (account,before)=GiftState(clone.Source);
+        var request=new LocalAvatarBoxCommand(950,65,0,0,Enumerable.Range(0,8).Select(i=>new LocalAvatarBoxChoice((uint)(60100+i),(byte)(i%2))).ToImmutableArray());
+        var next=LocalAvatarBoxRules.Plan(account,before,request,clone,GiftNow,out var consumed);
+        Check.Equal(8,next.Gameplay.SpecialAssets.Items.Length);Check.Equal(0,consumed.Items.Length);
+        Check.True(next.Gameplay.SpecialAssets.Items.All(row=>row.InstanceId==Guid.Empty && row.Avatar is {DetailId:var detail} && detail==Guid.Empty && row.Core153.Length==153));
+        const string aura="[equipment type]\n`[aurora avatar]` 0\n[attach type]\n`[trade]`\n[usable job]\n`[all]`\n[emblem socket default]\n`[M socket]` `[M socket]`\n[/emblem socket default]\n[avatar emblem socket num]\n2\n";
+        const string weapon="[equipment type]\n`[weapon avatar]` 0\n[attach type]\n`[trade]`\n[usable job]\n`[all]`\n[avatar type select]\n7 0 0 700 0 0 0 30 0 0 1300 0 0 0 0 0 0 2700 0 0 0\n[/avatar type select]\n";
+        (string Definition,string Hash) Read(uint id)=>(id==60200?aura:weapon,Hash);
+        var halo=LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,Source(1,"60200 1 4 0"),Hash,Read,emptyCases);
+        var haloProduct=halo.Categories.Single().Products.Single();Check.Equal((ushort)9,haloProduct.Template.WornSlot);
+        Check.Equal((byte)2,haloProduct.Template.InitialAvatarSocketCount);Check.Equal((ushort)0xFFEF,haloProduct.Template.InitialAvatarSocketType);
+        var haloGrant=LocalGiftSpecialRewards.Avatar(haloProduct,0,GiftNow,123);
+        Check.Equal(153,haloGrant.Core153.Length);Check.Equal(30,haloGrant.Avatar!.Sockets.Length);Check.Equal((ushort)0,haloGrant.Attributes.Durability);
+        Check.Throws<InvalidDataException>(()=>LocalGiftSpecialRewards.Avatar(haloProduct,1,GiftNow));
+        var weapons=LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,Source(1,"60201 1 4 0 60202 1 4 0"),Hash,Read,emptyCases);
+        var weaponRequest=new LocalAvatarBoxCommand(951,65,0,0,[new(60202,0)]);
+        var weaponNext=LocalAvatarBoxRules.Plan(account,before,weaponRequest,weapons,GiftNow,out _);
+        Check.Equal(1,weaponNext.Gameplay.SpecialAssets.Items.Length);Check.Equal(60202u,weaponNext.Gameplay.SpecialAssets.Items[0].Template.TemplateId);
+        Check.Equal((ushort)10,weaponNext.Gameplay.SpecialAssets.Items[0].Template.WornSlot);Check.Equal(0,weaponNext.Gameplay.SpecialAssets.Items[0].Avatar!.Sockets.Length);
+        Check.Throws<InvalidDataException>(()=>LocalAvatarBoxRules.Plan(account,before,weaponRequest with {Choices=[new(60201,0),new(60202,0)]},weapons,GiftNow,out _));
+        var petTemplate=new LocalSpecialTemplate(60300,LocalSpecialItemKind.Pet,26,0,1,ushort.MaxValue,Hash);
+        var artifactTemplate=new LocalSpecialTemplate(60301,LocalSpecialItemKind.PetArtifact,28,45,1,ushort.MaxValue,Hash);
+        var pet=LocalGiftSpecialRewards.Pet(petTemplate,GiftNow);var artifact=LocalGiftSpecialRewards.Artifact(artifactTemplate,GiftNow,456);
+        var profile=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[haloGrant,pet,artifact]);
+        uint serial=0;var actual=profile.MaterializeSpecialAssets(Guid.NewGuid,()=>++serial);LocalSpecialAssetsRules.Validate(actual.SpecialAssets);
+        Check.Equal(3,actual.SpecialAssets.Items.Length);Check.Equal(1u,actual.SpecialAssets.Items.Single(row=>row.Pet is not null).Pet!.NativeSerial);
+        Check.Equal((byte)28,actual.SpecialAssets.Items.Single(row=>row.Artifact is not null).Artifact!.Color);
+        Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(profile,actual));
+        return Task.CompletedTask;
+    }
+    private static Task GiftSpecialResources()
+    {
+        const string timedAvatar="[equipment type]\n`[weapon avatar]` 0\n[usable job]\n`[all]`\n[avatar type select]\n7 0 0 700 0 0 0 30 0 0 1300 0 0 0 0 0 0 2700 0 0 0\n[/avatar type select]\n";
+        foreach(var (model,days) in new[]{(1u,7u),(2u,30u)})
+        {
+            var limited=LocalPvfGiftSpecialResources.Parse(60402,timedAvatar,Hash,model);
+            Check.Equal(days*86400,limited.Template.RelativeLifetimeSeconds);
+            var created=LocalGiftSpecialRewards.Create(limited,0,GiftNow,321);
+            Check.Equal(GiftNow.ToUnixTimeSeconds()+days*86400,created.Attributes.ExpiresAt!.Value);
+            Check.Equal((int)created.Attributes.ExpiresAt.Value,BinaryPrimitives.ReadInt32LittleEndian(created.Core153.AsSpan(56,4)));
+        }
+        const string mixed="[equipment type]\n`[aurora avatar]` 0\n[usable job]\n`[all]`\n[emblem socket default]\n`[A socket]` `[M socket]`\n[/emblem socket default]\n[avatar emblem socket num]\n2\n";
+        var product=LocalPvfGiftSpecialResources.Parse(60400,mixed,Hash,4);
+        Check.True(product.Template.InitialAvatarSocketLayout is not null);Check.Equal((ushort)1,product.Template.InitialAvatarSocketLayout!.First);
+        Check.Equal((ushort)0xFFEF,product.Template.InitialAvatarSocketLayout.Second);
+        var grant=LocalGiftSpecialRewards.Create(product,0,GiftNow,321);var expected=new byte[30];
+        Convert.FromHexString("0100FFFFFFFFEFFFFFFFFFFF").CopyTo(expected,0);Check.Bytes(expected,grant.Avatar!.Sockets.ToArray());
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(60400,mixed.Replace("[M socket]","[unknown socket]"),Hash,4));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(60400,mixed.Replace("\n2\n","\n3\n"),Hash,4));
+        const string artifact="[equipment type]\n`[artifact green]` 0\n[usable job]\n`[all]`\n[durability]\n60\n";
+        var absolute=LocalPvfGiftSpecialResources.Parse(60401,artifact+"[expiration date]\n`2030-10-28 06:00:00`\n",Hash);
+        var timed=LocalGiftSpecialRewards.Create(absolute,0,GiftNow,654);Check.Equal(GiftExpiry,timed.Attributes.ExpiresAt!.Value);
+        Check.Equal((int)GiftExpiry,BinaryPrimitives.ReadInt32LittleEndian(timed.Core153.AsSpan(56,4)));
+        Check.Equal((byte)29,timed.Artifact!.Color);Check.Equal((ushort)60,timed.Attributes.Durability);
+        var relative=LocalPvfGiftSpecialResources.Parse(60401,artifact,Hash,resourcePeriod:7,verifiedLifetimeSeconds:60);
+        var first=LocalGiftSpecialRewards.Create(relative,0,GiftNow,654);Check.Equal(GiftNow.ToUnixTimeSeconds()+60,first.Attributes.ExpiresAt!.Value);
+        var profile=LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[first]);
+        var actual=profile.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(profile,actual));
+        Check.Equal(first.Attributes.ExpiresAt,actual.SpecialAssets.Items.Single().Attributes.ExpiresAt);
+        var malformed=first with {Core153=first.Core153.SetItem(56,(byte)(first.Core153[56]^1))};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[malformed]));
+        Check.Throws<InvalidDataException>(()=>LocalGiftSpecialRewards.Create(absolute,0,DateTimeOffset.FromUnixTimeSeconds(GiftExpiry),654));
+        var unresolved=LocalPvfGiftSpecialResources.Parse(60401,artifact,Hash,resourcePeriod:-1);Check.Equal(-1L,unresolved.ResourcePeriod);
+        Check.Throws<InvalidDataException>(()=>LocalGiftSpecialRewards.Create(unresolved,0,GiftNow));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(60401,artifact+"[expiration date]\n`bad date`\n",Hash));
+        // Existing entry points keep their previous acquisition policy; gift parsing is explicit.
+        Check.Throws<InvalidDataException>(()=>LocalPvfSpecialTemplates.Parse(60401,artifact+"[usable period]\n7\n",Hash));
+        return Task.CompletedTask;
+    }
+    private static async Task GiftSpecialStorage()
+    {
+        string path=Path.Combine(Program.Work,"gift-special-storage.db");await Seed(path);var store=new SqliteStateStore(path);LocalAccountSnapshot account;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {select.Commit();account=select.Proposed;}
+        var before=await store.ReadAssetsAsync(account,default);
+        var halo=new LocalSpecialTemplate(60500,LocalSpecialItemKind.Avatar,9,45,1,ushort.MaxValue,Hash)
+            {InitialAvatarSocketCount=2,InitialAvatarSocketLayout=new(1,0xFFEF),ResourceExpiration=GiftExpiry};
+        var pet=new LocalSpecialTemplate(60501,LocalSpecialItemKind.Pet,26,0,1,ushort.MaxValue,Hash){RelativeLifetimeSeconds=60};
+        var artifact=new LocalSpecialTemplate(60502,LocalSpecialItemKind.PetArtifact,27,45,1,ushort.MaxValue,Hash){RelativeLifetimeSeconds=60};
+        var profile=LocalSpecialAssetsRules.PlanGrant(account.Selected!.Gameplay,[
+            LocalGiftSpecialRewards.Avatar(new(halo,ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue)),0,GiftNow,123),
+            LocalGiftSpecialRewards.Pet(pet,GiftNow,"GIFT"),LocalGiftSpecialRewards.Artifact(artifact,GiftNow,456)]);
+        var nextAssets=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:-50,Cera:-5));
+        Sql(path,"CREATE TRIGGER reject_gift_special BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'gift special rollback'); END");
+        await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>
+        {using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected with {Gameplay=profile},nextAssets,default);write.Commit();});
+        Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
+        var rolledBack=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.Equal(0,rolledBack.Selected!.Gameplay.SpecialAssets.Items.Length);
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {sql.CommandText="SELECT next FROM local_asset_sequences WHERE name='pet_serial'";Check.Equal(1L,(long)sql.ExecuteScalar()!);}
+        Sql(path,"DROP TRIGGER reject_gift_special");
+        using(var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected with {Gameplay=profile},nextAssets,default))
+        {Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(profile,write.ProposedAccount.Selected!.Gameplay));write.Commit();account=write.ProposedAccount;}
+        var committed=account.Selected!.Gameplay.SpecialAssets;Check.Equal(3,committed.Items.Length);Check.Equal(1u,committed.Items.Single(row=>row.Pet is not null).Pet!.NativeSerial);
+        var saved=await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);Check.True(LocalSpecialAssetsRules.SameState(committed,saved.Selected!.Gameplay.SpecialAssets));
+        using(var exit=await store.PrepareSaveAsync(account,account with {Selected=null,OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
+        var reopened=new SqliteStateStore(path);await reopened.InitializeLocalEntryAsync(default);
+        using(var login=await reopened.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+        var restored=account.Characters.Single().Gameplay.SpecialAssets;Check.True(LocalSpecialAssetsRules.SameState(committed,restored));
+        Check.Equal(GiftExpiry,restored.Items.Single(row=>row.Avatar is not null).Attributes.ExpiresAt!.Value);
+        foreach(var row in restored.Items.Where(row=>row.Avatar is null))Check.Equal(GiftNow.ToUnixTimeSeconds()+60,row.Attributes.ExpiresAt!.Value);
+        using(var exit=await reopened.PrepareSaveAsync(account,account with {OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
     }
     private static Task GiftBoxWire()
     {

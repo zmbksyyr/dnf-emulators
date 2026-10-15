@@ -1,0 +1,97 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+// Resource-only construction facts. No UIDs, random seeds, serials or relative deadlines are allocated here.
+public static class LocalPvfGiftSpecialResources
+{
+    public static LocalGiftSpecialProduct Parse(uint id,string definition,string hash,uint model=0,long resourcePeriod=0,
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>>? cases=null,byte? attachType=null,uint verifiedLifetimeSeconds=0)
+    {
+        if(resourcePeriod is <int.MinValue or >int.MaxValue)throw new InvalidDataException("Gift resource period is outside its native field");
+        var template=LocalPvfSpecialTemplates.ParseGift(id,definition,hash,out long ownPeriod,verifiedLifetimeSeconds);
+        if(resourcePeriod!=0 && ownPeriod!=0 && resourcePeriod!=ownPeriod)
+            throw new InvalidDataException("Gift special reward has conflicting relative period declarations");
+        long period=resourcePeriod!=0?resourcePeriod:ownPeriod;
+        var abilities=ImmutableDictionary<byte,ushort>.Empty;string petName="";
+        if(template.Kind==LocalSpecialItemKind.Avatar)
+        {
+            template=AvatarModel(template,definition,model,ref period);
+            abilities=LocalCashAvatarCatalog.ParseSelectedAbilities(definition,cases??ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty);
+        }
+        else
+        {
+            if(model!=0)throw new InvalidDataException("Pet and artifact gift do not use an avatar purchase model");
+            if(template.Kind==LocalSpecialItemKind.Pet)
+            {
+                petName=new GiftResourceScript(definition).Section("name").Trim('`');
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);var encoding=Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);
+                while(encoding.GetByteCount(petName)>29)petName=petName[..^1];
+            }
+        }
+        byte attachment=attachType??(byte)(new GiftResourceScript(definition).Section("attach type") switch
+        {"" or "`[free]`"=>0,"`[trade]`" or "`[avatar trade]`"=>1,"`[trade delete]`"=>2,"`[sealing]`"=>3,"`[sealing trade]`"=>4,"`[account]`"=>5,
+            _=>throw new InvalidDataException("Gift special attachment requires its verified native mapping")});
+        return new(template,abilities,model,period,attachment){InitialPetName=petName};
+    }
+    private static LocalSpecialTemplate AvatarModel(LocalSpecialTemplate template,string definition,uint model,ref long resourcePeriod)
+    {
+        if(model==0)throw new InvalidDataException("Gift avatar needs an explicit resource creation model");
+        string models=CommerceResourceTexts.Block(definition,"avatar type select");
+        var rows=Regex.Matches(models,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)((?:\s+`\[[^\]]+\]`)*)",
+            RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+        int consumed=rows.Count==0?0:rows[^1].Index+rows[^1].Length;
+        if(!string.IsNullOrWhiteSpace(models[consumed..]))throw new InvalidDataException("Gift avatar creation models are malformed");
+        uint count;string labels;
+        if(rows.Count>=model)
+        {
+            var selected=rows[checked((int)model)-1];
+            foreach(int field in new[]{2,3,5,6})
+                if(selected.Groups[field].Value!="0")throw new InvalidDataException("Gift avatar creation model flags are unsupported");
+            if(!long.TryParse(selected.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out long selectedPeriod) || selectedPeriod>int.MaxValue)
+                throw new InvalidDataException("Gift avatar creation period is invalid");
+            if(selectedPeriod!=0)
+            {
+                if(resourcePeriod!=0 && resourcePeriod!=selectedPeriod)throw new InvalidDataException("Gift avatar period differs from its creation model");
+                resourcePeriod=selectedPeriod;
+                // The matched cash model consumer defines rows1/2 as 7/30 days.
+                // This does not reinterpret the independent package-period column.
+                if(model==1 && selectedPeriod==7 || model==2 && selectedPeriod==30)
+                    template=template with {RelativeLifetimeSeconds=checked((uint)selectedPeriod*86400)};
+            }
+            if(!uint.TryParse(selected.Groups[7].Value,NumberStyles.None,CultureInfo.InvariantCulture,out count))
+                throw new InvalidDataException("Gift avatar socket count is invalid");
+            labels=selected.Groups[8].Value.Trim();
+        }
+        else if(model==4 && template.WornSlot is 9 or 10)
+        {
+            // These PVF aura/weapon gifts declare model4 without a fourth cash-price row.
+            labels=CommerceResourceTexts.Block(definition,"emblem socket default").Trim();
+            count=checked((uint)Regex.Matches(labels,@"`\[[^\]]+\]`").Count);
+            if(rows.Count>0)
+            {
+                if(rows.Count<3)throw new InvalidDataException("Gift avatar lacks its permanent creation model");
+                foreach(int field in new[]{1,2,3,5,6,7})
+                    if(rows[2].Groups[field].Value!="0")throw new InvalidDataException("Gift avatar permanent model flags are unsupported");
+            }
+        }
+        else throw new InvalidDataException("Gift avatar creation model is absent");
+        var tokens=Regex.Matches(labels,@"`\[([^\]]+)\]`");
+        if(count>5 || tokens.Count!=count || !string.IsNullOrWhiteSpace(Regex.Replace(labels,@"`\[[^\]]+\]`","")))
+            throw new InvalidDataException("Gift avatar initial socket layout is malformed");
+        ushort[] types=tokens.Select(m=>(ushort)(m.Groups[1].Value switch
+        {"A socket"=>1,"B socket"=>2,"C socket"=>4,"D socket"=>8,"S socket"=>16,"M socket"=>0xFFEF,
+            _=>throw new InvalidDataException("Gift avatar initial socket type is unknown")})).ToArray();
+        string declared=new GiftResourceScript(definition).Section("avatar emblem socket num");
+        if(declared.Length>0 && (!uint.TryParse(declared,NumberStyles.None,CultureInfo.InvariantCulture,out uint expected) || expected!=count))
+            throw new InvalidDataException("Gift avatar socket count differs from its explicit declaration");
+        bool mixed=types.Distinct().Count()>1;
+        var result=template with {InitialAvatarSocketCount=checked((byte)count),InitialAvatarSocketType=types.Length==0||mixed?(ushort)0:types[0],
+            InitialAvatarSocketLayout=mixed?new(types.ElementAtOrDefault(0),types.ElementAtOrDefault(1),types.ElementAtOrDefault(2),types.ElementAtOrDefault(3),types.ElementAtOrDefault(4)):null};
+        if(!LocalSpecialAssetsRules.ValidTemplate(result))throw new InvalidDataException("Gift avatar complete creation template is invalid");return result;
+    }
+}

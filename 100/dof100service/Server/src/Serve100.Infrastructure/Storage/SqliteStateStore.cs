@@ -26,12 +26,14 @@ public sealed partial class SqliteStateStore : IStateStore, ICounterStore, ILoca
             && candidate==template with {WeaponQualification=candidate.WeaponQualification}
             ?template with {WeaponQualification=candidate.WeaponQualification}:template;
     }
-    private LocalWeaponQualification WeaponQualification(uint id,string hash,string saved,ushort maximum,byte minimum,ushort jobs)
+    private LocalWeaponQualification WeaponQualification(uint id,string hash,string saved,ushort maximum,byte minimum,ushort jobs,string? attributesJson=null)
     {
         var qualification=saved=="null"?LocalWeaponQualification.Unknown:
             System.Text.Json.JsonSerializer.Deserialize<LocalWeaponQualification>(saved)??throw new InvalidDataException("Saved weapon qualification is absent");
         if(!qualification.Valid)throw new InvalidDataException("Saved weapon qualification is invalid");
         if(qualification.Verified)return qualification;
+        if(attributesJson is not null && ReadFrozenWeaponTemplate(attributesJson) is {} frozen)
+            return frozen.WeaponQualification;
         return RestoreWeaponTemplate(new(id,LocalItemKind.Weapon,9,64,12,1,maximum,minimum,jobs,hash)
             {WeaponQualification=qualification}).WeaponQualification;
     }

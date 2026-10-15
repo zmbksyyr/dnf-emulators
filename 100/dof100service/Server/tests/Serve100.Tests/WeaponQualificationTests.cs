@@ -24,6 +24,7 @@ internal static class WeaponQualificationTests
         yield return("Weapon qualification structural value and both wear swap directions use current positive skill without blocking unequip",Rules);
         yield return("Weapon qualification SQLite frozen reload rollback committed recovery and legacy hash invalidation",Storage);
         yield return("Weapon qualification legacy reserved JSON same complete template recovers before real SQLite claim and reload",LegacyReserved);
+        yield return("Weapon qualification legacy frozen gift metadata requires complete catalog match for bag and worn cold reload",FrozenGift);
     }
     private static Task Resource()
     {
@@ -35,6 +36,9 @@ internal static class WeaponQualificationTests
         string invalidGift="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n`[waste]` 0\n"+Definition()[Base.Length..];
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,false,invalidGift,Hash));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,false,invalidGift,Hash,Tokens()));
+        var timed=LocalPvfGiftItemTemplates.Parse(Id,true,Definition()+"[usable period]\n1\n",Hash,Tokens());
+        Check.Equal(86400U,timed.RelativeLifetimeSeconds);Check.True(timed.WeaponQualification.Equals(template.WeaponQualification));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition()+"[usable period]\n1\n",Hash));
         Check.True(!template.WornSlotIsNative);
         Check.Equal(template,template with {WornSlotIsNative=true});
         var armor=LocalPvfItemTemplates.Parse(Other,true,Base.Replace("[weapon]","[coat]"),Hash);
@@ -111,6 +115,43 @@ internal static class WeaponQualificationTests
     }
     private sealed class Catalog(LocalItemTemplate template) : ILocalItemTemplates
     {public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:null;}
+    private static async Task FrozenGift()
+    {
+        string path=Path.Combine(Program.Work,"frozen-gift-qualification.sqlite");
+        var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot state;
+        using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();state=login.Proposed;}
+        using(var list=await store.PrepareSaveAsync(state,state with {Phase=LocalEntryPhase.CharacterList},false,default)){list.Commit();state=list.Proposed;}
+        using(var create=await store.PrepareCreateAsync(state,"FROZEN",new LocalEntryTests.SyntheticTemplates().Get(0)!,1,default)){create.Commit();state=create.Proposed;}
+        await store.ReleaseOwnerAsync(state.OwnerGuid,default);
+        var template=LocalPvfGiftItemTemplates.Parse(Id,true,Definition()+"[usable period]\n1\n",Hash,Tokens());
+        var legacy=System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(template))!.AsObject();legacy.Remove("WeaponQualification");
+        var attributes=JsonSerializer.SerializeToNode(new LocalItemAttributes(1234567,48,ExpiresAt:1900000000))!.AsObject();
+        attributes["FrozenWeaponTemplate"]=legacy;
+        using(var db=Open(path))foreach(byte location in new byte[]{0,3})
+        {
+            using var insert=db.CreateCommand();insert.CommandText="""
+                INSERT INTO local_weapon_assets(character_id,instance_id,template_id,quality_seed,durability,maximum_durability,
+                    minimum_level,usable_jobs,resource_hash,location,slot,raw119,attributes_json)
+                VALUES(1,$uid,900001,1234567,48,48,1,$jobs,$hash,$location,$slot,zeroblob(119),$attributes);
+                """;
+            insert.Parameters.AddWithValue("$uid",Guid.NewGuid().ToString("N"));insert.Parameters.AddWithValue("$jobs",template.UsableJobs);
+            insert.Parameters.AddWithValue("$hash",Hash);insert.Parameters.AddWithValue("$location",location);
+            insert.Parameters.AddWithValue("$slot",location==0?9:12);insert.Parameters.AddWithValue("$attributes",attributes.ToJsonString());insert.ExecuteNonQuery();
+        }
+        var mismatched=new SqliteStateStore(path);mismatched.BindWeaponTemplates(new Catalog(template with {RelativeLifetimeSeconds=172800}));
+        var unknown=await Select(mismatched);var old=await mismatched.ReadAssetsAsync(unknown,default);
+        Check.True(old.Weapons.All(row=>!row.Weapon.Qualification.Verified));
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(unknown,old,Move(old.Weapons.Single(r=>r.Location==0),old.Weapons.Single(r=>r.Location==3))));
+        var restored=new SqliteStateStore(path);restored.BindWeaponTemplates(new Catalog(template));
+        var current=await Select(restored);var assets=await restored.ReadAssetsAsync(current,default);
+        Check.Equal(template,current.Selected!.Worn.Single().Template);
+        foreach(var row in assets.Weapons)
+        {
+            var item=LocalItemRules.FromWeapon(row);Check.Equal(template,item.Template);
+            Check.Equal(1900000000L,item.Attributes.ExpiresAt!.Value);
+            Check.True(row.Weapon.Qualification.Equals(template.WeaponQualification));
+        }
+    }
     private static async Task LegacyReserved()
     {
         string path=Path.Combine(Program.Work,"qualification-old-mail-"+Guid.NewGuid().ToString("N")+".sqlite");

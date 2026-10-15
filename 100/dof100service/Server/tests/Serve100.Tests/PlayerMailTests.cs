@@ -312,6 +312,15 @@ internal static class PlayerMailTests
         var policy=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));policy.Prepare([110,111]);
         Check.Equal(12L,policy.ItemWeight(110));Check.Equal(15L,policy.ItemWeight(111));Check.Equal(LocalMailAttachmentRule.Free,policy.Attachment(110)!.Rule);
         Check.True(policy.Attachment(111) is null);Check.Throws<InvalidDataException>(()=>policy.ItemWeight(999));
+        foreach(var (tail,rule) in new[]{("[trade limit max]\n1\n",LocalMailAttachmentRule.TradeLimit),
+            ("[trade limit]\n1 `[account]`\n",LocalMailAttachmentRule.TradeLimit),
+            ("[explain]\n`Localized prose\n[trade limit max]\n1\n`\n",LocalMailAttachmentRule.Free)})
+        {
+            string definition=ordinary+tail;texts["stackable/ordinary.stk"]=definition;
+            string fullHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(definition)));
+            var limited=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=fullHash}));limited.Prepare([110]);
+            Check.Equal(rule,limited.Attachment(110)!.Rule);Check.Equal(fullHash,limited.Attachment(110)!.ResourceHash);
+        }
         return Task.CompletedTask;
     }
     private sealed class Templates(LocalItemTemplate template) : ILocalItemTemplates

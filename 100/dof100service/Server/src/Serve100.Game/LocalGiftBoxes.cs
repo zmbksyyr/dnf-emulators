@@ -5,9 +5,16 @@ using System.Security.Cryptography;
 namespace Serve100.Game;
 
 public sealed record LocalGiftBoxSelection(uint TemplateId,byte Option);
+public sealed record LocalGiftBoxAttributeSelection(uint TemplateId,byte Ability);
+public sealed record LocalGiftBoxRequestChoices(ImmutableArray<LocalGiftBoxSelection> Items,
+    ImmutableArray<LocalGiftBoxAttributeSelection> Attributes);
 public sealed record LocalGiftBoxReward(uint TemplateId,uint Count,LocalItemTemplate? Template,string? UnavailableReason=null)
 {
     public byte AttachType { get; init; }
+    public LocalGiftSpecialProduct? SpecialProduct { get; init; }
+    public byte? FixedAbility { get; init; }
+    public bool Broadcast { get; init; }
+    public LocalWalletChange? Wallet { get; init; }
 }
 public sealed record LocalGiftBoxCategory(ImmutableArray<LocalGiftBoxReward> Rewards,ImmutableArray<uint> RequiredItems)
 {
@@ -15,29 +22,71 @@ public sealed record LocalGiftBoxCategory(ImmutableArray<LocalGiftBoxReward> Rew
     public byte SubIndex { get; init; }
     public string? UnavailableReason { get; init; }
 }
+public sealed record LocalGiftBoxRandomEntry(ulong Weight,LocalGiftBoxReward Reward);
+public sealed record LocalGiftBoxRandomPool(int DrawCount,ImmutableArray<LocalGiftBoxRandomEntry> Entries)
+{
+    public ushort UsableJobs { get; init; }=ushort.MaxValue;
+    public byte MinimumLevel { get; init; }=1;
+    public byte MaximumLevel { get; init; }=byte.MaxValue;
+    public byte? GrowType { get; init; }
+    public string? UnavailableReason { get; init; }
+}
+public sealed record LocalGiftBoxMaterial(uint TemplateId,uint Count);
 // -1: fixed package, 0: a complete category, positive: exact number of distinct choices.
-public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int SelectionCount,ImmutableArray<LocalGiftBoxCategory> Categories);
+public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int SelectionCount,ImmutableArray<LocalGiftBoxCategory> Categories)
+{
+    public bool RandomUse { get; init; }
+    public ImmutableArray<LocalGiftBoxRandomPool> RandomPools { get; init; }=[];
+    public ImmutableArray<LocalGiftBoxMaterial> Materials { get; init; }=[];
+    public long? UsableFrom { get; init; }
+    public byte MaximumLevel { get; init; }=byte.MaxValue;
+    public LocalGiftBoxUsagePolicy? Usage { get; init; }
+    public ushort RequestOpcode=>RandomUse || SelectionCount>=0?(ushort)160:(ushort)510;
+}
+public sealed record LocalGiftBoxPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,ImmutableArray<LocalGiftBoxReward> Rewards)
+{
+    public ImmutableArray<LocalAssetDebit> Debits { get; init; }=[];
+}
 
-public static class LocalGiftBoxRules
+public static partial class LocalGiftBoxRules
 {
     public static LocalAssetsSnapshot Open(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
         ImmutableArray<LocalGiftBoxSelection> selections,LocalGiftBoxDefinition definition,DateTimeOffset now,
         byte categoryIndex=0,byte categorySubIndex=0)
+        =>Plan(account,before,slot,selections,definition,now,categoryIndex,categorySubIndex).Assets;
+
+    public static LocalGiftBoxPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,ushort slot,
+        ImmutableArray<LocalGiftBoxSelection> selections,LocalGiftBoxDefinition definition,DateTimeOffset now,
+        byte categoryIndex=0,byte categorySubIndex=0,ImmutableArray<LocalGiftBoxAttributeSelection> attributes=default,
+        Func<ulong,ulong>? random=null)
     {
         var source=LocalItemRules.All(before).SingleOrDefault(r=>r.Location==0 && r.Slot==slot)
             ??throw new InvalidDataException("Gift box source slot is empty");
         var character=account.Selected??throw new LocalEntryLeaseException();
         if(source.Template!=definition.Template || source.Attributes.Locked || !LocalItemRules.OrdinaryNew(source)
             || source.Attributes.ExpiresAt is {} expiry && expiry<=now.ToUnixTimeSeconds()
-            || character.Level<source.Template.MinimumLevel || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
+            || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
+            || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
+            || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
             || slot<source.Template.FirstBagSlot || slot>LocalItemRules.BagLastSlot(source,before))
             throw new InvalidDataException("Gift box source, expiry or character is unavailable");
-        if(selections.IsDefault || selections.Length>255 || selections.Any(s=>s is null || s.TemplateId is 0 or uint.MaxValue || s.Option!=0)
+        if(selections.IsDefault || selections.Length>255 || selections.Any(s=>s is null || s.TemplateId==uint.MaxValue || s.Option!=0)
             || selections.Select(s=>s.TemplateId).Distinct().Count()!=selections.Length
-            || definition.Categories.IsDefaultOrEmpty || definition.SelectionCount is <-1 or >255)
+            || !definition.RandomUse && definition.Categories.IsDefaultOrEmpty || definition.SelectionCount is <-1 or >255)
             throw new InvalidDataException("Gift box choices are invalid");
+        if(attributes.IsDefault)attributes=[];
+        if(attributes.Any(a=>a is null || a.Ability==255) || attributes.Select(a=>a.TemplateId).Distinct().Count()!=attributes.Length)
+            throw new InvalidDataException("Gift box attribute choices are invalid");
+        var usage=PlanUsage(character.Gameplay,definition,now);
+        var debits=MaterialDebits(before,source,definition.Materials,now,definition.Usage?.ConsumeSource??true);
         ImmutableArray<LocalGiftBoxReward> rewards;
-        if(definition.SelectionCount==-1)
+        if(definition.RandomUse)
+        {
+            if(selections.Length!=0 || attributes.Length!=0)throw new InvalidDataException("Random gift cannot accept client reward choices");
+            rewards=Draw(character,definition.RandomPools,now,random,
+                eligible=>EnsureRandomCapacity(account,before,debits,eligible,usage.Bonus,now));
+        }
+        else if(definition.SelectionCount==-1)
         {
             if(selections.Length!=0 || definition.Categories.Length!=1)
                 throw new InvalidDataException("Fixed gift box cannot accept choices");
@@ -63,24 +112,86 @@ public static class LocalGiftBoxRules
                 c.Rewards.Single(other=>other.TemplateId==r.TemplateId)!=r)))
                 throw new InvalidDataException("Gift box choices are ambiguous across resource categories");
         }
-        if(rewards.IsDefaultOrEmpty || rewards.Length>255)
+        rewards=rewards.AddRange(usage.Bonus);
+        if(rewards.IsDefaultOrEmpty || rewards.Length>4096)
             throw new InvalidDataException("Gift box complete rewards are unavailable");
-        var grants=rewards.Select(reward=>
+        if(attributes.Any(a=>!rewards.Any(r=>r.TemplateId==a.TemplateId && r.SpecialProduct?.Template.Kind==LocalSpecialItemKind.Avatar)))
+            throw new InvalidDataException("Gift box attribute does not belong to a selected avatar");
+        var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
+        var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
+        var wallet=new LocalWalletChange();
+        foreach(var reward in rewards)
         {
-            if(reward.Template is not {} template || template.TemplateId!=reward.TemplateId)
+            if(reward.Wallet is {} balance)
+            {
+                if(!ValidWalletReward(reward,balance))
+                    throw new InvalidDataException("Gift virtual reward is not a verified wallet grant");
+                wallet=wallet with {Gold=checked(wallet.Gold+balance.Gold),Coin=checked(wallet.Coin+balance.Coin)};
+            }
+            else if(reward.SpecialProduct is {} product)
+            {
+                var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind);
+                if(product.Template.TemplateId!=reward.TemplateId || reward.Count==0 || reward.Count>bag.Last-bag.First+1)
+                    throw new InvalidDataException("Gift special reward identity or quantity is invalid");
+                byte ability=reward.FixedAbility??attributes.SingleOrDefault(a=>a.TemplateId==reward.TemplateId)?.Ability
+                    ??(product.Abilities.Count==1?product.Abilities.Keys.Single():(byte)255);
+                if(product.Template.Kind!=LocalSpecialItemKind.Avatar)ability=0;
+                for(uint n=0;n<reward.Count;n++)specials.Add(LocalGiftSpecialRewards.Create(product,ability,now));
+            }
+            else if(reward.Template is {} template && template.TemplateId==reward.TemplateId)
+            {
+                if(template.Kind==LocalItemKind.Stackable)grants.Add(Grant(template,reward.Count,now));
+                else
+                {
+                    if(reward.Count is 0 or >56)throw new InvalidDataException("Gift equipment quantity exceeds the bag capacity");
+                    for(uint n=0;n<reward.Count;n++)grants.Add(Grant(template,1,now));
+                }
+            }
+            else
                 throw new InvalidDataException(reward.UnavailableReason??"Gift box reward requires unsupported instance details");
-            return Grant(template,reward.Count,now);
-        }).ToImmutableArray();
-        return LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],grants,new());
+        }
+        var nextCharacter=character with {Gameplay=specials.Count==0?usage.Profile:LocalSpecialAssetsRules.PlanGrant(usage.Profile,specials.ToImmutable())};
+        var assets=LocalAssetMutations.PlanChange(account,before,debits,grants.ToImmutable(),wallet,nextCharacter:nextCharacter);
+        return new(nextCharacter,assets,rewards){Debits=debits};
     }
 
-    public static LocalAssetGrant Grant(LocalItemTemplate template,uint count,DateTimeOffset now)
+    public static LocalAssetGrant Grant(LocalItemTemplate template,uint count,DateTimeOffset now,uint? qualitySeed=null)
     {
         if(!LocalItemRules.ValidTemplate(template) || count==0 || template.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds())
             throw new InvalidDataException("Gift box reward template, quantity or expiry is unavailable");
         var raw=new byte[119];
-        if(template.ResourceExpiration is {} expiry)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
-        uint quality=template.Kind==LocalItemKind.Stackable?0u:(uint)RandomNumberGenerator.GetInt32(1,999999999);
-        return new(template,count,new(quality,template.MaximumDurability,ExpiresAt:template.ResourceExpiration),raw.ToImmutableArray());
+        byte binding=template.InitialSealed?(byte)1:(byte)0;
+        raw[13]=binding;
+        long? expires=template.ResourceExpiration;
+        if(template.RelativeLifetimeSeconds>0)
+        {
+            long relative=checked(now.ToUnixTimeSeconds()+template.RelativeLifetimeSeconds);
+            expires=expires is {} absolute?Math.Min(absolute,relative):relative;
+        }
+        if(template.DailyDeletion || template.WeeklyDeletionDay is not null)
+        {
+            var local=now.ToOffset(TimeSpan.FromHours(8));
+            var reset=new DateTimeOffset(local.Year,local.Month,local.Day,6,0,0,local.Offset);
+            if(template.DailyDeletion)
+            {
+                if(reset<=local)reset=reset.AddDays(1);
+            }
+            else
+            {
+                reset=reset.AddDays((7+template.WeeklyDeletionDay!.Value-(int)reset.DayOfWeek)%7);
+                if(reset<=local)reset=reset.AddDays(7);
+            }
+            expires=expires is {} absolute?Math.Min(absolute,reset.ToUnixTimeSeconds()):reset.ToUnixTimeSeconds();
+        }
+        if(expires is {} deadline && (deadline<=now.ToUnixTimeSeconds() || deadline>int.MaxValue))
+            throw new InvalidDataException("Gift lifetime exceeds the native expiration range");
+        if(expires is {} expiry)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
+        uint quality=template.Kind==LocalItemKind.Stackable?0u:qualitySeed??(uint)RandomNumberGenerator.GetInt32(1,999999999);
+        if(template.Kind!=LocalItemKind.Stackable && quality is 0 or >=999999999)
+            throw new InvalidDataException("Gift equipment quality is outside the native range");
+        return new(template,count,new(quality,template.MaximumDurability,Binding:binding,ExpiresAt:expires),raw.ToImmutableArray());
     }
+    private static bool ValidWalletReward(LocalGiftBoxReward reward,LocalWalletChange wallet)
+        =>reward.Count>0 && wallet.Cera==0 && (reward.TemplateId==0 && wallet.Gold==reward.Count && wallet.Coin==0
+            || reward.TemplateId==1 && wallet.Coin==reward.Count && wallet.Gold==0);
 }

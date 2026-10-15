@@ -120,7 +120,7 @@ internal static class CommonInventoryTests
         string path=await V8();string before;using(var db=Open(path))before=Rows(db,"SELECT rowid,* FROM local_item_assets");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using var after=Open(path);Check.Equal(before,Rows(after,"SELECT rowid,* FROM local_item_assets"));
-        Check.Equal(12L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(13L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal(17L,Scalar(after,"SELECT next FROM local_asset_sequences"));Check.Equal(9L,Scalar(after,"SELECT revision FROM local_entry_characters"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM common_dependent_view"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('common_retained_trigger','common_retained_view','common_retained_index') AND sql NOT LIKE '%next_item_assets_v8%'"));
@@ -143,8 +143,8 @@ internal static class CommonInventoryTests
         foreach(bool cancel in new[]{false,true})
         {
             string path=await V8();string before;using(var db=Open(path))before=Snapshot(db);
-            using var cts=new CancellationTokenSource();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[9];
-            steps[9]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_item_assets SET count=7 WHERE location=0",tx);
+            using var cts=new CancellationTokenSource();var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[10];
+            steps[10]=published with {Apply=async(db,tx,token)=>{await published.Apply(db,tx,token);Sql(db,"UPDATE local_item_assets SET count=7 WHERE location=0",tx);
                 if(cancel)cts.Cancel();else throw new InvalidOperationException("injected post-v9-DDL failure");}};
             using(var db=Open(path))
                 if(cancel)await Check.ThrowsAsync<OperationCanceledException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,cts.Token));

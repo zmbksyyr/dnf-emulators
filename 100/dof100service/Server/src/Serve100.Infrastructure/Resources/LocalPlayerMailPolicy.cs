@@ -44,7 +44,10 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
                 "`[trade limit]`"=>LocalMailAttachmentRule.TradeLimit,
                 _=>LocalMailAttachmentRule.Unsupported
             };
-            bool timed=Regex.IsMatch(text,@"(?im)^\[(?:expiration date|usable period|period|expire time|lifetime|equipment duration)\][ \t]*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            // Fresh zero-trade acquisition does not authorize a transfer that must update a finite trade counter.
+            if(new GiftResourceScript(text).Fields.Any(field=>field.Name is "trade limit" or "trade limit max"))
+                rule=LocalMailAttachmentRule.TradeLimit;
+            bool timed=Regex.IsMatch(text,@"(?im)^\[(?:expiration date|usable period|period|expire time|lifetime|equipment duration|daily delete item|weekly delete item|monthly delete item)\][ \t]*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
             attachments[id]=new(id,hash,rule,timed);
         }
         _weight=weights.ToImmutable();_attachments=attachments.ToImmutable();return _weight.Count;

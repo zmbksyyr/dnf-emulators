@@ -33,6 +33,9 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Game options native vectors and malformed save boundaries",GameOptionVectors);
+        yield return("Game options TCP save reconnect disable and duplicate preserve character",GameOptionRoundTrip);
+        yield return("Game options prepare COMMIT rollback and retired owner fence",GameOptionRollback);
         yield return("Local entry duel195 native vectors and real TCP preflight repeats preserve character and connection",DuelChannelInfo);
         yield return("Local entry duel195 retired owner cannot send a late selector reply",DuelChannelInfoStale);
         yield return("Local entry duel channels auto select both lobbies and return without changing saved town",DuelChannelsRoundTrip);

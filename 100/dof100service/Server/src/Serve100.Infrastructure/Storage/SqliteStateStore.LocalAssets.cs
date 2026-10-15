@@ -46,10 +46,12 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                     checked((uint)reader.GetInt64(2)),checked((ushort)reader.GetInt32(3)),checked((ushort)reader.GetInt32(4)),
                     checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(7))
                     {Qualification=WeaponQualification(checked((uint)reader.GetInt64(1)),reader.GetString(7),reader.GetString(13),
-                        checked((ushort)reader.GetInt32(4)),checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)))};
-                var attributes=reader.GetString(11)=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(reader.GetString(11));
+                        checked((ushort)reader.GetInt32(4)),checked((byte)reader.GetInt32(5)),checked((ushort)reader.GetInt32(6)),reader.GetString(11))};
+                string attributesJson=reader.GetString(11);
+                var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
                 weapons.Add(new(weapon,checked((byte)reader.GetInt32(8)),checked((ushort)reader.GetInt32(9)),
-                    ImmutableArray.CreateRange((byte[])reader.GetValue(10)),attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(12))));
+                    ImmutableArray.CreateRange((byte[])reader.GetValue(10)),attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(12)))
+                    {FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
             }
         }
         using(var command=db.CreateCommand())

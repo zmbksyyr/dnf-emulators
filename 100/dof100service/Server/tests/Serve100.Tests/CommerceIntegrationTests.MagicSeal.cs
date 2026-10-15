@@ -11,6 +11,7 @@ internal static partial class CommerceIntegrationTests
     {
         yield return("Magic seal real SQLite atomic gold UID rollback immediate replay and cold restoration",MagicSealStorage);
         yield return("Magic seal real TCP393 absolute NOTI14 before ACK malformed rejection replay and reconnect projection",MagicSealTcp);
+        yield return("Item use20 rejection preserves assets then magic seal393 and disassembly26 on same TCP connection",ItemUseThenMagicSealTcp);
         yield return("Magic seal frozen asset exception rejects unpaid unrelated and repeated mutations",MagicSealGuards);
         yield return("Magic seal provisional policy excludes zero weights and duplicate options within quality bounds",MagicSealSampling);
     }
@@ -160,6 +161,33 @@ internal static partial class CommerceIntegrationTests
             using var reconnect=await fixture.Open();var restoredBag=(await Enter(reconnect)).Body;
             Check.Bytes(core,restoredBag.AsSpan(5+2*119,119).ToArray());Check.Equal(250u,BinaryPrimitives.ReadUInt32LittleEndian(restoredBag.AsSpan(11)));
         }
+    }
+    private static async Task ItemUseThenMagicSealTcp()
+    {
+        string folder=Path.Combine(Program.Work,"item-use-magic-seal-tcp");Directory.CreateDirectory(folder);
+        await Seed(Path.Combine(folder,"commerce.db"));
+        await using var fixture=await Fixture.Create(folder,commerce:CommerceTests.FixtureCatalog(equipment:true),items:new MagicSealItems());
+        using var socket=await fixture.Open();await Enter(socket);
+        await Send(socket,21,Convert.FromHexString("1400000000000000020000000100000000"),680);
+        Check.Equal((byte)1,(await Expected(socket,1,21,680)).Body[0]);await Expected(socket,0,13,680);
+        var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        foreach(ushort sequence in new ushort[]{681,681,682})
+        {
+            await Send(socket,20,Convert.FromHexString("06000000100018012000"),sequence);
+            Check.Bytes(Convert.FromHexString("0000000400000008001000"),(await Expected(socket,1,20,sequence)).Body);
+            await CashCartBarrier(socket,683);
+            Check.Equal(before.Revision,fixture.Account.Selected!.Revision);
+            Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
+        }
+        await Send(socket,393,[9,0,255,255],684);
+        await Expected(socket,0,14,684);Check.Bytes([1],(await Expected(socket,1,393,684)).Body);
+        Check.True(LocalItemRules.All(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Single().Attributes.MagicSeal is not null);
+        await Send(socket,26,Convert.FromHexString("00FFFF01000000010900"),685);
+        Check.Equal((byte)1,(await Expected(socket,1,26,685)).Body[0]);await Expected(socket,0,13,685);
+        await CashCartBarrier(socket,686);
+        var after=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        Check.True(!LocalItemRules.All(after).Any(row=>row.InstanceId==LocalItemRules.All(before).Single().InstanceId));
+        Check.Equal(250L,after.Gold);
     }
     private static void AssertMagicSealOptions(LocalMagicSealState state)
     {

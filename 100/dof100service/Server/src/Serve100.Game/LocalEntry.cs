@@ -9,7 +9,7 @@ public enum LocalEntryStatus
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
-    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved
 }
 public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false) : IModuleState;
@@ -47,6 +47,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
 {
     public const string LocalAccount="local";
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
+    public ImmutableArray<byte> GameOptions { get; init; } = [];
     public static LocalAccountSnapshot Empty(Guid owner)=>new(LocalAccount,owner,0,LocalEntryPhase.Exited,[],null);
 }
 public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnapshot State, bool ApplyState=false,
@@ -66,6 +67,7 @@ public sealed record LocalListCommand : SessionCommand;
 public sealed record LocalEmptyRosterProbeCommand : SessionCommand;
 public sealed record LocalAccountInfoCommand : SessionCommand;
 public sealed record LocalHeartbeatCommand : SessionCommand;
+public sealed record LocalSaveGameOptionsCommand(ImmutableArray<byte> Options) : SessionCommand;
 public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
 public sealed record LocalCreateCommand(byte Job,string Name) : SessionCommand;
@@ -169,6 +171,10 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         || !LocalFateExchangeRules.Same(before.Exchange,current.Exchange))return Result(LocalEntryStatus.LeaseLost);
                     return Result(LocalEntryStatus.AccountInfo);
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
+                case LocalSaveGameOptionsCommand options:
+                    if(options.Options.IsDefault || options.Options.Length!=372)return Result(LocalEntryStatus.Invalid);
+                    if(current.GameOptions.AsSpan().SequenceEqual(options.Options.AsSpan()))return Result(LocalEntryStatus.OptionsSaved);
+                    return Prepared(await store.PrepareSaveAsync(before,current with {GameOptions=options.Options},false,token),before,LocalEntryStatus.OptionsSaved);
                 case LocalDuelChannelInfoCommand:
                     // The selector is a read of the current owner, not a channel
                     // transfer or a PvP admission. Do not save/reset the character.
@@ -335,7 +341,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             var trace=status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ? new LocalSceneTransition(next.Selected!.Id,LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
                     {TransitionKind=transitionKind,TargetNpcId=targetNpcId,NativeNpc=nativeNpc}
-                : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
+                : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady or LocalEntryStatus.OptionsSaved
                     ? before.LastSceneTransition : null;
             Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true){Channel=channel});
         }

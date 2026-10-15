@@ -655,6 +655,7 @@ internal static class FateHostTests
                 ()=>
                 {
                     ICommandExecutor inner=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates(),towns));
+                    inner=new LocalCommerceExecutor(store,CommerceTests.FixtureCatalog(),new CommerceIntegrationTests.Items(),inner);
                     inner=new LocalRevivalExecutor(store,inner);
                     inner=new LocalDungeonSettlementExecutor(store,store,inner);
                     var session=new GameSession(8,new ChannelEntryExecutor(new LocalFateBoxExecutor(store,catalog,new LocalFateExecutor(store,catalog,inner,()=>Now,_=>0))));

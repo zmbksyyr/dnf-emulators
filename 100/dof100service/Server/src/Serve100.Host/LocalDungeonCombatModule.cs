@@ -58,10 +58,11 @@ public static class LocalDungeonCombatModule
     }
     public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token)
     {
-                // Quest3205's native script has already destroyed template80458
-                // and emitted C33. Its U32 template is not a U16 instance key;
+                // Quest3205/3210 scripts already emitted C39 followed by C33.
+                // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
-                bool widePassive=outcome.ProvenanceVersion==LocalDungeonCombatRules.WidePassiveVersion&&outcome.PassiveObjectCode==80458;
+                bool widePassive=outcome.PassiveObjectCode is 80458 or 80456
+                    &&outcome.ProvenanceVersion==LocalDungeonCombatRules.PassiveSourceVersion(outcome.PassiveObjectCode.Value);
                 var bodies=new List<(ushort Opcode,byte[] Body)>();
                 if(!widePassive)bodies.Add((38,LocalDungeonDropPackets.DeathNotice(outcome.Actor,
                     outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Select(LocalDungeonDropsModule.Wire).ToArray():[],

@@ -72,7 +72,7 @@ public sealed partial class SqliteStateStore
                 command.Parameters.AddWithValue("$location",row.Location);
             }
             command.Parameters.AddWithValue("$uid",row.InstanceId.ToString("N"));command.Parameters.AddWithValue("$slot",row.Slot);
-            command.Parameters.AddWithValue("$attributes",JsonSerializer.Serialize(row.Attributes));command.Parameters.AddWithValue("$raw",row.Raw119.ToArray());
+            command.Parameters.AddWithValue("$attributes",weapon?SerializeWeaponAttributes(row):JsonSerializer.Serialize(row.Attributes));command.Parameters.AddWithValue("$raw",row.Raw119.ToArray());
             command.Parameters.AddWithValue("$detail",row.Detail.ToArray());
             if(weapon)
             {

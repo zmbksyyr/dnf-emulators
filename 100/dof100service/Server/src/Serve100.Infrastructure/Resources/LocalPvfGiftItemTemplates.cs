@@ -9,34 +9,84 @@ public static class LocalPvfGiftItemTemplates
 {
     public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
+        if(!equipment && id is 0 or 1 or 2)
+            throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
+        var script=new GiftResourceScript(definition);
+        bool calendar=script.Fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)daily delete|weekly delete|monthly delete"));
+        string attach=script.Section("attach type");bool sealedItem=attach=="`[sealing]`" || equipment && attach=="`[sealing trade]`";
         // Reuse every existing acquisition contract verbatim, including shared materials.
         // New gift metadata must not reinterpret already persisted ordinary templates.
-        try{return LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);}
-        catch(InvalidDataException) when(tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition))
-        {/* Only previously unsupported intact gift items enter the fallback; qualification failures never do. */}
-        if(equipment)throw new InvalidDataException("Gift equipment requires unsupported acquisition metadata");
-        var script=new GiftResourceScript(definition);
-        string attach=script.Section("attach type"),tradeLimit=script.Section("trade limit");
+        try
+        {
+            var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
+            if(!calendar)
+            {
+                if(sealedItem)existing=existing with {PvfGiftItem=true,InitialSealed=true};
+                if(!LocalItemRules.ValidTemplate(existing))throw new InvalidDataException("Gift sealed item requires a complete equipment template");
+                return existing;
+            }
+        }
+        catch(InvalidDataException) when(equipment || tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition)){/* Only previously unsupported intact gift items enter the fallback. */}
+        bool emblem=script.Section("stackable type")=="`[avatar emblem]` 0";
+        if(emblem && script.Section("avatar emblem target type") is not ("`[A socket]`" or "`[B socket]`"
+            or "`[C socket]`" or "`[D socket]`" or "`[S socket]`" or "`[M socket]`"))
+            throw new InvalidDataException("Gift emblem socket target is unsupported");
+        string tradeLimit=script.Section("trade limit");
+        string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
         bool accountAfterFirstTrade=tradeLimit.Length!=0;
         if(accountAfterFirstTrade && (!Regex.IsMatch(tradeLimit,@"^1\s+`\[account\]`$")
             || attach is not ("" or "`[free]`")))
             throw new InvalidDataException("Gift acquisition trade limit requires an unsupported instance policy");
+        string tradeMaximum=script.Section("trade limit max");
+        if(script.Fields.Any(f=>f.Name=="trade limit max") && (!uint.TryParse(tradeMaximum,NumberStyles.None,CultureInfo.InvariantCulture,out uint maximumTrades)
+            || maximumTrades>15))
+            throw new InvalidDataException("Gift trade-count maximum is outside its verified fresh-instance range");
         foreach(var field in script.Fields.Where(f=>!f.Name.StartsWith('/')))
-            if(Regex.IsMatch(field.Name,@"(?i)trade limit|spend trade|usable period|expiry|expiration|daily delete|weekly delete|monthly delete|create date|usable datetime|packagable|avatar|creature|artifact|socket|seal count")
-                && field.Name!="expiration date" && field.Name is not ("avatar" or "creature")
+            if(Regex.IsMatch(field.Name,@"(?i)trade limit|spend trade|expiry|expiration|daily delete|weekly delete|monthly delete|create date|packagable|avatar|creature|artifact|socket|seal count")
+                && field.Name!="expiration date" && field.Name is not ("avatar" or "creature" or "special avatar"
+                    or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item")
+                && !(emblem && field.Name=="avatar emblem target type")
+                && !(feed && field.Name=="creature minimum level")
                 && !(field.Name=="trade limit" && accountAfterFirstTrade))
                 throw new InvalidDataException("Gift acquisition requires unsupported instance metadata: "+field.Name);
-        if(attach is not ("" or "`[free]`" or "`[account]`"))
+        if(attach is not ("" or "`[free]`" or "`[account]`" or "`[trade]`" or "`[trade delete]`" or "`[sealing]`")
+            && !(equipment && attach=="`[sealing trade]`")
+            && !(equipment && attach=="`[avatar trade]`")
+            && !(!equipment && attach is "`[trade limit]`" or "`[trade limit account]`"))
             throw new InvalidDataException("Gift acquisition requires unsupported attachment or sealing state: "+attach);
         long? expiration=Expiration(script.Section("expiration date"));
-        LocalItemTemplate result;
+        uint lifetime=RelativeLifetime(script.Section("usable period"));
+        if(lifetime==0 && script.Fields.Any(f=>f.Name=="usable period" && f.Value.Length==0))
+            throw new InvalidDataException("Gift relative lifetime is empty");
+        bool daily=false;byte? weekly=null;
+        if(script.Fields.Any(f=>f.Name=="daily delete item"))
         {
-            string type=script.Section("stackable type");
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+0$");
+            if(script.Section("daily delete item")!="1")throw new InvalidDataException("Gift daily deletion mode is unsupported");
+            daily=true;
+        }
+        if(script.Fields.Any(f=>f.Name=="weekly delete item"))
+            weekly=script.Section("weekly delete item") switch
+            {"0"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift weekly deletion day requires its verified calendar mapping")};
+        if(daily && weekly is not null)throw new InvalidDataException("Gift combines daily and weekly deletion calendars");
+        LocalItemTemplate result;
+        if(equipment)
+        {
+            string plain=definition.Replace("\r","");
+            foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date").OrderByDescending(f=>f.Start))
+                plain=plain.Remove(field.Start,field.End-field.Start);
+            result=LocalPvfItemTemplates.Parse(id,true,plain,hash,tokens);
+        }
+        else
+        {
+            string type=stackableType;
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
+            if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
+                throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
-                "material"=>"material","quest"=>"quest","material expert job"=>"material expert job",
+                "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
                     or "usable cera package" or "cera package" or "cera booster" or "booster random"
                     or "enchant waste" or "auto enchant"=>"waste",
@@ -49,12 +99,21 @@ public static class LocalPvfGiftItemTemplates
                 +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit"),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
-        result=result with {PvfGiftItem=true,ResourceExpiration=expiration,AccountAfterFirstTrade=accountAfterFirstTrade};
+        if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
+        result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
+            DailyDeletion=daily,WeeklyDeletionDay=weekly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");
         return result;
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    internal static uint RelativeLifetime(string value)
+    {
+        if(value.Length==0)return 0;
+        if(!uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint days) || days>int.MaxValue/86400u)
+            throw new InvalidDataException("Gift relative lifetime days exceed the native expiration range");
+        return checked(days*86400u);
+    }
     private static long? Expiration(string value)
     {
         if(value.Length==0)return null;

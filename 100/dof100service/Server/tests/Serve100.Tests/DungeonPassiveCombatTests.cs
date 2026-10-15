@@ -20,8 +20,12 @@ internal static partial class DungeonPassiveCombatTests
         yield return("Passive death requires one loaded frozen current-room template and native uncredited report",Qualification);
         yield return("Passive death SQLite prepare commit rollback replay reopen and old owner preserve one no-reward quest receipt",Transaction);
         yield return("Passive committed receipt rejects altered identity provenance body progress and rewards",StrictReceipt);
-        yield return("Passive quest3205 wide identity commits once with rollback and survives town completion without low-word alias",StandaloneWide);
-        yield return("Passive quest3205 real TCP sends progress without a truncated death notice and confirms native trigger",StandaloneWideTcp);
+        foreach(ushort id in new ushort[]{3205,3210})
+        {
+            ushort questId=id;
+            yield return($"Passive quest{id} wide identity commits once with rollback and survives town completion without low-word alias",()=>StandaloneWide(questId));
+            yield return($"Passive quest{id} real TCP sends progress without a truncated death notice and confirms native trigger",()=>StandaloneWideTcp(questId));
+        }
     }
     private const uint Code=13099;
     private static LocalQuestDefinition Basis=>LocalQuestCatalog.Parse(3146,LocalGameplayRulesTests.MeetNpc);
@@ -295,7 +299,7 @@ internal static partial class DungeonPassiveCombatTests
             Check.True((await Store.ReadAssetsAsync(saved,default)).Receipts.IsEmpty);
             Check.True(Run.DeadPassiveObjects.IsEmpty);Check.True(Run.DeadActors.IsEmpty);Check.True(Run.ClearedRooms.IsEmpty);
         }
-        public static async Task<Fixture> Create(bool standalone=false,Guid? owner=null)
+        public static async Task<Fixture> Create(bool standalone=false,Guid? owner=null,ushort standaloneId=3205)
         {
             string file=Path.Combine(Program.Work,"PASSIVE-COMBAT-"+Guid.NewGuid().ToString("N")+".db");
             var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -306,14 +310,15 @@ internal static partial class DungeonPassiveCombatTests
             using(var write=await store.PrepareCreateAsync(account,"PASSIVE",template,1,default)){write.Commit();account=write.Proposed;}
             using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
             using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
-            var assets=await store.ReadAssetsAsync(account,default);var catalog=standalone?new Catalog([Standalone]):new Catalog();
-            var accepted=LocalQuestsRules.Accept(account.Selected!,assets,standalone?Standalone:Parent,catalog);
+            var quest=StandaloneQuest(standaloneId);
+            var assets=await store.ReadAssetsAsync(account,default);var catalog=standalone?new Catalog([quest]):new Catalog();
+            var accepted=LocalQuestsRules.Accept(account.Selected!,assets,standalone?quest:Parent,catalog);
             if(!standalone)accepted=LocalQuestsRules.Accept(accepted,assets,Passive,catalog);
             using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
             {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
-            var room=new LocalDungeonRoom(0,0,standalone?53493U:76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?80458U:Code]};
-            var definition=new LocalDungeonDefinition(standalone?25U:3U,1,2,0,0,room)
-                {Rooms=[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create(standalone?(ushort)3205:(ushort)3146)};
+            var room=new LocalDungeonRoom(0,0,standalone?(standaloneId==3210?53508U:53493U):76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?(uint)quest.Data[2]:Code]};
+            var definition=new LocalDungeonDefinition(standalone?(uint)quest.Data[0]:3U,1,2,0,0,room)
+                {Rooms=[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create(standalone?standaloneId:(ushort)3146)};
             var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[definition.Id],definition)
                 {RunId=Guid.NewGuid(),RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,
                     InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};

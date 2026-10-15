@@ -120,8 +120,11 @@ internal static partial class SqliteSchemaMigrations
                     count INTEGER NOT NULL CHECK(count BETWEEN 1 AND 4294967295),
                     PRIMARY KEY(account,restriction_id,period_start));
                 """),
-             new(10, "保存命运收藏与账号共用背包", UpgradeCommonInventoryAsync),
-             Sql(11, "保存武器职业技能资格", """
+             Sql(10, "保存账号客户端游戏选项", """
+                ALTER TABLE local_entry_accounts ADD COLUMN game_options BLOB NOT NULL DEFAULT X'' CHECK(length(game_options) IN (0,372));
+                """),
+             new(11, "保存命运收藏与账号共用背包", UpgradeCommonInventoryAsync),
+             Sql(12, "保存武器职业技能资格", """
                 ALTER TABLE local_weapon_assets ADD COLUMN weapon_qualification_json TEXT NOT NULL DEFAULT 'null' CHECK(json_valid(weapon_qualification_json));
                 DROP TRIGGER next_equipped_weapons_update;
                 CREATE TRIGGER next_equipped_weapons_update INSTEAD OF UPDATE ON local_equipped_weapons BEGIN
@@ -134,7 +137,7 @@ internal static partial class SqliteSchemaMigrations
                     WHERE instance_id=OLD.instance_id AND location=3 AND slot=12;
                 END;
                 """),
-             Sql(12, "保存命运兑换永久回执", FateExchangeSql)])
+             Sql(13, "保存命运兑换永久回执", FateExchangeSql)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

@@ -1,9 +1,14 @@
 using System.Collections.Immutable;
+using System.Buffers.Binary;
 using System.Text;
 
 namespace Serve100.Game;
 
 public enum LocalSpecialItemKind { Avatar,Pet,PetArtifact }
+public sealed record LocalAvatarSocketLayout(ushort First,ushort Second=0,ushort Third=0,ushort Fourth=0,ushort Fifth=0)
+{
+    public ushort At(int index)=>index switch {0=>First,1=>Second,2=>Third,3=>Fourth,4=>Fifth,_=>throw new ArgumentOutOfRangeException(nameof(index))};
+}
 // WornSlot always belongs to the pinned100 native actor space, including aura-skin11 and creature26.
 public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind Kind,ushort WornSlot,
     ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
@@ -11,6 +16,12 @@ public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind K
     // Frozen PVF creation model; existing instances retain their complete detail independently.
     public byte InitialAvatarSocketCount {get;init;}
     public ushort InitialAvatarSocketType {get;init;}
+    public LocalAvatarSocketLayout? InitialAvatarSocketLayout {get;init;}
+    public long? ResourceExpiration {get;init;}
+    public uint RelativeLifetimeSeconds {get;init;}
+    public bool DailyDeletion {get;init;}
+    public byte? WeeklyDeletionDay {get;init;}
+    public bool InitialSealed {get;init;}
 }
 public sealed record LocalAvatarDetail(Guid DetailId,ImmutableArray<byte> Sockets,ImmutableArray<byte> Colors,uint Option);
 public sealed record LocalPetDetail(Guid DetailId,uint NativeSerial,string Name,byte Level,uint Exp,byte Satiety,
@@ -41,9 +52,14 @@ public static class LocalSpecialAssetsRules
         _=>throw new InvalidDataException("Unknown special asset kind")};
     public static Guid DetailIdentity(LocalSpecialAsset row)=>row.Avatar?.DetailId??row.Pet?.DetailId??row.Artifact?.DetailId??Guid.Empty;
     public static bool ValidTemplate(LocalSpecialTemplate t)=>t.TemplateId is >0 and <uint.MaxValue && t.MinimumLevel>0 && t.UsableJobs>0
-        && (t.InitialAvatarSocketCount==0 && t.InitialAvatarSocketType==0
+        && (t.ResourceExpiration is null or >0 and <=int.MaxValue) && t.RelativeLifetimeSeconds<=int.MaxValue
+        && (t.WeeklyDeletionDay is null or <=6) && !(t.DailyDeletion && t.WeeklyDeletionDay is not null)
+        && (t.InitialAvatarSocketLayout is {} layout
+            ? t.Kind==LocalSpecialItemKind.Avatar && t.InitialAvatarSocketCount is >=1 and <=5 && t.InitialAvatarSocketType==0
+                && Enumerable.Range(0,5).All(i=>i<t.InitialAvatarSocketCount?SocketType(layout.At(i)):layout.At(i)==0)
+            : t.InitialAvatarSocketCount==0 && t.InitialAvatarSocketType==0
             || t.Kind==LocalSpecialItemKind.Avatar && t.InitialAvatarSocketCount is >=1 and <=5
-                && t.InitialAvatarSocketType is 1 or 2 or 4 or 8 or 16 or 0xFFEF)
+                && SocketType(t.InitialAvatarSocketType))
         && t.ResourceHash is {Length:64} && t.ResourceHash.All(Uri.IsHexDigit) && t.Kind switch
         {LocalSpecialItemKind.Avatar=>t.WornSlot<=11 && t.MaximumDurability>0,LocalSpecialItemKind.Pet=>t.WornSlot==26 && t.MaximumDurability==0,
             LocalSpecialItemKind.PetArtifact=>t.WornSlot is >=27 and <=29 && t.MaximumDurability>0,_=>false};
@@ -90,11 +106,18 @@ public static class LocalSpecialAssetsRules
             && LocalItemRules.Bytes(x.Sockets,y.Sockets) && LocalItemRules.Bytes(x.Colors,y.Colors)) && a.Pet==b.Pet && a.Artifact==b.Artifact;
     public static bool SameState(LocalSpecialAssetsState a,LocalSpecialAssetsState b)=>a.TownDisplay==b.TownDisplay && a.Items.Length==b.Items.Length
         && a.Items.All(x=>b.Items.Any(y=>Same(x,y)));
-    // Ordinary creation is the source mailbox baseline: no unknown detail, expiry, mutation or borrowed look.
+    // New detail follows the source mailbox baseline; only explicit frozen gift lifetimes extend its time fields.
+    private static bool SocketType(ushort type)=>type is 1 or 2 or 4 or 8 or 16 or 0xFFEF;
+    private static bool NewExpiry(LocalSpecialAsset row)=>row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null
+        ? row.Attributes.ExpiresAt is >0 and <=int.MaxValue && (row.Template.ResourceExpiration is null || row.Attributes.ExpiresAt<=row.Template.ResourceExpiration)
+            && BinaryPrimitives.ReadInt32LittleEndian(row.Core153.AsSpan(56,4))==row.Attributes.ExpiresAt
+        : row.Attributes.ExpiresAt==row.Template.ResourceExpiration
+            && BinaryPrimitives.ReadInt32LittleEndian(row.Core153.AsSpan(56,4))==(row.Attributes.ExpiresAt??0);
     private static bool NewBaseline(LocalSpecialAsset row)=>row.Location==Bag(row.Template.Kind).List
-        && !row.Attributes.Locked && row.Attributes.ExpiresAt is null && row.Attributes.Reinforcement==0 && row.Attributes.Forge==0
-        && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0 && row.Attributes.Enchantment==0 && row.Attributes.Binding==0
-        && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12)).All(b=>b==0)
+        && !row.Attributes.Locked && NewExpiry(row) && row.Attributes.Reinforcement==0 && row.Attributes.Forge==0
+        && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0 && row.Attributes.Enchantment==0
+        && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && row.Core153[13]==row.Attributes.Binding
+        && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(b=>b==0)
         && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
         && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0});
     public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next)
@@ -117,7 +140,7 @@ public static class LocalSpecialAssetsRules
         var data=new byte[30];
         for(int i=0;i<template.InitialAvatarSocketCount;i++)
         {
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(i*6),template.InitialAvatarSocketType);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(i*6),template.InitialAvatarSocketLayout?.At(i)??template.InitialAvatarSocketType);
             System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(i*6+2),-1);
         }
         return data.ToImmutableArray();

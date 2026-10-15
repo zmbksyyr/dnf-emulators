@@ -7,25 +7,59 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalCashAvatarCatalog
 {
-    private LocalAvatarBoxDefinition? _autumnBox;
-    public LocalAvatarBoxDefinition? FindBox(uint template)=>template==LocalAvatarBoxRules.AutumnBox?_autumnBox:null;
+    private ImmutableDictionary<uint,LocalAvatarBoxDefinition> _giftBoxes=ImmutableDictionary<uint,LocalAvatarBoxDefinition>.Empty;
+    private IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> _giftAbilityCases=ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty;
+    private readonly object _giftPrepareGate=new();
+    private HashSet<uint> _giftAttempted=[];
+    public LocalAvatarBoxDefinition? FindBox(uint template)=>_giftBoxes.GetValueOrDefault(template);
     private void PrepareBoxes(IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
     {
-        var resources=_resources!;string path=resources.Resolve("stackable",LocalAvatarBoxRules.AutumnBox);
-        _autumnBox=ParseAvatarBox(resources.Text(path),resources.Hash(path),id=>
+        _giftAbilityCases=cases;
+        PrepareGiftBoxesCore([LocalAvatarBoxRules.AutumnBox]);
+    }
+    public int PrepareGiftBoxes(IEnumerable<uint> sourceIds)
+    {
+        lock(_giftPrepareGate)
         {
-            string equipment=resources.Resolve("equipment",id);
-            return(resources.Text(equipment),resources.Hash(equipment));
-        },cases);
+            if(!_prepared)Prepare();
+            return PrepareGiftBoxesCore(sourceIds);
+        }
+    }
+    private int PrepareGiftBoxesCore(IEnumerable<uint> sourceIds)
+    {
+        var resources=_resources??throw new InvalidOperationException("Gift box preparation requires its resource owner");
+        var next=_giftBoxes.ToBuilder();var attempted=new HashSet<uint>(_giftAttempted);
+        foreach(uint sourceId in sourceIds.Distinct())
+        {
+            if(attempted.Contains(sourceId))continue;
+            if(attempted.Count>=32768)throw new InvalidDataException("Avatar gift source preparation exceeds its template budget");
+            attempted.Add(sourceId);
+            string? path=resources.TryResolve("stackable",sourceId);if(path is null)continue;
+            try
+            {
+                next[sourceId]=ParseAvatarBox(sourceId,resources.Text(path),resources.Hash(path),id=>
+                {
+                    string equipment=resources.Resolve("equipment",id);
+                    return(resources.Text(equipment),resources.Hash(equipment));
+                },_giftAbilityCases);
+            }
+            catch(InvalidDataException){/* Other reward owners keep their own definitions. */}
+        }
+        _giftBoxes=next.ToImmutable();_giftAttempted=attempted;return _giftBoxes.Count;
     }
     public static LocalAvatarBoxDefinition ParseAvatarBox(string definition,string hash,
         Func<uint,(string Definition,string Hash)> read,
         IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
+        =>ParseAvatarBox(LocalAvatarBoxRules.AutumnBox,definition,hash,read,cases);
+    public static LocalAvatarBoxDefinition ParseAvatarBox(uint sourceId,string definition,string hash,
+        Func<uint,(string Definition,string Hash)> read,
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
     {
-        var source=LocalPvfItemTemplates.Parse(LocalAvatarBoxRules.AutumnBox,false,definition,hash);
-        if(!source.CashPackageReward || CommerceResourceTexts.Section(definition,"booster selection num").Trim()!="0"
-            || !CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(definition,"booster category num")).SequenceEqual(new double[]{2,16,2}))
-            throw new InvalidDataException("Autumn avatar box category grammar differs from the supported resource");
+        var source=LocalPvfGiftItemTemplates.Parse(sourceId,false,definition,hash);
+        var skeleton=LocalPvfGiftBoxCatalog.Parse(source,definition,(id,count,reason)=>new(id,count,null,reason));
+        if(skeleton.SelectionCount<0)throw new InvalidDataException("Avatar selection requires explicit resource categories");
+        if(!skeleton.Materials.IsEmpty || skeleton.UsableFrom is not null || skeleton.Usage is not null || skeleton.MaximumLevel!=byte.MaxValue)
+            throw new InvalidDataException("Avatar source usage policy requires the complete generic gift command");
         var categories=ImmutableArray.CreateBuilder<LocalAvatarBoxCategory>();
         var templates=new Dictionary<(uint,uint),LocalAvatarBoxProduct>();
         foreach(Match block in Regex.Matches(definition,@"(?ims)^\[booster select category\]\s*(.*?)^\[/booster select category\]",
@@ -33,8 +67,8 @@ public sealed partial class LocalCashAvatarCatalog
         {
             string content=block.Groups[1].Value;
             var header=Regex.Match(content,@"^\s*(\d+)\s+(\d+)\s+");
-            if(!header.Success || !byte.TryParse(header.Groups[1].Value,out byte index) || index>=16
-                || !byte.TryParse(header.Groups[2].Value,out byte color) || color>1
+            if(!header.Success || !byte.TryParse(header.Groups[1].Value,out byte index)
+                || !byte.TryParse(header.Groups[2].Value,out byte color)
                 || categories.Any(c=>c.Index==index && c.Color==color))
                 throw new InvalidDataException("Avatar box category identity is invalid");
             string remainder=content[header.Length..];
@@ -42,7 +76,8 @@ public sealed partial class LocalCashAvatarCatalog
             if(!avatar.Success)throw new InvalidDataException("Avatar box contains unsupported reward kinds");
             var values=avatar.Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
                 .Select(value=>uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out uint n)?n:throw new InvalidDataException("Avatar box reward row is invalid")).ToArray();
-            if(values.Length!=36)throw new InvalidDataException("Avatar box category requires exactly nine entries");
+            if(values.Length is <4 or >1020 || values.Length%4!=0)
+                throw new InvalidDataException("Avatar box category requires complete bounded reward tuples");
             var products=ImmutableArray.CreateBuilder<LocalAvatarBoxProduct>();
             for(int i=0;i<values.Length;i+=4)
             {
@@ -51,33 +86,27 @@ public sealed partial class LocalCashAvatarCatalog
                     throw new InvalidDataException("Avatar box count, period or model is unsupported");
                 if(!templates.TryGetValue((id,model),out var product))
                 {
-                    var resource=read(id);var template=LocalPvfSpecialTemplates.Parse(id,resource.Definition,resource.Hash);
-                    if(template.Kind!=LocalSpecialItemKind.Avatar || template.WornSlot>8)
-                        throw new InvalidDataException("Avatar box reward is not an ordinary costume part");
-                    string models=CommerceResourceTexts.Block(resource.Definition,"avatar type select");
-                    var rows=Regex.Matches(models,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)((?:\s+`\[[^\]]+\]`)*)",
-                        RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-                    RequireConsumed(models,rows,"box avatar models");
-                    if(rows.Count<model)throw new InvalidDataException("Avatar box reward model is absent");
-                    var selected=rows[checked((int)model)-1];
-                    foreach(int field in new[]{1,2,3,5,6})
-                        if(selected.Groups[field].Value!="0")throw new InvalidDataException("Avatar box reward period or model flags are unsupported");
-                    byte sockets=byte.Parse(selected.Groups[7].Value,CultureInfo.InvariantCulture);
-                    string labels=selected.Groups[8].Value.Trim();
-                    if(model==3 && (sockets!=0 || labels.Length!=0)
-                        || model==4 && (template.WornSlot!=8 || sockets!=2
-                            || !Regex.IsMatch(labels,@"\A`\[M socket\]`\s+`\[M socket\]`\z")))
-                        throw new InvalidDataException("Avatar box socket model is unsupported");
-                    template=template with {InitialAvatarSocketCount=sockets,InitialAvatarSocketType=sockets==0?(ushort)0:(ushort)0xFFEF};
-                    product=new(template,ParseSelectedAbilities(resource.Definition,cases));templates.Add((id,model),product);
+                    var resource=read(id);
+                    var special=LocalPvfGiftSpecialResources.Parse(id,resource.Definition,resource.Hash,model,values[i+3],cases);
+                    if(special.Template.Kind!=LocalSpecialItemKind.Avatar)
+                        throw new InvalidDataException("Avatar box reward is not a complete avatar");
+                    product=new(special.Template,special.Abilities){Model=special.Model,ResourcePeriod=special.ResourcePeriod,AttachType=special.AttachType};
+                    templates.Add((id,model),product);
                 }
                 products.Add(product);
             }
-            if(products.Select(p=>p.Template.WornSlot).Distinct().Count()!=9 || products.Select(p=>p.Template.TemplateId).Distinct().Count()!=9)
+            if(products.Select(p=>p.Template.TemplateId).Distinct().Count()!=products.Count
+                || skeleton.SelectionCount==0 && products.Select(p=>p.Template.WornSlot).Distinct().Count()!=products.Count
+                || skeleton.SelectionCount>products.Count)
                 throw new InvalidDataException("Avatar box category repeats costume parts");
             categories.Add(new(index,color,products.ToImmutable()));
         }
-        if(categories.Count!=32)throw new InvalidDataException("Avatar box resource categories are incomplete");
-        return new(source,categories.ToImmutable());
+        var shape=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(definition,"booster category num"));
+        int expected=shape.Length==0?categories.Count:shape[0] switch
+        {0=>1,1=>checked((int)Math.Max(1,shape[1])),2=>checked((int)(Math.Max(1,shape[1])*Math.Max(1,shape[2]))),
+            _=>throw new InvalidDataException("Avatar box category dimensions are invalid")};
+        if(categories.Count==0 || categories.Count!=skeleton.Categories.Length || categories.Count!=expected)
+            throw new InvalidDataException("Avatar box resource categories are incomplete");
+        return new(source,categories.ToImmutable()){SelectionCount=skeleton.SelectionCount};
     }
 }

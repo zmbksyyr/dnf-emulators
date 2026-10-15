@@ -8,13 +8,19 @@
 
 ## 礼盒使用160与510
 
-[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 接入C2S/Game/class1/opcode160的普通自选分支：`slot U16 / openCount U32(1) / category U8 / subcategory U8 / selectedId U32 × N / attributeRowCount U8(0) / tail U8(0)`。解码体长为10+4×N（N=1..255），选择ID前没有单独数量字段；两个类别坐标、完整长度、不同有效ID和零属性尾均严格校验。带属性行的变体未接入，不能截断后按普通请求执行。
+[LocalCommercePackets](../Server/src/Serve100.Protocol/LocalCommercePackets.cs) 的 `ReadGiftBoxUse` 接入C2S/Game/class1/opcode160的两个原生形状。普通 `[booster]`0/1与`[booster random]`0请求恰为 `slot U16 / openCount U32(1)`，共6B；原生40954E0在4095503创建160，4095513写U16槽，4095525写U32常数1，409552A立即发送，没有类别或选择尾。资源kind分别为10hex/11hex，共用4093680派生工厂和40940C0使用路径；不能因名称random另造opcode，也不能将任意批量openCount当作已证请求。
 
-成功ACK160（S2C/Game/class1）为 `01 / hint U8(0) / boxId U32 / sourceSlot U16 / opaqueCount U32(1) / displayMode U32(0) / rewardCount U16 / rewards`，固定头18B，每奖励10B：`itemId U32 / quantityOrSeed U32 / usedTradeCount U8(0) / attachType U8`。数量使用实际已提交的堆叠增量，普通装备使用已提交QualitySeed；账号绑定attach=5，自由交易attach=0。两个末字节不是稀有度。opaqueCount/displayMode字段保留未知命名，1/0是本服普通单次开盒呈现政策，不宣称来自官方抓包。失败为 `00 / error U16`。先ACK160，再完整NOTI13，消费者仍需读取旧来源槽。
+自选形状为 `slot U16 / openCount U32(1) / category U8 / subcategory U8 / selectedId U32 × N / attributeRowCount U8(M) / (template U32, ability U8) × M / extraCount U8(0)`，解码体长10+4×N+5×M，N=1..255、M=0..N。ID向量前没有数量字段，N由资源类别及完整尾共同确定。Protocol保留结构合法的候选解码，Game以当前来源资源确定唯一有效选择；类别坐标、不同ID、属性行身份、能力资格和完整尾均需匹配，不能截断属性行按普通请求执行。`[booster selection]`0/6同kind27hex进入选择窗口；尾值6本身不改变网络形状。带额外非零选择尾的其他变体仍不由本合同开放。
 
-510固定包请求为 `slot U16 / selectionCount U8 / (itemId U32 / option U8) × selectionCount`；当前固定包只允许selectionCount=0，自选资源不接受510替代。成功ACK510为 `01 / sourceSlot U16`，然后完整NOTI13；失败同为00+U16错误。两种开盒的资产原子性与支持范围见 [Commerce](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒)。
+成功ACK160（S2C/Game/class1）为 `01 / hint U8(0) / boxId U32 / sourceSlot U16 / opaqueCount U32(1) / displayMode U32(0) / rewardCount U16 / rewards`，固定头18B，每奖励10B：`itemId U32 / core6Equivalent U32 / usedTradeCount U8(0) / attachType U8`。第二U32沿完整核心Core6的同一字段：普通堆叠取本次已提交增量，装备与宠物装备取已提交QualitySeed，宠物取事务物化后的非零NativeSerial；装扮沿专门合同取1。金币ID0、复活币ID1为钱包授予数量，ID2是胜利的证明而非CERA。不能用后续库存刷新掩盖错误的quality/serial。两个末字节不是稀有度。opaqueCount/displayMode保留未知命名，1/0是本服单次开盒及普通结果窗口政策，不宣称来自官方成功抓包。失败为 `00 / error U16`，3B，无成功尾。提交后先ACK160，再完整普通/对应特殊NOTI13及需要的宠物105；消费者仍需读取旧来源槽，这一通知顺序是匹配消费者的本服方案。
 
-依据为映像基址0x140000000、SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E` 的客户端原始字节：160发送RVA38B9AFD..38B9CDF，ACK注册33CD863..33CD872→33C8060；38EFC00将第二U32写临时字段，与38EEBB5..38EEBFD读取Core6后的字段相同，再经38F4010/30DED39进入实例，证明quantity/seed语义。新实例交易次数0的初始化链为3402299→398D70→398E05/09→52539D0，14对应3418432/39。REA/Ghidra因本机运行依赖不足未完成，使用同哈希PE有界反汇编复核；36份必要输出、11998条指令与原始字节一致。静态分析和合成TCP通过不代表客户端UI已验收。
+attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete]`，3=`[sealing]`，4=`[sealing trade]`，5=`[account]`，stackable另有7=`[trade limit]`、8=`[trade limit account]`。按资源及实例状态保留，不能把英文trade直接等同自由交易，也不能把所有装扮结果写0。装备tag到4由52CEB74的独立attach解析证实：字符串8809340、tokenED9，经52CEDFD到52CEF26写resource+C=4；stackable分派52F458F不能代替装备分派。`[avatar trade]`经52CEECE/tokenEF3到52CEF07设置模板+6C8=1，再由52CEF10写attach1，不能将这个模板资格flag伪装成自由交易或实例绑定。stackable的7/8分别由52F490B/52F4900写入。`[trade limit max]`独立保存到resource+13E0（52E9529），max0是原生合法的不可交易配置；不能与独立交易条款+638或Core120已交易次数混同。Core13是attach3/4使用的封装状态flag，不是账号绑定枚举；40A32FC/40A3326按attach选择是否采用该flag，30DD602/30DD60B区分attach3的非零/零状态。ACK160预览强制flag1并不能单独证明原服所有新奖励的默认实例值；本服具体新建策略与交易限制仍由[资产](Modules/Assets.md)维护。Core89的特殊attach改写与魔法封印词条独立，不因attach3就生成魔封详情。
+
+510请求原生为 `slot U16 / selectionCount U8 / (itemId U32 / option U8) × selectionCount`；当前 `[usable cera package]`0固定包只允许selectionCount=0，共3B，自选资源不接受510替代。成功ACK510为 `01 / sourceSlot U16`，失败为`00 / error U16`，均3B。35914B5/35914D7会在成功回调删除旧箱或扣1，所以必须先ACK510再完整NOTI13，避免先刷新时误扣复用原槽的新奖励。`[cera package]`0与`[cera booster]`0/1不是usable包别名；尚未闭合其统一普通库存开启入口，不能根据资源语法直接套160/510。开盒的资产原子性与实际支持范围见 [Commerce](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒)。
+
+源物品的 `[usable period]` 经52F04FD..52F053F保存resource+2B0。匹配PVF490700693明确“获得后的10天后删除”且值10；客户端3B0BB73读取实例绝对期限、3B0BB85减同步时钟，3B0BB97..3B0BBD5依次按3600秒/小时、24小时/天显示。新取得物品可将资源N天物化为取得时刻+N×86400的Core56绝对Unix秒，保存后以实例实际期限为准；源礼盒TTL不继承给所有奖励，各奖励独立读取期限。绝对与相对期限取较早值是本服规则。`package data include usable period`第三列经52F01CF存entry+8，再经35954B0原样进入UI行+28，目前未闭合为天数或创建档；不能把少数装扮条目的值3直接当3天。
+
+依据为映像基址0x140000000、SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E` 的客户端原始字节及SHA256 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465` 的匹配PVF。普通自选发送RVA38B9AFD..38B9CDF、装扮属性尾38B912A..38B9415，ACK注册33CD863..33CD872→33C8060；38EFC00将第二U32写临时字段，与38EEBB5..38EEBFD读取Core6后的字段相同，再经38F4010/30DED39进入实例，特殊Core6投影沿[特殊资产](Modules/SpecialAssets.md)。新实例交易次数0的初始化链为3402299→398D70→398E05/09→52539D0，14对应3418432/39。REA/Ghidra因Node22.17低于工具要求及缺可用完整JDK21未完成，本轮复用同哈希结果并有界反汇编复核；原始函数、指令字节、工具版本与哈希保存在仓库外研究目录。静态分析、算术复核和合成TCP均不代表客户端UI验收，未观察行为保持NOT_OBSERVED。
 
 ## 证据边界
 
@@ -38,6 +44,14 @@
 
 普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。宠物槽26使用专用尾字段，装扮还需socket/color条件块，由特殊资产模块维护。
 
+## 普通物品使用20的拒绝回复
+
+C2S/Game/class1/opcode20使用U32小端长度加protobuf。当前只识别原生发送器按序写出的三个varint字段：2为物品栏类别（仅0普通栏），3、4保留为Parameter3/Parameter4，不据数值推断或执行使用效果；长度必须完整匹配，未知类别、字段、截断和UInt32溢出走协议错误并关闭连接，不向原生指针查询回显未经核对的类别。现场解码包体`06 00 00 00 10 00 18 01 20 00`此前因UnsupportedOpcode没有回复。
+
+有效请求明确失败且不提交资产命令，S2C/class1/20为`00 00 00 04 00 00 00 08 00 10 00`：公共U8失败、U16错误0，再U32长度4、protobuf字段1=普通栏0、字段2=错误0。不能只发公共三字节失败前缀：专用消费者失败时也无条件读长度和protobuf，并按字段1取得库存对象，弹出一次pending use。重复请求每次回复失败，不扣物品或钱包。字段2=0进入无特殊消息的通用失败分支，未冒充成功或已实现药水效果。
+
+依据为下节同SHA256、基址的匹配客户端原始字节：RVA03B2D870发送器、00152B80序列化字段2/3/4、03B2DAF3发送20、03B2DB02将9加入库存pending；分解入口03B2A605..03B2A71B检查pending并显示dstr1659“正在使用物品栏”。033CD036..033CD044注册ACK20到033C4310，033C43BC读取U32长度、033C43FA解析protobuf；001503C0将字段1/2写对象+20/+24，033C456F..033C457E失败仍按类别调用03B1F420，03B1F430..03B1F43D弹出pending。公共解析仍由03A41FD2/03A4201E消费失败前缀。原始字节、有界Capstone分析和dstr定向解码留仓库外；REA doctor因Node22.17不满足版本要求、缺完整JDK21失败，未取得新的Ghidra结果。自动TCP验证拒绝后继续393解封及26分解，不代表客户端UI已验收，UI为NOT_OBSERVED。
+
 ## 魔法封印393
 
 C2S/Game/class1/opcode393包体恰为4字节：equipmentSlot:U16、scrollSlot:U16；金币模式scrollSlot=FFFF。原生发送03B2CF28..03B2CF61和本地失败帧`20 00 FF FF`分别确认编号、字段与槽32；旧服务端记录UnsupportedOpcode，之前未接入。地址为RVA，研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000。依据为同哈希原字节/有界反汇编；REA环境检查缺JDK21且Node版本不足，没有成功Ghidra反编译结果。
@@ -58,10 +72,10 @@ S2C/Game/class1/opcode507成功体8字节：result=1:U8、slot:U16、list=0:U8�
 
 507→23→24→真实35是复用匹配消费者及既有恢复屏障的服务端方案，未取得原版服务器的完整通讯器抓包。独立协议向量和Host用例见[MainlineCommunicatorTests](../Server/tests/Serve100.Tests/MainlineCommunicatorTests.cs)；客户端UI为NOT_OBSERVED，实际使用及会面由用户验收。
 
-## 九件装扮自选礼盒160
+## 装扮属性自选礼盒160
 
-匹配客户端SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，image base `0x140000000`，以下为RVA。发送038B912A..038B9415经04FB2AA0/U16、04FB26C0/U32和04FB2680/U8写包：slot:U16、openCount:U32=1、category:U8、color:U8、九个template:U32、abilityCount:U8=9、九组(template:U32, ability:U8)、extraCount:U8=0，共91B。2026-10-15两次点击的实际请求与此形状一致；无ID数组前置计数，数量由PVF分类决定。其他形状不进入九件套领取。
+匹配客户端及哈希同上，以下为RVA。发送038B912A..038B9415经04FB2AA0/U16、04FB26C0/U32和04FB2680/U8写入本页160自选形状：ID数量由PVF类别决定，属性行独立带M计数。本服通用parser按N/M及资源完整校验，九件套专门适配器[LocalAvatarBoxPackets](../Server/src/Serve100.Protocol/LocalAvatarBoxPackets.cs)仍仅接受N=M=9、每个属性ID与所选模板对应、extraCount0的91B向量。2026-10-15两次实际请求与该九件形状一致；泛化其它N/M的原生依据是变长发送循环，不能称所有资源均已实机触发。
 
-运行中class1/160回调表指向033C8060；公共结果前缀后，成功在033C8105..033C813E读取warning:U8、sourceTemplate:U32、sourceSlot:U16、openCount:U32、windowMode:U32、rewardCount:U16，033C8365..033C838D按每项读取template:U32、quantity:U32、flags:U8、attachType:U8。当前九件装扮结果为warning0、openCount1、mode0、count9，各项quantity1/flags0/attach0，完整体108B。033C8972失败只使用公共U16 error，不读取成功尾；本路径通用拒绝为`00 00 00`。通知13提供真实完整实例，结果列表不负责发奖。没有原服成功抓包，不将此实现构包声明为原服样本。
+class1/160回调033C8060的读取语法与普通/随机盒共用，不另造装扮ACK。九件实例结果仍为18+9×10=108B，装扮每项core6Equivalent1、usedTradeCount0，attach按各奖励PVF及已证实例状态发送，不再固定0。warning0、opaqueCount1、displayMode0是本服构包政策；属性、期限、socket/color由完整特殊NOTI13和detail保存/投影，ACK结果列表不负责发奖。033C8972失败只使用公共U16 error，本路径通用拒绝为`00 00 00`；没有原服成功ACK抓包。
 
 M孔原生token0xD34在05324350跳表到05324910，再经05324917到05324B85返回FFEF；同进程只读符号表核对`[M socket]`到该token。05692700明确30B的五组(U16类型,I32徽章)布局；30B容量与库存suffix消费者沿用特殊资产协议依据。REA doctor因Node版本与JDK环境不足未取得新Ghidra结果，结论使用匹配映像原始字节、有界反汇编及有限只读运行时表，原始材料留仓库外。UI为NOT_OBSERVED。

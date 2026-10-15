@@ -58,6 +58,8 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 “编译并启动”先把启动时的源码复制到独立候选并核对字节，再编译和原子安装这份快照。构建期间主目录的后续编辑或提交留待下次编译，不使已经成功的候选失效。安装前仍检查候选源码未被修改、运行配置和资源未变化；失败时保留候选和日志，并恢复上一份产物。候选目录的 `source-snapshot.json` 与 `Server/runtime/installed-source.json` 记录本次实际使用的源码身份。
 
+复制候选期间若源码发生编辑、增加、删除或改名，入口会重新获取完整清单并复制，最多自动尝试5次，清除上轮复制的过期文件；只有逐文件校验及源清单复核通过才开始编译。持续编辑导致无法冻结时明确停止，保留原安装与排错材料，待编辑结束后重试。权限、路径边界等其他错误不作为源码变化忽略；候选冻结后的修改、运行配置及资源变化仍按上述安装保护处理。
+
 只想编译或测试可单独运行BUILD.bat、TEST.bat --suite basic，basic仍使用独立合成资源。准备修改按[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[RepairGuide](RepairGuide.md)选择模块；实际检查见[Testing](Testing.md)。
 
 ## 清理临时产物
