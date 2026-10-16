@@ -152,22 +152,23 @@ public static class LocalEntryPackets
         if(job>15)throw new ProtocolException("Character creation job exceeds the native field range");
         string name=ReadName(ref reader);
         if(reader.Remaining>64)throw new ProtocolException("Character creation options exceed the fae opaque boundary");
-        // PENDING: fixed fae retains/ignores these bytes. The local business
-        // owner must explicitly reject unsupported values rather than guessing
-        // gender/grow-type/creation flags from this opaque tail.
+        // The supported native twelve-byte tail is validated separately, before
+        // converting its selected branch into a Game command.
         return new(job,name,reader.Raw(reader.Remaining).ToArray());
     }
     public static bool IsSupportedCreateOptions(byte job,ReadOnlySpan<byte> options)
     {
-        // Independently recorded C2S5 bodies (job0 and job2) have this exact twelve-byte
-        // opaque tail. It is not a recovered grammar for gender/grow type/etc.
-        // The local standard-create policy accepts this shape for every native job;
-        // the Game owner still requires that job's actual template. Only job0/2
-        // have independently recorded bodies; this is not capture evidence for others.
-        // Empty tails retain the fixed fae local request form; every other
-        // nonempty value remains PENDING and must be rejected by the owner.
+        // Native 007E53CE..007E54CE writes twelve U8 fields after the name;
+        // offset8 comes from the selected branch, followed by three zero bytes.
+        // Keep the remaining flags constrained to the observed ordinary shape.
         return job<=15 && (options.IsEmpty
-            || options.SequenceEqual(new byte[]{0,0,0,0,0,0,255,0,1,0,0,0}));
+            || options.Length==12 && options[..8].SequenceEqual(new byte[]{0,0,0,0,0,0,255,0})
+                && options[8]<=5 && options[9..].IndexOfAnyExcept((byte)0)<0);
+    }
+    public static byte ReadCreateGrowType(byte job,ReadOnlySpan<byte> options)
+    {
+        if(!IsSupportedCreateOptions(job,options))throw new ProtocolException("Unsupported character creation options");
+        return options.IsEmpty?(byte)0:options[8];
     }
     public static LocalSelectCharacterRequest ReadSelectRequest(ReadOnlySpan<byte> body)
     {

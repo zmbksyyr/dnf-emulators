@@ -118,7 +118,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         await context.RecordResultAsync("PENDING_CreateOptions",Convert.ToHexString(create.Options));
                         await Reply(5,LocalEntryPackets.Failure(18));return new("PENDING","Unconfirmed create options rejected; no state/database change");
                     }
-                    command=new LocalCreateCommand(create.Job,create.Name);break;
+                    command=new LocalCreateCommand(create.Job,create.Name,LocalEntryPackets.ReadCreateGrowType(create.Job,create.Options));break;
                 case 4: command=new LocalSelectCommand(LocalEntryPackets.ReadSelectRequest(packet.Body).Index);break;
                 case 143: _=LocalEntryPackets.ReadBootstrapRequest(packet.Body);command=new LocalTownSyncCommand(BootstrapOnly:true);break;
                 case 120: LocalEntryPackets.ReadEmptyRequest(packet.Body);command=new LocalTownSyncCommand();break;

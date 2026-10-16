@@ -79,7 +79,7 @@ internal static partial class LocalEntryTests
         Check.Equal((ushort)3,original.Opcode);Check.Equal((ushort)2013,original.Sequence);
         Check.Equal((byte)0,LocalEntryPackets.ReadExitRequest(original.Body).Reason);
         Check.Equal(BinaryPrimitives.ReadUInt32LittleEndian(SyntheticExit.AsSpan(7)),IndependentCrc(SyntheticExit.AsSpan(11)));
-        byte[] body=CreateBody("ENTRYA");var create=LocalEntryPackets.ReadCreateRequest(body);
+        byte[] body=CreateBody("ENTRYA",options:KnownCreateOptions);var create=LocalEntryPackets.ReadCreateRequest(body);
         Check.Equal((byte)0,create.Job);Check.Equal("ENTRYA",create.Name);Check.Bytes(KnownCreateOptions,create.Options);
         for(byte job=0;job<16;job++)
         {
@@ -87,9 +87,15 @@ internal static partial class LocalEntryTests
             Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,[]));
             for(int i=0;i<KnownCreateOptions.Length;i++)
             {
-                var invalid=(byte[])KnownCreateOptions.Clone();invalid[i]^=1;
+                var invalid=(byte[])KnownCreateOptions.Clone();if(i==8)invalid[i]=6;else invalid[i]^=1;
                 Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,invalid));
             }
+            for(byte grow=0;grow<=5;grow++)
+            {
+                var options=(byte[])KnownCreateOptions.Clone();options[8]=grow;
+                Check.Equal(grow,LocalEntryPackets.ReadCreateGrowType(job,options));
+            }
+            Check.Equal((byte)0,LocalEntryPackets.ReadCreateGrowType(job,[]));
             Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions[..^1]));
             Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
         }
@@ -647,7 +653,7 @@ internal static partial class LocalEntryTests
     }
     internal static byte[] NameBody(string name)=>new PacketWriter(40).Block(ActorText().GetBytes(name)).Bytes();
     internal static byte[] CreateBody(string name,byte job=0,byte[]? options=null)=>
-        new PacketWriter(80).U8(job).Block(ActorText().GetBytes(name)).Raw(options ?? KnownCreateOptions).Bytes();
+        new PacketWriter(80).U8(job).Block(ActorText().GetBytes(name)).Raw(options ?? []).Bytes();
     private static byte[] Frame(ushort op,byte[] body,ushort sequence=1)=>
         PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,sequence,body);
     // Native producer03C3FE20..03C4007A writes seven bytes: XY, grid axis1..9,
@@ -657,6 +663,8 @@ internal static partial class LocalEntryTests
     private sealed class GunnerTemplates : ILocalCharacterTemplates
     {
         public LocalCharacterTemplate? Get(byte job)=>job==2?new SyntheticTemplates().Get(0)! with {Job=2}:null;
+        public LocalCharacterTemplate? Get(byte job,byte growType)=>growType==1 && Get(job) is {} template
+            ?template with {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {GrowType=1}}}:null;
     }
     private static async Task GunnerCreate()
     {
@@ -681,6 +689,7 @@ internal static partial class LocalEntryTests
         await Send(reconnect,4,[0,0],7);Check.Equal((byte)1,(await ReadExpected(reconnect,1,4,7)).Body[0]);
         await ReadExpected(reconnect,0,1378,7);
         Check.Equal((byte)2,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
+        Check.Equal((byte)1,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.GrowType);
     }
 
     private static async Task RoundTrip()

@@ -37,7 +37,11 @@ public sealed record LocalCharacterTemplate(byte Job, LocalCharacterStats Stats,
 {
     public LocalGameplayProfile Gameplay { get; init; } = LocalGameplayProfile.Empty;
 }
-public interface ILocalCharacterTemplates { LocalCharacterTemplate? Get(byte job); }
+public interface ILocalCharacterTemplates
+{
+    LocalCharacterTemplate? Get(byte job);
+    LocalCharacterTemplate? Get(byte job,byte growType)=>growType==0?Get(job):null;
+}
 public sealed record LocalCharacter(ushort Id, byte StorageSlot, string Name, byte Job, byte Level, uint Created,
     long Revision, LocalCharacterStats Stats, ushort Town, ushort Area, ushort X, ushort Y, byte Direction, byte State,
     string StoredResourceHash, ushort WireTail=100, LocalTownPoint? RoomReturnPoint=null, LocalEquippedWeapon? Weapon=null)
@@ -74,7 +78,7 @@ public sealed record LocalHeartbeatCommand : SessionCommand;
 public sealed record LocalSaveGameOptionsCommand(ImmutableArray<byte> Options) : SessionCommand;
 public sealed record LocalDuelChannelInfoCommand : SessionCommand;
 public sealed record LocalNameCheckCommand(string Name) : SessionCommand;
-public sealed record LocalCreateCommand(byte Job,string Name) : SessionCommand;
+public sealed record LocalCreateCommand(byte Job,string Name,byte GrowType=0) : SessionCommand;
 public sealed record LocalSelectCommand(ushort DisplayIndex) : SessionCommand;
 public sealed record LocalTownSyncCommand(bool BootstrapOnly=false) : SessionCommand;
 public sealed record LocalPositionCommand(ushort X,ushort Y,byte GridDirection,ushort WireTail=100) : SessionCommand;
@@ -201,11 +205,12 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false,Position=null});
                 case LocalCreateCommand create:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
-                    if(!LocalEntryRules.ValidName(create.Name) || create.Job>15)return Result(LocalEntryStatus.Invalid);
+                    if(!LocalEntryRules.ValidName(create.Name) || create.Job>15 || create.GrowType>5)return Result(LocalEntryStatus.Invalid);
                     if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)return Result(LocalEntryStatus.CapacityReached);
                     if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(create.Name)))return Result(LocalEntryStatus.NameTaken);
-                    var template=templates.Get(create.Job);
-                    if(template==null || template.Job!=create.Job)return Result(LocalEntryStatus.JobUnavailable);
+                    var template=templates.Get(create.Job,create.GrowType);
+                    if(template==null || template.Job!=create.Job || template.Gameplay.Progression.GrowType!=create.GrowType)
+                        return Result(LocalEntryStatus.JobUnavailable);
                     uint created=checked((uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                     return Prepared(await store.PrepareCreateAsync(before,create.Name,template,created,token),before,LocalEntryStatus.Created);
                 case LocalSelectCommand select:
