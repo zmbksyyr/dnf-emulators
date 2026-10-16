@@ -33,6 +33,13 @@ internal static class EquipmentCraftResourceTests
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),2,2,0,0,0,0,"");
         commerce.RequireCraft(character,LocalEquipmentCraftMethod.Reinforce,17);
         commerce.RequireCraft(character with {Area=6},LocalEquipmentCraftMethod.Amplify,26);
+        // Modern Klonter shares a valid NPC block with two off-screen rows.
+        var modern=character with {Town=41,Area=1,Gameplay=character.Gameplay with
+            {Quests=character.Gameplay.Quests with {Cleared=character.Gameplay.Quests.Cleared.Add(3223,1)}}};
+        commerce.RequireCraft(modern,LocalEquipmentCraftMethod.Amplify,26);
+        commerce.RequireCraft(modern,LocalEquipmentCraftMethod.Amplify,-1);
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Town=41,Area=1},LocalEquipmentCraftMethod.Amplify,26));
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(modern with {Area=0},LocalEquipmentCraftMethod.Amplify,26));
         var shonan=character with {Town=11,Area=1};
         Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1));
         shonan=shonan with {Gameplay=shonan.Gameplay with {Quests=shonan.Gameplay.Quests with {Cleared=shonan.Gameplay.Quests.Cleared.SetItem(3616,1)}}};

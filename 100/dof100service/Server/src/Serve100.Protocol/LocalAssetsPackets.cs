@@ -51,6 +51,26 @@ public static class LocalAssetsPackets
         if(gold is {} amount)writer.Raw(WalletRow(0,0,Math.Min(amount,int.MaxValue)));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return writer.Bytes();
     }
+    // Native14 03418CE6..03418CF9 deletes only this slot when template is FFFFFFFF.
+    // Keep unrelated inventory objects alive while projecting committed crafting changes.
+    public static byte[] OrdinaryBagDelta(uint? gold,IReadOnlyList<LocalBagItemView> items,IReadOnlyList<ushort> clearedSlots)
+    {
+        if(clearedSlots.Count>370 || items.Count>370-clearedSlots.Count
+            || clearedSlots.Distinct().Count()!=clearedSlots.Count
+            || clearedSlots.Any(slot=>slot is not (>=3 and <=360 or >=363 and <=374))
+            || items.Any(item=>clearedSlots.Contains(item.Slot)))
+            throw new ProtocolException("Ordinary inventory delta capacity or slot mismatch");
+        byte[] updates=OrdinaryBagUpdate(gold,items);
+        var body=new byte[updates.Length+clearedSlots.Count*119];updates.CopyTo(body,0);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),checked((ushort)(items.Count+clearedSlots.Count+(gold is null?0:1))));
+        int offset=updates.Length;
+        foreach(ushort slot in clearedSlots.Order())
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(offset),slot);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(offset+2),uint.MaxValue);offset+=119;
+        }
+        return body;
+    }
     public static byte[] Cargo(byte list,ushort capacity,IReadOnlyList<LocalBagItemView> items)
     {
         if(list is not (2 or 12) || capacity>(list==2?152:256) || items.Count>capacity
@@ -79,6 +99,16 @@ public static class LocalAssetsPackets
                 BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);w.Raw(empty);}
         }
         return w.Bytes();
+    }
+    public static byte[] OrdinaryWornUpdate(ushort slot,LocalBagItemView? item)
+    {
+        if(!OrdinaryWearSlots.Contains(slot) || item is not null && (!item.Equipment || item.Slot!=slot))
+            throw new ProtocolException("Ordinary worn update requires a matching native equipment slot");
+        var writer=new PacketWriter(122).U8(3).U16(1);
+        if(item is not null)return writer.Raw(ItemRow(item)).Bytes();
+        var empty=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(empty,slot);
+        BinaryPrimitives.WriteUInt32LittleEndian(empty.AsSpan(2),uint.MaxValue);
+        return writer.Raw(empty).Bytes();
     }
     public static byte[] ItemRow(LocalBagItemView item)
     {

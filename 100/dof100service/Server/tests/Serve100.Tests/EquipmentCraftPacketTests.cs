@@ -8,6 +8,8 @@ internal static class EquipmentCraftPacketTests
     {
         yield return("Equipment craft native80 430 272 593 complete request boundaries",Requests);
         yield return("Equipment craft independent success rejection and destruction tails",Responses);
+        yield return("Equipment craft inventory delta independent rows and clear boundaries",InventoryDelta);
+        yield return("Equipment craft worn delta single slot and clear boundaries",WornDelta);
     }
     private static Task Requests()
     {
@@ -49,6 +51,53 @@ internal static class EquipmentCraftPacketTests
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Upgraded(result with {Rewards=[new(10,1,1)]}));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Upgraded(result with {ResultCode=3,Rewards=[new(-1,1,1)]}));
         Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.Forged(3,12,11,500,7,false,8));
+        return Task.CompletedTask;
+    }
+    private static Task InventoryDelta()
+    {
+        // Independent synthetic119 rows: wallet, surviving weapon, two cleared material slots.
+        var item=new LocalBagItemView(9,0x12345678,0x23456789,0x3456,new byte[119],true,7);
+        var expected=new byte[479];expected[1]=4;
+        Convert.FromHexString("78563412").CopyTo(expected,9);
+        Convert.FromHexString("09007856341289674523075634").CopyTo(expected,122);
+        Convert.FromHexString("4100FFFFFFFF").CopyTo(expected,241);
+        Convert.FromHexString("6E01FFFFFFFF").CopyTo(expected,360);
+        Check.Bytes(expected,LocalAssetsPackets.OrdinaryBagDelta(0x12345678,[item],[366,65]));
+        var empty=new byte[241];empty[1]=2;
+        Convert.FromHexString("0300FFFFFFFF").CopyTo(empty,3);
+        Convert.FromHexString("7601FFFFFFFF").CopyTo(empty,122);
+        Check.Bytes(empty,LocalAssetsPackets.OrdinaryBagDelta(null,[],[374,3]));
+        Check.Bytes([0,0,0],LocalAssetsPackets.OrdinaryBagDelta(null,[],[]));
+        foreach(ushort slot in new ushort[]{3,360,363,374})
+        {
+            var row=LocalAssetsPackets.OrdinaryBagDelta(null,[],[slot]);
+            Check.Equal(122,row.Length);Check.Equal((byte)1,row[1]);
+        }
+        foreach(ushort slot in new ushort[]{0,1,2,361,362,375,ushort.MaxValue})
+            Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[],[slot]));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[],[65,65]));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[item],[9]));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[item,item],[]));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[item with {Slot=2}],[]));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,[],Enumerable.Repeat((ushort)65,371).ToArray()));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryBagDelta(null,Enumerable.Repeat(item,370).ToArray(),[65]));
+        return Task.CompletedTask;
+    }
+    private static Task WornDelta()
+    {
+        var item=new LocalBagItemView(12,0x12345678,0x23456789,0x3456,new byte[119],true,7);
+        var expected=new byte[122];expected[0]=3;expected[1]=1;
+        Convert.FromHexString("0C007856341289674523075634").CopyTo(expected,3);
+        Check.Bytes(expected,LocalAssetsPackets.OrdinaryWornUpdate(12,item));
+        var empty=new byte[122];empty[0]=3;empty[1]=1;
+        Convert.FromHexString("1900FFFFFFFF").CopyTo(empty,3);
+        Check.Bytes(empty,LocalAssetsPackets.OrdinaryWornUpdate(25,null));
+        foreach(ushort slot in new ushort[]{12,13,14,15,16,17,18,19,20,21,22,23,25,32})
+            Check.Equal(122,LocalAssetsPackets.OrdinaryWornUpdate(slot,null).Length);
+        foreach(ushort slot in new ushort[]{0,11,24,26,31,33,ushort.MaxValue})
+            Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(slot,null));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(13,item));
+        Check.Throws<ProtocolException>(()=>LocalAssetsPackets.OrdinaryWornUpdate(12,item with {Equipment=false}));
         return Task.CompletedTask;
     }
 }

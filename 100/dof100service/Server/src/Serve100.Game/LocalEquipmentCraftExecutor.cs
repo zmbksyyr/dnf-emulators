@@ -10,6 +10,8 @@ public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,Loc
     LocalEquipmentCraftResult? Result=null,string? Reason=null,bool Apply=false,bool LeaseLost=false,
     LocalEquipmentCraftReplay? Replay=null) : IModuleOutcome
 {
+    // Exact immutable transaction input for post-commit deltas and their immediate replay.
+    public LocalAssetsSnapshot? BeforeAssets {get;init;}
     public string Status=>LeaseLost?"LeaseLost":Result is null?"Rejected":"Crafted";
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
@@ -55,7 +57,7 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
         {
             _write=write;
             LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,plan.Assets,write.ProposedAccount,write.ProposedAssets);
-            var outcome=new LocalEquipmentCraftOutcome(write.ProposedAccount,write.ProposedAssets,plan.Result,Apply:true);
+            var outcome=new LocalEquipmentCraftOutcome(write.ProposedAccount,write.ProposedAssets,plan.Result,Apply:true){BeforeAssets=before};
             var replay=new LocalEquipmentCraftReplay(request,write.ProposedAssets.Revision,write.ProposedAssets.AccountRevision,scene,outcome);
             Success=new("LocalEquipmentCraft",outcome with {Replay=replay});
             _failure=new("LocalEquipmentCraft",new LocalEquipmentCraftOutcome(account,before,Reason:"Equipment craft commit rolled back"));
