@@ -96,7 +96,8 @@ public static class LocalSkillsRules
             }
         }
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
-        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType}};
+        var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Advance(job,level,LocalSkillBuilds.ForDuel(profile),growType,catalog));
+        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel};
     }
     public static LocalGameplayProfile ApplyQuestEffects(byte job,byte level,LocalGameplayProfile before,LocalGameplayProfile after,
         ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog)
@@ -137,7 +138,9 @@ public static class LocalSkillsRules
         }
         if(sp>ushort.MaxValue)throw new LocalSkillRuleException("Quest refund exceeds SP wire capacity",18);
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
-        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp}};
+        var duel=after.DuelSkills is null?null:LocalSkillBuilds.Capture(ApplyQuestEffects(job,level,
+            LocalSkillBuilds.ForDuel(before),LocalSkillBuilds.ForDuel(after),effects,catalog));
+        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel};
     }
     public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
         ILocalSkillCatalog catalog,int contextIndex=-1,byte mode=0)

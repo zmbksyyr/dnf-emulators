@@ -62,6 +62,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         if(!LocalEntryRules.Owns(account,context.SessionId))return Reject(LocalGameplayStatus.LeaseLost);
         if(account.Selected is not {} selected)return Reject(LocalGameplayStatus.Rejected,"No selected character");
         bool initialize=command is LocalGameplayInitializeCommand;
+        bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
         // Duel lobbies deliberately retain Selected, so the general town asset
         // gate cannot authorize skills here. Keep this exception local to skills.
         bool duelLobby=CanEditInDuelLobby(account,context.Snapshot.Get<LocalChannelState>(),
@@ -73,10 +74,14 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
-            var profile=selected.Gameplay;LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
+            var original=selected.Gameplay;
+            if(duel && !initialize && original.DuelSkills is null)return Reject(LocalGameplayStatus.Rejected,"Duel skills are not initialized");
+            var profile=duel && !initialize?LocalSkillBuilds.ForDuel(original):original;
+            LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
             if(initialize)
             {
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
+                if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
                 if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
                 profile=initialized;status=LocalGameplayStatus.Initialized;
             }
@@ -84,7 +89,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             {
                 if(reset.Tree>1 || reset.Action>1)return Reject(LocalGameplayStatus.Rejected,"Unsupported reset style or duel mode",19);
                 training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills);
-                if(training.Sp==profile.Progression.Sp && training.Skills.SequenceEqual(profile.Skills))
+                if(training.Sp==profile.Progression.Sp && training.Tp==profile.Progression.Tp && training.Skills.SequenceEqual(profile.Skills))
                     return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
                 profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};
                 status=LocalGameplayStatus.SkillsReset;
@@ -99,6 +104,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 var move=(LocalSkillSlotCommand)command;
                 profile=profile with {Skills=LocalSkillsRules.SwapSlots(selected.Job,profile,move.Tree,move.Source,move.Destination,skills,move.ContextIndex,move.Mode)};status=LocalGameplayStatus.Slotted;
             }
+            if(duel && !initialize)profile=LocalSkillBuilds.SaveDuel(original,profile);
             var character=selected with {Gameplay=profile};
             var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,

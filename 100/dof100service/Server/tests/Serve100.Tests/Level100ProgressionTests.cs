@@ -78,7 +78,7 @@ internal static class Level100ProgressionTests
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
         using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
         using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){list.Commit();account=list.Proposed;}
-        var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=State(experience)}};
+        var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,Progression=State(experience),DuelSkills=name=="quest"?new([new(10,1,13)],50,7):null}};
         using(var create=await store.PrepareCreateAsync(account,"LEVELTEST",template,1,default)){create.Commit();account=create.Proposed;}
         var selected=account.Characters.Single();
         using(var select=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=selected},false,default))
@@ -171,11 +171,14 @@ internal static class Level100ProgressionTests
         Check.Equal(LocalGameplayStatus.Completed,completed.Result);Check.Equal(1U,completed.ExperienceAward);
         Check.Equal(5317313722UL,completed.Account.Selected!.Gameplay.Progression.Experience);Check.Equal((byte)100,completed.Account.Selected.Level);
         Check.Equal((ushort)280,completed.Account.Selected.Gameplay.Progression.Sp);Check.Equal((ushort)4,completed.Account.Selected.Gameplay.Progression.Tp);
+        Check.Equal((ushort)320,completed.Account.Selected.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)8,completed.Account.Selected.Gameplay.DuelSkills.Tp);
         using(var json=JsonDocument.Parse(completed.Assets!.Receipts["quest:100"].Result))Check.Equal(1U,json.RootElement.GetProperty("ExperienceAward").GetUInt32());
         account=await Login(store);assets=await store.ReadAssetsAsync(account,default);string original=Facts(path);
         var replay=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);
         Check.True(replay.Prepared is null);Check.Equal(1U,((LocalGameplayOutcome)replay.Outcome!).ExperienceAward);Check.Equal(original,Facts(path));
         Check.Equal(5317313722UL,SavedExperience(path));
+        Check.Equal((ushort)320,account.Selected!.Gameplay.DuelSkills!.Sp);
+        Check.Equal(new LocalLearnedSkill(10,1,13),account.Selected.Gameplay.DuelSkills.Skills.Single());
     }
 
     private static SqliteConnection Open(string path)

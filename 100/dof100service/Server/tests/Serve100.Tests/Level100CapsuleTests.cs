@@ -21,7 +21,7 @@ internal static class Level100CapsuleTests
     private static LocalCharacter Character(byte level,byte grow=0x21)=>new(1,0,"CAPSULE",0,level,1,0,
         new(ImmutableDictionary<string,long>.Empty.Add("sentinel",77)),38,0,0,0,0,0,"SYNTHETIC")
         {Gameplay=new([new(10,3,8)],new(0,17,3,grow,100,156,0,100,80),
-            LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3156,2)},true)};
+            LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(3156,2)},true){DuelSkills=new([new(10,1,12)],57,7)}};
     private static Task Rules()
     {
         foreach(byte level in new byte[]{1,85,99})
@@ -29,6 +29,10 @@ internal static class Level100CapsuleTests
             var before=Character(level);var after=LocalLevel100CapsuleRules.Use(before,ProgressionCatalog,SkillCatalog);
             Check.Equal((byte)100,after.Level);Check.Equal(TargetExperience,after.Gameplay.Progression.Experience);
             Check.Equal((ushort)(17+(100-level)*2),after.Gameplay.Progression.Sp);
+            Check.Equal((ushort)(57+(100-level)*2),after.Gameplay.DuelSkills!.Sp);
+            Check.Equal((ushort)(7+Enumerable.Range(level+1,100-level).Count(n=>n>=50)),after.Gameplay.DuelSkills.Tp);
+            Check.Equal(new LocalLearnedSkill(10,1,12),after.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10));
+            Check.Equal((byte)1,after.Gameplay.DuelSkills.Skills.Single(s=>s.Id==20).Level);
             Check.Equal((ushort)(3+Enumerable.Range(level+1,100-level).Count(n=>n>=50)),after.Gameplay.Progression.Tp);
             Check.Equal((byte)0x21,after.Gameplay.Progression.GrowType);Check.Equal(before.Gameplay.Quests,after.Gameplay.Quests);
             Check.Equal(new LocalLearnedSkill(10,3,8),after.Gameplay.Skills.Single(s=>s.Id==10));
@@ -128,7 +132,7 @@ internal static class Level100CapsuleTests
         public static async Task<Fixture> Create(Guid? owner=null,byte grow=0x21)
         {
             var f=await QuestCinematicTests.Fixture.Create("capsule",owner);
-            var c=f.Account.Selected!;await f.Save(c with {Gameplay=c.Gameplay with {Skills=[new(10,3,8)],Progression=c.Gameplay.Progression with {GrowType=grow,Sp=17,Tp=3}}});
+            var c=f.Account.Selected!;await f.Save(c with {Gameplay=c.Gameplay with {Skills=[new(10,3,8)],DuelSkills=new([new(10,1,12)],57,7),Progression=c.Gameplay.Progression with {GrowType=grow,Sp=17,Tp=3}}});
             var template=new LocalItemTemplate(LocalLevel100CapsuleRules.TemplateId,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
             var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(template,2,new(0,0)));
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
@@ -143,6 +147,8 @@ internal static class Level100CapsuleTests
         await f.Apply(LocalLevel100CapsuleStatus.Used);Check.Equal(1u,f.SourceCount);
         var c=f.F.Account.Selected!;Check.Equal((byte)100,c.Level);Check.Equal(TargetExperience,c.Gameplay.Progression.Experience);
         Check.Equal((ushort)173,c.Gameplay.Progression.Sp);Check.Equal((ushort)54,c.Gameplay.Progression.Tp);
+        Check.Equal((ushort)213,c.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)58,c.Gameplay.DuelSkills.Tp);
+        Check.Equal(new LocalLearnedSkill(10,1,12),c.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10));
         Check.Equal((byte)0x21,c.Gameplay.Progression.GrowType);Check.Equal(original.Gameplay.Quests,c.Gameplay.Quests);
         Check.Equal(new LocalLearnedSkill(10,3,8),c.Gameplay.Skills.Single(s=>s.Id==10));Check.True(c.Gameplay.Skills.Any(s=>s.Id==20));
         Check.Equal(gold,f.F.Assets.Gold);Check.Equal(1,f.F.Assets.Receipts.Count);Check.Equal(original.Revision+1,c.Revision);

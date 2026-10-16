@@ -1,6 +1,6 @@
 # 普通技能、快捷栏与成长
 
-当前角色的已学技能、SP/TP、经验、职业分支、疲劳和HP/MP保存在同一个 `LocalCharacter.Gameplay`。技能请求经过已有 `GameSession` 串行owner，以共享资产事务保存；没有第二套技能存档或发奖owner。
+当前角色的已学技能、SP/TP、经验、职业分支、疲劳和HP/MP保存在同一个 `LocalCharacter.Gameplay`。技能请求经过已有 `GameSession` 串行owner，以共享资产事务保存；普通频道使用原有技能集合与SP/TP；自由、无双决斗频道共用角色内独立的 `DuelSkills`（等级、快捷位、SP/TP），仍只有一个角色owner与事务。
 
 入口：[技能规则](../../Server/src/Serve100.Game/LocalSkills.cs)、[初始化与执行器](../../Server/src/Serve100.Game/LocalGameplayExecution.cs)、[技能PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalSkillCatalog.cs)、[成长规则](../../Server/src/Serve100.Game/LocalProgression.cs)、[成长PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalProgressionCatalog.cs)、[Host](../../Server/src/Serve100.Host/LocalSkillsModule.cs)和[协议](../../Server/src/Serve100.Protocol/LocalSkillsPackets.cs)。
 
@@ -16,11 +16,13 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 
 分支是否可用同时核对growtype块、职业名称及所有授予定义。空名称、`//`占位、与基础职业同名的占位和缺失技能引用不开放；这是本服资源完整性策略，不称作原生UI的名称过滤实现。本版63条实际职业路线覆盖16个基础职业，其中黑暗武士和缔造者使用基础分支，不允许首次转职请求切换分支。
 
+普通与决斗配置只分离技能等级、位置和剩余SP/TP；等级、职业、经验、任务与资产仍是同一角色事实。实际升级获得的SP/TP增量分别加入两套余额，免费转职/觉醒技能分别补足；任务折扣退款和更换职业退款按各自已消费等级结算，不覆盖另一套配置。上述变化随角色与奖励在原共享事务中一起提交，溢出或资源错误拒绝整次规划。首次复制沿用当前普通技能规则，不宣称实现原生道场专用加点规则。
+
 ## 学习、退还与快捷栏
 
-已加载完成的自由501、无双252决斗大厅允许普通技能学习、重置和快捷栏调整。该资格仅在技能执行器内开放：当前owner的角色已初始化且至少50级，频道位置为town10、Ready=true，没有活动副本、恢复屏障或未退出的AI房间；账号继续保持Selected，不开放其他城镇资产操作。首次120/143进入决斗大厅补发完整NOTI19，重复同步不重复发送。这里仍使用本服同一套已保存技能和SP/TP，返回城镇及重连保留修改，不提供独立PVP加点存档。道场专用action/mode2、3仍不在普通技能合同内。
+已加载完成的自由501、无双252决斗大厅允许普通技能学习、重置和快捷栏调整。该资格仅在技能执行器内开放：当前owner的角色已初始化且至少50级，频道位置为town10、Ready=true，没有活动副本、恢复屏障或未退出的AI房间；账号继续保持Selected，不开放其他城镇资产操作。首次120/143进入决斗大厅补发完整NOTI19，重复同步不重复发送。首次进入决斗频道且 `DuelSkills` 缺失时，将当前普通配置复制一次并持久化；失败不发布，后续重试仍按缺失标记初始化。已有配置不再复制。学习、退款、重置、自动加点和快捷栏仅修改当前频道对应配置，返回普通频道及重连恢复各自存档。频道类型由服务端会话决定，不使用客户端tree字段选择存档。首次进场的NOTI19与Actor Mode1读取同一套配置。道场专用action/mode2、3仍不在普通技能合同内。
 
-普通SP与TP强化技能支持一次混合批量学习或退还等级。请求允许tree0/1/255、mode0（手动）或1（自动），两种模式使用相同资格与成本校验，技能ID在批次内唯一；三个context操作同一已保存普通集合，成功ACK回显请求context，NOTI19向两个显示context投影相同集合。客户端context1是实际显示状态，不是原生自动镜像；本服尚未提供两套独立build。TP定义要求 `[feature skill type]` 为1、存在非负 `[special purchase cost]`、没有固定等级标记且普通SP消耗为零；缺失等级或最大等级、混合SP成本及SP任务折扣拒绝。TP逐级费用短表沿用末项，独立扣还TP，不占用SP。其他特殊类型与固定等级技能仍不可购买，返回217（无法学习指定等级），不使用会显示决斗场限制的错误码7。TP随实际升级按表取得并持久化投影；显示树仍共用同一存档。
+普通SP与TP强化技能支持一次混合批量学习或退还等级。请求允许tree0/1/255、mode0（手动）或1（自动），两种模式使用相同资格与成本校验，技能ID在批次内唯一；三个context操作当前频道对应的已保存集合，成功ACK回显请求context，NOTI19向两个显示context投影相同集合。客户端context1是实际显示状态，不是原生自动镜像；显示context不区分普通与决斗存档。TP定义要求 `[feature skill type]` 为1、存在非负 `[special purchase cost]`、没有固定等级标记且普通SP消耗为零；缺失等级或最大等级、混合SP成本及SP任务折扣拒绝。TP逐级费用短表沿用末项，独立扣还TP，不占用SP。其他特殊类型与固定等级技能仍不可购买，返回217（无法学习指定等级），不使用会显示决斗场限制的错误码7。TP随实际升级按表取得并持久化投影；两个显示树仍投影当前频道同一套配置。
 
 普通初始化与自动加点先接收C2S483，tree只允许0/1，action0为初始化、1为初始化后自动学习；决斗action2/3拒绝。[重置规则](../../Server/src/Serve100.Game/LocalSkillResetRules.cs)从已保存的等级退还可购买SP与TP等级，保留技能定义、初始角色和当前转职觉醒授予的免费等级，以及不可购买的特殊技能与保留技能的位置。SP退款复用现有逐级成本和任务折扣，TP按独立费用表退款，不按角色等级重算终身SP，也不补历史授予；未知技能不能产生退款，最终前置关系不合法或余额溢出则整次拒绝。重复初始化没有变化时不写库、不增加SP或TP。重置在原owner与共享资产事务内提交。
 
@@ -71,8 +73,8 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 | C2S29 | `3+4*n`或再加4字节未知尾；tree/count、ID/退还标志/等级增量、mode逐项校验；成功ACK含实际SP/TP及改变行，失败为0+U16错误码 |
 | C2S483 | 正文恰好2字节：tree:U8、action:U8；成功ACK为`01 tree automatic:U8`，失败为`00 error:U16`；当前已初始化角色无论成功或业务失败均先发送NOTI19，再发送ACK483 |
 | C2S28 | 完整12字节：context/source/destination各U8、contextIndex:I32、mode:U8、检查尾:U32；普通本人为index=-1/mode0；成功ACK为`01 context source destination`，失败为`00 error:U16`；保留检查尾，不以其授予其他业务权限 |
-| NOTI19 | 长度前缀protobuf，完整等级、位置、SP/TP；同一普通集合镜像到两个原生显示树，不提供两套独立存档 |
-| Actor Mode1 | 统一 `LocalSpecialAssetsModule.Decorate` 从实际Gameplay填已学集合，完整ID/等级镜像到两树；快捷位另由NOTI19提供，普通/特殊穿戴或回城重建保留该集合 |
+| NOTI19 | 长度前缀protobuf，完整等级、位置、SP/TP；当前频道对应的集合镜像到两个原生显示树，显示树索引不是存档选择器 |
+| Actor Mode1 | 普通频道从实际Gameplay、决斗频道从DuelSkills构造投影，再由 `LocalSpecialAssetsModule.Decorate` 填已学集合，完整ID/等级镜像到两树；快捷位另由NOTI19提供，普通/特殊穿戴或回城重建保留该集合 |
 
 城镇初始化后投影技能；任务完成升级后重发技能与actor，随后由资产模块投影完整库存、穿戴、仓库和钱包。回城恢复在真实城镇位置确认后构造完整actor/资产/技能包组，沿用原生拆场顺序。这里的发送和静态消费者核对不能证明实际技能窗口、快捷栏或施放已被客户端正确使用。
 
@@ -93,3 +95,5 @@ Native100职业9的初始技能33（`skill/DemonicSwordman/EquipLightSword.skl`�
 Y/Ctrl槽修复复用上述同哈希汇编证据，扩展现有槽位规则、SQLite与TCP用例，验证12/13移入、移出、交换、被动技能拒绝、保存失败回滚、旧owner拒绝及重连NOTI19恢复。初始自动分配顺序不变，技能等级和SP/TP不因拖动改变；实际UI仍由用户验收。
 
 [TP规则测试](../../Server/tests/Serve100.Tests/LocalGameplayRulesTests.TpSkills.cs)验证混合批次、独立余额、逐级退款、前置关系、免费等级、重置与职业更换、余额不足和溢出；[TP TCP测试](../../Server/tests/Serve100.Tests/GameplayFullFlowTests.TpSkills.cs)验证ACK实际SP/TP、保存失败回滚、重连和重复重置。实际PVF只读回归覆盖100级剑魂33技能自动方案，其中6个TP技能合计51点TP。静态证据复用上述同哈希EXE：自动分配RVA `039D2618`按资源字段选择点池，`039D9480`按索引读取余额；ACK29的 `0339F2EE..0339F2F8`把错误7映射到字符串 `0xB449`。实际失败请求与服务端拒绝日志对应，截图显示该字符串为决斗场限制；这不证明角色实际处于决斗场。代码与只读资源验证不代替客户端UI验收。
+
+[独立加点规则测试](../../Server/tests/Serve100.Tests/LocalGameplayRulesTests.DuelBuilds.cs)覆盖旧JSON迁移、两套SP/TP与等级、升级增量、转职觉醒与任务退款；[决斗技能TCP测试](../../Server/tests/Serve100.Tests/GameplayFullFlowTests.DuelSkills.cs)覆盖一次复制失败回滚、自动重置与学习、快捷栏回滚、跨频道保存及重连的NOTI19/Actor投影。客户端UI为NOT_OBSERVED。

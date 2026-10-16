@@ -272,7 +272,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             {
                 var channel=context.Session.Snapshot.Get<LocalChannelState>() ?? throw new ProtocolException("Duel channel identity is absent");
                 var spawn=channel.Position ?? LocalDuelEntryRules.Spawn(channel.Kind);
-                return View(state.Selected!) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
+                return View(LocalSkillBuilds.Display(state.Selected!,LocalSkillBuilds.IsDuel(channel))) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
                     X=spawn.X,Y=spawn.Y,Direction=spawn.Direction,AreaState=0};
             }
         }

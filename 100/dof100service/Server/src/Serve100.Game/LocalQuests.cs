@@ -848,7 +848,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
                         quests.ExperienceReward(claimed,level),progression);
-                    character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=character.Gameplay with {Progression=growth.Progression}};
+                    character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,growth.Progression)};
                     if(claimed.AwakeningAward is not null||!claimed.SkillEffects.IsEmpty||!claimed.CascadeClear.IsEmpty
                         ||character.Level!=level&&(character.Gameplay.Progression.GrowType&15)!=0&&skills is not null)
                     {

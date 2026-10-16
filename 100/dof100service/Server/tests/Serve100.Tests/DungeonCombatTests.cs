@@ -178,7 +178,7 @@ internal static partial class DungeonCombatTests
         using(var write=await store.PrepareLoginAsync(Guid.NewGuid(),default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
         var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with
-            {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)};
+            {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true){DuelSkills=new([new(10,1,13)],7,3)}};
         using(var write=await store.PrepareCreateAsync(account,"COMBAT",template,1,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.Selected,Selected=account.Characters.Single()},false,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default)){write.Commit();account=write.Proposed;}
@@ -258,6 +258,9 @@ internal static partial class DungeonCombatTests
         if(passiveCollision)Check.Equal(destination,LocalDungeonNavigation.Destination(run,1,0));
         Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[3145].Remaining[0]);Check.Equal((ulong)expectedAward,account.Selected.Gameplay.Progression.Experience);
         Check.Equal(expectedAward,run.MonsterExperienceTotals[type]);Check.Equal(1,assets.Receipts.Count);
+        Check.Equal((ushort)(expectedAward==250?17:7),account.Selected.Gameplay.DuelSkills!.Sp);
+        Check.Equal((ushort)3,account.Selected.Gameplay.DuelSkills.Tp);
+        Check.Equal(new LocalLearnedSkill(10,1,13),account.Selected.Gameplay.DuelSkills.Skills.Single());
         if(enemyAic)
         {
             Check.Equal(0U,account.Selected!.Gameplay.Quests.Active[100].Remaining[0]);

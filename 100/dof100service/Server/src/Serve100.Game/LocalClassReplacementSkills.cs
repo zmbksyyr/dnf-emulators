@@ -55,7 +55,8 @@ public static class LocalClassReplacementSkills
         // skill18 without its purchase prerequisite41). Never add paid ranks to
         // satisfy a free grant; ordinary learning keeps its existing validation.
         var skills=rows.OrderBy(s=>s.Id).ToImmutableArray();LocalSkillsRules.Validate(skills);
-        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp,Tp=(ushort)tp}};
+        var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Replace(job,level,LocalSkillBuilds.ForDuel(profile),targetGrow,catalog));
+        return profile with {Skills=skills,Progression=profile.Progression with {GrowType=targetGrow,Sp=(ushort)sp,Tp=(ushort)tp},DuelSkills=duel};
 
         LocalSkillDefinition Definition(ushort id)
         {

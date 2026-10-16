@@ -61,8 +61,8 @@ public static class LocalSkillsPackets
             || rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count)throw new ProtocolException("Invalid learned skill projection");
         var tree=new LocalGameplayProto().UInt(1,sp).UInt(2,tp);
         foreach(var row in rows.OrderBy(r=>r.Id))tree.Message(3,new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level).Bytes());
-        // This server projects one ordinary set into both native display contexts;
-        // it does not grant separate saved builds or TP training.
+        // Host selects the current channel build; both native display contexts
+        // receive that build. Context indices are not storage selectors.
         byte[] normal=tree.Bytes();
         byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,normal).Bytes();
         return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();

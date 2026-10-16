@@ -82,6 +82,7 @@ public static partial class LocalAssetsRules
         if(!assets.Current(account) || assets.Weapons.IsDefault || assets.Weapons.Length>721)
             throw new LocalEntryLeaseException();
         var selected=account.Selected!;
+        LocalSkillBuilds.Validate(selected.Gameplay);
         LocalGoldExpansionRules.Validate(selected.Gameplay.GoldExpansion);
         var instances=new HashSet<Guid>();var positions=new HashSet<(byte,ushort)>();
         foreach(var row in assets.Weapons)

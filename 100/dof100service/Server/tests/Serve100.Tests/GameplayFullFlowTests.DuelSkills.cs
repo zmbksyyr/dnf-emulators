@@ -8,7 +8,7 @@ internal static partial class GameplayFullFlowTests
 {
     private static async Task DuelSkillAutoTcp()
     {
-        await using var f=await Fixture.Create(initialTp:3,duelChannels:true);ushort id;byte[]? learnedSnapshot=null;
+        await using var f=await Fixture.Create(initialTp:3,duelChannels:true);ushort id;byte[]? learnedSnapshot=null,duelActor=null;
         using(var town=await f.Open())
         {
             await LocalEntryTests.List(town);id=await LocalEntryTests.Create(town,"DUELSKILL",2);
@@ -28,8 +28,18 @@ internal static partial class GameplayFullFlowTests
             // busy flag with the current snapshot and never refunds SP.
             string before=CharacterFacts(f.Database);
             await Reset(duel,[0,1],[0,7,0],3);Check.Equal(before,CharacterFacts(f.Database));
+            if(channelId==501)
+            {
+                Check.True(f.Character.Gameplay.DuelSkills is null);
+                Sql("CREATE TRIGGER fail_duel_copy BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'migration rollback'); END");
+                var failure=await executor.ExecuteAsync(new LocalGameplayInitializeCommand(),new(f.Account.OwnerGuid,f.Owner.Snapshot),f.Token);
+                Check.True(failure.Prepared is null);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failure.Outcome!).Result);
+                Check.Equal(before,CharacterFacts(f.Database));Check.True(f.Character.Gameplay.DuelSkills is null);
+                Sql("DROP TRIGGER fail_duel_copy");
+            }
             await LocalEntryTests.Send(duel,120,[],4);await LocalEntryTests.ReadExpected(duel,1,120,4);
-            await Until(duel,4,41);
+            var initial=await Until(duel,4,41);
+            duelActor=initial.Single(p=>p.Opcode==2 && p.Body[0]==1).Body;
             foreach(ushort op in new ushort[]{561,21,356,19})
             {
                 var packet=await LocalEntryTests.ReadExpected(duel,0,op,op==356?(ushort)0:(ushort)4);
@@ -49,7 +59,9 @@ internal static partial class GameplayFullFlowTests
             await Reset(duel,[0,1],[0,7,0],6);Check.Equal(before,CharacterFacts(f.Database));
             Sql("DROP TRIGGER fail_duel_skill");
             await Reset(duel,[0,1],[1,0,1],7);
-            Check.Equal((ushort)13,f.Character.Gameplay.Progression.Sp);Check.Equal((ushort)3,f.Character.Gameplay.Progression.Tp);
+            Check.Equal((ushort)13,f.Character.Gameplay.DuelSkills!.Sp);Check.Equal((ushort)3,f.Character.Gameplay.DuelSkills.Tp);
+            Check.Equal((ushort)3,f.Character.Gameplay.Progression.Sp);
+            Check.Equal((byte)1,f.Character.Gameplay.Skills.Single(s=>s.Id==10).Level);
             string reset=CharacterFacts(f.Database);
             await Reset(duel,[1,1],[1,1,1],8);Check.Equal(reset,CharacterFacts(f.Database));
             // The native special training mode is a different skill contract;
@@ -73,6 +85,55 @@ internal static partial class GameplayFullFlowTests
         var expired=await executor.ExecuteAsync(new LocalSkillResetCommand(0,1),old!.Value,f.Token);
         Check.True(expired.Prepared is null);Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)expired.Outcome!).Result);
         Check.Equal(saved,CharacterFacts(f.Database));
+        // Change the ordinary build after the copy; it must never seed PvP again.
+        await Reset(returned,[0,0],[1,0,0],23);
+        await Move(returned,0,12,24);
+        Check.Equal((ushort)13,f.Character.Gameplay.Progression.Sp);
+        Check.Equal((ushort)3,f.Character.Gameplay.DuelSkills!.Sp);
+        Check.Equal((ushort)1,f.Character.Gameplay.DuelSkills.Skills.Single(s=>s.Id==10).Slot);
+        returned.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var duel=await f.Open(252))
+        {
+            await EnterDuel(duel,30,learnedSnapshot!);
+            Sql("CREATE TRIGGER fail_duel_slot BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'slot rollback'); END");
+            string before=CharacterFacts(f.Database);
+            await Move(duel,1,13,32,false);Check.Equal(before,CharacterFacts(f.Database));
+            Sql("DROP TRIGGER fail_duel_slot");
+            await Move(duel,1,13,33);
+            Check.Equal((ushort)13,f.Character.Gameplay.DuelSkills!.Skills.Single(s=>s.Id==10).Slot);
+            Check.Equal((ushort)12,f.Character.Gameplay.Skills.Single(s=>s.Id==12).Slot);
+            Check.Equal(1,f.Character.Gameplay.Skills.Length);saved=CharacterFacts(f.Database);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var duel=await f.Open(501))
+        {
+            await EnterDuel(duel,40,Convert.FromHexString("2E00000008131214080310031A06080D100A18011A060800100C18011214080310031A06080D100A18011A060800100C1801"));
+            Check.Equal(saved,CharacterFacts(f.Database));
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using var ordinary=await f.Open();await LocalEntryTests.List(ordinary);
+        var restored=await SelectTown(f,ordinary,id,50);
+        Check.Bytes(Convert.FromHexString("1E0000000813120C080D10031A06080C100C1801120C080D10031A06080C100C1801"),restored.Single(p=>p.Opcode==19).Body);
+        Check.Equal(saved,CharacterFacts(f.Database));
+
+        async Task EnterDuel(Socket socket,ushort sequence,byte[] expected)
+        {
+            await LocalEntryTests.Send(socket,4,[0,0],sequence);await LocalEntryTests.ReadExpected(socket,1,4,sequence);
+            await LocalEntryTests.ReadExpected(socket,0,1378,sequence);
+            sequence++;await LocalEntryTests.Send(socket,120,[],sequence);await LocalEntryTests.ReadExpected(socket,1,120,sequence);
+            var packets=await Until(socket,sequence,41);
+            Check.Bytes(duelActor!,packets.Single(p=>p.Opcode==2 && p.Body[0]==1).Body);
+            foreach(ushort op in new ushort[]{561,21,356,19})
+            {
+                var packet=await LocalEntryTests.ReadExpected(socket,0,op,op==356?(ushort)0:sequence);
+                if(op==19)Check.Bytes(expected,packet.Body);
+            }
+        }
+        static async Task Move(Socket socket,byte from,byte to,ushort sequence,bool success=true)
+        {
+            await LocalEntryTests.Send(socket,28,[0,from,to,255,255,255,255,0,0,0,0,0],sequence);
+            Check.Bytes(success?new byte[]{1,0,from,to}:new byte[]{0,7,0},(await LocalEntryTests.ReadExpected(socket,1,28,sequence)).Body);
+        }
 
         async Task Denied(IModuleState state)
         {

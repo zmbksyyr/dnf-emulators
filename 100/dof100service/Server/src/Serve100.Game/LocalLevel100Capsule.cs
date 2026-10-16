@@ -60,7 +60,7 @@ public static class LocalLevel100CapsuleRules
             before.Progression with {Experience=target,GrowType=growType},0,progression);
         if(change.Level!=100||change.Progression.Experience!=target||change.Progression.GrowType!=growType)
             throw new InvalidDataException("Level100 capsule progression differs from its exact target");
-        var profile=before with {Progression=change.Progression};
+        var profile=LocalSkillBuilds.ApplyProgression(before,change.Progression);
         if((profile.Progression.GrowType&15)!=0||character.Job is 9 or 10)
             profile=LocalSkillsRules.Advance(character.Job,100,profile,profile.Progression.GrowType,skills);
         return character with {Level=100,Stats=change.Stats,Gameplay=profile};

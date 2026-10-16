@@ -74,7 +74,7 @@ public static class LocalSkillsModule
     }
     public static ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
         =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,
-            SkillsBody(character)),token);
+            SkillsBody(LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>())))),token);
     public static byte[] SkillsBody(LocalCharacter character)=>LocalSkillsPackets.Skills(character.Gameplay.Progression.Sp,
         character.Gameplay.Progression.Tp,Rows(character.Gameplay.Skills));
     private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows)=>rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level)).ToArray();

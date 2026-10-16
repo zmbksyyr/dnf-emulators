@@ -7,6 +7,8 @@ internal static partial class LocalGameplayRulesTests
 {
     internal static IEnumerable<(string,Func<Task>)> SkillResetCases()
     {
+        yield return("Gameplay duel builds migrate once and keep independent SP TP through reset growth replacement",DuelBuildBalances);
+        yield return("Gameplay duel builds apply shared advancement and quest refunds to their own ranks",DuelBuildSharedGrants);
         yield return("Gameplay skill reset refunds paid ranks preserves initial advancement special slots TP and repeats",SkillReset);
         yield return("Gameplay skill reset unknown provenance dependencies overflow and invalid trees reject atomically",SkillResetRefusals);
     }
