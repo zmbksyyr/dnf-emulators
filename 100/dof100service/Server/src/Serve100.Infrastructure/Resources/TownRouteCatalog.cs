@@ -41,7 +41,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         LocalTownPoint? Gate, int? DungeonGate);
     private sealed record Map(ImmutableDictionary<AreaKey, Permission> Routes,
         ImmutableDictionary<AreaKey, LocalTownPoint> Returns, ImmutableArray<string> Issues, int DeclaredRoutes,
-        ImmutableArray<TownNpcPlacements.Placement> Npcs);
+        ImmutableArray<TownNpcPlacements.Placement> Npcs, bool AirshipRoomMenu);
     private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
@@ -465,7 +465,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         if (BareTagCount(text, "import script") > 0)
             issues.Add("Imported map assets are not expanded by the town36 catalog; only explicit source-map road declarations are used");
         return new(routes.ToImmutableDictionary(), returns.ToImmutableDictionary(), issues.Distinct().ToImmutableArray(), declared,
-            TownNpcPlacements.Read(text));
+            TownNpcPlacements.Read(text), HasAirshipRoomMenu(text));
     }
 
     public bool IsRoom(ushort town, ushort area) => new AreaKey(town, area) == Home && Current().Areas.ContainsKey(Home);
@@ -509,7 +509,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var source = new AreaKey(from.Town, from.Area); var target = new AreaKey(to.Town, to.Area);
         return source != target && from.Direction <= 7 && to.Direction <= 7
             && Position(snapshot, source, level, from.X, from.Y, character) && Position(snapshot, target, level, to.X, to.Y, character)
-            && Road(snapshot, source, target, level, character);
+            && (Road(snapshot, source, target, level, character) || AirshipRoomReturn(snapshot, source, to, character));
     }
     private static bool Road(Snapshot snapshot, AreaKey source, AreaKey target, byte level, LocalCharacter? character) =>
         snapshot.Areas.TryGetValue(source, out var area) && snapshot.Areas.ContainsKey(target)

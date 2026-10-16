@@ -10,6 +10,7 @@ internal static partial class TownTransitionTests
         yield return ("Town catalog real TCP missing quest and ordinary gate refusals preserve connection and durable position", CatalogRefusals);
         yield return ("Town catalog real TCP Wuling menu return and reconnect preserve the prior high-town complete origin", CatalogWulingReturn);
         yield return ("Town catalog Moonlight warp real TCP rejection success repeat and reconnect preserve durable position", CatalogMoonlightWarp);
+        yield return ("Town catalog airship dock and captain room return real TCP replay reconnect and1418 preserve the complete origin", AirshipRoomRoundTrip);
     }
 
     private static async Task CatalogMoonlightWarp()

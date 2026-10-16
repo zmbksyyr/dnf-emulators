@@ -385,6 +385,13 @@ internal static class LocalTownResourceTests
         // in AssertSeriaWarps are not a production whitelist.
         AssertSeriaWarpMenuRules(routes);
         AssertAdditionalSeriaWarps(routes);
+        var airshipActor=ConnectionCharacter(100,12121);
+        var airship=new LocalTownPoint(76,0,2258,295,5);var airshipRoom=Point(1,450,210);
+        Check.True(routes.AllowsTransition(airshipActor,airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(94,12121),airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(100),airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(airshipActor,airship,airshipRoom with {X=451}));
+        Check.True(routes.RoomEntry(airshipActor with {Town=76,Area=0}) is null);
         var actor=ConnectionCharacter(22,3156,10100,8927);
         var source=Point(1,866,228);var wuling=new LocalTownPoint(117,1,898,255,5);
         Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(40,3156),source,new(39,2,499,209,5),5));

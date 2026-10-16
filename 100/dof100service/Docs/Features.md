@@ -9,7 +9,7 @@
 | ENTRY-DUEL-PREFLIGHT | 决斗场195选择、自由13/排位8独立频道、自动选角与大厅投影 | LocalEntry/LocalChannelCatalog/LocalDuelEntryPackets；[范围](Modules/Entry.md#决斗场选择入口) | 独立字节、真实TCP往返/重复/拒绝、旧owner、独立端点和存档位置不变 | NOT_OBSERVED；不包含匹配、对战和结算 |
 | ENTRY-AI-ARCADE | AI按钮、三档单人原生AI建房/回合/重试/退出 | LocalArcadeModule/LocalArcadeExecutor/LocalArcadeCatalog；[范围](Modules/Entry.md#单人ai决斗) | 独立字节、三档TCP、拒绝/重复/旧owner、资源解析及存档零写入 | NOT_OBSERVED；客户端委托战斗，无永久消耗和奖励，不包含玩家匹配 |
 | TOWN-38 | 38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、任务资格与返回点恢复 | LocalTownRoutes/LocalEntry/Town测试 | 动态回环TCP、原生36拒绝保活、完成态资格、共享状态和事务 | 38/0→38/2已实测；新增桥/贝尔玛尔路线及拒绝画面NOT_OBSERVED，由用户验收 |
-| TOWN-SERIA-WARP | 赛丽亚传送阵八选项（含比拉谢尔号76/0、云上长安125/0）、五陵117/1返回与重连 | LocalTownRoutes/LocalEntry；[规则](Modules/Town.md#赛丽亚房间传送阵) | 独立原生36字节、XUI等级/任务和矩形、SQLite与真实TCP、重复拒绝与恢复 | NOT_OBSERVED；菜单点击、目标画面和返回由用户验收 |
+| TOWN-SERIA-WARP | 赛丽亚传送阵八选项、比拉谢尔号码头及舰长返回旅馆、五陵117/1返回与重连 | LocalTownRoutes/LocalEntry；[规则](Modules/Town.md#赛丽亚房间传送阵) | 独立原生36字节、XUI等级/任务和矩形、SQLite与真实TCP、重复拒绝与恢复 | 用户确认比拉谢尔号入场；其余目的地和本轮两处旅馆返回继续由用户验收 |
 | TOWN-WEST-COAST | 39/0↔40/0、西海岸全声明区域资格与40/3↔40/7、共用房间和完整返回点 | LocalTownRoutes/TownRouteCatalog/LocalEntry；[规则与边界](Modules/Town.md#西海岸道路与共用房间) | PVF目录、真实TCP和SQLite、重复拒绝保活及重连 | NOT_OBSERVED；3160→3161任务资格保留，选图仍独立验收 |
 | TOWN-CATALOG | 全town索引/base/phase图的普通与动画道路、AND/OR/关闭条件和匹配房间入口 | TownRouteCatalog；[缺口与事件边界](Modules/Town.md#剧情地图特殊入口与具体缺口) | 92town/462area盘点、457可读base、601probe、全目录规则及实际PVF与代表TCP | NOT_OBSERVED；缺图、off/in-progress、频道模式、事件差异及其他传送类型明确保留，不能报告全部传送完成 |
 | DUNGEON-GRAN-ENTRY | 格兰普通选图、入图和首房间加载 | LocalDungeon/LocalDungeonCatalog/LocalDungeonFlow | 独立字节、真实TCP、实际PVF、重复请求、旧owner、断线与正常重启 | 幽暗密林普通难度首房间ACCEPTED；其他副本UI未验收 |

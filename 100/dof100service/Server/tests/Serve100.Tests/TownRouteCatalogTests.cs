@@ -5,7 +5,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class TownRouteCatalogTests
+internal static partial class TownRouteCatalogTests
 {
     // Independent, asset-free PVF grammar fixtures. They do not assert collision
     // geometry or observed client UI, and do not load production/player data.
@@ -20,6 +20,7 @@ internal static class TownRouteCatalogTests
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
+        yield return ("Town catalog airship room return menu requires its source resource destination and qualifications", AirshipRoomQualifications);
         yield return ("Town catalog dungeon selectors follow readable PVF areas while area levels and quest permissions remain enforced", DungeonSelectors);
     }
 
