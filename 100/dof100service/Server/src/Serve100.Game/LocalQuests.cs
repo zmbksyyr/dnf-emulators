@@ -725,10 +725,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
         var arcade=context.Snapshot.Get<LocalArcadeState>();
         bool duelTraining=delegatedCombat&&LocalQuestDuelTraining.Supported(definition)
-            &&LocalQuestDuelTraining.Ready(account,channel,run,recovery)
+            &&(command is LocalQuestAcceptCommand
+                ?LocalQuestDuelTraining.ReadyToAccept(account,channel,run,recovery)
+                :LocalQuestDuelTraining.Ready(account,channel,run,recovery))
             &&(command is LocalQuestTriggerCommand||arcade is not {Closed:false}||arcade.BelongsTo(account)&&arcade.Finished);
         if(LocalQuestDuelTraining.IsKnown(id)&&!duelTraining)
-            return Result(LocalGameplayStatus.Rejected,"Training quest requires its ready ranked training scene");
+            return Result(LocalGameplayStatus.Rejected,"Training quest requires a ready acceptance scene or its ranked training scene");
         bool duelDialogue=LocalQuestDuelDialogue.Supported(definition)
             &&LocalQuestDuelDialogue.Ready(account,channel,run,recovery,context.Snapshot.Get<LocalArcadeState>());
         // Acceptance can precede travel to the target NPC. Confirmation and

@@ -30,6 +30,7 @@ internal static partial class DuelTrainingPersistenceTests
     {
         var executor=new TcpExecutor();await using var owner=new GameSession(16,executor);
         var f=await Fixture.Create("tcp",owner.Id);executor.Fixture=f;
+        f.Channel=new(LocalChannelKind.Town);await f.SelectPhase(LocalEntryPhase.TownReady);
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticTrainingAdmission"));
         using var entry=new LocalEntryModule(f.F.Store,[],()=>0);var sink=new MemorySink();
         var routes=new LocalQuestsModule(f.Catalog,LocalAssetsModule.ProjectGameplayAsync)
@@ -42,6 +43,10 @@ internal static partial class DuelTrainingPersistenceTests
         ushort sequence=10;var cleared=new HashSet<ushort>{2671};string ordinary=Ordinary(f.F.Account.Selected!);
 
         await Accept(2672,0x40201);
+        // Acceptance in the ordinary handbook persists; only the later training
+        // operations require entering the ranked Sizki scene.
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+        await f.SelectPhase();await owner.SubmitAsync(new ObserveFrameCommand("SyntheticTrainingAdmission"));
         await AutoSkills(2672);
         string autoFact=f.F.Facts();await Confirm(2672,0,0x40200);Check.Equal(autoFact,f.F.Facts());
         await Practice(2672,12,false);await Battle(2672);await Claim(2672,2673,9,0);

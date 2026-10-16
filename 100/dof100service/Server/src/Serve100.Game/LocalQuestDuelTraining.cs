@@ -17,6 +17,13 @@ public static class LocalQuestDuelTraining
         account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
         &&channel is {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:4}}
         &&dungeon is not {Phase:not LocalDungeonPhase.Idle}&&recovery?.Current(account)!=true;
+    // Taking the quest from the handbook does not perform a training action.
+    // Ordinary town acceptance still uses the same owner and resource checks.
+    public static bool ReadyToAccept(LocalAccountSnapshot account,LocalChannelState? channel,
+        LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>Ready(account,channel,dungeon,recovery)
+        ||account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=50,Gameplay.Initialized:true}}
+            &&channel is {Kind:LocalChannelKind.Town}
+            &&dungeon is not {Phase:not LocalDungeonPhase.Idle}&&recovery?.Current(account)!=true;
     public static string AcceptanceKey(LocalActiveQuest active)
     {
         var keys=active.Receipts.Where(s=>s.StartsWith("duel-accept:",StringComparison.Ordinal)).ToArray();

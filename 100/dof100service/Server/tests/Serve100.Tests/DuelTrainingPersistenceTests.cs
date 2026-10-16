@@ -14,6 +14,7 @@ internal static partial class DuelTrainingPersistenceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Duel training SQLite skill preparation rollback reconnect and old owner never overwrite ordinary skills",SkillTransactions);
+        yield return("Duel training handbook town acceptance persists once without permitting town training or rewards",TownAcceptance);
         yield return("Duel training SQLite chain requires four advanced wins and atomically consumes its manual for TP once",ChainAndManual);
         yield return("Real TCP duel training skills practice Arcade and manual TP reward preserve packet order with synthetic final battle admission",TcpFlow);
     }
@@ -96,9 +97,9 @@ internal static partial class DuelTrainingPersistenceTests
         {Check.Equal(facts,F.Facts());Check.True(LocalItemRules.SameAssets(assets,await F.Store.ReadAssetsAsync(F.Account,default)));}
         public async Task Reconnect()
         {await F.Reconnect(Guid.NewGuid());await SelectPhase();Training=null;Room=null;F.Replay=LocalQuestAcceptReplay.Empty;}
-        private async Task SelectPhase()
+        public async Task SelectPhase(LocalEntryPhase phase=LocalEntryPhase.Selected)
         {
-            using(var write=await F.Store.PrepareSaveAsync(F.Account,F.Account with {Phase=LocalEntryPhase.Selected},false,default))
+            using(var write=await F.Store.PrepareSaveAsync(F.Account,F.Account with {Phase=phase},false,default))
             {write.Commit();F.Account=write.Proposed;}
             F.Assets=await F.Store.ReadAssetsAsync(F.Account,default);
         }
@@ -145,6 +146,35 @@ internal static partial class DuelTrainingPersistenceTests
     private static LocalQuestTriggerCommand Trigger(ushort id,int stage)=>new(id,(byte)(0x10<<stage),0){HasExplicitTrigger=true};
     private static string Ordinary(LocalCharacter character)=>JsonSerializer.Serialize(new{character.Gameplay.Skills,
         character.Gameplay.Progression.Sp,character.Gameplay.Progression.Tp,character.Gameplay.Progression.GrowType,character.Gameplay.DuelSkills});
+
+    private static async Task TownAcceptance()
+    {
+        var f=await Fixture.Create("town-accept");f.Channel=new(LocalChannelKind.Town);
+        await f.SelectPhase(LocalEntryPhase.TownReady);
+        string ordinary=Ordinary(f.F.Account.Selected!);string before=f.F.Facts();var assets=f.F.Assets;
+        // The next quest cannot bypass its prerequisite merely by using town acceptance.
+        await f.Apply(new LocalQuestAcceptCommand(2673),LocalGameplayStatus.Rejected);await f.Unchanged(before,assets);
+        f.Delegated=false;await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Rejected);f.Delegated=true;
+        await f.SelectPhase(LocalEntryPhase.TownLoading);
+        await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Rejected);
+        await f.SelectPhase(LocalEntryPhase.TownReady);
+        f.Channel=new(LocalChannelKind.FreeDuel,true,LocalDuelEntryRules.Spawn(LocalChannelKind.FreeDuel));
+        await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Rejected);f.Channel=new(LocalChannelKind.Town);
+        await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Accepted);
+        Check.True(f.Active(2672).Remaining.SequenceEqual(new uint[]{1,1,1}));
+        string acceptance=LocalQuestDuelTraining.AcceptanceKey(f.Active(2672));before=f.F.Facts();assets=f.F.Assets;
+        await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Accepted);
+        await f.Apply(Trigger(2672,0),LocalGameplayStatus.Rejected);
+        await f.Apply(new LocalQuestCompleteCommand(2672),LocalGameplayStatus.Rejected);
+        await f.Apply(new LocalSkillResetCommand(0,3),LocalGameplayStatus.Rejected);
+        await f.Apply(new LocalDuelTrainingManualCommand(),LocalGameplayStatus.Rejected);
+        await f.Unchanged(before,assets);Check.Equal(ordinary,Ordinary(f.F.Account.Selected!));
+        await f.Reconnect();Check.Equal(acceptance,LocalQuestDuelTraining.AcceptanceKey(f.Active(2672)));
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+        await f.Apply(new LocalSkillResetCommand(0,3),LocalGameplayStatus.SkillsReset);
+        await f.Apply(Learn(),LocalGameplayStatus.Learned);Check.Equal(0u,f.Active(2672).Remaining[0]);
+        Check.Equal(ordinary,Ordinary(f.F.Account.Selected!));
+    }
 
     private static async Task SkillTransactions()
     {
