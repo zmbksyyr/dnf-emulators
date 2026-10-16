@@ -44,7 +44,17 @@ try {
     function Get-CimInstance {param($ClassName,$Filter) return [pscustomobject]@{ExecutablePath=(Join-Path $client 'DNF.exe')}}
     Must-Fail {Assert-ReleaseClientIdle $client} 'Running matching client accepted'
     Remove-Item Function:Get-CimInstance
-    Copy-Item -LiteralPath (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Destination $testRoot
+    $portFixture=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $portFixture.Start()
+    $occupiedPort=$portFixture.LocalEndpoint.Port
+    try {
+        Must-Fail {Assert-ReleasePortsAvailable @($occupiedPort)} 'Occupied port accepted'
+        Assert ($portFixture.Server.IsBound) 'Port check stopped the foreign listener'
+    } finally {$portFixture.Stop()}
+    Assert-ReleasePortsAvailable @($occupiedPort)
+    # Orchestration fixtures do not bind production ports or depend on running user servers.
+    $fixtureEntry=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Release/Start-Game.ps1')).Replace('[int[]]$Ports = @(7001,10019)','[int[]]$Ports = @(0)')
+    [IO.File]::WriteAllText((Join-Path $testRoot 'Start-Game.ps1'),$fixtureEntry,[Text.UTF8Encoding]::new($true))
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/Launcher'))|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/ResourceCompatibility'))|Out-Null
     [IO.File]::WriteAllText((Join-Path $testRoot 'ClientTools/Launcher/DNF100Launcher.exe'),'fixture')

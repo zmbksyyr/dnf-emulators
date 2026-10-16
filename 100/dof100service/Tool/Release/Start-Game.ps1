@@ -98,6 +98,28 @@ function Stop-ReleaseServer([string]$PackageRoot, $Receipt) {
         if (!$process.WaitForExit(30000)) { throw '旧服务端尚未完成保存和关闭；停止本次启动，请查看 runtime/logs。' }
     } finally { $process.Dispose() }
 }
+function Assert-ReleasePortsAvailable([int[]]$Ports = @(7001,10019)) {
+    $probes = [Collections.Generic.List[IDisposable]]::new()
+    try {
+        foreach ($port in $Ports) {
+            $probe = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Stream,[Net.Sockets.ProtocolType]::Tcp)
+            $probes.Add($probe)
+            $probe.ExclusiveAddressUse = $true
+            try { $probe.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$port)) }
+            catch {
+                $detail = ''
+                try {
+                    $owners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Where-Object { $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::') })
+                    foreach ($ownerId in @($owners.OwningProcess | Sort-Object -Unique)) {
+                        $owner = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $ownerId)
+                        $detail += (' PID=' + $ownerId + '，程序=' + $owner.ExecutablePath + '；')
+                    }
+                } catch { } # Ownership details are optional; binding failure still prevents startup.
+                throw ('无法使用服务端端口 127.0.0.1:' + $port + '，可能已被旧服务端占用。' + $detail + '请先在占用程序所属目录运行 stop-server.bat（仓库版运行一键关闭.bat），再重试；不会自动关闭其他目录的进程。')
+            }
+        }
+    } finally { foreach ($probe in $probes) { $probe.Dispose() } }
+}
 function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]$Seconds) {
     $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
     $hostHash = (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'Serve100.Host.dll') -Algorithm SHA256).Hash
@@ -151,6 +173,7 @@ function Invoke-ReleaseStart {
         $local = Join-Path $packageRoot 'config/local.json'
         if (![IO.File]::Exists($local)) { [IO.File]::Copy((Join-Path $packageRoot 'config/local.example.json'), $local, $false) }
         Stop-ReleaseServer $packageRoot (Read-ReleaseJson (Join-Path $runtime 'next-ready.json'))
+        Assert-ReleasePortsAvailable
         $runId = [guid]::NewGuid().ToString('N')
         Write-Host '正在启动服务端，请稍候……'
         $server = Start-Process -FilePath (Join-Path $packageRoot 'Serve100.Host.exe') -ArgumentList ('--root ' + (Quote-ReleaseArgument $packageRoot) + ' --run-id ' + $runId + ' --bounded-console') -WorkingDirectory $packageRoot -WindowStyle Hidden -PassThru
