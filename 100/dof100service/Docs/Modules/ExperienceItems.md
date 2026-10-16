@@ -1,6 +1,6 @@
 # 普通即时经验道具
 
-入口为[44分派](../../Server/src/Serve100.Host/LocalExperienceItemModule.cs)、[经验规则与执行器](../../Server/src/Serve100.Game/LocalExperienceItems.cs)和[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalExperienceItemResources.cs)。普通背包及快捷栏中的纯`[etc] 0`道具，按`increase status type`接入固定经验、百分比经验和等级分段经验；不按名称或某一个胶囊ID判定。
+入口为[44分派](../../Server/src/Serve100.Host/LocalExperienceItemModule.cs)、[经验规则与执行器](../../Server/src/Serve100.Game/LocalExperienceItems.cs)和[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalExperienceItemResources.cs)。普通背包中的纯`[etc] 0`道具，按`increase status type`接入固定经验、百分比经验和等级分段经验；不按名称或某一个胶囊ID判定。
 
 ## 资源与经验计算
 
@@ -22,7 +22,7 @@
 
 111个模板均没有`action usable place`、`cool time`或`cooltime group`，因此不添加统一城镇限制或额外冷却。当前允许存活角色在已就绪城镇或当前已加载副本使用；加载、死亡、结算和等待回城确认时拒绝。若后续资源显式提供已支持的地点或冷却字段，仍按该定义执行；公共冷却组0有效，缺字段才按模板独立计时。
 
-来源必须是list0的开放普通格或[快捷格3～8](Assets.md#消耗品快捷栏)，匹配槽、模板、完整实例及资源摘要，至少一个单位。锁定、仓库、未开放格、过期、生命周期缺失截止时间和非普通核心拒绝。22个模板有绝对期限，13个有相对天数，5个每日删除；期限在获取时由完整模板规则物化并保存，使用、重连不能重新计算相对期限。旧实例缺少应有截止时间时拒绝。
+来源必须是list0的开放普通格；当前完整模板不准入[快捷格3～8](Assets.md#消耗品快捷栏)，快捷格支持仍待接入。来源须匹配槽、模板、完整实例及资源摘要，至少一个单位。锁定、仓库、未开放格、过期、生命周期缺失截止时间和非普通核心拒绝。22个模板有绝对期限，13个有相对天数，5个每日删除；期限在获取时由完整模板规则物化并保存，使用、重连不能重新计算相对期限。旧实例缺少应有截止时间时拒绝。
 
 `need material`是购买费用。10315402、10316244、10316565、10318842、10002954、10320728这6个模板有购买材料；其中10002954没有限购，其余5份`purchase limit`为账号每周5或3次。目录校验这些块，但已持有道具使用时只扣胶囊，不再次扣材料或累计购买次数。购买入口仍须履行自己的费用及限购合同。
 
@@ -54,7 +54,7 @@ ACK44必须在完整背包13之前，使客户端仍能找到旧来源。当前�
 | 购买材料 | 052F10FB～052F1175解析resource+78；03B082FA～03B08321复制到实例；购买UI04A9B672～04A9B723读取，04A9B6E8作价格修正、04A9B6ED乘购买数量；普通44使用链不读此费用向量 |
 | event与预览 | event前支05331715→053320DC返回8；03B088FA～03B08907复制分类bit8；display exp up info解析052F1C10～052F1C37写resource+170D，04B2BBB3用于预览 |
 
-标签静态map的literal必须对应其**前面的ready快捷分支**。早期研究中曾误把etc记作kind0C、level up ticket记作action35，均已按原字节撤销；正确分别为0B和39。三类直接EXP状态1/2/5已独立重核，未受相邻标签偏移影响。
+标签静态map的literal必须对应其**前面的ready快捷分支**；三类直接EXP状态1/2/5与etc的kind0B均已逐项核对跳转目标及写值字节。
 
 `[jumping lv]`action193属于既有[直升胶囊](Commerce.md#赛丽亚dpl商品与直升100胶囊)的507合同；`[level up ticket]`action39、无action的`levelUpByTable`状态6、`expPercentUp`经验倍率状态、动态CrackOfDimension及宠物/荣誉/公会/通行证经验仍分别处理。已证计算公式不能代替尚未闭合的发送和成功消费者。
 
@@ -67,4 +67,4 @@ ACK44必须在完整背包13之前，使客户端仍能找到旧来源。当前�
 .\Tool\Commands\TEST.bat --suite full --group ExperienceItemResourceTests
 ```
 
-测试只证明其实际执行的代码与资源范围，运行结果以绑定源码和程序集身份的测试报告为准。客户端UI为**NOT_OBSERVED**。用户验收背包双击、快捷栏、经验条及跨级成长、最后一个单位、职业和等级边界、到期拒绝、城镇/副本、重连及重启后数量与经验；资源解析或合成TCP不能代替这些结果。
+测试只证明其实际执行的代码与资源范围，运行结果以绑定源码和程序集身份的测试报告为准。客户端UI为**NOT_OBSERVED**。用户验收背包双击、经验条及跨级成长、最后一个单位、职业和等级边界、到期拒绝、城镇/副本、重连及重启后数量与经验；资源解析或合成TCP不能代替这些结果。
