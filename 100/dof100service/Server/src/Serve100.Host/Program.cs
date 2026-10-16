@@ -273,6 +273,7 @@ public static class Program
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));
+        if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
         routes=LocalRevivalModule.Routes(routes,quests).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>()).Routes());
@@ -317,6 +318,7 @@ public static class Program
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
             services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
+        if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor);
         executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<ILocalItemTemplates>().Get,
             services.GetRequiredService<LocalGmPolicy>(),executor);
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);

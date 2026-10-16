@@ -23,7 +23,7 @@ internal static partial class LocalDungeonSettlementTests
         9999999,0,1,ushort.MaxValue,new('D',64));
     private sealed class SpecialCards:ILocalDungeonSpecialRewardCatalog
     {
-        public byte GhentDailyLimit=>6;
+        public byte GhentDailyLimit {get;init;}=6;
         public int Calls;
         public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)
         {
@@ -60,6 +60,8 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(round<6?(byte)(round+1):(byte)0,frozen.SpecialReward!.Ordinal);
             Check.Equal(round<6?2:0,frozen.SpecialReward.Items.Length);
             var before=f.Assets;Check.Equal((byte)Math.Min(round,6),LocalDungeonSpecialRewardRules.Used(before,day));
+            var projected=await SpecialCount(f,special,clock);
+            Check.Equal((byte)Math.Max(0,6-round),projected.Remaining);Check.Equal(day,projected.Day);
             Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Execute(f,Free(),rewards:gold,specialRewards:special,timeProvider:clock)).Result);
             Check.Equal(37L*(round+1),f.Assets.Gold);
             Check.Equal((byte)Math.Min(round+1,6),LocalDungeonSpecialRewardRules.Used(f.Assets,day));
@@ -84,6 +86,7 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(132U,LocalItemRules.All(f.Assets).Single(item=>item.Template.TemplateId==10313056).Count);
         clock.Now=DateTimeOffset.Parse("2026-10-16T22:00:00Z");long tomorrow=LocalProgressionRules.DayKey(clock.Now);
         Check.Equal(day+1,tomorrow);Check.Equal((byte)0,LocalDungeonSpecialRewardRules.Used(f.Assets,tomorrow));
+        Check.Equal((byte)6,(await SpecialCount(f,special,clock)).Remaining);
         await StartSpecialRound(f,7,gold,special,clock);
         await Execute(f,Free(),rewards:gold,specialRewards:special,timeProvider:clock);
         Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(f.Assets,tomorrow));
@@ -128,6 +131,9 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static Task GhentSpecialWire()
     {
+        Check.Bytes([1,2,225,245,5,6],LocalDungeonSpecialRewardPackets.GhentRemaining(6));
+        Check.Bytes([1,2,225,245,5,0],LocalDungeonSpecialRewardPackets.GhentRemaining(0));
+        Check.Throws<ProtocolException>(()=>LocalDungeonSpecialRewardPackets.GhentRemaining(33));
         byte[] actual=LocalDungeonSettlementPackets.ClearReward(0,0,0,100,37,50000,
             [new(10313056,22),new(490023243,23)]);
         Check.Equal(285,actual.Length);Check.Equal((byte)3,actual[159]);
@@ -162,15 +168,17 @@ internal static partial class LocalDungeonSettlementTests
         var f=await Seed("ghent-special-tcp",owner:owner.Id,token:deadline.Token);
         await StartSpecialRound(f,0,gold,special,clock);
         TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
-        server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalDungeonSettlementModule.Routes(entry.Routes()),false),
+        server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(
+            LocalDungeonSpecialRewardsModule.Routes(LocalDungeonSettlementModule.Routes(entry.Routes())),false),
             new MemorySink(),NullLogger.Instance,()=>owner);
         using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var registration=deadline.Token.Register(client.Dispose);
         try
         {
             await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
-            bootstrap.Fixture=f;bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,
-                new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),gold,null,special,clock);
+            bootstrap.Fixture=f;bootstrap.Inner=new LocalDungeonSpecialRewardCountExecutor(f.Store,special,
+                new LocalDungeonSettlementExecutor(f.Store,f.Store,
+                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),gold,null,special,clock),clock);
             await owner.SubmitAsync(new SyntheticRetryBootstrapCommand(),deadline.Token);
             ushort seq=1;
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
@@ -191,6 +199,7 @@ internal static partial class LocalDungeonSettlementTests
                 bag[124]=1;BinaryPrimitives.WriteUInt32LittleEndian(bag.AsSpan(126),1);
                 SpecialRow(121,10313056,22).CopyTo(bag,243);SpecialRow(122,490023243,23).CopyTo(bag,362);
                 Check.Bytes(bag,(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body);
+                Check.Bytes([1,2,225,245,5,5],(await LocalEntryTests.ReadExpected(client,0,1734,seq)).Body);
                 seq++;
                 var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
                 Check.Equal(37L,assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(assets,LocalProgressionRules.DayKey(clock.Now)));
@@ -220,5 +229,38 @@ internal static partial class LocalDungeonSettlementTests
             var row=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(row,slot);
             BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),template);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(6),quantity);return row;
         }
+    }
+
+    private static async Task<LocalDungeonSpecialRewardCountOutcome> SpecialCount(Fixture f,SpecialCards catalog,SpecialClock clock)
+    {
+        var effect=await new LocalDungeonSpecialRewardCountExecutor(f.Store,catalog,new FoundationExecutor(),clock)
+            .ExecuteAsync(new LocalDungeonSpecialRewardCountCommand(),f.Context,default);
+        Check.True(effect.Prepared is null);Check.True(effect.Outcome!.StateChanges.IsEmpty);
+        return (LocalDungeonSpecialRewardCountOutcome)effect.Outcome;
+    }
+
+    private static async Task GhentSpecialCountReadOnly()
+    {
+        var f=await Seed("ghent-special-count-readonly");var clock=new SpecialClock();var catalog=new SpecialCards();
+        long revision=f.Assets.Revision;string before=JsonSerializer.Serialize(f.Assets);
+        Sql(f.Path,"CREATE TRIGGER ghent_count_readonly BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'count projection wrote'); END");
+        for(int attempt=0;attempt<2;attempt++)
+        {
+            var count=await SpecialCount(f,catalog,clock);
+            Check.Equal((byte)0,count.Used);Check.Equal((byte)6,count.Remaining);
+        }
+        var cold=await f.Store.ReadAssetsAsync(f.Account,default);
+        Check.Equal(revision,cold.Revision);Check.Equal(before,JsonSerializer.Serialize(cold));
+        var unavailable=await SpecialCount(f,new SpecialCards {GhentDailyLimit=0},clock);
+        Check.Equal((byte)0,unavailable.Limit);Check.Equal((byte)0,unavailable.Remaining);
+        var context=f.Context with {SessionId=Guid.NewGuid()};bool rejected=false;
+        try { await new LocalDungeonSpecialRewardCountExecutor(f.Store,catalog,new FoundationExecutor(),clock)
+            .ExecuteAsync(new LocalDungeonSpecialRewardCountCommand(),context,default); }
+        catch(LocalEntryLeaseException){rejected=true;}
+        Check.True(rejected);
+        using(var takeover=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){takeover.Commit();}
+        rejected=false;
+        try{await SpecialCount(f,catalog,clock);}catch(LocalEntryLeaseException){rejected=true;}
+        Check.True(rejected);
     }
 }
