@@ -21,6 +21,8 @@ internal static partial class TownRouteCatalogTests
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
         yield return ("Town catalog airship room return menu requires its source resource destination and qualifications", AirshipRoomQualifications);
+        yield return ("Town transport dock phases and board variants enforce destination level quest and source permissions", TransportQualifications);
+        yield return ("Town transport malformed missing and unknown menu conditions close only the affected menu", TransportInvalidResources);
         yield return ("Town catalog dungeon selectors follow readable PVF areas while area levels and quest permissions remain enforced", DungeonSelectors);
     }
 
@@ -67,7 +69,7 @@ internal static partial class TownRouteCatalogTests
             if (map is not null) Maps[Path(name)] = map;
         }
         internal void Rules(ushort town, string rules) => Towns[town] = rules + Towns[town];
-        internal LocalTownRoutes Parse(string? xui = null) => LocalTownRoutes.ParseCatalog(Towns, Maps, xui: xui);
+        internal LocalTownRoutes Parse(string? xui = null,string? dock=null,string? board=null) => LocalTownRoutes.ParseCatalog(Towns, Maps, xui: xui,dock:dock,board:board);
     }
 
     private static void Gap(LocalTownRoutes routes, ushort town, ushort area, string name) =>
@@ -360,7 +362,7 @@ internal static partial class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(604, routes.ResourceProbes.Length);
+        Check.Equal(606, routes.ResourceProbes.Length);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");

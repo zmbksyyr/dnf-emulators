@@ -392,6 +392,16 @@ internal static class LocalTownResourceTests
         Check.True(!routes.AllowsTransition(ConnectionCharacter(100),airship,airshipRoom));
         Check.True(!routes.AllowsTransition(airshipActor,airship,airshipRoom with {X=451}));
         Check.True(routes.RoomEntry(airshipActor with {Town=76,Area=0}) is null);
+        var transportActor=ConnectionCharacter(100,12121,3427,3194,3515,3616,12102,12122,12126,12185,12143,12177,12172,12196,6071,3280);
+        foreach(var destination in new[]{new LocalTownPoint(40,4,460,250,5),new(6,0,2782,230,5),new(11,1,315,215,5),
+            new(6,5,271,247,5),new(80,1,379,258,5),new(80,1,221,188,5),new(38,5,226,323,5),new(78,0,1048,334,5)})
+        {
+            Check.True(routes.AllowsTransition(transportActor,airship,destination),$"Actual transport {destination}");
+            var adjacent=destination with {X=(ushort)(destination.X+1)};
+            Check.Equal(destination.Town==78,routes.AllowsTransition(transportActor,airship,adjacent));
+        }
+        Check.True(!routes.AllowsTransition(transportActor,airship,new(6,3,1668,213,5)),"Dock phase3 no longer selects pre-recovery Gent");
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(95,12121,12102,12122),airship,new(6,5,271,247,5)));
         var actor=ConnectionCharacter(22,3156,10100,8927);
         var source=Point(1,866,228);var wuling=new LocalTownPoint(117,1,898,255,5);
         Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(40,3156),source,new(39,2,499,209,5),5));
@@ -866,7 +876,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(604, routes.ResourceProbes.Length);
+        Check.Equal(606, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

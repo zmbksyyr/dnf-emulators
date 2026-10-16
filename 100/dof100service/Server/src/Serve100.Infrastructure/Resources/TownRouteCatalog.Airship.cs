@@ -4,7 +4,7 @@ namespace Serve100.Infrastructure.Resources;
 
 internal sealed partial class TownRouteCatalog
 {
-    // The dock and captain return buttons emit the same ordinary-kind36 body.
+    // The captain's Seria-return action emits an ordinary-kind36 body.
     // This resource-qualified menu is not an ordinary road or a login entrance.
     private static bool HasAirshipRoomMenu(string text)
     {
