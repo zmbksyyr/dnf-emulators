@@ -73,6 +73,16 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             return new(match.Groups[1].Value=="%",amount,duration);
         }
         var hp=Recovery("hp recovery");var mp=Recovery("mp recovery");
+        if(template.TemplateId==8)
+        {
+            // Factory039E35D0 ->039E71D1 installs the item8-specific vtable.
+            // Its use035B5020 grants actor maxHP/maxMP * float0.3 for1000ms.
+            // These constants come from code; do not infer missing effects from display text.
+            if(script.Section("stackable type")!="`[waste]` 0"||hp is not null||mp is not null)
+                throw new InvalidDataException("Native built-in potion8 has an incompatible resource effect layout");
+            hp=new(true,30,1000){NativeFloatPercent=true,NativeWideMaximum=true};
+            mp=new(true,30,1000){NativeFloatPercent=true};
+        }
         byte minimum=checked((byte)Number("minimum level",1,255)),maximum=checked((byte)Number("maximum level",255,255));
         if(hp is null&&mp is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
             throw new InvalidDataException("Potion has no recovery effect or its level qualification is inconsistent");

@@ -90,7 +90,7 @@ C2S/Game/class1/opcode20使用U32小端长度加protobuf。当前只识别原生
 
 C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / template U32 / reserved U32`。普通药水仅接受list0、非零引用、正signed32模板及reserved0。nativeReference用于原生回调绑定，按不透明引用回显，不作为服务端UID或发放资格；来源身份由owner按实际槽、模板、实例及资源重新校验。未知库存类别或损坏结构走协议错误，不向原生库存指针查询回显危险类别。
 
-成功ACK44为12B：`01 / slot U16 / list U8 / nativeReference U32 / template U32`。失败也是12B，但无slot：`00 / error U16(0) / list U8 / nativeReference U32 / template U32`，不能只发公共三字节。提交后先发成功回调，让客户端读取旧来源并执行PVF效果，再发完整普通NOTI13。立即重放发送失败尾与已提交背包，避免原生成功回调重复回血；规则见[药水](Modules/Potions.md)。
+成功ACK44为12B：`01 / slot U16 / list U8 / nativeReference U32 / template U32`。失败也是12B，但无slot：`00 / error U16(0) / list U8 / nativeReference U32 / template U32`，不能只发公共三字节。提交后先发成功回调，让客户端完成依赖旧来源的使用回调，再发完整普通NOTI13。立即重放发送失败尾与已提交背包，避免原生成功回调重复扣源或执行效果；规则见[药水](Modules/Potions.md)。
 
 静态依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址`0x140000000`的匹配研究映像。发送RVA03B34836..03B34935写44及上述15B；033CD1F5..033CD203将44注册至033CA7C0。成功消费者033CA7E3..033CA818读取slot/list/两个U32，033CAB43..033CAB98执行库存使用；失败033CABE3..033CAC22无条件读取list和两个U32。固定生命单位与既有Serve100 ItemUseService及CharacterService的hpTenths/mpTenths一致。该轮REA/Ghidra环境检查通过Node与引擎检查，但缺java.exe，未取得Ghidra反编译；使用同哈希原始PE字节的有界反汇编补证。原始字节和工具输出保存在仓库外，不宣称存在原服成功抓包或游戏内验收。
 

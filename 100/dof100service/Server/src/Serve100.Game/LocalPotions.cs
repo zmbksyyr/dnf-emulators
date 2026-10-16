@@ -2,7 +2,13 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds);
+public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds)
+{
+    // Native built-in item8 multiplies signed maximum HP/MP by single-precision 0.3.
+    // Ordinary PVF recovery keeps its existing decimal resource calculation.
+    public bool NativeFloatPercent {get;init;}
+    public bool NativeWideMaximum {get;init;}
+}
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
     ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
 {public LocalItemTemplate? AcquisitionTemplate {get;init;}}
@@ -97,6 +103,14 @@ public static class LocalPotionRules
         if(effect.Amount<=0||effect.Percent&&effect.Amount>100||effect.DurationMilliseconds>int.MaxValue)
             throw new InvalidDataException("Potion recovery definition is invalid");
         decimal amount=effect.Percent?maximum*effect.Amount/100:effect.Amount*HealthUnitsPerPoint;
+        if(effect.NativeFloatPercent)
+        {
+            if(!effect.Percent||!effect.NativeWideMaximum&&maximum>int.MaxValue)
+                throw new InvalidDataException("Native recovery requires a signed maximum and percentage effect");
+            float nativeAmount=MathF.Truncate((float)maximum*((float)effect.Amount/100f));
+            if(nativeAmount>=2147483648f)throw new InvalidDataException("Native recovery amount exceeds signed I32");
+            amount=checked((uint)nativeAmount);
+        }
         return checked((uint)Math.Min(maximum,current+decimal.Floor(amount)));
     }
 }
