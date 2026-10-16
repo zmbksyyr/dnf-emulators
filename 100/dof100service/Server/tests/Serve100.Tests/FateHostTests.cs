@@ -648,8 +648,9 @@ internal static class FateHostTests
             var fixture=new Network{Store=store,Database=path,Sink=new(Path.Combine(folder,"frames.jsonl")),Definition=definition,FailResultSend=failResultSend};
             var catalog=new Catalog(definition);var towns=new LocalFateTownRoutes(new OrdinaryTowns(),catalog);
             fixture.Entry=new(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>fixture.Server.GamePort);
-            var routes=LocalFateBoxModule.Routes(LocalFateModule.Routes(LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalAssetsModule.Routes(fixture.Entry.Routes()))),catalog)
-                .Concat(LocalCommerceModule.Routes()),catalog)
+            var ordinary=LocalRevivalModule.Routes(LocalDungeonSettlementModule.Routes(LocalAssetsModule.Routes(fixture.Entry.Routes())))
+                .Concat(LocalCommerceModule.Routes());
+            var routes=LocalFateBoxModule.Routes(LocalFateModule.Routes(ordinary,catalog),catalog)
                 .Select(route=>new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new FailSendHandler(fixture,route.Value)));
             fixture.Server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),fixture.Sink,NullLogger.Instance,
                 ()=>

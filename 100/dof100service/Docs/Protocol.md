@@ -1,5 +1,15 @@
 # 协议与证据
 
+## 普通背包丢弃18
+
+class1/C2S18为`U32 L / protobuf L字节 / state U8`，总长`5+L`，没有原生应用填充。protobuf field2(varint)为容器，field3为重复条目，field4(varint)为上下文；每条field1/2/3/4依次为operation/slot/template/count。必须完整、字段不重复、无未知字段，限制64条、总包体4096字节。当前服务端只准入list0/context0/state0及operation1；0/2/3/4/5等其他操作不能借用此路径删除资产。
+
+2026-10-16实际城镇丢弃“生锈的青铜护肩”捕获23字节：`1200000010001A0C0801102B18CFD5E9BE012001200000`，表示普通背包43格、模板400190159、数量1、operation1。此前活动处理器强制按空16字节视图读取，导致长度异常断线。现非空完整条目交普通Commerce owner，原9字节/参考16字节空活动请求保持原合同；超范围业务拒绝保留连接。
+
+ACK18成功为`flag1 / U32 L / RETURN`：RETURN field1=list0、repeated field2为slot/count/operation三标量条目、field3=0。上述护肩向量为`010C00000008001206082B100118011800`。count是本次删除量，之后N13完整背包使用实际绝对数量。失败为`flag0 / U16 error0 / U32 L4 / 08001800`共11字节；消费者先读protobuf再检查成功flag，不能仅发三字节通用失败。错误0仅是已核完整默认失败路径，不代表所有具体业务提示文本均已匹配。
+
+客户端依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000：C18 sender RVA03B28BE0、条目赋值03B28FA6..03B2916D、serializer00151AB0；ACK18注册→033A49B0，RETURN serializer00151BF0、条目serializer00151C90、条目读取033A4BE0..033A4C8E及删除计划调用033A4ECA。参考服务端DLL951DED…的DeleteItemBodyBuilder及独立测试向量用于交叉核对字段映射，参考finalized32/16零尾不是本次原生请求填充。复用既有同哈希定向证据；本轮REA doctor没有生成有效诊断结果，没有获得新的Ghidra结果。原始材料留在仓库外，自动字节/SQL/TCP与客户端UI验收分开记录。
+
 原生金币扩充请求972、状态938与完整成功/失败尾见[金币扩充](Protocols/GoldExpansion.md)，基础4亿、八阶段最高12亿的资源与客户端证据由该页维护。
 
 ## 直升100胶囊507/action193

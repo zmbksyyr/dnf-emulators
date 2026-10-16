@@ -27,6 +27,11 @@ public static class LocalFateModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
+            // C18 also owns ordinary discard. Native entries with all four
+            // scalar fields require at least19 bytes; the existing9/native
+            // and16/reference empty activity forms retain their own owner.
+            if(packet.Opcode==18 && packet.Body.Length>16 && inner is not null)
+                return await inner.HandleAsync(packet,context,token);
             var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
             var definition=catalog.Definition;

@@ -34,7 +34,7 @@ public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
 public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
-public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
     public string Scene { get; init; }="";
@@ -95,6 +95,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefaultOrEmpty || avatarInput.Choices.Length>255 || avatarInput.Choices.Any(c=>c is null))
                 || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
                 || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
+                || commerce is LocalInventoryDiscardCommand discardInput && (discardInput.Rows.IsDefault || discardInput.Rows.Length>64 || discardInput.Rows.Any(r=>r is null))
                 || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
                 || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault
                 || commerce is LocalCashBuyCommand cashInput && (cashInput.Commodities.IsDefaultOrEmpty || cashInput.Commodities.Length>255
@@ -118,6 +119,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             switch(commerce)
             {
+                case LocalInventoryDiscardCommand discard:
+                    next=LocalInventoryDiscardRules.Plan(account,before,discard,templates);status=LocalCommerceStatus.InventoryDiscarded;break;
                 case LocalEquipmentRepairCommand repair:
                     next=LocalEquipmentRepairRules.Plan(account,before,repair,catalog);status=LocalCommerceStatus.EquipmentRepaired;break;
                 case LocalGoldExpansionCommand expansion:

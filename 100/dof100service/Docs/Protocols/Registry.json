@@ -6,11 +6,21 @@
       "Transport": "Game",
       "Direction": "C2S",
       "Class": 1,
+      "Opcode": 18,
+      "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
+      "Contract": "Docs/Protocol.md",
+      "Status": "IMPLEMENTED",
+      "Evidence": "Observed native23B ordinary shoulder discard, protobuf sender/RETURN consumer and reference vectors; nonempty entries use Commerce, native9/reference16 empty reports retain Fate; repaired UI pending"
+    },
+    {
+      "Transport": "Game",
+      "Direction": "C2S",
+      "Class": 1,
       "Opcode": 23,
       "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
       "Contract": "Docs/Modules/Equipment.md",
       "Status": "IMPLEMENTED",
-      "Evidence": "Eight-byte sender/consumer plus observed equipped/bag requests with FFFF default NPC context; current visible town repair merchant required; successful UI pending"
+      "Evidence": "Eight-byte sender/consumer plus observed equipped/bag requests with FFFF default NPC context; current visible town repair merchant required; single shoulder UI accepted at87 gold,48/48 and reselect; other UI pending"
     },
     {
       "Transport": "Game",

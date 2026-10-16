@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog
+public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
@@ -20,6 +20,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private readonly LocalPvfMagicSealCatalog _magicSeal;
     private readonly LocalPvfPotionCatalog _potions=new();
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
@@ -34,11 +35,16 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
             if(equipment && next.ContainsKey(id))_magicSeal.Prepare(id,definition,hash);
-            if(next.TryGetValue(id,out var prepared))_potions.Prepare(prepared,definition);
+            if(next.TryGetValue(id,out var prepared))
+            {
+                _potions.Prepare(prepared,definition);
+                if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
+            }
         }
         _templates=next.ToImmutable();return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
+    public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
