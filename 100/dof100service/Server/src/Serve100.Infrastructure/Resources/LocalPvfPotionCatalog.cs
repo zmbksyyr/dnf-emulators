@@ -12,7 +12,7 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
     {
         "name","name2","explain","basic explain","flavor text","grade","rarity","usable job","/usable job",
         "attach type","minimum level","maximum level","weight","price","value","icon","field image","stackable type",
-        "item group name","move wav","stack limit","hp recovery","mp recovery","cool time","cooltime group",
+        "item group name","move wav","stack limit","hp recovery","mp recovery","active status recovery","cool time","cooltime group",
         "expiration date","usable period","daily delete item","weekly delete item",
         "impossible contents","/impossible contents","item category","/item category"
     };
@@ -73,21 +73,34 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             return new(match.Groups[1].Value=="%",amount,duration);
         }
         var hp=Recovery("hp recovery");var mp=Recovery("mp recovery");
+        uint? statusRecovery=null;
+        if(script.Fields.Any(f=>f.Name=="active status recovery"))
+        {
+            // Parser052EE335 -> resource+BE8 -> instance+8E0 -> use03B13FA0.
+            // "any" is native18 and "myself" target0; the native loop keeps its
+            // exclusions and level checks. Do not equate "all", party targets,
+            // negative levels or a specific status with this verified branch.
+            var cure=Regex.Match(script.Section("active status recovery"),@"^`any`\s+(\d+)\s+`myself`$");
+            if(!cure.Success||!uint.TryParse(cure.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint level)
+                ||level>int.MaxValue||script.Section("stackable type")!="`[waste]` 0")
+                throw new InvalidDataException("Potion abnormal-status recovery requires the verified self/any ordinary-use contract");
+            statusRecovery=level;
+        }
         if(template.TemplateId==8)
         {
             // Factory039E35D0 ->039E71D1 installs the item8-specific vtable.
             // Its use035B5020 grants actor maxHP/maxMP * float0.3 for1000ms.
             // These constants come from code; do not infer missing effects from display text.
-            if(script.Section("stackable type")!="`[waste]` 0"||hp is not null||mp is not null)
+            if(script.Section("stackable type")!="`[waste]` 0"||hp is not null||mp is not null||statusRecovery is not null)
                 throw new InvalidDataException("Native built-in potion8 has an incompatible resource effect layout");
             hp=new(true,30,1000){NativeFloatPercent=true,NativeWideMaximum=true};
             mp=new(true,30,1000){NativeFloatPercent=true};
         }
         byte minimum=checked((byte)Number("minimum level",1,255)),maximum=checked((byte)Number("maximum level",255,255));
-        if(hp is null&&mp is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
+        if(hp is null&&mp is null&&statusRecovery is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
             throw new InvalidDataException("Potion has no recovery effect or its level qualification is inconsistent");
         return new(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
-        {AcquisitionTemplate=template};
+        {AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery};
     }
 }

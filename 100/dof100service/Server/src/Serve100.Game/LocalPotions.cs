@@ -11,7 +11,13 @@ public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint Durati
 }
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
     ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
-{public LocalItemTemplate? AcquisitionTemplate {get;init;}}
+{
+    public LocalItemTemplate? AcquisitionTemplate {get;init;}
+    // The matching client's ordinary use callback owns transient abnormal states
+    // in local delegated combat. This is a qualified native effect, not a saved
+    // server status list or a promise that every abnormal state can be removed.
+    public uint? NativeAnyStatusRecoveryLevel {get;init;}
+}
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
 {
@@ -49,7 +55,9 @@ public static class LocalPotionRules
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||definition.Hp is null&&definition.Mp is null||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
+            ||definition.Hp is null&&definition.Mp is null&&definition.NativeAnyStatusRecoveryLevel is null
+            ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
+            ||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
             ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
             ||character.Job>15||character.Level<definition.MinimumLevel||character.Level>definition.MaximumLevel
             ||(definition.UsableJobs&(1<<character.Job))==0||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
