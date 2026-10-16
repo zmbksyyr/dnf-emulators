@@ -148,7 +148,9 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                     builder.Services.AddSingleton<ILocalDungeonCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonCardRewardCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonPaidCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
-                    builder.Services.AddSingleton<ILocalDungeonPaidCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalGhentPremiumCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>()));
+                    builder.Services.AddSingleton<ILocalDungeonPaidCardRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentPremiumCardRewardCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalGhentSpecialRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
@@ -194,7 +196,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateRewardBoxCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalArcadeCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalEquipmentCraftCatalog>() : null,
-                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentSpecialRewardCatalog>() : null));
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentSpecialRewardCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentPremiumCardRewardCatalog>() : null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -338,7 +341,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalDungeonCardRewardCatalog? dungeonCards=null,LocalPlayerMailPolicy? mailPolicy=null,LocalDungeonPaidCardRewardCatalog? dungeonPaidCards=null,
     LocalCashAvatarCatalog? cashAvatars=null,LocalAwakeningMaterialDropCatalog? awakeningMaterials=null,
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
-    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null) : IHostedService
+    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
+    LocalGhentPremiumCardRewardCatalog? ghentPremium=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -408,6 +412,13 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 int specialItems=ghentSpecial.Prepare(nativeGhent.PreparedDefinitions());
                 log.LogInformation("LocalGhentSpecialRewardsReady Templates={Templates} DailyLimit={Limit} Hash={Hash} ClientUI=NOT_OBSERVED",
                     specialItems,ghentSpecial.GhentDailyLimit,ghentSpecial.Hash);
+            }
+            if(ghentPremium is not null)
+            {
+                if(dungeons is not LocalDungeonCatalog premiumDungeons)throw new InvalidOperationException("Ghent premium cards require prepared dungeons");
+                int premiumItems=ghentPremium.Prepare(premiumDungeons.PreparedDefinitions());
+                log.LogInformation("LocalGhentPremiumCardsReady Templates={Templates} ChancePer10000={Chance} Cost={Cost} Hash={Hash} ClientUI=NOT_OBSERVED",
+                    premiumItems,ghentPremium.Chance,ghentPremium.Cost,ghentPremium.Hash);
             }
             foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);

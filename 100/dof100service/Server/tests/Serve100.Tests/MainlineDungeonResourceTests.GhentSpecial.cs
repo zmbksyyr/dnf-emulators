@@ -77,7 +77,31 @@ internal static partial class MainlineDungeonResourceTests
             evidence.Add(new {Difficulty=difficulty,Weights=special.Weights(difficulty),SwordSoulPool=pool,DailyLimit=special.GhentDailyLimit,
                 Policy=LocalDungeonSpecialRewardRules.Policy,special.Hash,ClientUI="NOT_OBSERVED"});
         }
+        var premium=new LocalGhentPremiumCardRewardCatalog(resources,items,new GhentPremiumFallback());
+        Check.Equal(1,premium.Prepare(definitions));Check.Equal(500U,premium.Chance);Check.Equal(50000U,premium.Cost);
+        Check.True(premium.Weights.SequenceEqual(new[]{(2U,60000U),(3U,35000U),(4U,5000U)}));
+        foreach(byte difficulty in new byte[]{0,1})
+        {
+            var selected=dungeons.GetForCharacter(183,100000002,character,0,[],difficulty,0)!;bool found=false;
+            for(uint seed=0;seed<512;seed++)
+            {
+                var run=new LocalDungeonState(owner,1,character.Id,LocalDungeonPhase.Ready,183,[100000002],selected,seed)
+                    {RunId=owner,RewardLevel=100,DungeonCleared=true,Room=selected.Start};
+                var plan=premium.Plan(run,5);if(!plan.Surprise)continue;
+                found=true;Check.Equal(50000U,plan.Cost);Check.Equal(0U,plan.Gold);
+                var reward=plan.Items.Single();Check.Equal(10312874U,reward.Template.TemplateId);Check.True(reward.Count is >=2 and <=4);
+                LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+            }
+            Check.True(found);
+        }
+        evidence.Add(new{PremiumChance=premium.Chance,PremiumCost=premium.Cost,PremiumWeights=premium.Weights,PremiumHash=premium.Hash,
+            ProbabilityEvidence="Matching reference's four-column premium table uses ticket0..9999; not ground creation-rate semantics",ClientUI="NOT_OBSERVED"});
         File.WriteAllText(Path.Combine(Program.Work,"ghent-special-resource-evidence.json"),JsonSerializer.Serialize(evidence,new JsonSerializerOptions{WriteIndented=true}));
         return Task.CompletedTask;
+    }
+    private sealed class GhentPremiumFallback:ILocalDungeonPaidCardRewardCatalog
+    {
+        public string Hash=>new('F',64);
+        public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>new("ResourceTestFallback",Hash,0,0,[],"ordinary-not-tested");
     }
 }

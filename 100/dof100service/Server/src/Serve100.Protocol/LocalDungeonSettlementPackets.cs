@@ -99,6 +99,8 @@ public static class LocalDungeonSettlementPackets
         return w.Bytes();
     }
     public static byte[] FreeCard(bool paidRevealed=false)=>CardOwners(true,paidRevealed);
+    public const ushort SurpriseCardNotification=301;
+    public static byte[] SurpriseCard()=>[];
     public static byte[] EmptyPaidCard(bool freeRevealed=false)=>CardOwners(freeRevealed,true);
     public static byte[] PaidCardRejected(bool freeRevealed=false)
     {
