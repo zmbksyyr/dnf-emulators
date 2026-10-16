@@ -27,13 +27,23 @@ try {
     [IO.File]::WriteAllText((Join-Path $taskOutput 'config/local.example.json'),($taskExample|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     $taskInit="@echo off`r`nsetlocal`r`nif exist `"%~dp0config\local.json`" exit /b 0`r`ncopy /b `"%~dp0config\local.example.json`" `"%~dp0config\local.json`" >nul`r`nexit /b %errorlevel%`r`n"
     [IO.File]::WriteAllText((Join-Path $taskOutput 'init-config.bat'),$taskInit,[Text.UTF8Encoding]::new($false))
-    foreach($taskName in @('start-server','stop-server','capture-start')) {
-        $taskFlag=switch($taskName){'stop-server' {'--request-stop'} 'capture-start' {''} default {''}}
+    foreach($taskName in @('start-server','stop-server')) {
+        $taskFlag=switch($taskName){'stop-server' {'--request-stop'} default {''}}
         $taskBat="@echo off`r`nsetlocal`r`n`"%~dp0Serve100.Host.exe`" --root `"%~dp0.`" $taskFlag %*`r`nexit /b %errorlevel%`r`n"
         [IO.File]::WriteAllText((Join-Path $taskOutput ($taskName+'.bat')),$taskBat,[Text.UTF8Encoding]::new($false))
         $taskSh='#!/usr/bin/env bash'+"`n"+'set -euo pipefail'+"`n"+'task_root="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"'+"`n"+'exec "$task_root/Serve100.Host" --root "$task_root" '+$taskFlag+' "$@"'+"`n"
         [IO.File]::WriteAllText((Join-Path $taskOutput ($taskName+'.sh')),$taskSh,[Text.UTF8Encoding]::new($false))
     }
+    # Ship the paired client tools as self-contained programs: recipients need no SDK/runtime.
+    $taskLauncherOutput=Join-Path $taskOutput 'ClientTools/Launcher'
+    $taskResourceOutput=Join-Path $taskOutput 'ClientTools/ResourceCompatibility'
+    & dotnet publish (Join-Path $taskRoot 'ClientTools/Launcher/DNF100Launcher.csproj') -c Release -r $Rid --self-contained true --nologo -o $taskLauncherOutput
+    if($LASTEXITCODE -ne 0){throw 'Release client launcher publish failed'}
+    $taskLauncherHash=(Get-FileHash -LiteralPath (Join-Path $taskLauncherOutput 'DNF100Launcher.exe') -Algorithm SHA256).Hash
+    & dotnet publish (Join-Path $taskRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj') -c Release -r $Rid --self-contained true --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:DelegateLauncherSHA256=$taskLauncherHash" -p:DelegateResourcePathsExternal=true -o $taskResourceOutput
+    if($LASTEXITCODE -ne 0){throw 'Release resource compatibility publish failed'}
+    Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.ps1') -Destination $taskOutput
+    Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.bat') -Destination (Join-Path $taskOutput '一键启动.bat')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Docs/PublishedReadme.md') -Destination (Join-Path $taskOutput 'README.md')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'LICENSE_STATUS.md') -Destination $taskOutput
     [IO.Directory]::CreateDirectory((Join-Path $taskOutput 'Licenses'))|Out-Null

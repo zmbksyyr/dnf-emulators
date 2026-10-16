@@ -1,0 +1,182 @@
+﻿[CmdletBinding()]
+param(
+    [string]$Root = '',
+    [string]$ClientDirectory = '',
+    [switch]$SelectClient,
+    [switch]$CheckOnly,
+    [switch]$NonInteractive,
+    [switch]$Library,
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 90
+)
+$ErrorActionPreference = 'Stop'
+if (!$Root) { $Root = $PSScriptRoot }
+
+function Read-ReleaseJson([string]$Path) {
+    if ([IO.File]::Exists($Path)) { return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json) }
+    return $null
+}
+function Save-ReleaseJson([string]$Path, $Value) {
+    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    try {
+        [IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+        else { [IO.File]::Move($temporary, $Path) }
+    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}
+function Test-ReleasePath([string]$Left, [string]$Right) {
+    if (!$Left -or !$Right) { return $false }
+    return [string]::Equals([IO.Path]::GetFullPath($Left).TrimEnd('\','/'), [IO.Path]::GetFullPath($Right).TrimEnd('\','/'), [StringComparison]::OrdinalIgnoreCase)
+}
+function Quote-ReleaseArgument([string]$Value) {
+    if ($Value.Contains('"')) { throw '路径中不能包含双引号。' }
+    return '"' + ($Value -replace '(\\+)$','$1$1') + '"'
+}
+function Test-ReleaseClient([string]$Directory) {
+    if (!$Directory -or ![IO.Path]::IsPathRooted($Directory)) { return $false }
+    foreach ($name in @('DNF.exe','DNFBase.dll','TenProxy.dll','Script.pvf','sk.dat','dstr.dat','D3DX9_43.dll','fmodex64.dll')) {
+        if (![IO.File]::Exists((Join-Path $Directory $name))) { return $false }
+    }
+    foreach ($name in @('ImagePacks2','Music','SoundPacks')) {
+        if (![IO.Directory]::Exists((Join-Path $Directory $name))) { return $false }
+    }
+    return $true
+}
+function Select-ReleaseClient {
+    Add-Type -AssemblyName System.Windows.Forms
+    $dialog = New-Object Windows.Forms.FolderBrowserDialog
+    $dialog.Description = '请选择完整客户端目录（包含 DNF.exe、Script.pvf 和 ImagePacks2）'
+    $dialog.ShowNewFolderButton = $false
+    try {
+        if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { throw '已取消选择；未启动服务端或客户端。' }
+        return $dialog.SelectedPath
+    } finally { $dialog.Dispose() }
+}
+function Resolve-ReleaseClient([string]$Config, [string]$Explicit, [bool]$Select, [bool]$Quiet) {
+    if ($Explicit) {
+        $selected = [IO.Path]::GetFullPath($Explicit)
+        if (!(Test-ReleaseClient $selected)) { throw '指定目录不是完整客户端目录。' }
+        return $selected
+    }
+    $saved = Read-ReleaseJson $Config
+    if (!$Select -and $saved -and (Test-ReleaseClient ([string]$saved.ClientDirectory))) { return [string]$saved.ClientDirectory }
+    if ($Quiet) { throw '尚未选择有效客户端目录；请双击一键启动，或传入 -ClientDirectory。' }
+    while ($true) {
+        $selected = Select-ReleaseClient
+        if (Test-ReleaseClient $selected) { return [IO.Path]::GetFullPath($selected) }
+        [Windows.Forms.MessageBox]::Show('所选目录缺少客户端或资源文件，请选择包含 DNF.exe 的完整客户端目录。','客户端目录无效') | Out-Null
+    }
+}
+function Assert-ReleaseClientIdle([string]$Client) {
+    foreach ($record in @(Get-CimInstance Win32_Process -Filter "Name='DNF.exe'")) {
+        if (!$record.ExecutablePath) { throw '无法核对正在运行的 DNF.exe 路径，请先退出游戏后重试。' }
+        if (Test-ReleasePath $record.ExecutablePath (Join-Path $Client 'DNF.exe')) { throw '该客户端仍在运行，请先退出游戏，再双击一键启动。' }
+    }
+}
+function Get-ReleaseServer($Receipt, [string]$PackageRoot) {
+    if (!$Receipt -or !(Test-ReleasePath ([string]$Receipt.HostPath) (Join-Path $PackageRoot 'Serve100.Host.dll'))) { return $null }
+    $process = Get-Process -Id ([int]$Receipt.ProcessId) -ErrorAction SilentlyContinue
+    if (!$process) { return $null }
+    try {
+        if ($process.HasExited -or $process.StartTime.ToUniversalTime().Ticks -ne [long]$Receipt.StartedUtcTicks -or
+            !(Test-ReleasePath $process.MainModule.FileName (Join-Path $PackageRoot 'Serve100.Host.exe'))) { $process.Dispose(); return $null }
+        $record = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $process.Id)
+        # Exact executable, creation time and quoted root must all belong to this package.
+        $rootArgument = '--root ' + (Quote-ReleaseArgument $PackageRoot)
+        if (!$record -or ([string]$record.CommandLine).IndexOf($rootArgument, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
+            $process.Dispose(); return $null
+        }
+        return $process
+    } catch { $process.Dispose(); throw }
+}
+function Stop-ReleaseServer([string]$PackageRoot, $Receipt) {
+    $process = Get-ReleaseServer $Receipt $PackageRoot
+    if (!$process) { return }
+    try {
+        & (Join-Path $PackageRoot 'Serve100.Host.exe') --root $PackageRoot --request-stop
+        if ($LASTEXITCODE -ne 0) { throw '请求旧服务端正常关闭失败。' }
+        if (!$process.WaitForExit(30000)) { throw '旧服务端尚未完成保存和关闭；停止本次启动，请查看 runtime/logs。' }
+    } finally { $process.Dispose() }
+}
+function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]$Seconds) {
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $hostHash = (Get-FileHash -LiteralPath (Join-Path $PackageRoot 'Serve100.Host.dll') -Algorithm SHA256).Hash
+    do {
+        if ($Process.HasExited) { throw ('服务端启动失败，退出码：' + $Process.ExitCode + '；请查看 runtime/logs。') }
+        $ready = $null
+        try { $ready = Read-ReleaseJson (Join-Path $PackageRoot 'runtime/next-ready.json') } catch { } # Writer may still be completing the receipt.
+        if ($ready -and $ready.RunId -eq $RunId -and $ready.ProcessId -eq $Process.Id -and
+            $ready.StartedUtcTicks -eq $Process.StartTime.ToUniversalTime().Ticks -and
+            (Test-ReleasePath $ready.HostPath (Join-Path $PackageRoot 'Serve100.Host.dll')) -and
+            $ready.HostSha256 -eq $hostHash -and $ready.LocalEntry -and $ready.ChannelPort -eq 7001 -and $ready.GamePort -eq 10019) { return $ready }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw '等待当前服务端就绪超时；未启动客户端，请查看 runtime/logs。'
+}
+function Invoke-ReleaseStart {
+    $packageRoot = [IO.Path]::GetFullPath($Root).TrimEnd('\','/')
+    $runtime = Join-Path $packageRoot 'runtime'
+    [IO.Directory]::CreateDirectory($runtime) | Out-Null
+    $lease = $null
+    $server = $null
+    try {
+        try { $lease = [IO.File]::Open((Join-Path $runtime 'game-start.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+        catch { throw '本发布包的启动操作正在进行，请勿重复点击。' }
+        $clientConfig = Join-Path $packageRoot 'config/client.local.json'
+        $client = Resolve-ReleaseClient $clientConfig $ClientDirectory $SelectClient.IsPresent $NonInteractive.IsPresent
+        $launcher = Join-Path $packageRoot 'ClientTools/Launcher/DNF100Launcher.exe'
+        $resource = Join-Path $packageRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe'
+        foreach ($file in @($launcher,$resource,(Join-Path $packageRoot 'Serve100.Host.exe'))) {
+            if (![IO.File]::Exists($file)) { throw ('发布包不完整，缺少：' + $file) }
+        }
+        $bridge = Join-Path $runtime 'client-launch'
+        Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') @{
+            server=@{channelListen='127.0.0.1:7001';advertiseIp='127.0.0.1'}
+            protocol=@{showBootstrapChannel=$true;gameOuterToken='de509f65e9ccaae621cb7278fc2b8e6c';gameUpperHeader='server16';gameUpperBodyCodec='plaintext';gameUpperClientBodyCodec='plaintext'}
+            client=@{directory=$client;initialGamePort=0}
+        }
+        $arguments = @('--client-dir',$client,'--delegate-launcher',$launcher,'--project',$bridge,'--server-verified')
+        & $resource @arguments --check-only
+        if ($LASTEXITCODE -ne 0) { throw '客户端兼容检查失败；未保存新目录、未启动服务端，请查看 runtime/client-launch/runtime/logs。' }
+        # Commit the selection only after the paired tools and matching client pass validation.
+        Save-ReleaseJson $clientConfig @{Schema=1;ClientDirectory=$client}
+        if ($CheckOnly) { Write-Host '检查通过，客户端目录已保存；未启动游戏或服务端。'; return }
+        Assert-ReleaseClientIdle $client
+        $local = Join-Path $packageRoot 'config/local.json'
+        if (![IO.File]::Exists($local)) { [IO.File]::Copy((Join-Path $packageRoot 'config/local.example.json'), $local, $false) }
+        Stop-ReleaseServer $packageRoot (Read-ReleaseJson (Join-Path $runtime 'next-ready.json'))
+        $runId = [guid]::NewGuid().ToString('N')
+        Write-Host '正在启动服务端，请稍候……'
+        $server = Start-Process -FilePath (Join-Path $packageRoot 'Serve100.Host.exe') -ArgumentList ('--root ' + (Quote-ReleaseArgument $packageRoot) + ' --run-id ' + $runId + ' --bounded-console') -WorkingDirectory $packageRoot -WindowStyle Hidden -PassThru
+        try { $ready = Wait-ReleaseReady $packageRoot $server $runId $ReadyTimeoutSeconds }
+        catch {
+            $original = $_
+            $owned = @{HostPath=(Join-Path $packageRoot 'Serve100.Host.dll');ProcessId=$server.Id;StartedUtcTicks=$server.StartTime.ToUniversalTime().Ticks}
+            try { Stop-ReleaseServer $packageRoot $owned } catch { Write-Warning $_.Exception.Message }
+            throw $original
+        }
+        Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
+        $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}
+        $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+        if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $start.Verb = 'RunAs' }
+        $clientProcess = Start-Process @start
+        try {
+            # Wait only for the bounded compatibility helper, not its running game descendants.
+            if (!$clientProcess.WaitForExit(90000)) {
+                # This is the retained handle returned by Start-Process, never a name-based kill.
+                $clientProcess.Kill()
+                $clientProcess.WaitForExit()
+                throw '客户端兼容程序超时，已停止该启动程序；服务端保留运行，请退出可能已打开的游戏后重试。'
+            }
+            if ($clientProcess.ExitCode -ne 0) { throw '客户端启动失败；服务端保留运行，请查看 runtime/client-launch/runtime/logs。' }
+        } finally { $clientProcess.Dispose() }
+        Write-Host '启动完成。退出游戏后，可运行 stop-server.bat 关闭服务端。'
+    } finally {
+        if ($server) { $server.Dispose() }
+        if ($lease) { $lease.Dispose() }
+    }
+}
+if (!$Library) {
+    try { Invoke-ReleaseStart; exit 0 }
+    catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }
+}

@@ -55,7 +55,7 @@ Git 仓库不提供 `Script.pvf`，需自行提供与客户端一致的 PVF 文�
 
 双击根目录的[构建Release.bat](构建Release.bat)，或运行 `.\Tool\Commands\PUBLISH.bat`。脚本冻结当前源码，在临时隔离目录构建 Windows x64 自包含服务端，输出到 `dist/Server100-win-x64-时间戳/`，同时生成同名 ZIP 和 `.zip.sha256`。构建完成后显示路径；双击运行时窗口保留，便于查看成功或失败信息。
 
-构建机器需要 Git、.NET 10 SDK、NuGet 访问，以及本地 `Server/Data/Pvf/Script.pvf`。收件人无需安装 .NET，按包内 README 启停服务端。包内包含四个配套运行资源，不包含客户端、客户端工具、玩家存档、个人 `local.json` 或抓包。构建不启停现有服务，也不替换在线程序；未提交的当前源码会纳入快照并在发布身份中标记。详情见[程序包分发](Docs/Distribution.md)。
+构建机器需要 Git、.NET 10 SDK、NuGet 访问，以及本地 `Server/Data/Pvf/Script.pvf`。收件人无需安装 .NET，解压后双击包内“一键启动.bat”，首次选择客户端目录，后续直接启动服务端和游戏。包内包含四个配套运行资源及自包含客户端启动工具，不包含游戏客户端、玩家存档、个人配置或抓包工具。构建不启停现有服务，也不替换在线程序；未提交的当前源码会纳入快照并在发布身份中标记。详情见[程序包分发](Docs/Distribution.md)。
 
 ## 客户端测试插件
 

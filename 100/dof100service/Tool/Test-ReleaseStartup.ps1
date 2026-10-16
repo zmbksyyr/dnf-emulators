@@ -1,0 +1,138 @@
+﻿[CmdletBinding()]
+param([string]$Root = '')
+$ErrorActionPreference='Stop'
+if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
+$shell=Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
+$testRoot=Join-Path $Root ('Work/ReleaseStartupTests/'+[guid]::NewGuid().ToString('N')+'/发布 测试')
+[IO.Directory]::CreateDirectory($testRoot)|Out-Null
+. (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Root $Root -Library
+function Assert($Condition,[string]$Message){if(!$Condition){throw $Message}}
+function Must-Fail([scriptblock]$Action,[string]$Message){$failed=$false;try{& $Action}catch{$failed=$true};Assert $failed $Message}
+$testServer=$null
+try {
+    foreach($relative in @('Tool/Release/Start-Game.ps1','Tool/Publish-Original.ps1')){
+        $file=Join-Path $Root $relative
+        $tokens=$null;$errors=$null
+        [void][Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
+        Assert ($errors.Count -eq 0) ('Windows PowerShell parser: '+$relative)
+        $bytes=[IO.File]::ReadAllBytes($file)
+        Assert ($bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191) ('Missing UTF-8 BOM: '+$relative)
+    }
+    $client=Join-Path $testRoot '客户端'
+    [IO.Directory]::CreateDirectory($client)|Out-Null
+    foreach($name in @('DNF.exe','DNFBase.dll','TenProxy.dll','Script.pvf','sk.dat','dstr.dat','D3DX9_43.dll','fmodex64.dll')){[IO.File]::WriteAllText((Join-Path $client $name),'fixture')}
+    foreach($name in @('ImagePacks2','Music','SoundPacks')){[IO.Directory]::CreateDirectory((Join-Path $client $name))|Out-Null}
+    $config=Join-Path $testRoot 'config/client.local.json'
+    Must-Fail {Resolve-ReleaseClient $config '' $false $true} 'First noninteractive launch must require a path'
+    $script:pickerCalls=0
+    function Select-ReleaseClient {$script:pickerCalls++;return $client}
+    Assert ((Resolve-ReleaseClient $config '' $false $false) -eq $client) 'First launch must choose client'
+    Assert ($script:pickerCalls -eq 1) 'Picker not used on first launch'
+    Save-ReleaseJson $config @{Schema=1;ClientDirectory=$client}
+    Assert ((Resolve-ReleaseClient $config '' $false $false) -eq $client) 'Saved client must be reused'
+    Assert ($script:pickerCalls -eq 1) 'Saved client unexpectedly opened picker'
+    [void](Resolve-ReleaseClient $config '' $true $false)
+    Assert ($script:pickerCalls -eq 2) 'Explicit reselection did not use picker'
+    Save-ReleaseJson $config @{Schema=1;ClientDirectory=(Join-Path $testRoot 'missing')}
+    [void](Resolve-ReleaseClient $config '' $false $false)
+    Assert ($script:pickerCalls -eq 3) 'Invalid saved directory did not use picker'
+    $before=[IO.File]::ReadAllText($config)
+    function Select-ReleaseClient {throw 'Synthetic cancel'}
+    Must-Fail {Resolve-ReleaseClient $config '' $false $false} 'Cancel must fail'
+    Assert ([IO.File]::ReadAllText($config) -eq $before) 'Cancel changed saved configuration'
+    Must-Fail {Resolve-ReleaseClient $config (Join-Path $testRoot 'missing') $false $true} 'Incomplete client accepted'
+    function Get-CimInstance {param($ClassName,$Filter) return [pscustomobject]@{ExecutablePath=(Join-Path $client 'DNF.exe')}}
+    Must-Fail {Assert-ReleaseClientIdle $client} 'Running matching client accepted'
+    Remove-Item Function:Get-CimInstance
+    Copy-Item -LiteralPath (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Destination $testRoot
+    [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/Launcher'))|Out-Null
+    [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/ResourceCompatibility'))|Out-Null
+    [IO.File]::WriteAllText((Join-Path $testRoot 'ClientTools/Launcher/DNF100Launcher.exe'),'fixture')
+    [IO.File]::WriteAllText((Join-Path $testRoot 'Serve100.Host.dll'),'fixture')
+    [IO.File]::WriteAllText((Join-Path $testRoot 'config/local.example.json'),'{}')
+    $fixture=@'
+using System;
+using System.IO;
+using System.Diagnostics;
+using System.Threading;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Web.Script.Serialization;
+public static class ReleaseFixture {
+    public static int Main(string[] args) {
+        string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        if (Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)=="DNF100ResourceLauncher.exe") {
+            root=Path.GetFullPath(Path.Combine(root,"../.."));
+            if(File.Exists(Path.Combine(root,"fail-check")))return 7;
+            if(!args.Contains("--check-only")) {
+                if(!File.Exists(Path.Combine(root,"runtime/next-ready.json")))return 8;
+                File.AppendAllText(Path.Combine(root,"client-launched"),"launched\n");
+            }
+            return 0;
+        }
+        for(int i=0;i<args.Length-1;i++)if(args[i]=="--root")root=args[i+1];
+        string runtime=Path.Combine(root,"runtime");Directory.CreateDirectory(runtime);
+        string stop=Path.Combine(runtime,"stop.request");
+        if(args.Contains("--request-stop")){File.WriteAllText(stop,"stop");return 0;}
+        if(File.Exists(stop))File.Delete(stop);
+        if(File.Exists(Path.Combine(root,"fail-server")))return 9;
+        string run="";for(int i=0;i<args.Length-1;i++)if(args[i]=="--run-id")run=args[i+1];
+        using(var p=Process.GetCurrentProcess())using(var sha=SHA256.Create()) {
+            string host=Path.Combine(root,"Serve100.Host.dll");
+            var row=new {RunId=run,ProcessId=p.Id,StartedUtcTicks=p.StartTime.ToUniversalTime().Ticks,HostPath=host,
+                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,ChannelPort=7001,GamePort=10019};
+            File.WriteAllText(Path.Combine(runtime,"next-ready.json"),new JavaScriptSerializer().Serialize(row));
+        }
+        DateTime deadline=DateTime.UtcNow.AddSeconds(90);
+        while(!File.Exists(stop)&&DateTime.UtcNow<deadline)Thread.Sleep(50);
+        return 0;
+    }
+}
+'@
+    Add-Type -TypeDefinition $fixture -ReferencedAssemblies @('System.Core','System.Web.Extensions') -OutputAssembly (Join-Path $testRoot 'Serve100.Host.exe') -OutputType ConsoleApplication
+    Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $testRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe')
+    $entry=Join-Path $testRoot 'Start-Game.ps1'
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -ClientDirectory $client -CheckOnly -NonInteractive
+    Assert ($LASTEXITCODE -eq 0) 'Check-only failed'
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/next-ready.json'))) 'Check-only started server'
+    $lease=[IO.File]::Open((Join-Path $testRoot 'runtime/game-start.lock'),'OpenOrCreate','ReadWrite','None')
+    try {
+        & $shell -NoProfile -STA -File $entry -Root $testRoot -CheckOnly -NonInteractive
+        Assert ($LASTEXITCODE -ne 0) 'Concurrent startup was not rejected'
+    } finally {$lease.Dispose()}
+    $before=[IO.File]::ReadAllText($config)
+    [IO.File]::WriteAllText((Join-Path $testRoot 'fail-check'),'fail')
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -ClientDirectory $client -CheckOnly -NonInteractive
+    Assert ($LASTEXITCODE -ne 0) 'Rejected compatibility check reported success'
+    Assert ([IO.File]::ReadAllText($config) -eq $before) 'Rejected compatibility check changed saved config'
+    [IO.File]::Delete((Join-Path $testRoot 'fail-check'))
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    Assert ($LASTEXITCODE -eq 0) 'First orchestrated startup failed'
+    $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
+    $testServer=Get-ReleaseServer $ready $testRoot
+    Assert ($null -ne $testServer) 'Current server identity was not recognized'
+    Must-Fail {Wait-ReleaseReady $testRoot $testServer 'wrong-run-id' 1} 'Stale readiness was accepted'
+    Assert ([IO.File]::Exists((Join-Path $testRoot 'client-launched'))) 'Client helper not invoked after readiness'
+    $oldPid=$testServer.Id
+    $foreignRoot=Join-Path $testRoot 'foreign'
+    Assert ($null -eq (Get-ReleaseServer $ready $foreignRoot)) 'Foreign root accepted'
+    $bad=$ready|Select-Object *;$bad.StartedUtcTicks=1
+    Assert ($null -eq (Get-ReleaseServer $bad $testRoot)) 'Stale PID creation time accepted'
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    Assert ($LASTEXITCODE -eq 0) 'Repeated orchestrated startup failed'
+    Assert ($testServer.HasExited) 'Previous server was not shut down before replacement'
+    $testServer.Dispose();$testServer=$null
+    $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
+    Assert ($ready.ProcessId -ne $oldPid) 'Repeat launch reused the previous process'
+    Stop-ReleaseServer $testRoot $ready
+    [IO.File]::WriteAllText((Join-Path $testRoot 'fail-server'),'fail')
+    $before=[IO.File]::ReadAllText((Join-Path $testRoot 'client-launched'))
+    & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
+    Assert ($LASTEXITCODE -ne 0) 'Server failure reported success'
+    Assert ([IO.File]::ReadAllText((Join-Path $testRoot 'client-launched')) -eq $before) 'Client launched after server failure'
+    Write-Host ('PASS: Release selection, cancellation, validation, saved path, startup ordering, restart, identity and failure boundaries. Evidence: '+$testRoot)
+} finally {
+    if($testServer){$testServer.Dispose()}
+    $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
+    if($ready){Stop-ReleaseServer $testRoot $ready}
+}
