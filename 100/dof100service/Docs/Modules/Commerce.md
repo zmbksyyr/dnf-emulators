@@ -16,7 +16,9 @@ DPL任务完成券礼盒490016727的七个奖励已纳入完整普通获取模�
 
 区域等级、need quest 的 AND、need quest or 的 OR、except quest 及已完成 phase 复用城镇目录解析。完成标志必须非零，Active 或目标剩余0不等于完成；多个 completed quest 按原生键序最后命中项选图，不取最大的 phase Index。阶段豁免场景复用原有清单。没有完成阶段时，未知 by-event 状态仅准许默认与可能变体中共同存在的 NPC；depend-townarea-event 必须先有原生事件条目，而本服尚无 NOTI589 发布者，按未激活处理。未知条件、缺失地图和未支持的放置形式不授予该场景交易资格。
 
-隐藏目录与 quest `[npc visibility]` 共同约束交易。已接入 accept/clear 的可判定事实；accept-hide 在任务完成后仍保守保持拒绝，不因 Active 被移除就假定历史隐藏效果已撤销；clearable、quest sequence、升级替换、动态触发、旧式 visible-npc 动作和未知 token 所关联的商人保守拒绝。多个可适用效果冲突时隐藏优先，这是服务端的保守政策，并非已证明客户端所有事件的历史优先顺序。地图 import 仅记录缺口，不凭缺失导入文件推断额外 NPC。启动输出 `LocalTownCommerceReady`、`LocalTownCommerceSceneGap` 和 `LocalTownCommerceMerchantGap`，可分别查看目录规模与未接入原因。
+隐藏目录与 quest `[npc visibility]` 共同约束交易。已接入 accept/clear 的可判定事实；accept-hide 在任务完成后仍保留，只有已完成的明确show动作才可能恢复。准备阶段按`pre required quest`证明任务先后：块之间为OR、块内为AND，只有所有可选前置路径都要求先经过隐藏任务时，后继任务的clear-show才覆盖该旧hide；不按任务编号或索引遍历顺序猜测时间。同一任务的clear-show可覆盖accept-hide，同一clear边界的矛盾动作仍拒绝。隐藏任务或恢复任务仍Active、无关任务冲突、循环、缺失/不明前置、超出证明预算以及clearable、quest sequence、升级替换、动态触发、旧式visible-npc动作和未知token继续保持拒绝。前置证明只在启动准备期执行，发布后仅查询冻结的覆盖关系；不在请求或事务中解析资源。这是本服从已保存任务事实重建显隐的规则，不代表已经还原所有原生事件历史。地图import仅记录缺口，不凭缺失导入文件推断额外NPC。启动输出`LocalTownCommerceReady`、`LocalTownCommerceSceneGap`和`LocalTownCommerceMerchantGap`，可分别查看目录规模与未接入原因。
+
+当前克伦特26在3254「被带走的俩人」接受及完成时隐藏，3280「两国和解」完成时重新显示。资源中3280沿26步单前置链要求先完成3254；完成两者后不再被早期隐藏永久拦截，尚未完成3280仍拒绝。实际Town41/Area1地图资格、任务3223、当前owner和物品资格照常检查，不能只凭恢复任务完成在其他区域交易或打造。
 
 本版真实 PVF 扫描92城镇、462区域，登记165个商人、129组商店网络身份绑定，其中40条地图 NPC 引用共用商店。登记不表示绕过下述剧情和动态可见性限制。已验证西海岸 Town40/Area1 卡坤11/shop4（等级17、完成3156），Area4 修理机317/shop95（等级24、完成3194），Area7 修理机317/shop95（等级17、完成3161）及 Area3 达芙妮30/shop33（等级17、完成3159）；实际阶段图使用100000425/shop400000106时按该图绑定切换，不继续授予旧修理机资格。克洛诺斯岛地图 NPC354 也引用shop95，实际购买/出售应验证网络NPC317/shop95，再反查该区可见的354，不能要求地图必须放置317。商品价格由资源决定。达芙妮20种普通徽章沿用既有完整实例支持，礼包、升级券、装扮或特殊货币不因补齐商人目录而变成普通物品。
 

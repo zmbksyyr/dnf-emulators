@@ -38,6 +38,12 @@ internal static class EquipmentCraftResourceTests
             {Quests=character.Gameplay.Quests with {Cleared=character.Gameplay.Quests.Cleared.Add(3223,1)}}};
         commerce.RequireCraft(modern,LocalEquipmentCraftMethod.Amplify,26);
         commerce.RequireCraft(modern,LocalEquipmentCraftMethod.Amplify,-1);
+        var restored=modern with {Gameplay=modern.Gameplay with {Quests=modern.Gameplay.Quests with
+            {Cleared=modern.Gameplay.Quests.Cleared.Add(3254,1).Add(3280,1)}}};
+        commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,26);
+        commerce.RequireCraft(restored,LocalEquipmentCraftMethod.Amplify,-1);
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(restored with {Gameplay=restored.Gameplay with
+            {Quests=restored.Gameplay.Quests with {Cleared=restored.Gameplay.Quests.Cleared.SetItem(3280,0)}}},LocalEquipmentCraftMethod.Amplify,26));
         Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Town=41,Area=1},LocalEquipmentCraftMethod.Amplify,26));
         Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(modern with {Area=0},LocalEquipmentCraftMethod.Amplify,26));
         var shonan=character with {Town=11,Area=1};
