@@ -41,7 +41,7 @@ public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,RetiredWindow }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body);
@@ -337,6 +337,19 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
             if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+            // Native C42 can finish returning before the old result window's
+            // empty C69/C70 callbacks arrive. They cannot reopen a retired UI.
+            // Still fence the actual durable owner/revisions; no receipt, reward,
+            // ACK or state publication belongs to this read-only retirement.
+            if(command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand
+                && account.Phase==LocalEntryPhase.TownReady && run==LocalDungeonState.Empty
+                && old is {ResultSent:true} && old.RunId!=Guid.Empty
+                && old.Owner==account.OwnerGuid && old.Epoch==account.Epoch && old.CharacterId==account.Selected?.Id)
+            {
+                var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
+                return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.RetiredWindow,
+                    account,run,old,currentAssets,Reason:"Late card-window callback after committed town return"));
+            }
             if(tryPending && (pending is null || pending.Confirmations.IsDefaultOrEmpty))
                 return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"NoPending");
             if(!tryPending && !run.Current(account))throw new LocalEntryLeaseException();
