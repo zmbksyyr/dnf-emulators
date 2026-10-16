@@ -10,7 +10,7 @@
 
 全部来源先预检，再通过既有资产prepared事务一次扣除；部分堆叠保留UID、属性和核心，整件移除，不创建地面掉落、不退金币、不改其他容器或成长。失败完整回滚；未知COMMIT沿共同存储合同退休owner，重连读取实际持久化结果。成功ACK18携带本次删除数量，随后N13投影绝对背包；业务拒绝发送消费者必需的完整失败外壳，保留连接。同连接即时相同序号/内容且revision未变化时只重放已提交结果；协议没有跨连接的稳定操作ID，不宣称帧序号提供永久幂等，也不自动重试已提交删除。
 
-入口：[请求与回调](../../Server/src/Serve100.Protocol/LocalInventoryDiscardPackets.cs)、[规则](../../Server/src/Serve100.Game/LocalInventoryDiscard.cs)、[冻结PVF许可](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfInventoryDiscard.cs)。字节依据见[丢弃协议](../Protocol.md#普通背包丢弃18)。`InventoryDiscardTests`覆盖独立字节、允许/拒绝、SQLite回滚和恢复、真实TCP及活动路由组合。客户端实际丢弃和重新选角待用户验收，不能用发送成功代替画面及保存确认。
+入口：[请求与回调](../../Server/src/Serve100.Protocol/LocalInventoryDiscardPackets.cs)、[规则](../../Server/src/Serve100.Game/LocalInventoryDiscard.cs)、[冻结PVF许可](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfInventoryDiscard.cs)。字节依据见[丢弃协议](../Protocol.md#普通背包丢弃18)。`InventoryDiscardTests`覆盖独立字节、允许/拒绝、SQLite回滚和恢复、真实TCP及活动路由组合。2026-10-16用户确认“生锈的青铜护肩”已成功丢弃，重新选角后仍保持删除且没有断线；本次单件装备删除验收通过，堆叠指定数量及批量仍待游戏内验收，不能用发送成功代替画面及保存确认。
 
 ## 一份资产事实
 

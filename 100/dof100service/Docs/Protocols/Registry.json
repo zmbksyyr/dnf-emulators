@@ -10,7 +10,7 @@
       "Implementation": "Server/src/Serve100.Host/LocalCommerceModule.cs",
       "Contract": "Docs/Protocol.md",
       "Status": "IMPLEMENTED",
-      "Evidence": "Observed native23B ordinary shoulder discard, protobuf sender/RETURN consumer and reference vectors; nonempty entries use Commerce, native9/reference16 empty reports retain Fate; repaired UI pending"
+      "Evidence": "Observed native23B ordinary shoulder discard, protobuf sender/RETURN consumer and reference vectors; nonempty entries use Commerce, native9/reference16 empty reports retain Fate; single shoulder deletion, reselect persistence and no disconnect accepted by user; stack/batch UI pending"
     },
     {
       "Transport": "Game",
