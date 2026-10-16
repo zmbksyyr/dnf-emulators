@@ -290,6 +290,10 @@ internal static class TownRouteCatalogTests
 
     private const string CatalogWarpXui = """
         <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn0" townIndex="NUM:38" areaIndex="NUM:5" requireLevel="NUM:60" clearQuest="NUM:0" townXPos="NUM:530" townYPos="NUM:237" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn1" townIndex="NUM:40" areaIndex="NUM:4" requireLevel="NUM:50" clearQuest="NUM:0" townXPos="NUM:506" townYPos="NUM:268" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn5" townIndex="NUM:76" areaIndex="NUM:0" requireLevel="NUM:95" clearQuest="NUM:12121" townXPos="NUM:1040" townYPos="NUM:320" townAreaWidth="NUM:20" townAreaHeight="NUM:20" />
+        <CNButton ID="STR:TeleportBtn7" townIndex="NUM:125" areaIndex="NUM:0" requireLevel="NUM:100" clearQuest="NUM:8717" townXPos="NUM:500" townYPos="NUM:330" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
         <CNButton ID="STR:TeleportBtn3" townIndex="NUM:39" areaIndex="NUM:2" requireLevel="NUM:40" clearQuest="NUM:0" townXPos="NUM:355" townYPos="NUM:204" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:23" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
@@ -310,6 +314,10 @@ internal static class TownRouteCatalogTests
         f.Add(117, 1, "menu_teaching", Ordinary("340 341 100 50 117 2", "1045 163 50 100 38 1"), Permission("[need level]\n17\n"));
         f.Add(117, 2, "menu_teaching_inner", Ordinary("0 0 1 1 117 1"), Permission("[need level]\n17\n"));
         f.Add(117, 3, "menu_teaching_dungeon", Ordinary(), Permission("[need level]\n95\n"), "`[dungeon gate]` 202");
+        f.Add(38, 5, "menu_death_valley", Ordinary(), Permission("[need level]\n1\n"+Quests("need quest",3280)));
+        f.Add(40, 4, "menu_harbor", Ordinary(), Permission("[need level]\n24\n"+Quests("need quest",3194)));
+        f.Add(76, 0, "menu_airship", Ordinary(), Permission("[need level]\n95\n"+Quests("need quest",12121)));
+        f.Add(125, 0, "menu_miang", Ordinary(), Permission("[need level]\n100\n"+Quests("need quest",8717)));
         return f.Parse(menu ? CatalogWarpXui : null);
     }
 
