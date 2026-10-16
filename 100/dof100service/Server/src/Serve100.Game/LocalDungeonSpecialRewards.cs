@@ -1,0 +1,98 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalDungeonSpecialItemReward(LocalItemTemplate Template,uint Count,LocalItemAttributes Attributes,
+    ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
+public sealed record LocalDungeonSpecialRewardPlan(string Policy,string ResourceHash,long Day,byte Limit,byte Ordinal,
+    uint Container,ImmutableArray<LocalDungeonSpecialItemReward> Items);
+public interface ILocalDungeonSpecialRewardCatalog
+{
+    byte GhentDailyLimit { get; }
+    LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now);
+}
+/// <summary>Each granted special card owns one immutable daily ordinal and the same
+/// transaction/actual grant identities as its free-card receipt. No mutable second wallet.</summary>
+public static class LocalDungeonSpecialRewardRules
+{
+    public const uint Ghent=100000002;
+    public const string Policy="LocalGhentResourceSpecial/v1";
+    public const string FreeVersion="local100-free-special/v1";
+    public static string Key(long day,byte ordinal)=>$"dungeon-special:{Ghent}:{day}:{ordinal}";
+
+    public static void Validate(LocalDungeonSpecialRewardPlan plan)
+    {
+        if(plan.Policy!=Policy||plan.ResourceHash is not {Length:64}||plan.ResourceHash.Any(c=>!Uri.IsHexDigit(c))
+            ||plan.Day<20000101||plan.Limit is 0 or >32||plan.Ordinal>plan.Limit||plan.Items.IsDefault
+            ||plan.Items.Length>16||plan.Ordinal==0&&(plan.Container!=0||!plan.Items.IsEmpty)
+            ||plan.Ordinal!=0&&(plan.Container==0||plan.Items.IsEmpty))
+            throw new InvalidDataException("Special card lacks its bounded frozen resource/day qualification");
+        foreach(var item in plan.Items)
+        {
+            if(item is null||item.Template is null||!LocalItemRules.ValidTemplate(item.Template)||item.Count is 0 or >1000000
+                ||item.Template.FateCollection||item.Template.AccountCommonInventory
+                ||item.Raw119.IsDefault||item.Detail.IsDefault
+                ||!LocalItemRules.SupportedNew(new(Guid.Empty,item.Template,item.Count,0,item.Template.FirstBagSlot,
+                    item.Attributes,item.Raw119,item.Detail)))
+                throw new InvalidDataException("Special card contains an unsupported complete item instance");
+        }
+    }
+
+    public static void ValidateGrants(LocalDungeonSpecialRewardPlan? plan,ImmutableArray<LocalAssetGrantResult> grants)
+    {
+        if(grants.IsDefault)throw new InvalidDataException("Special-card actual grants are absent");
+        if(plan is null)
+        {
+            if(!grants.IsEmpty)throw new InvalidDataException("Legacy gold-only card acquired unexpected items");
+            return;
+        }
+        Validate(plan);
+        var expected=plan.Items.GroupBy(row=>row.Template.TemplateId)
+            .ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
+        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0||grant.Granted==0
+                ||!expected.ContainsKey(grant.TemplateId)
+                ||!LocalSharedMaterialRules.GrantSlot(plan.Items.First(row=>row.Template.TemplateId==grant.TemplateId).Template,grant.Slot))
+            ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
+            ||grants.GroupBy(grant=>grant.TemplateId).Count()!=expected.Count
+            ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(grant=>(long)grant.Granted)!=expected[group.Key]))
+            throw new InvalidDataException("Special card differs from the transaction's complete actual grants");
+    }
+
+    public static byte Used(LocalAssetsSnapshot assets,long day)
+    {
+        int used=0;bool gap=false;
+        for(int ordinal=1;ordinal<=byte.MaxValue;ordinal++)
+        {
+            string key=Key(day,(byte)ordinal);
+            if(!assets.Receipts.TryGetValue(key,out var counter)){gap=true;continue;}
+            if(gap)throw new InvalidDataException("Special-card daily ordinals have a gap");
+            LocalDungeonFreeCardReceiptInput input;
+            try{input=JsonSerializer.Deserialize<LocalDungeonFreeCardReceiptInput>(counter.Input)
+                ??throw new InvalidDataException("Special-card counter input is absent");}
+            catch(JsonException error){throw new InvalidDataException("Special-card counter input is malformed",error);}
+            if(input.Version!=FreeVersion||input.CharacterId!=assets.CharacterId||input.RunId==Guid.Empty
+                ||input.Owner==Guid.Empty||input.Epoch<=0||input.Member!=0||input.Reward is null||input.Reward.Gold==0
+                ||input.SpecialReward is not {} plan||plan.Day!=day||plan.Ordinal!=ordinal
+                ||counter.Key!=key||counter.Revision<=0||counter.Revision>assets.Revision
+                ||JsonSerializer.Serialize(input)!=counter.Input)
+                throw new InvalidDataException("Special-card daily counter conflicts with its source");
+            var source=LocalDungeonState.Empty with {Owner=input.Owner,Epoch=input.Epoch,CharacterId=input.CharacterId,RunId=input.RunId};
+            string freeKey=LocalDungeonSettlementRules.FreeCardKey(source);
+            if(input.ResultKey!=LocalDungeonSettlementRules.ResultKey(source))
+                throw new InvalidDataException("Special-card daily counter refers to a different settlement");
+            if(!assets.Receipts.TryGetValue(freeKey,out var free)
+                ||!LocalItemRules.SameReceipt(counter with {Key=freeKey},free))
+                throw new InvalidDataException("Special-card daily counter lacks its jointly committed free card");
+            ValidateGrants(plan,counter.Grants);used++;
+        }
+        return checked((byte)used);
+    }
+
+    public static ImmutableArray<LocalAssetGrant> Grants(LocalDungeonSpecialRewardPlan? plan)
+    {
+        if(plan is null)return [];
+        Validate(plan);
+        return plan.Items.Select(item=>new LocalAssetGrant(item.Template,item.Count,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
+    }
+}

@@ -1,0 +1,268 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+/// <summary>Ghent's daily special-card source is separate from ordinary monster
+/// drops. Resource weights are relative weights; no guessed smart-drop denominator.</summary>
+public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    : ILocalDungeonSpecialRewardCatalog
+{
+    private sealed record Choice(uint Id,uint Weight,uint Count);
+    private sealed record Container(uint Id,bool Smart,ImmutableArray<ImmutableArray<Choice>> Groups);
+    private sealed record Gear(string Path,LocalItemTemplate Template);
+    private sealed record Preference(string Weapon,string Armor);
+    private sealed record Snapshot(byte Limit,string Hash,ImmutableDictionary<byte,LocalDungeonDefinition> Definitions,
+        ImmutableDictionary<byte,ImmutableArray<Choice>> Rows,ImmutableDictionary<uint,Container> Containers,
+        ImmutableDictionary<uint,LocalItemTemplate> Templates,ImmutableArray<Gear> Smart,ImmutableArray<Gear> Common,
+        ImmutableDictionary<(byte Job,byte Grow),Preference> Preferences);
+    private Snapshot? _snapshot;
+    public byte GhentDailyLimit=>_snapshot?.Limit??0;
+    public string Hash=>_snapshot?.Hash??throw new InvalidOperationException("Ghent special rewards were not prepared");
+    internal ImmutableArray<(uint Container,uint Weight)> Weights(byte difficulty)
+        =>_snapshot!.Rows[difficulty].Select(row=>(row.Id,row.Weight)).ToImmutableArray();
+    internal ImmutableArray<uint> SmartPool(byte job,byte grow)
+        =>Pool(_snapshot!,job,grow).Select(row=>row.Template.TemplateId).ToImmutableArray();
+    private static readonly string[] Jobs=["SWORDMAN","FIGHTER","GUNNER","MAGE","PRIEST","AT GUNNER","THIEF",
+        "AT FIGHTER","AT MAGE","DEMONIC SWORDMAN","CREATOR MAGE","AT SWORDMAN","KNIGHT","DEMONIC LANCER","AT PRIEST","GUN BLADER"];
+
+    public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        var prepared=definitions.Where(row=>row.Id==LocalDungeonSpecialRewardRules.Ghent).ToImmutableDictionary(row=>row.MazeIndex);
+        if(prepared.IsEmpty)return 0;
+        var sources=new List<string>{LocalDungeonSpecialRewardRules.Policy};
+        string Read(string path)
+        {
+            string text=resources.ReadText(path,1024*1024);
+            sources.Add(path);sources.Add(resources.Probe(path).Sha256);sources.Add(text);return text;
+        }
+        string special=Read("etc/dungeonspecialreward.etc");
+        string block=LocalGameplayResourceText.Blocks(special,"dungeon")
+            .Single(row=>Regex.IsMatch(row,@"^\s*100000002\s"));
+        int[] values=Numbers(block);
+        if(values.Length<4||values[1]!=0||values[2] is <1 or >32||values[3]!=0)
+            throw new InvalidDataException("Ghent special reward aliases/limit/cycle are unsupported");
+        byte limit=(byte)values[2];var rows=new Dictionary<byte,List<Choice>>();
+        for(int at=4;at<values.Length;)
+        {
+            if(values.Length-at<6)throw new InvalidDataException("Ghent special reward row is truncated");
+            int id=values[at++],kind=values[at++],difficulty=values[at++],weight=values[at++],notice=values[at++],count=values[at++];
+            if(id<=0||kind is <0 or >5||difficulty is <0 or >4||weight<=0||notice is <0 or >2||count!=1)
+                throw new InvalidDataException("Ghent special reward row changed its supported grammar");
+            if(kind==1)
+            {
+                if(at==values.Length||values[at++]!=0)throw new InvalidDataException("Ghent party-kind row is unsupported");
+            }
+            // Privilege and weekly rows have different entitlement owners.
+            if(kind!=0)continue;
+            if(!prepared.Values.All(def=>def.SelectableDifficulties.Contains((byte)difficulty)))
+                throw new InvalidDataException("Ghent special reward difficulty is not admitted by its guide");
+            if(!rows.TryGetValue((byte)difficulty,out var pool))rows[(byte)difficulty]=pool=[];
+            pool.Add(new((uint)id,(uint)weight,1));
+        }
+        if(!prepared.Values.All(def=>def.SelectableDifficulties.All(rows.ContainsKey)))
+            throw new InvalidDataException("Ghent special rewards lack an admitted difficulty");
+        var stackable=resources.ReadCommerceIndex("stackable");var equipment=resources.ReadCommerceIndex("equipment");
+        var templates=new Dictionary<uint,LocalItemTemplate>();
+        LocalItemTemplate Template(uint id,bool gear)
+        {
+            if(templates.TryGetValue(id,out var existing))return existing;
+            string path=(gear?equipment:stackable).Entries[id];string text=Read(path);
+            string random=LocalGameplayResourceText.Section(text,"random option").Trim();
+            if(random.Length>0&&random!="0")throw new InvalidDataException("Ghent special gear requires unimplemented random detail");
+            LocalItemTemplate result;
+            try { result=ParseTemplate(id,gear,text,resources.Probe(path).Sha256,
+                gear?resources.ReadWeaponRequirementTokens(path):null); }
+            catch(InvalidDataException error){throw new InvalidDataException($"Ghent special reward template {id} ({path}) is unsupported",error);}
+            if(result.ResourceExpiration is not null||result.RelativeLifetimeSeconds!=0||result.DailyDeletion
+                ||result.WeeklyDeletionDay is not null||result.AccountCommonInventory||result.FateCollection)
+                throw new InvalidDataException("Ghent special reward requires an unimplemented item lifecycle");
+            templates.Add(id,result);return result;
+        }
+        var containers=new Dictionary<uint,Container>();
+        foreach(uint id in rows.Values.SelectMany(pool=>pool).Select(row=>row.Id).Distinct())
+        {
+            string text=Read(stackable.Entries[id]);string type=LocalGameplayResourceText.Section(text,"stackable type").Trim();
+            bool smart=type=="`[smart drop]` 0";
+            if(!smart&&type!="`[booster]` 0"||smart&&LocalGameplayResourceText.Section(text,"smart drop dungeon type").Trim()!="`PLACE_OF_GENT`")
+                throw new InvalidDataException("Ghent special container has an unsupported source type");
+            var groups=ImmutableArray.CreateBuilder<ImmutableArray<Choice>>();
+            string body=LocalGameplayResourceText.Section(text,"booster info");
+            foreach(string group in LocalGameplayResourceText.Blocks(body,"etc"))
+            {
+                int[] numbers=Numbers(group);
+                if(numbers.Length<4||numbers[0]!=1||(numbers.Length-1)%3!=0||numbers.Length>769)
+                    throw new InvalidDataException("Ghent material booster requires one bounded draw per group");
+                var choices=ImmutableArray.CreateBuilder<Choice>();
+                for(int at=1;at<numbers.Length;at+=3)
+                {
+                    if(numbers[at]<=0||numbers[at+1]<=0||numbers[at+2] is <1 or >1000000)
+                        throw new InvalidDataException("Ghent material booster weight or quantity is invalid");
+                    var template=Template((uint)numbers[at],false);
+                    if(template.Kind!=LocalItemKind.Stackable)throw new InvalidDataException("Ghent booster expects ordinary materials");
+                    choices.Add(new(template.TemplateId,(uint)numbers[at+1],(uint)numbers[at+2]));
+                }
+                groups.Add(choices.ToImmutable());
+            }
+            if(groups.Count is 0 or >15||!string.IsNullOrWhiteSpace(Regex.Replace(body,@"(?ms)^\[etc\].*?^\[/etc\]","") ))
+                throw new InvalidDataException("Ghent material booster has an unsupported group");
+            containers.Add(id,new(id,smart,groups.ToImmutable()));
+        }
+        string smartTable=Read("etc/smartdroptable.etc");
+        string smartBlock=LocalGameplayResourceText.Blocks(smartTable,"table").Single(row=>
+            LocalGameplayResourceText.Section(row,"dungeon type").Split('`').Contains("PLACE_OF_GENT"));
+        ImmutableArray<Gear> GearPool(string tag)
+        {
+            var ids=Numbers(LocalGameplayResourceText.Section(smartBlock,tag));
+            if(ids.Length is 0 or >512||ids.Any(id=>id<=0)||ids.Distinct().Count()!=ids.Length)
+                throw new InvalidDataException("Ghent smart equipment pool is absent, repeated or too large");
+            return ids.Select(id=>new Gear(equipment.Entries[id],Template((uint)id,true))).ToImmutableArray();
+        }
+        var smartGear=GearPool("smart drop item");var common=GearPool("drop item");
+        if(smartGear.Concat(common).Any(row=>row.Template.Kind==LocalItemKind.Stackable))
+            throw new InvalidDataException("Ghent smart pool contains a non-equipment item");
+        var preferences=ImmutableDictionary.CreateBuilder<(byte,byte),Preference>();var grows=new Dictionary<byte,byte>();
+        foreach(Match match in Regex.Matches(Read("etc/smartdropjob.etc"),
+            @"(?m)^\[(?<job>[A-Z ]+)\]\s*\[(?<grow>[A-Z ]+)\]\s*\[ITEM\](?<body>[\s\S]*?)^\[/ITEM\]"))
+        {
+            int job=Array.IndexOf(Jobs,match.Groups["job"].Value);
+            if(job<0)throw new InvalidDataException("Ghent smart job tag is unknown");
+            byte grow=checked((byte)(grows.GetValueOrDefault((byte)job)+1));grows[(byte)job]=grow;
+            string body=match.Groups["body"].Value;
+            string Field(string field)
+            {
+                var found=Regex.Match(body,@"(?m)^\["+field+@"\]\s*\[([A-Z ]+)\]");
+                return found.Success?found.Groups[1].Value:throw new InvalidDataException("Ghent smart preference is incomplete");
+            }
+            preferences.Add(((byte)job,grow),new(Field("WEAPON"),Field("ARMOR")));
+        }
+        if(preferences.Count==0)throw new InvalidDataException("Ghent smart job preference table is absent");
+        foreach(var definition in prepared.Values.OrderBy(row=>row.MazeIndex))sources.Add(definition.ResourceHash);
+        using var sourceHash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Span<byte> sourceLength=stackalloc byte[4];
+        foreach(string source in sources)
+        {
+            byte[] bytes=Encoding.UTF8.GetBytes(source);
+            BinaryPrimitives.WriteInt32LittleEndian(sourceLength,bytes.Length);sourceHash.AppendData(sourceLength);sourceHash.AppendData(bytes);
+        }
+        string hash=Convert.ToHexString(sourceHash.GetHashAndReset());
+        var snapshot=new Snapshot(limit,hash,prepared,rows.ToImmutableDictionary(row=>row.Key,row=>row.Value.ToImmutableArray()),
+            containers.ToImmutableDictionary(),templates.ToImmutableDictionary(),smartGear,common,preferences.ToImmutable());
+        foreach(var profile in snapshot.Preferences)if(Pool(snapshot,profile.Key.Job,profile.Key.Grow).Length==common.Length)
+            throw new InvalidDataException("Ghent smart job preference has no matching weapon or armor");
+        items.RegisterGiftTemplates(templates.Values);_snapshot=snapshot;return templates.Count;
+    }
+
+    public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)
+    {
+        if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Ghent)return null;
+        var source=_snapshot??throw new InvalidOperationException("Ghent special rewards were not prepared");
+        if(!run.Current(account)||!assets.Current(account)||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared
+            ||account.Selected is not {Gameplay.Initialized:true} character||character.Level<run.Definition.MinimumLevel
+            ||!source.Definitions.TryGetValue(run.Definition.MazeIndex,out var definition)||!definition.MatchesPreparedVariant(run.Definition))
+            throw new InvalidDataException("Ghent special card requires its current cleared frozen run");
+        long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
+        if(used>=source.Limit)return new(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,source.Limit,0,0,[]);
+        var random=new Draw(run,source.Hash,character.Job,character.Gameplay.Progression.GrowType,day);
+        Choice containerChoice=Select(source.Rows[run.Definition.Difficulty],random);
+        Container container=source.Containers[containerChoice.Id];var rewards=ImmutableArray.CreateBuilder<LocalDungeonSpecialItemReward>();
+        foreach(var group in container.Groups)
+        {
+            Choice choice=Select(group,random);Add(source.Templates[choice.Id],choice.Count);
+        }
+        if(container.Smart)
+        {
+            var pool=Pool(source,character.Job,(byte)(character.Gameplay.Progression.GrowType&15));
+            if(pool.IsEmpty)throw new InvalidDataException("Ghent smart card lacks a prepared job pool");
+            Add(pool[(int)random.Next((uint)pool.Length)].Template,1);
+        }
+        var plan=new LocalDungeonSpecialRewardPlan(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,source.Limit,
+            checked((byte)(used+1)),container.Id,rewards.ToImmutable());LocalDungeonSpecialRewardRules.Validate(plan);return plan;
+        void Add(LocalItemTemplate template,uint count)
+        {
+            var grant=LocalGiftBoxRules.Grant(template,count,now,template.Kind==LocalItemKind.Stackable?null:1+random.Next(999999998));
+            rewards.Add(new(template,count,grant.Attributes,grant.Raw119,grant.Detail.IsDefault?[]:grant.Detail));
+        }
+    }
+
+    private static ImmutableArray<Gear> Pool(Snapshot source,byte job,byte grow)
+    {
+        source.Preferences.TryGetValue((job,grow),out var preference);
+        string Family(string tag,bool weapon)
+        {
+            string value=tag.Replace(" ","").ToLowerInvariant();
+            return (weapon,value) switch
+            {(true,"shortsword")=>"ssword",(true,"lightsword")=>"beamsword",(true,"handcannon")=>"hcannon",
+             (true,"blade")=>"katana",(true,"blunt")=>"club",(true,"heavysword")=>"hsword",
+             (true,"boxingglove")=>"boxglove",(true,"battleaxe")=>"axe",(false,"light")=>"larmor",
+             (false,"heavy")=>"harmor",_=>value};
+        }
+        return source.Smart.Where(row=>(row.Template.UsableJobs&(1<<job))!=0&&(preference is null
+            ||row.Template.Kind==LocalItemKind.Weapon&&row.Path.Contains("/weapon/"+Family(preference.Weapon,true)+"/",StringComparison.OrdinalIgnoreCase)
+            ||row.Template.Kind==LocalItemKind.Equipment&&row.Path.Contains("/"+Family(preference.Armor,false)+"/",StringComparison.OrdinalIgnoreCase)))
+            .Concat(source.Common).DistinctBy(row=>row.Template.TemplateId).OrderBy(row=>row.Template.TemplateId).ToImmutableArray();
+    }
+    internal static LocalItemTemplate ParseTemplate(uint id,bool equipment,string text,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens)
+    {
+        // These three Ghent weapons use the older single-skill field. Freeze
+        // its real native I32 as the existing per-job equip qualification;
+        // acquisition never implies that the skill has already been learned.
+        (ushort Skill,string Jobs) legacy=id switch
+        {
+            102030571=>(34,"`[fighter]` `[at fighter]`"),
+            106040575=>(91,"`[mage]` `[at mage]` `[creator mage]`"),
+            109040369=>(83,"`[thief]`"),_=>default
+        };
+        if(legacy.Skill==0)return LocalPvfGiftItemTemplates.Parse(id,equipment,text,hash,tokens);
+        var script=new GiftResourceScript(text);
+        var fields=script.Fields.Where(field=>field.Name=="required skill").ToArray();
+        int[] starts=tokens is null?[]:Enumerable.Range(0,tokens.Count).Where(
+            index=>tokens[index].Type==3&&tokens[index].Text=="[required skill]").Take(2).ToArray();
+        int tokenStart=starts.Length==1?starts[0]:-1;
+        if(!equipment||fields.Length!=1||fields[0].Value.Trim()!=legacy.Skill.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ||Regex.Replace(script.Section("usable job").Trim(),@"\s+"," ")!=legacy.Jobs
+            ||script.Fields.Any(field=>field.Name is "required job skill" or "/required skill")
+            ||tokens is null||tokenStart<0||tokenStart+2>=tokens.Count||tokens[tokenStart+1].Type!=0
+            ||tokens[tokenStart+1].Value!=legacy.Skill||tokens[tokenStart+2].Type!=3)
+            throw new InvalidDataException("Ghent legacy weapon skill differs from its pinned native qualification");
+        string plain=text.Replace("\r","");plain=plain.Remove(fields[0].Start,fields[0].End-fields[0].Start);
+        var template=LocalPvfGiftItemTemplates.Parse(id,true,plain,hash,tokens);
+        if(template.Kind!=LocalItemKind.Weapon||template.MinimumLevel!=100)
+            throw new InvalidDataException("Ghent legacy skill is not on its level100 weapon");
+        return template with {WeaponQualification=new(true,Enumerable.Range(0,16).Where(job=>(template.UsableJobs&(1<<job))!=0)
+            .Select(job=>new LocalWeaponJobSkill((byte)job,legacy.Skill)).ToImmutableArray())};
+    }
+    private static int[] Numbers(string text)
+    {
+        var tokens=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Any(token=>!int.TryParse(token,out _)))throw new InvalidDataException("Ghent reward source requires complete integer rows");
+        return tokens.Select(int.Parse).ToArray();
+    }
+    private static Choice Select(ImmutableArray<Choice> pool,Draw random)
+    {
+        uint total=checked((uint)pool.Sum(row=>(long)row.Weight));uint choice=random.Next(total);
+        foreach(var row in pool){if(choice<row.Weight)return row;choice-=row.Weight;}
+        throw new InvalidDataException("Ghent reward weight selection is incomplete");
+    }
+    private sealed class Draw
+    {
+        private readonly byte[] _seed;private uint _counter;
+        public Draw(LocalDungeonState run,string hash,byte job,byte grow,long day)
+            =>_seed=SHA256.HashData(Encoding.UTF8.GetBytes($"{run.RunId:N}\n{run.Seed}\n{hash}\n{job}\n{grow}\n{day}"));
+        public uint Next(uint upper)
+        {
+            if(upper==0)throw new InvalidDataException("Ghent reward sample range is empty");
+            uint threshold=unchecked(0U-upper)%upper;Span<byte> input=stackalloc byte[36];_seed.CopyTo(input);
+            for(int attempt=0;attempt<16;attempt++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(input[32..],_counter++);uint sample=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(input));
+                if(sample>=threshold)return sample%upper;
+            }
+            throw new InvalidDataException("Ghent reward rejection sampling did not complete");
+        }
+    }
+}

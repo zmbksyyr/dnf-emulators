@@ -14,10 +14,14 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalDungeonSettlementTests
+internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Ghent special card six daily atomic grants exact replay saved ordinals and next-day reset",GhentSpecialDaily);
+        yield return("Ghent special card actual SQL rollback and full material bag preserve gold items and daily entitlement",GhentSpecialFailures);
+        yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
+        yield return("Ghent free-card item tuples preserve native member groups and paid-price tail",GhentSpecialWire);
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
@@ -183,9 +187,10 @@ internal static class LocalDungeonSettlementTests
     private static LocalDungeonPlayResultCommand Play(byte opaque=0)
     {var body=new byte[53];body[10]=23;body[^1]=opaque;return new(23,body.ToImmutableArray());}
     private static async Task<LocalDungeonSettlementOutcome> Execute(Fixture f,SessionCommand command,ILocalAssetsStore? store=null,
-        ILocalDungeonCardRewardCatalog? rewards=null,ILocalDungeonPaidCardRewardCatalog? paidRewards=null)
+        ILocalDungeonCardRewardCatalog? rewards=null,ILocalDungeonPaidCardRewardCatalog? paidRewards=null,
+        ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null)
     {
-        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),rewards,paidRewards);
+        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),rewards,paidRewards,specialRewards,timeProvider);
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
     }
