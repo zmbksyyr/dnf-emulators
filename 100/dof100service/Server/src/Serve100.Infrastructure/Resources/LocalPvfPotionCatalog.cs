@@ -12,7 +12,9 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
     {
         "name","name2","explain","basic explain","flavor text","grade","rarity","usable job","/usable job",
         "attach type","minimum level","maximum level","weight","price","value","icon","field image","stackable type",
-        "item group name","move wav","stack limit","hp recovery","mp recovery","cool time","cooltime group"
+        "item group name","move wav","stack limit","hp recovery","mp recovery","cool time","cooltime group",
+        "expiration date","usable period","daily delete item","weekly delete item",
+        "impossible contents","/impossible contents","item category","/item category"
     };
     public LocalPotionDefinition? GetPotion(uint template)=>_definitions.GetValueOrDefault(template);
     public bool Prepare(LocalItemTemplate template,string definition)
@@ -30,6 +32,26 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             throw new InvalidDataException("Potion requires a valid ordinary consumable template");
         var script=new GiftResourceScript(definition);
         if(script.Fields.Any(f=>!Allowed.Contains(f.Name)))throw new InvalidDataException("Potion has unsupported extra effects or use permissions");
+        foreach(string field in new[]{"impossible contents","item category"})
+        {
+            int opens=script.Fields.Count(f=>f.Name==field),closes=script.Fields.Count(f=>f.Name=="/"+field);
+            if(opens!=closes||opens>1||script.Section("/"+field).Length!=0)
+                throw new InvalidDataException("Potion metadata block is incomplete or repeated: "+field);
+        }
+        // These are acquisition/transfer metadata, not additional healing effects.
+        // Content restrictions that name dungeons, channels or other unknown uses
+        // must not be discarded merely because an item also restores HP/MP.
+        if(script.Section("impossible contents") is not ("" or "`gift`" or "`ban redeemitem`")
+            ||script.Section("item category").Length!=0)
+            throw new InvalidDataException("Potion has unsupported content or category restrictions");
+        if(script.Fields.Any(f=>f.Name is "expiration date" or "usable period" or "daily delete item" or "weekly delete item"))
+        {
+            var acquired=LocalPvfGiftItemTemplates.Parse(template.TemplateId,false,definition,template.ResourceHash);
+            if(!template.PvfGiftItem||template.ResourceExpiration!=acquired.ResourceExpiration
+                ||template.RelativeLifetimeSeconds!=acquired.RelativeLifetimeSeconds||template.DailyDeletion!=acquired.DailyDeletion
+                ||template.WeeklyDeletionDay!=acquired.WeeklyDeletionDay)
+                throw new InvalidDataException("Potion lifetime differs from its complete acquisition template");
+        }
         if(!Regex.IsMatch(script.Section("stackable type"),@"^`\[waste\]`\s+[014]$")
             ||script.Section("item group name") is not ("" or "`potion`"))
             throw new InvalidDataException("Potion is not an ordinary recovery consumable");
@@ -55,6 +77,7 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
         if(hp is null&&mp is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
             throw new InvalidDataException("Potion has no recovery effect or its level qualification is inconsistent");
         return new(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
-            Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null);
+            Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
+        {AcquisitionTemplate=template};
     }
 }

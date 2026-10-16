@@ -81,11 +81,13 @@ public static class LocalPvfGiftItemTemplates
         else
         {
             string type=stackableType;
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
+            bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
+                &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {

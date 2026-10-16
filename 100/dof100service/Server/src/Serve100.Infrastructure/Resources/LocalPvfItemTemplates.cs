@@ -82,6 +82,10 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
+        if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
+                ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0)
+            &&Regex.IsMatch(definition,@"(?im)^\[(daily delete item|weekly delete item|usable period|expiration date)\][ \t]*$"))
+            throw new InvalidDataException("Recovery item requires complete lifetime acquisition metadata");
         if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))
             return LocalPvfCashDisguiseTemplates.Parse(id,definition,hash);
         if(!equipment && LocalPvfCashPackageUse.IsSupportedReward(id))
@@ -236,7 +240,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
     // Pinned PVF 1107/1113 use waste subtype 4 with the ordinary inventory core.
     // This qualifies acquisition and storage; item-use effects are a separate command.
-    private static bool BasicRecoveryPotion(string definition)
+    internal static bool BasicRecoveryPotion(string definition)
     {
         if(CommerceResourceTexts.Section(definition,"item group name").Trim() is not ("" or "`potion`") ||
             CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`")return false;

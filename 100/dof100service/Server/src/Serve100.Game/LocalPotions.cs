@@ -4,7 +4,8 @@ namespace Serve100.Game;
 
 public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds);
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
-    ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup);
+    ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
+{public LocalItemTemplate? AcquisitionTemplate {get;init;}}
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
 {
@@ -56,6 +57,12 @@ public static class LocalPotionRules
             ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
             ||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
             throw new InvalidDataException("Potion source, resource identity, expiry, lock or core is not qualified");
+        if(definition.AcquisitionTemplate is {} acquired
+            &&(source.Template.ResourceExpiration!=acquired.ResourceExpiration||source.Template.RelativeLifetimeSeconds!=acquired.RelativeLifetimeSeconds
+                ||source.Template.DailyDeletion!=acquired.DailyDeletion||source.Template.WeeklyDeletionDay!=acquired.WeeklyDeletionDay
+                ||(acquired.ResourceExpiration is not null||acquired.RelativeLifetimeSeconds!=0||acquired.DailyDeletion||acquired.WeeklyDeletionDay is not null)
+                    &&source.Attributes.ExpiresAt is null))
+            throw new InvalidDataException("Potion source lacks its frozen acquisition lifetime");
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
         var cooldowns=character.Gameplay.PotionCooldowns;
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidKey(p.Key)))
