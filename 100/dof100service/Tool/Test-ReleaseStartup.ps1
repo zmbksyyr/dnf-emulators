@@ -41,9 +41,6 @@ try {
     Must-Fail {Resolve-ReleaseClient $config '' $false $false} 'Cancel must fail'
     Assert ([IO.File]::ReadAllText($config) -eq $before) 'Cancel changed saved configuration'
     Must-Fail {Resolve-ReleaseClient $config (Join-Path $testRoot 'missing') $false $true} 'Incomplete client accepted'
-    function Get-CimInstance {param($ClassName,$Filter) return [pscustomobject]@{ExecutablePath=(Join-Path $client 'DNF.exe')}}
-    Must-Fail {Assert-ReleaseClientIdle $client} 'Running matching client accepted'
-    Remove-Item Function:Get-CimInstance
     $portFixture=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
     $portFixture.Start()
     $occupiedPort=$portFixture.LocalEndpoint.Port
@@ -54,6 +51,7 @@ try {
     Assert-ReleasePortsAvailable @($occupiedPort)
     # Orchestration fixtures do not bind production ports or depend on running user servers.
     $fixtureEntry=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Release/Start-Game.ps1')).Replace('[int[]]$Ports = @(7001,10019)','[int[]]$Ports = @(0)')
+    $fixtureEntry=$fixtureEntry.Replace('        Stop-ReleaseBlockingServers','        # Foreign production servers are not part of this orchestration fixture.')
     [IO.File]::WriteAllText((Join-Path $testRoot 'Start-Game.ps1'),$fixtureEntry,[Text.UTF8Encoding]::new($true))
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/Launcher'))|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/ResourceCompatibility'))|Out-Null
@@ -175,7 +173,20 @@ function Invoke-QuickTestPlugin {
     $testServer.Dispose();$testServer=$null
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')
     Assert ($ready.ProcessId -ne $oldPid) 'Repeat launch reused the previous process'
-    Stop-ReleaseServer $testRoot $ready
+    function Get-ReleasePortOwners { [pscustomobject]@{OwningProcess=$PID} }
+    Must-Fail {Stop-ReleaseBlockingServers} 'Unknown port owner was accepted'
+    function Get-ReleasePortOwners { [pscustomobject]@{OwningProcess=$ready.ProcessId} }
+    Stop-ReleaseBlockingServers
+    Assert ($null -eq (Get-ReleaseServer $ready $testRoot)) 'Verified conflicting server was not stopped'
+    Remove-Item Function:Get-ReleasePortOwners
+    Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $client 'DNF.exe') -Force
+    $fakeClient=Start-Process -FilePath (Join-Path $client 'DNF.exe') -ArgumentList ('--root '+(Quote-ReleaseArgument (Join-Path $testRoot 'client-process'))) -WindowStyle Hidden -PassThru
+    try {
+        $null=$fakeClient.Handle
+        Must-Fail {Assert-ReleaseClientIdle $client} 'Running matching client accepted'
+        Stop-ReleaseClient $client
+        Assert ($fakeClient.HasExited) 'Selected client leftover was not stopped'
+    } finally {if(!$fakeClient.HasExited){$fakeClient.Kill();$fakeClient.WaitForExit()};$fakeClient.Dispose()}
     [IO.File]::WriteAllText((Join-Path $testRoot 'fail-server'),'fail')
     $before=[IO.File]::ReadAllText((Join-Path $testRoot 'client-launched'))
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive

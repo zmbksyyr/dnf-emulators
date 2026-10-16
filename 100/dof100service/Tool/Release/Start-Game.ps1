@@ -69,8 +69,78 @@ function Resolve-ReleaseClient([string]$Config, [string]$Explicit, [bool]$Select
 }
 function Assert-ReleaseClientIdle([string]$Client) {
     foreach ($record in @(Get-CimInstance Win32_Process -Filter "Name='DNF.exe'")) {
-        if (!$record.ExecutablePath) { throw '无法核对正在运行的 DNF.exe 路径，请先退出游戏后重试。' }
-        if (Test-ReleasePath $record.ExecutablePath (Join-Path $Client 'DNF.exe')) { throw '该客户端仍在运行，请先退出游戏，再双击一键启动。' }
+        $live = Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
+        if (!$live) { continue }
+        try {
+            if ($live.HasExited) { continue }
+            $livePath = $live.MainModule.FileName
+            if (!$livePath) { throw '无法核对正在运行的 DNF.exe 路径，请先退出游戏后重试。' }
+            if (Test-ReleasePath $livePath (Join-Path $Client 'DNF.exe')) { throw '旧客户端仍在运行，停止本次启动。' }
+        } finally { $live.Dispose() }
+    }
+}
+function Stop-ReleaseClient([string]$Client) {
+    $boundary = [IO.Path]::GetFullPath($Client).TrimEnd('\','/') + '\'
+    foreach ($record in @(Get-CimInstance Win32_Process | Sort-Object @{Expression={if($_.Name -eq 'DNF.exe'){1}else{0}}})) {
+        if ($record.Name -notin @('DNF.exe','GameLoader.exe','TP3Helper.exe','Noop.exe','DNF100Launcher.exe','DNF100ResourceLauncher.exe')) { continue }
+        if (!$record.ExecutablePath) { continue }
+        $belongs = $record.ExecutablePath.StartsWith($boundary,[StringComparison]::OrdinalIgnoreCase)
+        if (!$belongs -and $record.Name -in @('DNF100Launcher.exe','DNF100ResourceLauncher.exe')) {
+            $clientMatch = [regex]::Match([string]$record.CommandLine,'(?:^|\s)--client-dir\s+(?:"([^"]+)"|(\S+))')
+            if ($clientMatch.Success) {
+                $argumentClient = $clientMatch.Groups[1].Value
+                if (!$argumentClient) { $argumentClient = $clientMatch.Groups[2].Value }
+                $belongs = Test-ReleasePath $argumentClient $Client
+            }
+        }
+        if (!$belongs) { continue }
+        $process = Get-Process -Id $record.ProcessId -ErrorAction SilentlyContinue
+        if (!$process) { continue }
+        try {
+            $null = $process.Handle
+            if ($process.HasExited -or !(Test-ReleasePath $process.MainModule.FileName $record.ExecutablePath) -or
+                [Math]::Abs($process.StartTime.ToUniversalTime().Ticks - $record.CreationDate.ToUniversalTime().Ticks) -gt 10) { throw '客户端进程身份发生变化，停止本次启动。' }
+            Write-Host ('正在关闭所选客户端的旧进程：' + $record.ExecutablePath + '，PID=' + $process.Id)
+            if (!$process.CloseMainWindow() -or !$process.WaitForExit(5000)) { $process.Kill() }
+            if (!$process.WaitForExit(10000)) { throw '旧客户端未退出，停止本次启动。' }
+        } finally { $process.Dispose() }
+    }
+    Assert-ReleaseClientIdle $Client
+}
+function Get-ReleasePortOwners {
+    @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object {
+        $_.LocalPort -in @(7001,10019) -and $_.LocalAddress -in @('127.0.0.1','0.0.0.0','::')
+    })
+}
+function Stop-ReleaseBlockingServers {
+    foreach ($ownerId in @(Get-ReleasePortOwners | Select-Object -ExpandProperty OwningProcess -Unique)) {
+        $record = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $ownerId)
+        if (!$record) { continue }
+        $rootMatch = [regex]::Match([string]$record.CommandLine,'(?:^|\s)--root\s+(?:"([^"]+)"|(\S+))')
+        if (!$record.ExecutablePath -or [IO.Path]::GetFileName($record.ExecutablePath) -notin @('Serve100.Host.exe','dotnet.exe') -or !$rootMatch.Success) {
+            throw ('端口被无法确认归属的进程占用，未自动关闭：PID=' + $ownerId + '，程序=' + $record.ExecutablePath)
+        }
+        $serverRoot = $rootMatch.Groups[1].Value
+        if (!$serverRoot) { $serverRoot = $rootMatch.Groups[2].Value }
+        $ready = Read-ReleaseJson (Join-Path $serverRoot 'runtime/next-ready.json')
+        $process = Get-Process -Id $ownerId -ErrorAction SilentlyContinue
+        if (!$process) { continue }
+        try {
+            $null = $process.Handle
+            if (!$ready -or $ready.ProcessId -ne $ownerId -or $ready.StartedUtcTicks -ne $process.StartTime.ToUniversalTime().Ticks -or
+                !(Test-ReleasePath $process.MainModule.FileName $record.ExecutablePath) -or
+                [IO.Path]::GetFileName([string]$ready.HostPath) -ne 'Serve100.Host.dll' -or
+                !(Test-Path -LiteralPath $ready.HostPath -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $ready.HostPath -Algorithm SHA256).Hash -ne $ready.HostSha256) { throw '端口占用服务端的就绪身份无法核对，未自动关闭。' }
+            $isDotnet = [IO.Path]::GetFileName($record.ExecutablePath) -eq 'dotnet.exe'
+            if ($isDotnet) {
+                if ($record.CommandLine.IndexOf((Quote-ReleaseArgument $ready.HostPath),[StringComparison]::OrdinalIgnoreCase) -lt 0) { throw '端口占用服务端 DLL 参数不匹配。' }
+            } elseif (!(Test-ReleasePath $record.ExecutablePath ([IO.Path]::ChangeExtension($ready.HostPath,'.exe')))) { throw '端口占用服务端 EXE 路径不匹配。' }
+            Write-Host ('正在正常关闭占用端口的旧服务端：' + $serverRoot + '，PID=' + $ownerId)
+            if ($isDotnet) { & $record.ExecutablePath $ready.HostPath --root $serverRoot --request-stop }
+            else { & $record.ExecutablePath --root $serverRoot --request-stop }
+            if ($LASTEXITCODE -ne 0 -or !$process.WaitForExit(30000)) { throw '旧服务端未完成保存和关闭，停止本次启动。' }
+        } finally { $process.Dispose() }
     }
 }
 function Get-ReleaseServer($Receipt, [string]$PackageRoot) {
@@ -169,10 +239,11 @@ function Invoke-ReleaseStart {
         # Commit the selection only after the paired tools and matching client pass validation.
         Save-ReleaseJson $clientConfig @{Schema=1;ClientDirectory=$client}
         if ($CheckOnly) { Write-Host '检查通过，客户端目录已保存；未启动游戏或服务端。'; return }
-        Assert-ReleaseClientIdle $client
+        Stop-ReleaseClient $client
         $local = Join-Path $packageRoot 'config/local.json'
         if (![IO.File]::Exists($local)) { [IO.File]::Copy((Join-Path $packageRoot 'config/local.example.json'), $local, $false) }
         Stop-ReleaseServer $packageRoot (Read-ReleaseJson (Join-Path $runtime 'next-ready.json'))
+        Stop-ReleaseBlockingServers
         Assert-ReleasePortsAvailable
         $runId = [guid]::NewGuid().ToString('N')
         Write-Host '正在启动服务端，请稍候……'
