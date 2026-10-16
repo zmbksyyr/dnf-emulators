@@ -72,9 +72,18 @@ public static class LocalSkillsModule
             {
                 await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                 if(quests is not null&&LocalQuestDuelTraining.IsKnown(outcome.QuestId)&&outcome.Assets is {} assets)
+                {
                     foreach(var projection in LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests))
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,
                             packet.Sequence,projection.Body,compressed:projection.Opcode==356),token);
+                    // N561 rebuilds the handbook, but ACK33 also reevaluates the
+                    // native training Start button. Publish the committed count,
+                    // not LocalGameplayOutcome.Remaining's default zero.
+                    var definition=quests.Get(outcome.QuestId)??throw new ProtocolException("Training quest definition is unavailable");
+                    uint remaining=LocalQuestsRules.Remaining(outcome.Account.Selected!,assets,definition,quests);
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,33,packet.Sequence,
+                        LocalQuestsPackets.Triggered(outcome.QuestId,remaining)),token);
+                }
             }
             return new("LocalSkills"+outcome.Result,outcome.Reason);
         }

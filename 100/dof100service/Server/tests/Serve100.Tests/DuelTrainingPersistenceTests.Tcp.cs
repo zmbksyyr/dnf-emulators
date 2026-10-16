@@ -90,6 +90,9 @@ internal static partial class DuelTrainingPersistenceTests
             Check.Bytes(Convert.FromHexString("0100FE29000001020C00020003"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
             AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,10750,0,[new(10,1,0),new(11,1,1),new(12,2,2)]);
             await Projection(id,0x40200,[id]);
+            // Nonzero remaining keeps combo/battle unfinished while ACK33
+            // reevaluates the native Start button after auto-allocation.
+            Check.Bytes(TcpQuestAck(id,0x40200,false),(await LocalEntryTests.ReadExpected(socket,1,33,sequence)).Body);
             Sync();Check.Equal(0u,f.Active(id).Remaining[0]);Check.Equal(ordinary,Ordinary(f.F.Account.Selected!));
         }
         async Task LobbyAutoSkills()
@@ -102,7 +105,9 @@ internal static partial class DuelTrainingPersistenceTests
             await LocalEntryTests.Send(socket,29,Convert.FromHexString("00010C00000201"),++sequence);
             Check.Bytes(Convert.FromHexString("01004E00040001000C00020001"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
             AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,78,4,[new(10,1,6),new(11,1,101),new(12,2,0)]);
-            await Projection(2672,0x40200,[2672]);Sync();Check.Equal(0u,f.Active(2672).Remaining[0]);
+            await Projection(2672,0x40200,[2672]);
+            Check.Bytes(Convert.FromHexString("01700A00020400"),(await LocalEntryTests.ReadExpected(socket,1,33,sequence)).Body);
+            Sync();Check.Equal(0u,f.Active(2672).Remaining[0]);
         }
         async Task Confirm(ushort id,int stage,uint remaining)
         {
