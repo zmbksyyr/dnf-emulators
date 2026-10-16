@@ -17,7 +17,7 @@
 | ASSET-WEAPON-MOVE | 已保存普通武器包格9..64↔穿戴槽12，穿脱、交换与恢复 | LocalAssets/LocalAssetsPackets/LocalAssetsModule；[合同](Modules/Assets.md) | 独立请求/成功/拒绝字节、实例和opaque守恒、SQLite回滚、真实TCP、取消/未知COMMIT/发送失败和重启；实际执行见候选收据 | NOT_OBSERVED，原有武器显示观察不能代替在线穿脱验收 |
 | GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
 | POTION-RECOVERY | 普通自身HP/MP固定与百分比药剂、单次扣除和持久化公共组冷却 | LocalPotion/LocalPvfPotionCatalog；[范围](Modules/Potions.md) | 独立44字节、真实SQLite回滚/重启、TCP包序与重放、实际PVF专项 | NOT_OBSERVED；双击、快捷栏、实际恢复和持续时间由用户验收 |
-| NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；不含契约/快捷/打造装备或耐久消耗 | UI_PENDING；NPC窗口、实际显示和重连待用户验收 |
+| NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；不含契约/快捷/打造装备或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |
 | SPECIAL-ASSETS | 时装、宠物和宠物装备的完整实例移动与投影 | LocalSpecialAssets；[合同](Modules/SpecialAssets.md) | 独立原生详情、事务序号、真实SQLite/TCP与重载 | NOT_OBSERVED |
 | COMMERCE | NPC购买、销售、普通分解、CERA购物车（永久装扮/复活币/宠物蛋/完整金秋外箱/变身咒书及赠品）、金秋佳期礼盒及永恒的辉煌圣启礼包固定开箱和系统邮件 | LocalCommerce；[合同](Modules/Commerce.md) | 费用/材料/附件与奖励共同提交、资格拒绝及重放 | NOT_OBSERVED |
 | GIFT-BOX-USE | PVF固定510、自选与随机160；普通/时装/宠物/宠物装备/钱包混合奖励，材料、冷却、限次及完整期限；未闭合改造和服务效果仍拒绝 | LocalGiftBoxRules/LocalPvfGiftBoxCatalog；[合同与全库边界](Modules/Commerce.md#pvf-固定礼盒与普通自选礼盒) | 独立协议、真实TCP、SQLite回滚/重连、随机抽前资格和容量预检、全礼盒索引资源矩阵 | NOT_OBSERVED；资源工厂覆盖不等于所有盒子或客户端已验收 |
