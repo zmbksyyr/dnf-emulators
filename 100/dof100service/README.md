@@ -51,6 +51,12 @@ Git 仓库不提供 `Script.pvf`，需自行提供与客户端一致的 PVF 文�
 
 公共静态检查与smoke使用 `.\Tool\Commands\CHECK.bat`，另需 Python 3，也可用`--group`/`--case`选择回归。完整basic用`CHECK.bat --all`或`TEST.bat --suite basic`显式执行，完整full用`TEST.bat --suite full`；完整套件按需要选择，不是普通修复的默认门槛。开发与验证要求见[CONTRIBUTING](CONTRIBUTING.md)、[AGENTS](AGENTS.md)和[Testing](Docs/Testing.md)。
 
+## 构建 Release 发布包
+
+双击根目录的[构建Release.bat](构建Release.bat)，或运行 `.\Tool\Commands\PUBLISH.bat`。脚本冻结当前源码，在临时隔离目录构建 Windows x64 自包含服务端，输出到 `dist/Server100-win-x64-时间戳/`，同时生成同名 ZIP 和 `.zip.sha256`。构建完成后显示路径；双击运行时窗口保留，便于查看成功或失败信息。
+
+构建机器需要 Git、.NET 10 SDK、NuGet 访问，以及本地 `Server/Data/Pvf/Script.pvf`。收件人无需安装 .NET，按包内 README 启停服务端。包内包含四个配套运行资源，不包含客户端、客户端工具、玩家存档、个人 `local.json` 或抓包。构建不启停现有服务，也不替换在线程序；未提交的当前源码会纳入快照并在发布身份中标记。详情见[程序包分发](Docs/Distribution.md)。
+
 ## 客户端测试插件
 
 源码位于 [Plugins/QuickTest100](Plugins/QuickTest100/README.md)，包含原生 DLL、加载器、构建脚本和独立测试，随主仓库管理。
