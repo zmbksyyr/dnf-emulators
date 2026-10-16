@@ -24,7 +24,7 @@ public sealed class LocalLevel100CapsuleModule(ILocalQuestCatalog quests)
             if(outcome.Result==LocalLevel100CapsuleStatus.LeaseLost)throw new ProtocolException("Level100 capsule account lease lost");
             bool success=outcome.Result is LocalLevel100CapsuleStatus.Used or LocalLevel100CapsuleStatus.Replay;
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body,bool Compressed)>
-                {(1,507,success?LocalQuestTicketPackets.Accepted(dto):LocalQuestTicketPackets.Rejected(dto),false)};
+                {(1,507,outcome.Result==LocalLevel100CapsuleStatus.Used?LocalQuestTicketPackets.Accepted(dto):LocalQuestTicketPackets.Rejected(dto),false)};
             if(success)
             {
                 if(outcome.Account.Selected is not {} character||outcome.Assets is not {} assets)
@@ -41,6 +41,8 @@ public sealed class LocalLevel100CapsuleModule(ILocalQuestCatalog quests)
             }
             // ACK193 debits the old source locally. Freeze all committed views
             // before sending, then acknowledge before replacing that inventory.
+            // Immediate replay releases pending with failure and resynchronizes;
+            // it must not trigger the native source debit a second time.
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,
                 packet.Sequence,p.Body,compressed:p.Compressed)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

@@ -18,6 +18,7 @@
 | 商店、点券购买、分解与系统邮件 | [商务](Modules/Commerce.md) | [资产](Modules/Assets.md)、[存储](Modules/Storage.md) |
 | 普通药水恢复、扣除与冷却 | [药水](Modules/Potions.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
 | 固定、百分比及等级表经验道具 | [经验道具](Modules/ExperienceItems.md) | [资产](Modules/Assets.md)、[44协议](Protocol.md#普通恢复药剂44) |
+| 直升目标等级胶囊及职业选择 | [等级胶囊](Modules/LevelCapsules.md) | [经验道具](Modules/ExperienceItems.md)、[507协议](Protocol.md#直升100胶囊507action193) |
 | 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |
 | 技能学习、普通任务与成长 | [技能](Modules/Skills.md)、[任务](Modules/Quests.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |
 | 时装、宠物与宠物装备移动及投影 | [特殊资产](Modules/SpecialAssets.md) | [资产](Modules/Assets.md)、[装备](Modules/Equipment.md) |

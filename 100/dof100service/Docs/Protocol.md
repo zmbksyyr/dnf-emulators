@@ -14,9 +14,9 @@ ACK18成功为`flag1 / U32 L / RETURN`：RETURN field1=list0、repeated field2�
 
 ## 直升100胶囊507/action193
 
-490016725的`[jumping lv]`使用class1/C2S507，19B为`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`，action193，list/reserved/argument1均0。已转职及职业9/10直接argument0=0；普通未转职角色经原生UI318 kind5选择分支后仍发507，argument0为选择的grow1～5，不经过1880/494。仅允许资源确认的有效职业分支。
+`[jumping lv]`目标等级胶囊使用class1/C2S507，19B为`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`，action193，list/reserved/argument1均0。已转职及职业9/10直接argument0=0；普通未转职角色经原生UI318 kind5选择分支后仍发507，argument0为选择的grow1～5，不经过1880/494。仅允许资源确认的有效职业分支。目标等级由真实源槽的冻结资源决定，当前85/95/96/100级家族范围见[目标等级胶囊](Modules/LevelCapsules.md)。
 
-ACK507成功8B为`01 / slot U16 / list U8 / action U32`，失败10B为`00 / error U16(0) / slot U16 / list U8 / action U32`，193无附加尾。客户端成功回调扣旧源一个，故ACK先于完整库存13；之后同步角色Mode0/Mode1（U64经验）、技能19、任务及资产。与任务券共用字节解析器，独立业务owner命令处理193，其余action透传既有模块。
+ACK507成功8B为`01 / slot U16 / list U8 / action U32`，失败10B为`00 / error U16(0) / slot U16 / list U8 / action U32`，193无附加尾。客户端成功回调扣旧源一个，故ACK先于完整库存13；之后同步角色Mode0/Mode1（U64经验）、技能19、任务及资产。与任务券共用字节解析器，独立业务owner命令处理193，其余action透传既有模块。即时重放发送完整失败ACK并同步已提交快照，避免再次触发原生扣源。
 
 证据绑定客户端SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000：标签RVA0536ED66→05370989、注册039F22C7/039F22DA→039FCBA0，直接发送039FCCD7..039FCD62；UI表01F58EA8[kind5]→01F58A5C、01F58B48读取grow；ACK回调表00032F00无193回调，39EC600[193-64]重映射26→039EB00E。16段原字节/1065条指令复核，复用同哈希分析，未获得新的REA/Ghidra结果或游戏内UI验收。
 
