@@ -117,7 +117,7 @@ public sealed partial class LocalQuestCatalog
             if(children.Distinct().Count()!=children.Length)throw new InvalidDataException("Ticket quest repeats a child");
         }
         var collisions=LocalGameplayResourceText.Blocks(text,"collision quest").SelectMany(block=>LocalGameplayResourceText.Integers(block)).Select(Id).ToImmutableArray();
-        var targets=Targets(text,"target character");var nonTargets=Targets(text,"non target character");
+        var targets=StoryContinuationTargets(id,text);var nonTargets=Targets(text,"non target character");
         var prohibited=ImmutableArray.CreateBuilder<string>();
         foreach(string tag in new[]{"disable quest clear","impossible achievement quest","isNotClear LevelUp System","account quest","is account quest",
             "account collision quest","event quest","depend give item","clear reward item","expertjob level","synchronization account quest",

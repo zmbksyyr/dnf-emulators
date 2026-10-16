@@ -53,6 +53,6 @@ public sealed partial class LocalQuestCatalog
         var collisions=LocalGameplayResourceText.Blocks(text,"collision quest").SelectMany(block=>LocalGameplayResourceText.Integers(block)).Select(Id).ToImmutableArray();
         byte choices=Tag("type")=="question"?LocalQuestQuestionResources.Parse(id,grade,Scalar("sub type",-1),Data("int data"),text):(byte)0;
         return new(Id(id),(byte)levels[0],jobs.Length==0?-1:jobs[0],grow,awakening,grade=="epic",parent,children,required,
-            answers.ToImmutable(),collisions,Targets(text,"target character"),Targets(text,"non target character"),Hash(text)){QuestionChoices=choices};
+            answers.ToImmutable(),collisions,StoryContinuationTargets(id,text),Targets(text,"non target character"),Hash(text)){QuestionChoices=choices};
     }
 }

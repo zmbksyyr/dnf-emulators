@@ -63,6 +63,8 @@ internal static class Program
                 .Concat(Group(nameof(MagicSealProtocolTests),MagicSealProtocolTests.Cases()))
                 .Concat(Group(nameof(Level100RewardBoundaryTests),Level100RewardBoundaryTests.Cases()))
                 .Concat(Group(nameof(QuestAdvancementTests),QuestAdvancementTests.Cases()))
+                .Concat(Group(nameof(ThirdAwakeningFlowTests),ThirdAwakeningFlowTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(ThirdAwakeningFlowTests),ThirdAwakeningFlowTests.FullCases()):[])
                 .Concat(Group(nameof(QuestTicketResourceTests),QuestTicketResourceTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestTicketResourceTests),QuestTicketResourceTests.FullCases()):[])
                 .Concat(Group(nameof(QuestTicketProtocolTests),QuestTicketProtocolTests.Cases()))
