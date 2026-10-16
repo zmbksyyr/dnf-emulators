@@ -48,6 +48,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
     public ushort CleanupBossActor { get; init; }
+    [JsonIgnore]
+    public bool ScriptedRemoval {get;init;}
 }
 public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected,Deferred }
 public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,LocalAccountSnapshot Account,
@@ -89,7 +91,7 @@ public static partial class LocalDungeonCombatRules
     public static bool SupportedDeathSource(LocalDungeonDeathReceiptInput input)=>input.Source==GmSource
         ?input.ScriptTerminal is null&&input.Version==GmVersion&&input.CleanupBossActor==0&&input.CompanionActor==0&&input.Class==0&&input.Opcode==0
         :input.Source==Source&&input.Class==1&&input.Opcode==39
-            &&(input.ScriptTerminal is not null?input.Version==LocalDungeonScriptTerminal.Version&&input.CleanupBossActor==0&&input.CompanionActor==0
+            &&(input.ScriptTerminal is not null?input.Version==LocalDungeonScriptTerminal.SourceVersion(input.ScriptTerminal)&&input.CleanupBossActor==0&&input.CompanionActor==0
                 :input.CompanionActor==0?input.Version==(input.CleanupBossActor==0?Version:BossCleanupVersion)
                 :input.CompanionActor is >=402 and <ushort.MaxValue&&input.CleanupBossActor==0&&input.Version==CompanionVersion);
     public static bool RoomCleared(LocalDungeonState run,LocalDungeonRoom room)
@@ -117,7 +119,7 @@ public static partial class LocalDungeonCombatRules
     public static string Input(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
         ushort actor,LocalDungeonMonster monster,LocalDungeonDeathCommand report,string experienceHash,uint award,
         ushort cleanupBossActor=0,LocalScriptTerminalProof? scriptTerminal=null)=>JsonSerializer.Serialize(
-            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,scriptTerminal is not null?LocalDungeonScriptTerminal.Version:ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
+            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,scriptTerminal is not null?LocalDungeonScriptTerminal.SourceVersion(scriptTerminal):ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
                 run.RunId,run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,RoomMaps(room),actor,
                 monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
                 run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,report.GmAuthorized?(byte)0:(byte)1,report.GmAuthorized?(ushort)0:(ushort)39,
@@ -202,7 +204,8 @@ public static partial class LocalDungeonCombatRules
             if(gm&&(input.CleanupBossActor!=0||body.Length!=74||body[30]!=0))throw new InvalidDataException("Committed GM death source is invalid");
             if(input.ScriptTerminal is not null)
             {
-                if(!allowScriptTerminal||index!=0||!LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index]))
+                bool cinematic=input.ScriptTerminal.Cinematic is {} binding&&binding==LocalDungeonCinematicDestroy.Rule(room,index);
+                if(!allowScriptTerminal||!cinematic&&(input.ScriptTerminal.Cinematic is not null||index!=0||!LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index])))
                     throw new InvalidDataException("Script terminal is not a valid dependency or room target");
                 LocalDungeonScriptTerminal.ValidateCommitted(input,result,receipt,dependency=>
                 {
@@ -249,7 +252,7 @@ public static partial class LocalDungeonCombatRules
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
             LocalQuestDrops.ValidateReceipt(result.QuestDrop,receipt,run,key,room.Monsters[index].Code,room.Monsters[index].AiScriptIndex is null?(byte)1:(byte)2);
-            return result with {CleanupBossActor=input.CleanupBossActor};
+            return result with {CleanupBossActor=input.CleanupBossActor,ScriptedRemoval=input.ScriptTerminal is not null};
         }
         catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
         {throw new InvalidDataException("Committed death receipt is malformed",error);}
@@ -299,8 +302,9 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
-        bool terminal=LocalDungeonScriptTerminal.IsTarget(run,room,monster);
-        if(terminal&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
+        bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
+        bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
+        if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");
         bool cleanup=!terminal&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
         ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
@@ -323,7 +327,22 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 scriptProof=assets.Receipts.TryGetValue(key,out var recorded)
                     ?JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(recorded.Input)?.ScriptTerminal
                         ??throw new InvalidDataException("Script terminal replay lacks its committed qualification")
+                    :cinematic?LocalDungeonCinematicDestroy.Prepare(account,assets,run,room,actor,report,quests)
                     :LocalDungeonScriptTerminal.Prepare(account,assets,run,room,actor,monster,report,quests);
+            }
+            catch(LocalCinematicAwaitingBossException)
+            {
+                if(command is not LocalDungeonDeathCommand)return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic is awaiting its committed trigger boss");
+                if(run.PendingBossCleanup.TryGetValue(actor,out var pending))
+                {
+                    if(pending.X!=room.X||pending.Y!=room.Y||pending.MapId!=room.MapId||!pending.CompleteBody.AsSpan().SequenceEqual(report.CompleteBody.AsSpan()))
+                        return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic destruction conflicts with its frozen original report");
+                    return Result(LocalDungeonCombatStatus.Deferred,actor,"Cinematic is awaiting its committed trigger boss");
+                }
+                if(run.PendingBossCleanup.Count>=Math.Min(256,room.Monsters.Length))return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup capacity exceeded");
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,
+                    run with {PendingBossCleanup=run.PendingBossCleanup.Add(actor,new(room.X,room.Y,room.MapId,report.CompleteBody))},actor,Apply:true,
+                    Reason:"Cinematic is awaiting its committed trigger boss"));
             }
             catch(Exception error) when(error is InvalidDataException or JsonException)
             {return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
@@ -398,7 +417,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var remaining=committed.Drops.Where(d=>run.GroundDrops.ContainsKey(d.ObjectKey)).ToImmutableArray();
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Replay,
                 account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash,QuestItemsChanged=!prior.Grants.IsDefaultOrEmpty,
-                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
@@ -473,7 +492,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,
-                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }

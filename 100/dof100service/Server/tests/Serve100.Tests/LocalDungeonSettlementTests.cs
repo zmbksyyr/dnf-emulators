@@ -33,6 +33,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
         yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
         yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
+        yield return("Dungeon cinematic DESTROY retains zero rewards rollback trigger dependencies source fences and cold replay",CinematicStorage);
+        yield return("Dungeon cinematic real TCP early hidden boss removals drain after real boss and enter settlement",()=>CinematicTcp(false));
         yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));
         yield return("Dungeon next-task real TCP paired72 preserves selected destination and formal15/16 entry without town35",()=>RetryTcp(1));
         yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);

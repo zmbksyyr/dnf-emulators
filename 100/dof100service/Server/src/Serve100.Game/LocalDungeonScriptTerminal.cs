@@ -3,7 +3,11 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalScriptTerminalProof(ushort QuestId,string QuestHash,ImmutableArray<ushort> PrerequisiteActors);
+public sealed record LocalScriptTerminalProof(ushort QuestId,string QuestHash,ImmutableArray<ushort> PrerequisiteActors)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCinematicDestroyRule? Cinematic {get;init;}
+}
 
 // Narrow local delegation policy for resource-bound cinematic/ACT DESTROY actions.
 // Cinematic DESTROY uses reason7, while the ACT terminal uses reason0 and the
@@ -11,6 +15,7 @@ public sealed record LocalScriptTerminalProof(ushort QuestId,string QuestHash,Im
 public static class LocalDungeonScriptTerminal
 {
     public const string Version="TrustedLocalClientScriptTerminal/v1";
+    public static string SourceVersion(LocalScriptTerminalProof proof)=>proof.Cinematic is null?Version:LocalDungeonCinematicDestroy.Version;
     private static readonly uint[] Prerequisites=[25437,5449,10456];
     public static bool IsTarget(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonMonster monster)
         =>monster.Code==107009972&&run.Definition?.Id is 100000325 or 100000194
@@ -81,6 +86,11 @@ public static class LocalDungeonScriptTerminal
         Func<ushort,(LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result,LocalRewardReceipt Receipt)> readDependency)
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
+        if(proof.Cinematic is not null)
+        {
+            LocalDungeonCinematicDestroy.ValidateQuest(quest,proof.QuestId,proof.QuestHash,input.Dungeon);
+            ValidateCommitted(input,result,receipt,readDependency);return;
+        }
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
         Quest(quest,binding.Quest,binding.Target,input.Dungeon,proof.QuestHash);
         ValidateCommitted(input,result,receipt,readDependency);
@@ -90,6 +100,7 @@ public static class LocalDungeonScriptTerminal
         Func<ushort,(LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result,LocalRewardReceipt Receipt)> readDependency)
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
+        if(proof.Cinematic is not null){LocalDungeonCinematicDestroy.ValidateCommitted(input,result,receipt,readDependency);return;}
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
         var report=new LocalDungeonDeathCommand(input.Actor,binding.Quest is 12301 or 3148?ushort.MaxValue:input.Character,Convert.FromBase64String(input.Body).ToImmutableArray());
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
