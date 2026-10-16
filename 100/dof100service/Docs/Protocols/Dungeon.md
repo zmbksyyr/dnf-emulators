@@ -8,6 +8,8 @@ NOTI37正文为91字节：level:U8、累计EXP:U64、独立保留值:U32、SP:U1
 
 ## 客户端请求
 
+根特皇宫冒险入场实测C16解码正文为`02E1F5050100000000FFFF00000000000000000000`（21字节）：副本100000002、难度1、其余保持已有普通选项和FFFF哨兵。收到该请求时角色位于6/5、选择器gate183；修复前因权限目录没有该副本而拒绝。继续使用既有C15选图与C16入图、NOTI5权限、NOTI28难度和NOTI29地图/actor格式；不因客户端提示“使用次数”另造次数包。两档资格、随机迷宫与疲劳属于[Game/资源规则](../Modules/Dungeon.md#根特皇宫日常入口)，发送成功不能代替游戏内入场、战斗或结算验收。
+
 ### 武斗大会与脚本销毁
 
 实现：[LocalTournamentPackets](../../Server/src/Serve100.Protocol/LocalTournamentPackets.cs)。以下RVA均对应上文同一SHA256研究映像，依据原始字节和汇编；REA缺少JDK21，未取得新的Ghidra结果，UI仍为NOT_OBSERVED。

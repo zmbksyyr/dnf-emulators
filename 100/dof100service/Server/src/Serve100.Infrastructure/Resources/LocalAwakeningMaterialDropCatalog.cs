@@ -68,7 +68,9 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var snapshot=Current;
-        if(run.RunId==Guid.Empty||run.Definition is not {} definition||!snapshot.Definitions.Contains(definition))
+        if(run.RunId==Guid.Empty||run.Definition is not {} definition
+            ||!(snapshot.Definitions.Contains(definition)||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
+                &&snapshot.Definitions.Contains(definition with {Difficulty=0})))
             throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)

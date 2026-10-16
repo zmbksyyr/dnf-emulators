@@ -140,6 +140,10 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal((ushort)155,LocalProgressionRules.ChargeFatigue(exhausted,after,true).Fatigue);
         Check.Equal((ushort)0,LocalProgressionRules.ChargeFatigue(exhausted,before,false).Fatigue);
         Check.True(ReferenceEquals(exhausted,LocalProgressionRules.ChargeFatigue(exhausted,after,true,true)));
+        Check.Equal((ushort)148,LocalProgressionRules.ChargeFatigue(exhausted,after,true,cost:8).Fatigue);
+        Check.Equal((ushort)0,LocalProgressionRules.ChargeFatigue(exhausted with {Fatigue=1},before,true,cost:8).Fatigue);
+        Check.Throws<InvalidDataException>(()=>LocalProgressionRules.ChargeFatigue(exhausted,before,true,cost:8));
+        Check.Equal((ushort)0,LocalProgressionRules.ChargeFatigue(exhausted,before,true,cost:0).Fatigue);
         return Task.CompletedTask;
     }
     private static Task ExperienceEvent()

@@ -959,7 +959,9 @@ internal static class LocalDungeonSettlementTests
             foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             var restoredPlayer=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
             Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
-            foreach(ushort opcode in new ushort[]{13,13,105,14,14,97,99})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
+            // With no mail arrival there is no99 alarm; the next frame must be
+            // the actual skills projection, not a fabricated new-mail notice.
+            foreach(ushort opcode in new ushort[]{13,13,105,14,14,97})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             Check.Bytes(Convert.FromHexString("0E00000008131204080B10031204080B1003"),(await LocalEntryTests.ReadExpected(client,0,19,sequence)).Body);
             Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(client,0,561,sequence)).Body);
             Check.Bytes(Convert.FromHexString("0400000008151002"),(await LocalEntryTests.ReadExpected(client,0,21,sequence)).Body);

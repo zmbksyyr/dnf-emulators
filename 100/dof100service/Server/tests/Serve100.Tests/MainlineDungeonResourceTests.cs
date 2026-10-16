@@ -7,7 +7,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class MainlineDungeonResourceTests
+internal static partial class MainlineDungeonResourceTests
 {
     private sealed class Quests:ILocalQuestCatalog
     {
@@ -42,6 +42,7 @@ internal static class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
@@ -85,6 +86,10 @@ internal static class MainlineDungeonResourceTests
     }
     private static Task Failures()
     {
+        var entryOnly=LocalDungeonCatalog.ParseDefinition(14,Dungeon+"[use fatigue only start dungeon]\n8\n[/use fatigue only start dungeon]\n",_=>Room,_=>true,0,true)!;
+        Check.Equal((ushort)8,entryOnly.EntryFatigueCost);Check.Equal((ushort)0,entryOnly.RoomFatigueCost);
+        foreach(string invalid in new[]{"-1","65536","8 1"})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonCatalog.ParseDefinition(14,Dungeon+"[use fatigue only start dungeon]\n"+invalid+"\n[/use fatigue only start dungeon]\n",_=>Room,_=>true,0,true));
         var q=new Quests();var c=Character(q);
         var catalog=Catalog(q,readMap:id=>id==201?Room+"[ai character]\n1 0 0 0 `[character]` `[normal]` 0 256\n[/ai character]\n":Room);
         Check.True(catalog.Issues.Any(i=>i.Dungeon==14&&i.Maze==1));
@@ -181,6 +186,7 @@ internal static class MainlineDungeonResourceTests
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
         Check.True(drops.PreparedLevels.Contains(100));
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
+        GhentActual(resources,catalog,drops,paid);
         File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
         {
             Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,

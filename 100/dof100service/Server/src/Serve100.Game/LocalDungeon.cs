@@ -42,7 +42,12 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // Local reward-owner scope, independent of the PVF disable flags. The
     // ordinary finite equipment pools do not qualify high-level quest runs.
     public bool UsesOrdinaryRewards { get; init; }=true;
+    public ushort EntryFatigueCost { get; init; }=1;
+    public ushort RoomFatigueCost { get; init; }=1;
+    public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
     public LocalTournamentDefinition? Tournament {get;init;}
+    public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
+        ||SelectableDifficulties.Contains(candidate.Difficulty)&&(candidate with {Difficulty=Difficulty})==this;
 }
 public interface ILocalDungeonCatalog
 {
@@ -51,6 +56,10 @@ public interface ILocalDungeonCatalog
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
         =>Get(gate,id,character.Level);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>Connection-owned network identities. Roster/town/run resets deliberately
@@ -264,13 +273,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 // an unrelated preference must not block ordinary entry.
                 if(hint!=0&&!eligible.Contains((ushort)hint))hint=0;
                 LocalDungeonDefinition? definition;
-                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible);}
+                uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
+                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
-                uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
                 if(definition.Tournament is not null)
                 {
                     try{definition=LocalTournamentRules.Freeze(definition,seed);}
@@ -292,7 +301,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     if(!character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0)return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
                     LocalProgressionState progress;
-                    try{progress=definition.Tournament is null?LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,true):character.Gameplay.Progression;}
+                    try{progress=definition.Tournament is null?LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,true,cost:definition.EntryFatigueCost):character.Gameplay.Progression;}
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
@@ -323,11 +332,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 try{destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y))};
-                if(assetsStore is not null&&!run.Visited.Contains((destination.X,destination.Y)))
+                if(assetsStore is not null&&run.Definition!.RoomFatigueCost!=0&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
-                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false);
+                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:run.Definition.RoomFatigueCost);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,assets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,assets);return new("LocalDungeon",Prepared:new EntryPrepared(write,changed,LocalDungeonStatus.RoomStarted,account,assets,run));}catch{write.Dispose();throw;}
