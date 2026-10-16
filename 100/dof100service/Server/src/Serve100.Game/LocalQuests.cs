@@ -507,6 +507,11 @@ public static class LocalQuestsRules
             }
             else if(input.CompanionActor!=0)
             {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
+            else if(input.Version==LocalDungeonCombatRules.UnattributedVersion)
+            {
+                // RequireActorRewardShape has already checked the native report
+                // and zero-reward contract; this is a room-clear fact, not a kill.
+            }
             else if(input.CleanupBossActor==0)
             {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
             else

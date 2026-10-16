@@ -32,6 +32,9 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
         yield return("Dungeon early boss cleanup freezes original reports without rewards then drains after durable boss death",EarlyBossCleanup);
         yield return("Dungeon early boss cleanup real TCP no rejection resurrection and pending117 enters settlement after boss39",EarlyBossCleanupTcp);
+        yield return("Dungeon unattributed ordinary death clears multiple maps with permanent zero-credit proof and exact replay",UnattributedDeath);
+        yield return("Dungeon unattributed death rejects unknown sources and preserves SQL rollback unknown COMMIT and cold facts",UnattributedDeathFailures);
+        yield return("Dungeon unattributed death real TCP sends native38 and permits actual45 room transition",UnattributedDeathTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
         yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
         yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
@@ -574,7 +577,7 @@ internal static partial class LocalDungeonSettlementTests
         var dead=selected with {Gameplay=selected.Gameplay with {Progression=selected.Gameplay.Progression with {Hp=0}}};
         foreach(var boundary in new (string Name,LocalDungeonState Run,LocalAccountSnapshot Account,LocalDungeonDeathCommand Report,bool Enabled)[]{
             ("Delegation disabled",run,account,Death(402,ushort.MaxValue),false),
-            ("Ordinary room",run with {Definition=run.Definition! with {BossX=1}},account,Death(402,ushort.MaxValue),true),
+            ("Unbound ordinary room script removal",run with {Definition=run.Definition! with {BossX=1}},account,UnattributedReport(402,7),true),
             ("Loading",run with {Phase=LocalDungeonPhase.Loading},account,Death(402,ushort.MaxValue),true),
             ("Unloaded",run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},account,Death(402,ushort.MaxValue),true),
             ("Dead player",run,account with {Selected=dead,Characters=[dead]},Death(402,ushort.MaxValue),true),
