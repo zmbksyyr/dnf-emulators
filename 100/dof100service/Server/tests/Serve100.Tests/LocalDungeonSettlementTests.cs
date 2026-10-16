@@ -18,6 +18,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Dungeon cleared equipment movement gates preserve combat loading recovery and cargo restrictions",ClearedEquipmentGates);
+        yield return("Dungeon cleared equipment TCP wear unequip replay SQL rollback cold reload and retired owner preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
