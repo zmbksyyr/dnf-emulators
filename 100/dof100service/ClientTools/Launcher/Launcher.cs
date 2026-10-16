@@ -45,6 +45,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-quest-dungeon-completion")return QuestDungeonCompletionSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-client-scope")return ClientLaunchScopeSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-chat-enter")return ChatEnterSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
   try{
@@ -150,6 +151,7 @@ internal static partial class Program
      PollChainObserver(target);
      if(target.SceneCompat&&!target.QuestNavigation)TryPatchQuestNavigation(target);
      if(target.SceneCompat)TryPatchChatPaste(target);
+     if(target.SceneCompat)TryPatchChatEnter(target);
      if(target.SceneCompat&&!target.QuestDungeonCompletion)TryPatchQuestDungeonCompletion(target);
      if(LocalGmCommands&&target.GameCodec&&target.SceneCompat&&!target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))TryPatchLocalGm(target);
      if(target.SceneCompat&&!target.DungeonVisibility)TryPatchDungeonVisibility(target);
@@ -172,7 +174,7 @@ internal static partial class Program
      // This exact client excludes 127.0.0.1 before checking channel eligibility.
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
-     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
       Log(ResourcePathsExternal
        ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
        : $"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
@@ -185,7 +187,7 @@ internal static partial class Program
     if(owned.Values.All(target=>target.Process.HasExited))throw new Exception("客户端在完成启动前退出，请查看启动日志。");
     Thread.Sleep(2);
    }
-   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
     complete=true;Log(ResourcePathsExternal
      ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
      : "CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
