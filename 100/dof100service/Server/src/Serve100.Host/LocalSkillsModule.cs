@@ -56,7 +56,7 @@ public static class LocalSkillsModule
                 // NOTI19 also releases the window's pending state after refusal.
                 await ProjectAsync(context,packet.Sequence,resetCharacter,token);
                 byte[] resetReply=outcome.Result is LocalGameplayStatus.SkillsReset or LocalGameplayStatus.Unchanged
-                    ?LocalSkillsPackets.ResetAccepted(tree,resetAction==1):LocalSkillsPackets.Rejected(outcome.Error);
+                    ?LocalSkillsPackets.ResetAccepted(tree,resetAction is 1 or 3):LocalSkillsPackets.Rejected(outcome.Error);
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,483,packet.Sequence,
                     resetReply),token);
                 return new("LocalSkills"+outcome.Result,outcome.Reason);
@@ -73,8 +73,18 @@ public static class LocalSkillsModule
         }
     }
     public static ValueTask ProjectAsync(RouteContext context,ushort sequence,LocalCharacter character,CancellationToken token)
-        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,
-            SkillsBody(LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>())))),token);
+    {
+        character=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+        var training=context.Session.Snapshot.Get<LocalDuelTrainingSkills>();
+        var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+        // Both ordinary and native training player objects consume the same
+        // two-style wire. Only the admitted training scene projects the overlay.
+        if(account is not null&&training is not null&&training.Current(account)
+            &&LocalQuestDuelTraining.Ready(account,context.Session.Snapshot.Get<LocalChannelState>(),
+                context.Session.Snapshot.Get<LocalDungeonState>(),context.Session.Snapshot.Get<LocalTownRecovery>()))
+            character=character with {Gameplay=training.Profile};
+        return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,SkillsBody(character)),token);
+    }
     public static byte[] SkillsBody(LocalCharacter character)=>LocalSkillsPackets.Skills(character.Gameplay.Progression.Sp,
         character.Gameplay.Progression.Tp,Rows(character.Gameplay.Skills));
     private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows)=>rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level)).ToArray();

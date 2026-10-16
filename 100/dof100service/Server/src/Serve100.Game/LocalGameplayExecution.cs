@@ -8,9 +8,10 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
 {
     public string Status=>Result.ToString();
     public LocalQuestAcceptReplay? QuestReplay { get; init; }
+    public LocalDuelTrainingSkills? TrainingSkills {get;init;}
     public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
     public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null
-        ? QuestReplay is {} replay ? [Account,Assets,replay] : [Account,Assets] : [];
+        ? TrainingSkills is {} training ? [Account,Assets,training] : QuestReplay is {} replay ? [Account,Assets,replay] : [Account,Assets] : [];
 }
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
@@ -82,7 +83,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             {
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
-                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
+                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty});
                 profile=initialized;status=LocalGameplayStatus.Initialized;
             }
             else if(command is LocalSkillResetCommand reset)
@@ -90,7 +91,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 if(reset.Tree>1 || reset.Action>1)return Reject(LocalGameplayStatus.Rejected,"Unsupported reset style or duel mode",19);
                 training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills);
                 if(training.Sp==profile.Progression.Sp && training.Tp==profile.Progression.Tp && training.Skills.SequenceEqual(profile.Skills))
-                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true));
+                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty});
                 profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};
                 status=LocalGameplayStatus.SkillsReset;
             }
@@ -108,7 +109,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             var character=selected with {Gameplay=profile};
             var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
-                (next,items)=>new LocalGameplayOutcome(status,next,items,training,Apply:true)));}
+                (next,items)=>new LocalGameplayOutcome(status,next,items,training,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalSkillRuleException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message,ex.Code);}

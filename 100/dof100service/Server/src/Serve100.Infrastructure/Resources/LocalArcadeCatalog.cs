@@ -18,6 +18,7 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
     private readonly IReadOnlyDictionary<long,string>? _syntheticAics;
     private readonly object _gate=new();
     private ImmutableDictionary<(byte Job,byte Grow,byte Difficulty),LocalArcadeDefinition>? _definitions;
+    private ImmutableDictionary<(byte Job,byte Grow,byte Index),LocalArcadeDefinition>? _training;
 
     public LocalArcadeCatalog(PvfResourceProvider resources)=>_resources=resources??throw new ArgumentNullException(nameof(resources));
     internal LocalArcadeCatalog(IReadOnlyDictionary<string,string> texts,IReadOnlyDictionary<long,string> aics)
@@ -52,7 +53,7 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
                     {
                         int index=checked((int)Integer(row.Groups[1].Value));
                         Require(indices.Add(index),"Duplicate Arcade index for a grow type");
-                        if(index is <0 or >2)continue;
+                        if(index is not (0 or 1 or 2 or 80 or 81 or 82) || !modes.ContainsKey((byte)index))continue;
                         string body=row.Groups[2].Value;
                         long[] values=Integers(OneBlock(body,"APC Index"));
                         Require(values.Length%2==0,"Arcade APC Index must contain round and template pairs");
@@ -73,20 +74,24 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
                 }
             }
             var definitions=ImmutableDictionary.CreateBuilder<(byte,byte,byte),LocalArcadeDefinition>();
+            var training=ImmutableDictionary.CreateBuilder<(byte,byte,byte),LocalArcadeDefinition>();
             foreach(byte job in Enumerable.Range(0,16).Select(value=>(byte)value))
             foreach(byte grow in Enumerable.Range(0,6).Select(value=>(byte)value))
-            foreach(var (difficulty,mode) in modes)
+            foreach(var (index,mode) in modes)
             {
-                specific.TryGetValue((job,grow,difficulty),out var own);
+                specific.TryGetValue((job,grow,index),out var own);
                 // Native checks capacity against the default pool before choosing a specific pool.
                 if(mode.RandomCount+(own?.Fixed.Count??0)<mode.Rounds)continue;
                 var random=own is not null&&!own.Random.IsEmpty?own.Random:mode.Random;
                 var allowed=random.Union(own?.Fixed.Values??Enumerable.Empty<uint>()).ToImmutableHashSet();
-                definitions.Add((job,grow,difficulty),new(difficulty,mode.Rounds,mode.Revives,allowed,""));
+                var definition=new LocalArcadeDefinition(mode.Difficulty,mode.Rounds,mode.Revives,allowed,"")
+                {Index=index,FixedOpponents=own?.Fixed??ImmutableDictionary<int,uint>.Empty,RandomOpponents=random};
+                (index<=2?definitions:training).Add((job,grow,index),definition);
             }
-            foreach(uint id in definitions.Values.SelectMany(value=>value.Opponents).Distinct())source.RequireAic(id);
+            foreach(uint id in definitions.Values.Concat(training.Values).SelectMany(value=>value.Opponents).Distinct())source.RequireAic(id);
             string hash=source.Hash();
             _definitions=definitions.ToImmutableDictionary(row=>row.Key,row=>row.Value with {SourceHash=hash});
+            _training=training.ToImmutableDictionary(row=>row.Key,row=>row.Value with {SourceHash=hash});
             return _definitions.Count;
         }
     }
@@ -103,7 +108,20 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
         }
     }
 
-    private sealed record Mode(int Rounds,int Revives,ImmutableHashSet<uint> Random,int RandomCount);
+    public LocalArcadeDefinition? GetTraining(LocalCharacter character,ushort questId)
+    {
+        ArgumentNullException.ThrowIfNull(character);
+        lock(_gate)
+        {
+            if(_training is null)throw new InvalidOperationException("Arcade catalog must be prepared before use");
+            byte grow=character.Gameplay.Progression.GrowType;
+            byte index=questId switch {2672=>80,2673=>81,2674=>82,_=>byte.MaxValue};
+            return character.Job>15||grow>0x3f||(grow&15)>5||index==byte.MaxValue?null:
+                _training.GetValueOrDefault((character.Job,(byte)(grow&15),index));
+        }
+    }
+
+    private sealed record Mode(byte Difficulty,int Rounds,int Revives,ImmutableHashSet<uint> Random,int RandomCount);
     private sealed record Specific(ImmutableDictionary<int,uint> Fixed,ImmutableHashSet<uint> Random);
     private static Dictionary<byte,Mode> ParseModes(string text)
     {
@@ -112,16 +130,16 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
         {
             int index=Scalar(block,"index",0,int.MaxValue);
             Require(indices.Add(index),"Duplicate Arcade mode index");
-            if(index>2)continue;
+            if(index is not (0 or 1 or 2 or 80 or 81 or 82))continue;
             int difficulty=Scalar(block,"difficulty",0,2);
-            Require(index==difficulty,"Arcade index and difficulty do not agree");
+            Require(index>2||index==difficulty,"Arcade index and difficulty do not agree");
             int rounds=Scalar(block,"max round",1,byte.MaxValue);
             int revives=Scalar(block,"max UsebleCoin",0,byte.MaxValue);
             var pool=Integers(OneBlock(block,"Random APC Index")).Select(Id).ToArray();
             Require(pool.Length>0,"Arcade default random pool is empty");
-            modes.Add((byte)index,new(rounds,revives,pool.ToImmutableHashSet(),pool.Length));
+            modes.Add((byte)index,new((byte)difficulty,rounds,revives,pool.ToImmutableHashSet(),pool.Length));
         }
-        Require(modes.Count==3,"Arcade requires native difficulty indices zero through two");
+        Require(new byte[]{0,1,2}.All(modes.ContainsKey),"Arcade requires native difficulty indices zero through two");
         return modes;
     }
     private static IEnumerable<(byte Job,string Path)> JobPaths(string text)
@@ -196,7 +214,7 @@ public sealed class LocalArcadeCatalog : ILocalArcadeCatalog
         public string Hash()
         {
             using var digest=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            digest.AppendData(Encoding.UTF8.GetBytes("LocalArcadeCatalog:v1:native012:specific-random-override:default-capacity\n"));
+            digest.AppendData(Encoding.UTF8.GetBytes("LocalArcadeCatalog:v2:native012-training808182:fixed-rounds:specific-random-override:default-capacity\n"));
             foreach(var (path,hash) in _hashes.OrderBy(row=>row.Key,StringComparer.OrdinalIgnoreCase))
                 digest.AppendData(Encoding.UTF8.GetBytes(path.ToLowerInvariant()+"\n"+hash+"\n"));
             return Convert.ToHexString(digest.GetHashAndReset());

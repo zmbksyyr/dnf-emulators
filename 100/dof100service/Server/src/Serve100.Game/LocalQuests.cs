@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc }
+public enum LocalQuestKind { MeetNpc,ClearMap,HuntEnemy,HuntMonster,Seeking,SeekAndMeetNpc,QuestClear,ReachRange,ClearCondition,Unsupported,Cinematic,Question,UseItemAndMeetNpc,DuelTraining }
 public enum LocalQuestDungeonEventKind { MonsterKilled,RoomCleared,DungeonCleared }
 public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDungeonEventKind Kind,int MonsterCode=0,int MonsterKind=1,uint MapId=0,int Difficulty=0);
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
@@ -43,6 +43,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
     public bool FateIntroduction {get;init;}
     public uint GoldAward {get;init;}
+    public ushort TpAward {get;init;}
 }
 public interface ILocalQuestCatalog
 {
@@ -123,10 +124,10 @@ public static class LocalQuestsRules
     }
     internal static LocalActiveQuest InitialActive(LocalQuestDefinition q)
     {
-        ImmutableArray<uint> remaining=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
+        ImmutableArray<uint> remaining=q.Kind==LocalQuestKind.DuelTraining?q.Data.Take(3).Select(n=>checked((uint)n)).ToImmutableArray():q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster
             ?q.Data.Chunk(q.Kind==LocalQuestKind.HuntEnemy?5:4).Select(r=>checked((uint)r[^1])).ToImmutableArray()
             :[checked((uint)(q.Kind==LocalQuestKind.ClearCondition&&q.Subtype==11&&q.Data[2]>1?q.Data[2]:1))];
-        var active=new LocalActiveQuest(q.Hash,remaining,ImmutableHashSet<string>.Empty);
+        var active=new LocalActiveQuest(q.Hash,remaining,q.Kind==LocalQuestKind.DuelTraining?ImmutableHashSet.Create("duel-accept:"+Guid.NewGuid().ToString("N")):ImmutableHashSet<string>.Empty);
         ValidateActive(q,active);return active;
     }
     public static LocalCharacter Abandon(LocalCharacter c,ushort id,ILocalQuestCatalog catalog)
@@ -139,7 +140,7 @@ public static class LocalQuestsRules
     public static uint Remaining(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,bool inDungeon=false)
     {
         if(!c.Gameplay.Quests.Active.TryGetValue(q.Id,out var active))throw new InvalidDataException("Quest is not active");ValidateActive(q,active);
-        if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster)
+        if(q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster or LocalQuestKind.DuelTraining)
         {uint packed=0;for(int i=0;i<active.Remaining.Length;i++)packed|=active.Remaining[i]<<(9*i);return packed;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)return active.Remaining[0]|(active.NpcMet?0u:1u<<9);
         if(q.Kind is LocalQuestKind.Seeking or LocalQuestKind.SeekAndMeetNpc)
@@ -692,9 +693,10 @@ public static class LocalQuestsRules
         &&q.TownCinematicTarget is {} target&&q.Data[0]>0&&target.Movie==q.Data[0]&&q.DestinationDungeons.IsEmpty;
     internal static void ValidateActive(LocalQuestDefinition q,LocalActiveQuest active)
     {
-        int count=q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
+        int count=q.Kind==LocalQuestKind.DuelTraining?3:q.Kind is LocalQuestKind.HuntEnemy or LocalQuestKind.HuntMonster?q.Data.Length/(q.Kind==LocalQuestKind.HuntEnemy?5:4):1;
         if(q.UnsupportedReason is not null || active.ObjectiveHash!=q.Hash || active.Remaining.IsDefault || active.Remaining.Length!=count
             || active.Remaining.Any(n=>n>511) || active.Receipts is null)throw new InvalidDataException("Saved quest objective shape differs from its frozen PVF definition");
+        if(q.Kind==LocalQuestKind.DuelTraining){LocalQuestDuelTraining.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.UseItemAndMeetNpc){LocalCommunicatorRules.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Question){LocalQuestQuestions.ValidateActive(q,active);return;}
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
@@ -706,7 +708,7 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -721,6 +723,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             return Result(LocalGameplayStatus.Rejected,"Quest interaction belongs to an expired dungeon owner");
         bool inDungeon=run is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready};
         var channel=context.Snapshot.Get<LocalChannelState>();var definition=quests.Get(id);
+        var arcade=context.Snapshot.Get<LocalArcadeState>();
+        bool duelTraining=delegatedCombat&&LocalQuestDuelTraining.Supported(definition)
+            &&LocalQuestDuelTraining.Ready(account,channel,run,recovery)
+            &&(command is LocalQuestTriggerCommand||arcade is not {Closed:false}||arcade.BelongsTo(account)&&arcade.Finished);
+        if(LocalQuestDuelTraining.IsKnown(id)&&!duelTraining)
+            return Result(LocalGameplayStatus.Rejected,"Training quest requires its ready ranked training scene");
         bool duelDialogue=LocalQuestDuelDialogue.Supported(definition)
             &&LocalQuestDuelDialogue.Ready(account,channel,run,recovery,context.Snapshot.Get<LocalArcadeState>());
         // Acceptance can precede travel to the target NPC. Confirmation and
@@ -737,7 +745,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 ||recovery?.Current(account)==true)
                 return Result(LocalGameplayStatus.Rejected,"Dungeon quest completion requires a living player in a current loaded room");
         }
-        else if(!LocalAssetsRules.CanMove(account,run,recovery)&&!(duelDialogue&&command is not LocalQuestAbandonCommand))
+        else if(!LocalAssetsRules.CanMove(account,run,recovery)&&!duelTraining&&!(duelDialogue&&command is not LocalQuestAbandonCommand))
             return Result(LocalGameplayStatus.Rejected,"Quest interactions require a ready town or a supported duel dialogue");
         try
         {
@@ -760,7 +768,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             else if(command is LocalQuestAbandonCommand){character=LocalQuestsRules.Abandon(selected,id,quests);status=LocalGameplayStatus.Abandoned;}
             else if(command is LocalQuestTriggerCommand trigger)
             {
-                character=LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
+                character=q.Kind==LocalQuestKind.DuelTraining
+                    ?LocalQuestDuelTraining.Trigger(account,before,q,trigger,arcade,delegatedCombat)
+                    :LocalQuestsRules.Trigger(selected,before,q,trigger.Trigger,trigger.Increment,quests,inDungeon?run:null,account,trigger.HasExplicitTrigger,towns);
                 if(q.DungeonCinematicTarget is not null&&!ReferenceEquals(character,selected))
                     next=LocalQuestCinematic.Record(account,before,character,q,run!);
                 status=LocalGameplayStatus.Progressed;
@@ -846,6 +856,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
                     character=LocalQuestsRules.MarkCompleted(character,claimed);
+                    if(claimed.TpAward!=0)character=character with {Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,
+                        character.Gameplay.Progression with {Tp=checked((ushort)(character.Gameplay.Progression.Tp+claimed.TpAward))})};
                     var growth=LocalProgressionRules.AddExperience(character.Job,level,character.Stats,character.Gameplay.Progression,
                         quests.ExperienceReward(claimed,level),progression);
                     character=character with {Level=growth.Level,Stats=growth.Stats,Gameplay=LocalSkillBuilds.ApplyProgression(character.Gameplay,growth.Progression)};

@@ -5,7 +5,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class ArcadeResourceTests
+internal static partial class ArcadeResourceTests
 {
     private const string Root="etc/pvparcade/";
     private const string DefaultPool="100 101 102 103 104 105 106";
@@ -44,6 +44,7 @@ internal static class ArcadeResourceTests
         yield return("Arcade catalog checks default vector capacity before specific random override",Capacity);
         yield return("Arcade catalog rejects malformed pairs indices and missing APC definitions",Malformed);
         yield return("Arcade catalog freezes its resource identity before handler queries",Identity);
+        foreach(var test in TrainingCases())yield return test;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Arcade actual PVF freezes three difficulties and all native opponent definitions",ActualResources);}
@@ -64,6 +65,8 @@ internal static class ArcadeResourceTests
             Check.Equal(64,definition.SourceHash.Length);opponents.UnionWith(definition.Opponents);
         }
         Check.Equal(149,opponents.Count);
+        VerifyActualTraining(catalog);
+        VerifyActualTrainingQuests(resources);
         var maps=resources.ReadIndex("map",1024*1024);
         Check.True(maps.Entries.TryGetValue(50036,out var path));
         Check.True(resources.ReadText(path!,1024*1024).Length>0);

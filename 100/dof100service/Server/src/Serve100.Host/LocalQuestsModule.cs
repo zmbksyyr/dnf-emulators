@@ -15,8 +15,27 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                 ?new(route.Key,new Handler(this)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new Projection(this,route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:35 or 623 or 36 or 1418}
                 ?new(route.Key,new ArrivalProjection(this,route.Value)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1261),new ManualHandler(this));
         foreach(ushort opcode in new ushort[]{32,33,34})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(this));
         foreach(ushort opcode in new ushort[]{1422,1449})yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new PastHandler(this));
+    }
+    private sealed class ManualHandler(LocalQuestsModule module):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            LocalEntryPackets.ReadEmptyRequest(packet.Body);
+            var effect=await context.Session.SubmitAsync(new LocalDuelTrainingManualCommand(),token);
+            var outcome=effect.Outcome as LocalGameplayOutcome??throw new ProtocolException("Unexpected training manual owner result");
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Training manual owner expired");
+            if(outcome.Result==LocalGameplayStatus.Progressed&&outcome.Assets is {} assets)
+            {
+                await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);
+                await module.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,assets,token);
+            }
+            // No ACK1261 consumer is verified for this native empty request.
+            await context.RecordResultAsync("LocalDuelManual"+outcome.Result,outcome.Reason??"Committed manual and stage projection; UI=NOT_OBSERVED");
+            return new("LocalDuelManual"+outcome.Result,outcome.Reason);
+        }
     }
     private sealed class PastHandler(LocalQuestsModule module) : IFrameHandler
     {
@@ -111,6 +130,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     33=>LocalQuestsPackets.Triggered(outcome.QuestId,outcome.Remaining),
                     34 when awakening is not null=>LocalQuestsPackets.AwakeningCompleted(outcome.QuestId,outcome.ExperienceAward,awakening.Stage,
                         outcome.Account.Selected!.Gameplay.Skills.Select(row=>new LocalSkillWireRow(row.Slot,row.Id,row.Level)).ToArray()),
+                    34 when module._quests.Get(outcome.QuestId) is {Id:2674,Kind:LocalQuestKind.DuelTraining,TpAward:2}=>LocalQuestsPackets.TrainingCompleted(outcome.QuestId,outcome.ExperienceAward),
                     34=>LocalQuestsPackets.Completed(outcome.QuestId,outcome.ExperienceAward),_=>throw new ProtocolException("Unregistered quest opcode")};
             if(awakening is not null)
             {

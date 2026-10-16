@@ -21,8 +21,8 @@ public static class LocalArcadeModule
             {
                 case LocalArcadePackets.CreateOpcode:
                     var create=LocalArcadePackets.ReadCreate(packet.Body);
-                    command=new LocalArcadeCreateCommand(create.Difficulty==0?byte.MaxValue:(byte)(create.Difficulty-1),
-                        create.Supported,packet.Body.ToImmutableArray());break;
+                    command=new LocalArcadeCreateCommand(create.Kind==1?(byte)0:create.Difficulty==0?byte.MaxValue:(byte)(create.Difficulty-1),
+                        create.Supported,packet.Body.ToImmutableArray()){Kind=create.Kind};break;
                 case LocalArcadePackets.SeatOpcode:
                     var seat=LocalArcadePackets.ReadSeat(packet.Body);command=new LocalArcadeLeaveCommand(seat.Seat,seat.State);break;
                 case LocalArcadePackets.RoundOpcode:
@@ -40,17 +40,17 @@ public static class LocalArcadeModule
             if(outcome.Result==LocalArcadeStatus.Created)
             {
                 var run=outcome.Run!;
-                packets.Add((0,LocalArcadePackets.RoomsOpcode,LocalArcadePackets.Room(run.RoomId,run.CharacterId,run.Map)));
+                packets.Add((0,LocalArcadePackets.RoomsOpcode,LocalArcadePackets.Room(run.RoomId,run.CharacterId,run.Map,run.Mode)));
                 // Replace current room first; the native delete path does not
                 // clear a current-room pointer and must never run before this.
                 if(outcome.ReplacedRoom is {} previous)
-                    packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(previous.RoomId,previous.Map)));
+                    packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(previous.RoomId,previous.Map,previous.Mode)));
             }
             else if(outcome.Result is LocalArcadeStatus.Left or LocalArcadeStatus.LeaveReplay)
             {
                 var run=outcome.Run!;
-                packets.Add((0,LocalArcadePackets.SeatsChangedOpcode,LocalArcadePackets.Leave(run.RoomId)));
-                packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(run.RoomId,run.Map)));
+                packets.Add((0,LocalArcadePackets.SeatsChangedOpcode,LocalArcadePackets.Leave(run.RoomId,run.Mode)));
+                packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(run.RoomId,run.Map,run.Mode)));
             }
             // C1279 and C52 have no confirmed ACK consumer. Their state changes
             // are in this owner; only the native room notifications drive leave.
