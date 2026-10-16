@@ -13,6 +13,24 @@ internal static partial class MainlineDungeonResourceTests
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var quests=new LocalQuestCatalog(resources);quests.Prepare();
         var dungeons=new LocalDungeonCatalog(resources,quests);var definitions=dungeons.PreparedDefinitions();
+        // Real PVF eligibility for the zero-reward ordinary-room backport.
+        // The report is an independent synthetic vector, not captured gameplay.
+        var unownedBody=new byte[74];unownedBody[0]=146;unownedBody[1]=1;unownedBody[4]=255;unownedBody[5]=255;
+        var unowned=new LocalDungeonDeathCommand(402,ushort.MaxValue,unownedBody.ToImmutableArray());
+        var ghentDefinitions=definitions.Where(row=>row.Id==100000002).ToArray();Check.Equal(4,ghentDefinitions.Length);
+        foreach(var definition in ghentDefinitions)
+        {
+            var run=new LocalDungeonState(Guid.Empty,1,1,LocalDungeonPhase.Ready,183,[100000002],definition);
+            int ordinary=0;
+            foreach(var room in definition.Rooms)
+            foreach(var monster in room.Monsters.Where(row=>row.Type<3&&!row.Dummy&&row.AiScriptIndex is null))
+            {
+                bool bossRoom=room.X==definition.BossX&&room.Y==definition.BossY;
+                Check.Equal(!bossRoom,LocalDungeonCombatRules.AllowsUnattributedDeath(run,room,monster,unowned));
+                if(!bossRoom)ordinary++;
+            }
+            Check.True(ordinary>0);
+        }
         var items=new LocalPvfItemTemplates(resources);var special=new LocalGhentSpecialRewardCatalog(resources,items);
         Check.True(special.Prepare(definitions)>60);Check.Equal((byte)6,special.GhentDailyLimit);
         Check.True(special.Weights(0).SequenceEqual(new[]{(10313357U,85195U),(10313337U,14805U)}));

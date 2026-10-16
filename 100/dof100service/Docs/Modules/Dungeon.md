@@ -30,6 +30,8 @@ worldmap183 的根特皇宫100000002在完成12121、玩法已初始化且等级
 
 Boss地面奖励仍走通用掉落目录，尚未接入`PLACE_OF_GENT`专属地面智能装备触发规则；用户报告Boss没有装备产出不作为原版爆率正常的证明。资源`creation rate=183`的触发条件与分母尚待确认，不能与上面的智能翻牌概率互换，也不因翻牌文书验收通过就宣称Boss掉落完成。
 
+根特无任务绑定、无电影层的普通房间另接收原生FFFF/N0/原因0的完整74字节死亡报告，按`ClientDelegated / TrustedLocalClientUnattributedDeath/v1`保存无归属移除事实，解决将其误当Boss清场而拒绝的问题。限定当前已加载普通怪物；Boss房、dummy、敌对APC及脚本终点仍沿原资格。移除与清房一次提交，允许正常过门；不给经验、击杀任务进度、任务物品、地面掉落或翻牌击杀权重，冷读和精确重复仍核对完整来源。字节和本地委托信任边界不变，不能据此宣称正常战斗画面或Boss机制已验收。
+
 ## 根特惊喜付费牌
 
 [LocalGhentPremiumCardRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentPremiumCardRewardCatalog.cs)读取同一PVF的`dungeonspecialreward.etc`四列表：副本、容器、触发权重、价格。当前根特行是100000002/10313918/500/50000；万分制沿匹配参考服务端对同表的实际0～9999抽签规则，故本分支触发率为5%。这项依据不提供地面智能掉落`creation rate=183`的分母，也不宣称恢复商业原服的随机序列。普通及冒险共享这一资源行，未命中继续沿原普通付费牌规划，不把每张付费牌改成必出引导石。
