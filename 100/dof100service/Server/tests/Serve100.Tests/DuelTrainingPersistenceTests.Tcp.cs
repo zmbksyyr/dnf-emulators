@@ -115,18 +115,18 @@ internal static partial class DuelTrainingPersistenceTests
             await LocalEntryTests.Send(socket,50,[0,2,0,0,0,65,73,0,0,0,1,0],++sequence);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,50,sequence)).Body);
             var roomPacket=await LocalEntryTests.ReadExpected(socket,0,41,sequence);Sync();var practice=f.Room!;
-            // Mode1/map50036 are the explicit local practice policy. No N45 or
-            // fabricated loading ACK is needed to install the waiting room.
-            Check.Bytes(TcpRoom(practice.RoomId,f.F.Account.Selected!.Id,1),roomPacket.Body);
+            // Native037186D6 selects the combination UI only for mode6.
+            // WAIT remains state1; kind1 is not the room mode.
+            Check.Bytes(TcpRoom(practice.RoomId,f.F.Account.Selected!.Id,6),roomPacket.Body);
             if(previous is {Closed:false})Check.Bytes(TcpRoomRemoval(previous.RoomId,previous.Mode),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);
-            Check.Equal((byte)1,practice.Mode);Check.Equal(ordinal,practice.PracticeIndex);Check.Equal(id,practice.TrainingQuestId);
+            Check.Equal((byte)6,practice.Mode);Check.Equal(ordinal,practice.PracticeIndex);Check.Equal(id,practice.TrainingQuestId);
             Check.Equal((byte)1,practice.TrainingStage);Check.True(practice.TrainingQualified);Check.Equal(before,f.F.Facts());
             if(leave)
             {
                 await LocalEntryTests.Send(socket,52,[0,254],++sequence);
-                byte[] left=[0,0,1,1,0,255,255,255];BinaryPrimitives.WriteUInt16LittleEndian(left,practice.RoomId);
+                byte[] left=[0,0,6,1,0,255,255,255];BinaryPrimitives.WriteUInt16LittleEndian(left,practice.RoomId);
                 Check.Bytes(left,(await LocalEntryTests.ReadExpected(socket,0,43,sequence)).Body);
-                Check.Bytes(TcpRoomRemoval(practice.RoomId,1),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);Sync();
+                Check.Bytes(TcpRoomRemoval(practice.RoomId,6),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);Sync();
                 Check.True(f.Room!.Closed&&f.Room.TrainingQualified);Check.Equal(before,f.F.Facts());
             }
             await LocalEntryTests.Send(socket,33,TcpTrigger(id,1),++sequence);

@@ -29,12 +29,14 @@ internal static class DuelTrainingArcadeTests
         }
         Check.Throws<ProtocolException>(()=>LocalArcadePackets.ReadCreate(body.AsSpan(0,body.Length-1)));
         Check.Throws<ProtocolException>(()=>LocalArcadePackets.ReadCreate([..body,0]));
-        var room=new byte[43];room[0]=1;room[2]=1;room[9]=1;room[11]=0x74;room[12]=0xC3;room[13]=1;room[14]=1;room[15]=7;
+        // Native037186D6 requires mode6 to show UI578. Kind1/mode1 would
+        // skip both that UI and the ordinary room UI on ranked type8.
+        var room=new byte[43];room[0]=1;room[2]=1;room[9]=1;room[11]=0x74;room[12]=0xC3;room[13]=6;room[14]=1;room[15]=7;
         for(int at=17;at<38;at++)room[at]=255;
-        Check.Bytes(room,LocalArcadePackets.Room(1,7,50036,1));
-        Check.Bytes([1,0,1,1,0,255,255,255],LocalArcadePackets.Leave(1,1));
-        Check.Bytes([1,0,0,0,0x74,0xC3,1,0,0,0,0],LocalArcadePackets.RemoveRoom(1,50036,1));
-        foreach(byte mode in new byte[]{0,2,3,9,11,255})
+        Check.Bytes(room,LocalArcadePackets.Room(1,7,50036,LocalArcadePackets.PracticeMode));
+        Check.Bytes([1,0,6,1,0,255,255,255],LocalArcadePackets.Leave(1,LocalArcadePackets.PracticeMode));
+        Check.Bytes([1,0,0,0,0x74,0xC3,6,0,0,0,0],LocalArcadePackets.RemoveRoom(1,50036,LocalArcadePackets.PracticeMode));
+        foreach(byte mode in new byte[]{0,1,2,3,9,11,255})
         {
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.Room(1,7,50036,mode));
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.Leave(1,mode));
@@ -50,7 +52,7 @@ internal static class DuelTrainingArcadeTests
         // and removes self UID from every seat; it also exhausts the tail.
         byte[] reported=Convert.FromHexString("0100010000010074C301010200FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000");
         Check.Throws<EndOfStreamException>(()=>Consume(reported,1));
-        foreach(byte mode in new byte[]{1,10})Consume(LocalArcadePackets.Room(1,2,50036,mode),mode);
+        foreach(byte mode in new byte[]{6,10})Consume(LocalArcadePackets.Room(1,2,50036,mode),mode);
         return Task.CompletedTask;
 
         static void Consume(byte[] body,byte expectedMode)
@@ -219,10 +221,11 @@ internal static class DuelTrainingArcadeTests
             await f.SetActive(id,[1,1,1]);await f.Apply(Practice(),LocalArcadeStatus.Rejected);
             await f.SetActive(id,[0,1,1]);f.Delegated=false;await f.Apply(Practice(),LocalArcadeStatus.Rejected);f.Delegated=true;
             await f.Apply(Practice(),LocalArcadeStatus.Created);var practice=f.Run!;
-            Check.Equal((byte)1,practice.Mode);Check.Equal(id==2672?(byte)12:(byte)13,practice.PracticeIndex);Check.Equal((byte)1,practice.TrainingStage);
+            Check.Equal((byte)6,practice.Mode);Check.Equal(id==2672?(byte)12:(byte)13,practice.PracticeIndex);Check.Equal((byte)1,practice.TrainingStage);
             string key=practice.TrainingAcceptanceKey;
             Check.True(practice.QualifiesTraining(f.F.Account,id,Hash,1,key));
             Check.True(!(practice with {Mode=10}).QualifiesTraining(f.F.Account,id,Hash,1,key));
+            Check.True(!(practice with {Mode=1}).QualifiesTraining(f.F.Account,id,Hash,1,key));
             Check.True(!(practice with {PracticeIndex=0}).QualifiesTraining(f.F.Account,id,Hash,1,key));
             Check.True(f.F.Account.Selected!.Gameplay.Quests.Active[id].Remaining.SequenceEqual(new uint[]{0,1,1}));
             await f.Apply(Practice(),LocalArcadeStatus.CreateReplay);Check.True(ReferenceEquals(practice,f.Run));

@@ -12,9 +12,9 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
     LocalArcadeDefinition Definition,ImmutableArray<byte> CreateBody,int CompletedRounds=0,
     LocalArcadeRoundCommand? Start=null,LocalArcadeRoundCommand? LastCompletion=null,bool Closed=false) : IModuleState
 {
-    // kind and room mode are different native enums. Practice mode1 and the
-    // existing pub map are this server's explicit single-player room choice.
-    public const byte ArcadeMode=10,PracticeMode=1;
+    // C50 kind1 selects practice; N41 mode6 selects its native combination UI.
+    // The request kind and room mode are different native enums.
+    public const byte ArcadeMode=10,PracticeMode=6;
     public byte Mode {get;init;}=ArcadeMode;
     public byte PracticeIndex {get;init;}
     public ushort TrainingQuestId {get;init;}

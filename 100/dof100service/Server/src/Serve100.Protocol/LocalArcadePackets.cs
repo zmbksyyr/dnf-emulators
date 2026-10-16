@@ -15,9 +15,9 @@ public static class LocalArcadePackets
     public const ushort CreateOpcode=50,SeatOpcode=52,RoundOpcode=1279;
     public const ushort RoomsOpcode=41,RoomChangedOpcode=42,SeatsChangedOpcode=43;
     public const byte Mode=10;
-    // Native kind1 enters the local WAIT room. Its room-mode value is a
-    // separate server choice; no N45 battle-start notification is emitted.
-    public const byte PracticeMode=1;
+    // Native037186D6 selects combination UI578 only for room mode6.
+    // C50 kind1 is a different enum; the module remains in WAIT state1.
+    public const byte PracticeMode=6;
     public static LocalArcadeCreateRequest ReadCreate(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);byte flags=reader.U8();byte[] title=reader.Block(128).ToArray();
