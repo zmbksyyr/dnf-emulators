@@ -4,7 +4,7 @@
 
 已验证的参考Script.pvf是客户端原始文件的逐字节副本，未解密重打包或改写；其SHA256为 `8D305CF207B2372A4E73FD308F3964ECCFCDCD65F7A2F097B22C42C70EF3A465`，大小302793466字节，封装识别为 `client100_sk_nkpi`。已核对配套客户端与服务端文件的完整大小和SHA256一致，并使用现有sk.dat及封装读取配置完成只读解析和full资源回归。现有本地PVF保留，不因取消Git跟踪而删除。sk.dat同样取自配套客户端。频道文件及封装读取配置取自已验证可运行的服务端配套资料，三个Git配套输入仍要求登记的原始字节，本地PVF允许编辑，其历史大小与SHA256只作来源参考。
 
-此前登记的300635816字节、SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348` 是历史NKPI输入；它与当前SK输入的完整字节身份不同，不宣称整份资源等价。历史研究预检及冻结原始证据仍保留原身份，具体边界见[Setup](Setup.md#客户端与可选研究输入)。当前资源登记更新不改写PVF、sk.dat或读取配置，也不代表客户端UI已验收。
+此前登记的300635816字节、SHA256 `C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348` 是历史NKPI输入；它与当前SK输入的完整字节身份不同，不宣称整份资源等价。历史摘要仅作来源记录；研究预检不再以固定摘要拒绝PVF，冻结原始证据仍保留原身份，具体边界见[Setup](Setup.md#客户端与可选研究输入)。当前资源登记更新不改写PVF、sk.dat或读取配置，也不代表客户端UI已验收。
 
 精确文件清单见[resource-manifest.json](../Server/Data/resource-manifest.json)，其中 `IncludedInGit` 区分Git交付资源与本地PVF；PVF只检查存在且非空，不限制固定大小与SHA256；三个默认配套文件保留大小与SHA256校验。[CHECK_RESOURCES.bat](../Tool/Commands/CHECK_RESOURCES.bat)只输出文件名、大小和核对结果，不显示解码配置内容。高级 Tool/Commands/START_SERVER启动前自动检查；缺失、空文件或配套文件校验失败时指出具体路径并返回非零退出码，不等到编译后才显示异常堆栈。
 

@@ -85,4 +85,4 @@ PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_C
 
 应用层帧记录在runtime/logs/frames.jsonl；工具菜单提供日志快照和网络抓包。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。
 
-`--check-inputs` 的输入预检仍绑定历史 `7f33f79` 输入及冻结的33文件原始证据，其中PVF身份是C54B开头的NKPI文件；当前SK输入会报告 `VersionMismatch`，不据此冒充历史队列匹配。当前运行资源使用上面的资源清单校验及Host只读准备；未指定原始证据的full资源回归与冻结证据预检分别记录。
+`--check-inputs` 输入预检对客户端和服务端PVF均不要求固定SHA256或大小；只记录当前摘要，并检查文件非空、读取期间稳定，服务端继续做格式及必需资源只读准备。其他固定客户端文件、profile、频道脚本及冻结的33文件原始证据仍按各自身份校验。记录PVF摘要不代表匹配历史输入；未指定原始证据的full资源回归与冻结证据预检分别记录。

@@ -62,7 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Server\Tool\Check-Portable
 
 ## 外部兼容
 
-普通启动及full测试前按[Setup](Setup.md)自行提供匹配的 `Server/Data/Pvf/Script.pvf`，并与Git提供的三个资源一起校验大小和SHA256；PVF保持本地只读，不加入Git。研究专项所需额外输入按Setup准备。原始证据以冻结33文件manifest验证，不随源码发布，也不回退合成样本。
+普通启动及full测试前按[Setup](Setup.md)自行提供匹配的 `Server/Data/Pvf/Script.pvf`；PVF不限制固定大小和SHA256，Git提供的三个资源仍校验登记的大小和SHA256。PVF保持本地只读，不加入Git。研究专项所需额外输入按Setup准备。原始证据以冻结33文件manifest验证，不随源码发布，也不回退合成样本。
 
 ```powershell
 .\Tool\Commands\PRECHECK_INPUTS.bat --evidence-root '<实际原始证据目录>'
