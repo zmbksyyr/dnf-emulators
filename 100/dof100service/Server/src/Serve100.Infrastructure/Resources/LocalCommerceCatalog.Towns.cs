@@ -38,9 +38,10 @@ public sealed partial class LocalCommerceCatalog
             string role;
             try{role=CommerceResourceTexts.Block(script,"role");}
             catch(InvalidDataException ex){_townGaps.Add(new(npc,0,path!,ex.Message));continue;}
+            PrepareCraftNpc(npc,script);
             var roles=Regex.Matches(role,@"`\[item shop\]`\s+(\d+)(?=\s|$)",RegexOptions.IgnoreCase);
             bool disassembly=Regex.IsMatch(role,@"`\[disjoint item\]`\s+0(?=\s|$)",RegexOptions.IgnoreCase);
-            if(roles.Count==0&&!disassembly)continue;
+            if(roles.Count==0&&!disassembly && !_craftNpcs.Values.Any(npcs=>npcs.Contains(npc)))continue;
             scripts.Add(npc,script);
             if(disassembly){_disassemblers.Add(npc);_merchantNpcs.Add(npc);}
             foreach(Match match in roles)
@@ -56,6 +57,7 @@ public sealed partial class LocalCommerceCatalog
                 // actor. BUY21 and SELL22 send that same canonical identity.
                 if(!_townShops.TryGetValue((owner,shop),out var placements))_townShops.Add((owner,shop),placements=[]);
                 placements.Add(npc);_merchantNpcs.Add(npc);
+                _repairNpcs.Add(npc);
                 string? failure=null;
                 for(byte job=0;job<16;job++)
                 {

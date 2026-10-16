@@ -37,6 +37,7 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
+    public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMagicSealState? MagicSeal { get; init; }
 }
@@ -91,7 +92,7 @@ public static class LocalItemRules
         ?item.Location==CommonInventoryLocation && item.Slot<CommonInventorySlotCount && item.Count<=CommonInventoryMaximumCount
         :item.Location switch
     {
-        0=>LocalSharedMaterialRules.IsShared(item)?item.Template.Kind==LocalItemKind.Stackable:item.Slot>=item.Template.FirstBagSlot && item.Slot<=item.Template.LastBagSlot,
+        0=>LocalSharedMaterialRules.IsShared(item)?item.Template.Kind==LocalItemKind.Stackable:LocalItemQuickSlots.InventorySlot(item.Template,item.Slot),
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
@@ -181,7 +182,7 @@ public static class LocalItemRules
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
     public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
-        && row.Attributes.Enchantment==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
+        && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
             ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null

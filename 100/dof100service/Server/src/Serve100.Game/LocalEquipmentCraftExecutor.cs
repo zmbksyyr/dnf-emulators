@@ -1,0 +1,68 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalEquipmentCraftReplay(string Request,long Revision,long AccountRevision,string Scene,
+    LocalEquipmentCraftOutcome Outcome) : IModuleState;
+public sealed record LocalEquipmentCraftOutcome(LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
+    LocalEquipmentCraftResult? Result=null,string? Reason=null,bool Apply=false,bool LeaseLost=false,
+    LocalEquipmentCraftReplay? Replay=null) : IModuleOutcome
+{
+    // Exact immutable transaction input for post-commit deltas and their immediate replay.
+    public LocalAssetsSnapshot? BeforeAssets {get;init;}
+    public string Status=>LeaseLost?"LeaseLost":Result is null?"Rejected":"Crafted";
+    public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
+}
+public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,
+    ICommandExecutor inner,Func<int>? draw=null) : ICommandExecutor
+{
+    public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        if(command is not LocalEquipmentCraftCommand craft)return await inner.ExecuteAsync(command,context,token);
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var published=context.Snapshot.Get<LocalAssetsSnapshot>();
+        CommandEffect Reject(string reason,bool lease=false)=>new("LocalEquipmentCraft",new LocalEquipmentCraftOutcome(account,published,Reason:reason,LeaseLost:lease));
+        if(!LocalEntryRules.Owns(account,context.SessionId))return Reject("Equipment craft owner is retired",true);
+        try
+        {
+            LocalEquipmentCraftRules.RequireTown(account);
+            var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
+            if(run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle || recovery is not null && recovery.Current(account))
+                return Reject("Equipment crafting is unavailable during dungeon selection or town recovery");
+            catalog.RequireAccess(account.Selected!,craft);
+            string scene=$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}";
+            string request=JsonSerializer.Serialize(craft);
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            if(context.Snapshot.Get<LocalEquipmentCraftReplay>() is {} replay && replay.Request==request && replay.Scene==scene
+                && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
+                return new("LocalEquipmentCraft",replay.Outcome with {Account=account,Assets=before,Replay=replay});
+            var plan=LocalEquipmentCraftRules.Plan(account,before,craft,catalog,templates,draw?.Invoke()??RandomNumberGenerator.GetInt32(100000),RandomNumberGenerator.GetInt32(int.MaxValue));
+            var write=await store.PrepareEquipmentCraftAsync(account,before,plan.Assets,catalog,templates,token);
+            try{return new("LocalEquipmentCraft",Prepared:new Prepared(write,account,before,plan,request,scene));}
+            catch{write.Dispose();throw;}
+        }
+        catch(LocalEntryLeaseException){return Reject("Equipment craft owner is retired",true);}
+        catch(LocalEntryPersistenceException ex){return Reject("Equipment craft transaction rolled back: "+ex.Phase);}
+        catch(InvalidDataException ex){return Reject(ex.Message);}
+        catch(OverflowException){return Reject("Equipment craft resource, quantity or wallet overflow");}
+    }
+    private sealed class Prepared : IPreparedCommandEffect
+    {
+        private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
+        public CommandEffect Success {get;}
+        public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
+            LocalEquipmentCraftPlan plan,string request,string scene)
+        {
+            _write=write;
+            LocalCommerceExecutor.ValidatePrepared(account,before,account.Selected!,plan.Assets,write.ProposedAccount,write.ProposedAssets);
+            var outcome=new LocalEquipmentCraftOutcome(write.ProposedAccount,write.ProposedAssets,plan.Result,Apply:true){BeforeAssets=before};
+            var replay=new LocalEquipmentCraftReplay(request,write.ProposedAssets.Revision,write.ProposedAssets.AccountRevision,scene,outcome);
+            Success=new("LocalEquipmentCraft",outcome with {Replay=replay});
+            _failure=new("LocalEquipmentCraft",new LocalEquipmentCraftOutcome(account,before,Reason:"Equipment craft commit rolled back"));
+        }
+        public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}
+        public void Dispose(){if(Interlocked.Exchange(ref _disposed,1)==0)_write.Dispose();}
+    }
+}

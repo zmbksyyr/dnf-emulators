@@ -13,7 +13,7 @@ public static class LocalSharedMaterialRules
     public static bool IsShared(LocalItemAsset row)=>row.Location==0&&TrySlot(row.Template.TemplateId,out ushort slot)&&row.Slot==slot;
     // Permanent receipts retain historical ordinary bag destinations after an
     // import; new shared grants use the matched fixed slot. Both are real grants.
-    public static bool GrantSlot(LocalItemTemplate template,ushort slot)=>slot>=template.FirstBagSlot&&slot<=template.LastBagSlot
+    public static bool GrantSlot(LocalItemTemplate template,ushort slot)=>LocalItemQuickSlots.InventorySlot(template,slot)
         ||template.Kind==LocalItemKind.Stackable&&TrySlot(template.TemplateId,out ushort fixedSlot)&&slot==fixedSlot;
     public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.OrdinaryNew(row)
         &&row.Attributes.QualitySeed==0&&row.Attributes.Durability==0;

@@ -259,8 +259,12 @@ internal static partial class LocalGameplayRulesTests
         string table="[difficulty]\n`10` 100\n[/difficulty]\n[exp reward table]\n100 -1\n200 -1\n[/exp reward table]\n";
         foreach(string name in new[]{"green","grey","epic green","epic grey"})table+="["+name+" level penalty]\n10 20 50\n";
         Check.Equal(110U,LocalQuestExperienceTable.Parse(table).Calculate(new(1,"10",false,false,false),1));
+        // Ordinary recovery now also admits native subtype1, absent optional
+        // group labels, instantaneous recovery and positive fractional amounts.
         foreach(string potion in new[]{SyntheticPotion,SyntheticPotion.Replace("hp recovery","mp recovery"),
-            SyntheticPotion+"[mp recovery]\n`+` 150 1000 `myself`\n"})
+            SyntheticPotion+"[mp recovery]\n`+` 150 1000 `myself`\n",
+            SyntheticPotion.Replace("[waste]` 4","[waste]` 1"),SyntheticPotion.Replace("[item group name]\n`potion`\n",""),
+            SyntheticPotion.Replace("`+` 180 1000","`+` 180 0"),SyntheticPotion.Replace("`+` 180 1000","`+` 1.5 1000")})
         {
             var parsed=LocalPvfItemTemplates.Parse(1107,false,potion,new string('A',64));
             Check.Equal(LocalItemKind.Stackable,parsed.Kind);Check.Equal((ushort)65,parsed.FirstBagSlot);Check.Equal((ushort)120,parsed.LastBagSlot);
@@ -271,8 +275,8 @@ internal static partial class LocalGameplayRulesTests
         var ordinary=LocalPvfItemTemplates.Parse(123,false,"[usable job]\n`[all]`\n[stackable type]\n`[waste]` 0\n",new string('B',64));
         Check.Equal(LocalItemKind.Stackable,ordinary.Kind);Check.Equal((ushort)65,ordinary.FirstBagSlot);Check.Equal((ushort)120,ordinary.LastBagSlot);
         foreach(string invalid in new[]{SyntheticPotion.Replace("[waste]` 4","[material]` 4"),
-            SyntheticPotion.Replace("[waste]` 4","[waste]` 1"),SyntheticPotion.Replace("[waste]` 4","[waste]` 5"),
-            SyntheticPotion.Replace("`potion`","`scroll`"),SyntheticPotion.Replace("[item group name]\n`potion`\n",""),
+            SyntheticPotion.Replace("[waste]` 4","[waste]` 5"),
+            SyntheticPotion.Replace("`potion`","`scroll`"),
             SyntheticPotion.Replace("[free]","[trade]"),SyntheticPotion.Replace("[attach type]\n`[free]`\n",""),
             SyntheticPotion.Replace("[hp recovery]\n`+` 180 1000 `myself`\n",""),
             SyntheticPotion+"[mp recovery]\n",SyntheticPotion+"[mp recovery]\n`+` 0 1000 `myself`\n",
@@ -280,7 +284,7 @@ internal static partial class LocalGameplayRulesTests
             SyntheticPotion+"[required skill]\n1\n"})
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,invalid,new string('A',64)));
         foreach(string recovery in new[]{"", "`-` 180 1000 `myself`", "`+` 0 1000 `myself`", "`+` -1 1000 `myself`",
-            "`+` 180 0 `myself`", "`+` 180 -1 `myself`", "`+` 1.5 1000 `myself`", "`+` 180 1000 `enemy`",
+            "`+` 180 -1 `myself`", "`+` 180 1000 `enemy`",
             "`+` 180 `myself`", "`+` 180 1000 `myself` 1"})
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(1107,false,
                 SyntheticPotion.Replace("`+` 180 1000 `myself`",recovery),new string('A',64)));

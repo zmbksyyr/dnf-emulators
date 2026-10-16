@@ -34,7 +34,7 @@ public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
 public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
-public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
     public string Scene { get; init; }="";
@@ -72,6 +72,11 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             var dungeonRoom=town?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
             if(!town && (dungeonRoom is null || commerce is not (LocalNpcBuyCommand or LocalSellCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or cleared dungeon shop",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
+            if(commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+                || recovery is not null && recovery.Current(account)))
+                return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
+            if(commerce is LocalEquipmentRepairCommand repairInput)
+            {LocalEquipmentRepairRules.RequireRequest(repairInput);catalog.RequireRepair(account.Selected!,repairInput.Npc);}
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
             if(dungeonRoom is not null)
@@ -90,6 +95,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 || commerce is LocalAvatarBoxCommand avatarInput && (avatarInput.Choices.IsDefaultOrEmpty || avatarInput.Choices.Length>255 || avatarInput.Choices.Any(c=>c is null))
                 || commerce is LocalSellCommand saleInput && (saleInput.Rows.IsDefault || saleInput.Rows.Any(r=>r is null))
                 || commerce is LocalDisassembleCommand disInput && disInput.Slots.IsDefault
+                || commerce is LocalInventoryDiscardCommand discardInput && (discardInput.Rows.IsDefault || discardInput.Rows.Length>64 || discardInput.Rows.Any(r=>r is null))
                 || commerce is LocalMailClaimCommand claimInput && claimInput.Ids.IsDefault
                 || commerce is LocalMailChangeCommand changeInput && changeInput.Ids.IsDefault
                 || commerce is LocalCashBuyCommand cashInput && (cashInput.Commodities.IsDefaultOrEmpty || cashInput.Commodities.Length>255
@@ -113,6 +119,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             switch(commerce)
             {
+                case LocalInventoryDiscardCommand discard:
+                    next=LocalInventoryDiscardRules.Plan(account,before,discard,templates);status=LocalCommerceStatus.InventoryDiscarded;break;
+                case LocalEquipmentRepairCommand repair:
+                    next=LocalEquipmentRepairRules.Plan(account,before,repair,catalog);status=LocalCommerceStatus.EquipmentRepaired;break;
                 case LocalGoldExpansionCommand expansion:
                     if(before.Gold<LocalGoldExpansionRules.Cost)
                         return Failure(LocalCommerceStatus.Rejected,"Insufficient gold for gold expansion",1);
@@ -314,7 +324,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
-            var write=await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
+            var write=commerce is LocalEquipmentRepairCommand
+                ?await store.PrepareEquipmentRepairAsync(account,before,next,catalog,token)
+                :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits));}catch{write.Dispose();throw;}
         }
@@ -323,7 +335,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         catch(InvalidDataException ex)
         {
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
-            ushort error=commerce switch {LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4};
+            ushort error=commerce switch {LocalEquipmentRepairCommand=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4};
             return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
         }
         catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}

@@ -86,6 +86,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public void PreheatItem(uint id)
     {
         bool equipment=_resources.TryResolve("equipment",id) is {};string text=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
+        if(equipment)PrepareEquipmentRepair(id,_resources.Resolve("equipment",id),text);
         double raw=CommerceResourceTexts.ItemValue(text);
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)return;
         long value=(long)raw;if(equipment)

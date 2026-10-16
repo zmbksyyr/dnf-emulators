@@ -1,5 +1,15 @@
 # 协议与证据
 
+## 普通背包丢弃18
+
+class1/C2S18为`U32 L / protobuf L字节 / state U8`，总长`5+L`，没有原生应用填充。protobuf field2(varint)为容器，field3为重复条目，field4(varint)为上下文；每条field1/2/3/4依次为operation/slot/template/count。必须完整、字段不重复、无未知字段，限制64条、总包体4096字节。当前服务端只准入list0/context0/state0及operation1；0/2/3/4/5等其他操作不能借用此路径删除资产。
+
+2026-10-16实际城镇丢弃“生锈的青铜护肩”捕获23字节：`1200000010001A0C0801102B18CFD5E9BE012001200000`，表示普通背包43格、模板400190159、数量1、operation1。此前活动处理器强制按空16字节视图读取，导致长度异常断线。现非空完整条目交普通Commerce owner，原9字节/参考16字节空活动请求保持原合同；超范围业务拒绝保留连接。
+
+ACK18成功为`flag1 / U32 L / RETURN`：RETURN field1=list0、repeated field2为slot/count/operation三标量条目、field3=0。上述护肩向量为`010C00000008001206082B100118011800`。count是本次删除量，之后N13完整背包使用实际绝对数量。失败为`flag0 / U16 error0 / U32 L4 / 08001800`共11字节；消费者先读protobuf再检查成功flag，不能仅发三字节通用失败。错误0仅是已核完整默认失败路径，不代表所有具体业务提示文本均已匹配。
+
+客户端依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000：C18 sender RVA03B28BE0、条目赋值03B28FA6..03B2916D、serializer00151AB0；ACK18注册→033A49B0，RETURN serializer00151BF0、条目serializer00151C90、条目读取033A4BE0..033A4C8E及删除计划调用033A4ECA。参考服务端DLL951DED…的DeleteItemBodyBuilder及独立测试向量用于交叉核对字段映射，参考finalized32/16零尾不是本次原生请求填充。复用既有同哈希定向证据；本轮REA doctor没有生成有效诊断结果，没有获得新的Ghidra结果。原始材料留在仓库外，自动字节/SQL/TCP与客户端UI验收分开记录。
+
 原生金币扩充请求972、状态938与完整成功/失败尾见[金币扩充](Protocols/GoldExpansion.md)，基础4亿、八阶段最高12亿的资源与客户端证据由该页维护。
 
 ## 直升100胶囊507/action193
@@ -68,11 +78,47 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 ## 普通物品使用20的拒绝回复
 
+普通恢复药剂的实际消耗由下面的**44**协议处理。20保留既有protobuf拒绝合同，Parameter3/4未被推断为药剂槽位/模板。
+
 C2S/Game/class1/opcode20使用U32小端长度加protobuf。当前只识别原生发送器按序写出的三个varint字段：2为物品栏类别（仅0普通栏），3、4保留为Parameter3/Parameter4，不据数值推断或执行使用效果；长度必须完整匹配，未知类别、字段、截断和UInt32溢出走协议错误并关闭连接，不向原生指针查询回显未经核对的类别。现场解码包体`06 00 00 00 10 00 18 01 20 00`此前因UnsupportedOpcode没有回复。
 
 有效请求明确失败且不提交资产命令，S2C/class1/20为`00 00 00 04 00 00 00 08 00 10 00`：公共U8失败、U16错误0，再U32长度4、protobuf字段1=普通栏0、字段2=错误0。不能只发公共三字节失败前缀：专用消费者失败时也无条件读长度和protobuf，并按字段1取得库存对象，弹出一次pending use。重复请求每次回复失败，不扣物品或钱包。字段2=0进入无特殊消息的通用失败分支，未冒充成功或已实现药水效果。
 
 依据为下节同SHA256、基址的匹配客户端原始字节：RVA03B2D870发送器、00152B80序列化字段2/3/4、03B2DAF3发送20、03B2DB02将9加入库存pending；分解入口03B2A605..03B2A71B检查pending并显示dstr1659“正在使用物品栏”。033CD036..033CD044注册ACK20到033C4310，033C43BC读取U32长度、033C43FA解析protobuf；001503C0将字段1/2写对象+20/+24，033C456F..033C457E失败仍按类别调用03B1F420，03B1F430..03B1F43D弹出pending。公共解析仍由03A41FD2/03A4201E消费失败前缀。原始字节、有界Capstone分析和dstr定向解码留仓库外；REA doctor因Node22.17不满足版本要求、缺完整JDK21失败，未取得新的Ghidra结果。自动TCP验证拒绝后继续393解封及26分解，不代表客户端UI已验收，UI为NOT_OBSERVED。
+
+## 普通恢复药剂44
+
+C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / template U32 / reserved U32`。普通药水仅接受list0、非零引用、正signed32模板及reserved0。nativeReference用于原生回调绑定，按不透明引用回显，不作为服务端UID或发放资格；来源身份由owner按实际槽、模板、实例及资源重新校验。未知库存类别或损坏结构走协议错误，不向原生库存指针查询回显危险类别。
+
+成功ACK44为12B：`01 / slot U16 / list U8 / nativeReference U32 / template U32`。失败也是12B，但无slot：`00 / error U16(0) / list U8 / nativeReference U32 / template U32`，不能只发公共三字节。提交后先发成功回调，让客户端读取旧来源并执行PVF效果，再发完整普通NOTI13。立即重放发送失败尾与已提交背包，避免原生成功回调重复回血；规则见[药水](Modules/Potions.md)。
+
+静态依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址`0x140000000`的匹配研究映像。发送RVA03B34836..03B34935写44及上述15B；033CD1F5..033CD203将44注册至033CA7C0。成功消费者033CA7E3..033CA818读取slot/list/两个U32，033CAB43..033CAB98执行库存使用；失败033CABE3..033CAC22无条件读取list和两个U32。固定生命单位与既有Serve100 ItemUseService及CharacterService的hpTenths/mpTenths一致。该轮REA/Ghidra环境检查通过Node与引擎检查，但缺java.exe，未取得Ghidra反编译；使用同哈希原始PE字节的有界反汇编补证。原始字节和工具输出保存在仓库外，不宣称存在原服成功抓包或游戏内验收。
+
+## 装备打造80、430与272
+
+[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。
+
+| C2S Game/class1 | 完整字段 | 长度 |
+| --- | --- | --- |
+| 80 | method U8,list U8,slot U16,itemId U32,material I16,protection I16,name DSTR,npc I16,npcMaterial I16 | 20+nameBytes |
+| 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
+| 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
+
+80本轮接method0标准强化、1标准增幅；430接普通mode0；升级券、保护券、NPC额外材料和高级模式须由自己的资格规则接入，不能只改method让其成功。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。
+
+80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。普通模式consumableKind0，未消费保护券时FFFF；余额取已提交的实际来源槽，不回显客户端自报数量。
+
+430成功ACK共13B：`01,materialSlot I16,remaining I32,old U8,result U8,new U8,list U8,slot U16`，result0成功、1保留等级的概率失败。272成功ACK共4B：`01,targetList U8,targetSlot U16`。三条失败均使用公共`00,error U16`，没有成功尾。本服普通拒绝默认error19，详细原因写诊断；未逐项宣称原生提示文本匹配。80/430消费者读旧材料和旧目标，故先ACK；80随后只发已提交前后快照中变化的普通槽NOTI14及绝对金币，穿戴目标额外发该穿戴单槽14和Actor2，武器保留Mode0外观刷新。不得为80重发全量背包13或无关穿戴槽：原生03402231→03B24980→03B34E50会析构、清除并重建普通物品对象，使仍打开的强化窗口持有失效目标；同版实际反馈为下一次请求切到另一件装备。NOTI14普通清槽为119B行：slot U16@0、FFFFFFFF U32@2，其余零，消费者03418CE6..03418CF9只删除该槽。材料多栈耗尽逐槽清除，损坏返还复用原槽时发送该槽当前新行；即时重放复用同一快照差异，不再次扣费。430暂沿用原背包13、穿戴14和Actor2投影，未完成游戏内验证；272先绝对更新再ACK。
+
+研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。请求发送RVA03B2F07D..03B2F1CE（80）、03B2AC12..03B2ACE2（430）、040924F6..0409256E（272）；80消费033C6B40，430静态注册0003248C/00032496到03955DB0并在03955E76..03955ED0读字段，272注册033CD6D6到033A79D0。核心读取038EEC0E和038EEC5A分别读取卡片14..17与升级数18，030DEE44..030DEE99及030DED49..030DED9E写入实例；参考服务端私有99B核心的13/17偏移不属于线上119核心。REA本次doctor仍缺java.exe，以上为匹配原字节的有界Capstone与参考托管IL交叉核对，原始材料不进入Git。独立向量和合成TCP不替代客户端操作验收；业务范围见[装备打造](Modules/Equipment.md#标准装备打造)。
+
+## NPC装备修理23
+
+Game/class1/C2S23是完整8字节：`list:U8, slot:U16, npc:U16, mode:U16, quick:U8`。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。实际客户端的普通入口会在没有显式NPC上下文时写npcFFFF：已观察穿戴单件`030C00FFFF000000`和背包单件`000B00FFFF000000`。该哨兵由服务端核对当前区域确有可见、已准入的修理商人后接入；不是任意场景修理许可。7字节自动服务、非零mode/quick及特殊容器继续拒绝。
+
+S2C/class1/23成功体为10字节：`flag1:U8, gold:U32, list:U8, slot:U16, parameter0:U16`。参数0令原生消费者将目标耐久恢复到资源上限；失败为`flag0:U8,error:U16`，本轮使用通用error0，保留具体内部原因。完整成功ACK之后发布普通背包13与穿戴14绝对快照；重复成功投影不叠加耐久或重复扣款。
+
+匹配研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。原生菜单发送器RVA04AA37B5..04AA382E分别写opcode23与上述字段；033CD08F..033CD09D注册ACK23到033B7200，033B7252/033B725F/033B7268/033B7272读U32/U8/U16/U16，033B7296按slotFFFF分流全修，033B752E按list0/3分流单件。基础费用最终计算位于0532AE90..0532AF14，末尾常量为0.5、逐件使用单精度，不能替换成逐耐久进位。原字节、PE映射、Capstone结果与实际PVF保存在私有研究目录；本轮REA doctor未通过环境检查，没有新的Ghidra结果。费用和当前范围见[装备合同](Modules/Equipment.md#npc装备修理)，游戏内验收另行记录。
 
 ## 魔法封印393
 

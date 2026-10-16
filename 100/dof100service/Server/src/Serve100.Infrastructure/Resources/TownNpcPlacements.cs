@@ -48,13 +48,15 @@ internal static class TownNpcPlacements
                     bool valid = (end - at - 1) % 5 == 0;
                     for (int row = at + 1; valid && row < end; row += 5)
                     {
-                        ushort x = 0, y = 0;
+                        short x = 0, y = 0;
                         valid = uint.TryParse(tokens[row], NumberStyles.None, CultureInfo.InvariantCulture, out uint id) && id != 0
                             && tokens[row + 1] is "`[left]`" or "`[right]`"
-                            && ushort.TryParse(tokens[row + 2], NumberStyles.None, CultureInfo.InvariantCulture, out x) && x <= short.MaxValue
-                            && ushort.TryParse(tokens[row + 3], NumberStyles.None, CultureInfo.InvariantCulture, out y) && y <= short.MaxValue
+                            && short.TryParse(tokens[row + 2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out x)
+                            && short.TryParse(tokens[row + 3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out y)
                             && int.TryParse(tokens[row + 4], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
-                        if (valid) rows.Add(new(id, x, y));
+                        // Off-screen actors must neither erase valid neighbours
+                        // nor acquire eligibility at an unrepresentable position.
+                        if (valid && x >= 0 && y >= 0) rows.Add(new(id, (ushort)x, (ushort)y));
                     }
                     if (valid) result.AddRange(rows);
                 }

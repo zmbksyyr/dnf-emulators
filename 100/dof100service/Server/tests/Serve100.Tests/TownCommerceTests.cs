@@ -12,6 +12,8 @@ internal static class TownCommerceTests
     {
         yield return("Town commerce shared map permissions phase precedence and exact NPC shop ownership",()=>Run(Scenes));
         yield return("Town commerce default hidden quest visibility ambiguous roles and missing resources fail closed",()=>Run(Visibility));
+        yield return("Town commerce signed offscreen NPC rows preserve visible neighbours without admitting hidden coordinates",()=>Run(OffscreenNpcs));
+        yield return("Town commerce completed mandatory quest descendants restore earlier hides without opening unrelated or ambiguous histories",()=>Run(VisibilityRestoration));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Town commerce actual full PVF directory admits ordinary regional merchants and changed story variants",Actual);}
@@ -64,6 +66,58 @@ internal static class TownCommerceTests
         Check.Throws<InvalidDataException>(()=>Fixture((t,_)=>t["itemshop/local.shp"]=t["itemshop/local.shp"].Replace("[NPC]\n1","[NPC]\n2")).RequireSale(c,1,2));
     }
     private static string Visible(string condition,string visibility)=>$"[npc visibility]\n[npc]\n1\n[/npc]\n[condition]\n`[{condition}]`\n[visibility]\n`[{visibility}]`\n[/npc visibility]\n";
+    private static void OffscreenNpcs()
+    {
+        var c=Character(10,11,12);
+        string Row(int id,string x,string y)=>$"{id} `[left]` {x} {y} 0";
+        LocalCommerceCatalog Parse(string body)=>Fixture((t,_)=>t["map/base.map"]="[NPC]\n"+body+"\n[/NPC]\n");
+        foreach(string body in new[]{Row(2,"-156","89")+"\n"+Row(1,"473","105"),
+            Row(1,"473","105")+"\n"+Row(2,"2","-1"),Row(1,"+473","+105")+"\n"+Row(2,"-32768","0")})
+        {
+            var catalog=Parse(body);catalog.RequireSale(c,1,2);
+            Check.Throws<InvalidDataException>(()=>catalog.RequireSale(c,2,3));
+        }
+        foreach(string bad in new[]{Row(1,"-1","100"),Row(1,"100","-1"),Row(1,"473","105")+"\n"+Row(2,"-32769","0"),
+            Row(1,"473","105")+"\n"+Row(2,"32768","0"),Row(1,"473","105")+"\n"+Row(2,"bad","0"),
+            Row(1,"473","105")+" [condition] 7"})
+            Check.Throws<InvalidDataException>(()=>Parse(bad).RequireSale(c,1,2));
+        var conditional=Fixture((t,_)=>t["map/base.map"]="[condition]\n1\n[NPC]\n"+Row(1,"473","105")+"\n[/NPC]\n[/condition]\n");
+        Check.Throws<InvalidDataException>(()=>conditional.RequireSale(c,1,2));
+    }
+    private static void VisibilityRestoration()
+    {
+        LocalCommerceCatalog Parse(string requirements="[pre required quest]\n16\n[/pre required quest]\n",string middle="",string earlier="",bool clearHide=true)
+            =>Fixture((texts,indices)=>
+            {
+                indices["quest"]=new Dictionary<long,string>{{15,"quest/show.qst"},{16,"quest/hide.qst"},{17,"quest/middle.qst"}};
+                texts["quest/show.qst"]=Visible("clear","show")+requirements;
+                texts["quest/hide.qst"]=Visible("accept","hide")+(clearHide?Visible("clear","hide"):"")+earlier;
+                texts["quest/middle.qst"]=middle;
+            });
+        var hidden=Character(10,11,12,16);var restored=Character(10,11,12,15,16,17);
+        var catalog=Parse();Check.Throws<InvalidDataException>(()=>catalog.RequireSale(hidden,1,2));catalog.RequireSale(restored,1,2);
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(restored with {Gameplay=restored.Gameplay with
+            {Quests=restored.Gameplay.Quests with {Cleared=restored.Gameplay.Quests.Cleared.SetItem(15,0)}}},1,2));
+        var active=restored with {Gameplay=restored.Gameplay with {Quests=restored.Gameplay.Quests with
+            {Active=restored.Gameplay.Quests.Active.Add(16,new(new string('A',64),[1],ImmutableHashSet<string>.Empty))}}};
+        Check.Throws<InvalidDataException>(()=>catalog.RequireSale(active,1,2));
+        string Required(string rows)=>"[pre required quest]\n"+rows+"\n[/pre required quest]\n";
+        Parse(Required("17"),Required("16")).RequireSale(restored,1,2); // Indirect order, not numeric ID order.
+        Parse(Required("16 17")).RequireSale(restored,1,2); // Every member of this AND group is required.
+        Parse(Required("16")+Required("17"),Required("16")).RequireSale(restored,1,2); // Both OR branches imply the earlier quest.
+        foreach(var blocked in new[]{Parse(""),Parse(Required("17")),Parse(Required("16")+Required("17")),
+            Parse(Required("16"),earlier:Required("15")),Parse(Required("17"),Required("17")),
+            Parse("[pre required quest]\n16\n"),Parse(Required("{7=``}16")),Parse(Required("0")),Parse(Required("18"))})
+            Check.Throws<InvalidDataException>(()=>blocked.RequireSale(restored,1,2));
+        // A clear-show in the same quest follows its accept-hide, but does not
+        // override another hide explicitly declared at the same clear boundary.
+        var same=Fixture((texts,indices)=>{indices["quest"]=new Dictionary<long,string>{{15,"quest/same.qst"}};
+            texts["quest/same.qst"]=Visible("accept","hide")+Visible("clear","show");});
+        same.RequireSale(restored,1,2);
+        var ambiguous=Fixture((texts,indices)=>{indices["quest"]=new Dictionary<long,string>{{15,"quest/same.qst"}};
+            texts["quest/same.qst"]=Visible("clear","hide")+Visible("clear","show");});
+        Check.Throws<InvalidDataException>(()=>ambiguous.RequireSale(restored,1,2));
+    }
     private static void Visibility()
     {
         void Resources(Dictionary<string,string> texts,Dictionary<string,IReadOnlyDictionary<long,string>> indices)
