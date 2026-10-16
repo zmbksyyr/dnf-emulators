@@ -1,0 +1,77 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Serve100.Game;
+
+namespace Serve100.Infrastructure.Resources;
+
+// Startup-only resource preparation. This recognizes two explicit ACT triggers,
+// not a general ACT interpreter or a permission inferred from off-screen positions.
+internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resources)
+{
+    private const int Budget=1048576;
+    private readonly Dictionary<uint,ImmutableArray<LocalDungeonCinematicDestroyRule>> _maps=[];
+    private readonly ResourceIndex _index=resources.ReadIndex("map",Budget),_movies=resources.ReadIndex("cinematic",Budget);
+    private static MatchCollection All(string text,string pattern)=>Regex.Matches(text,pattern,RegexOptions.Multiline|RegexOptions.Singleline|RegexOptions.CultureInvariant,TimeSpan.FromSeconds(2));
+    private static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    public LocalDungeonDefinition Bind(LocalDungeonDefinition definition)
+    {
+        if(definition.QuestConnections.IsEmpty||definition.Id is 100000194 or 100000325)return definition;
+        var rooms=definition.Rooms.Select(room=>
+        {
+            if(room.Monsters.IsEmpty||!room.MapAliases.IsEmpty||room.CinematicLayer is not null
+                ||room.Monsters.Any(m=>m.Code==107000909))return room;
+            if(!_maps.TryGetValue(room.MapId,out var bindings))_maps.Add(room.MapId,bindings=Prepare(room));
+            return bindings.IsEmpty?room:room with {CinematicDestroys=bindings};
+        }).ToImmutableArray();
+        if(rooms.All(r=>r.CinematicDestroys.IsEmpty))return definition;
+        return definition with {Rooms=rooms,Start=rooms.Single(r=>r.X==definition.Start.X&&r.Y==definition.Start.Y),
+            ResourceHash=Hash(definition.ResourceHash+"\n"+string.Join('\n',rooms.SelectMany(r=>r.CinematicDestroys.Select(rule=>$"{r.X},{r.Y},{r.MapId}:{rule}"))))};
+    }
+    private ImmutableArray<LocalDungeonCinematicDestroyRule> Prepare(LocalDungeonRoom room)
+    {
+        string mapPath=_index.Entries[room.MapId],map=resources.ReadDungeonMapText(mapPath,Budget);
+        var reference=All(map,@"^\[basic action\]\s*`([^`]+)`");
+        if(reference.Count!=1)return [];
+        string relative=reference[0].Groups[1].Value.Replace('\\','/');
+        if(relative.StartsWith('/')||relative.Split('/').Any(p=>p is ".." or "." or "")||relative.Contains(':'))return [];
+        string actionPath=mapPath[..(mapPath.LastIndexOf('/')+1)]+relative;
+        string action;
+        try{action=resources.ReadText(actionPath,Budget);}catch(FileNotFoundException){return [];}
+        var behaviors=All(action,@"^\[BEHAVIOR\]\s*(.*?)^\[/BEHAVIOR\]");
+        var placements=All(map,@"^\[monster\]\s*(.*?)^\[/monster\]");
+        if(placements.Count!=1)return [];
+        var rows=All(placements[0].Groups[1].Value,@"(\d+)\s+(\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(?:`[^`]+`\s*)+");
+        if(rows.Count!=room.Monsters.Count(m=>m.AiScriptIndex is null))return [];
+        var rules=new Dictionary<byte,LocalDungeonCinematicDestroyRule>();var ambiguous=new HashSet<byte>();
+        foreach(Match trigger in All(action,@"^\[TRIGGER\]\s*(.*?)^\[/TRIGGER\]"))
+        {
+            string text=trigger.Groups[1].Value;
+            var start=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[ON START MAP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
+            var dead=All(text,@"\A\s*(?:\[LIMIT\]\s*1\s*)?\[WHICH\]\s*\[MONSTER\]\s*\[CHECKUP\]\s*\[IS INDEX\]\s*(\d+)\s*\[/IS INDEX\]\s*\[HP\]\s*\[=\]\s*0\s*\[%\]\s*\[/CHECKUP\]\s*\[DO BEHAVIOR\]\s*\[ME\]\s*(\d+)\s*\z");
+            if(start.Count+dead.Count!=1)continue;
+            byte? dependency=null;int behavior;
+            if(dead.Count==1)
+            {
+                uint code=uint.Parse(dead[0].Groups[1].Value);var targets=room.Monsters.Select((m,i)=>(m,i)).Where(r=>r.m.Code==code&&r.m is {Type:3,Dummy:false,AiScriptIndex:null}).ToArray();
+                if(targets.Length!=1)continue;dependency=checked((byte)targets[0].i);behavior=int.Parse(dead[0].Groups[2].Value);
+            }
+            else behavior=int.Parse(start[0].Groups[1].Value);
+            if(behavior>=behaviors.Count)continue;
+            var movieRef=All(behaviors[behavior].Groups[1].Value,@"\A\s*\[CINEMATIC\]\s*(\d+)\s*(?:\[KILL ALL MONSTER NOT BOSS\]\s*)?\z");
+            if(movieRef.Count!=1||!uint.TryParse(movieRef[0].Groups[1].Value,out uint movieId)||movieId==0||!_movies.Entries.TryGetValue(movieId,out string? moviePath))continue;
+            string movie=resources.ReadText(moviePath,Budget);var movieMaps=All(movie,@"^\[MAP\]\s*(\d+)\s*");
+            if(movieMaps.Count!=1||uint.Parse(movieMaps[0].Groups[1].Value)!=room.MapId)continue;
+            foreach(Match destroy in All(movie,@"\[ACTOR\]\s*\[TYPE\]\s*\[MONSTER\]\s*\[INDEX\]\s*(\d+)\s*\[POS\]\s*(-?\d+)\s+(-?\d+)\s*\[/ACTOR\]\s*\[DESTROY\]\s*\[IS SHOW DIE\]\s*[01]\s*(?:\[IS REWARD\]\s*[01]\s*)?\[/DESTROY\]"))
+            {
+                if(!byte.TryParse(destroy.Groups[1].Value,out byte index)||index>=rows.Count||index==dependency
+                    ||room.Monsters[index].AiScriptIndex is not null||room.Monsters[index].Code is 107009972 or 107000909
+                    ||rows[index].Groups[1].Value!=room.Monsters[index].Code.ToString())continue;
+                var rule=new LocalDungeonCinematicDestroyRule(index,movieId,dependency,Hash(string.Join('\n',mapPath,Hash(map),actionPath,Hash(action),moviePath,Hash(movie))));
+                if(rules.TryGetValue(index,out var prior)&&prior!=rule)ambiguous.Add(index);else rules[index]=rule;
+            }
+        }
+        return rules.Where(pair=>!ambiguous.Contains(pair.Key)).OrderBy(pair=>pair.Key).Select(pair=>pair.Value).ToImmutableArray();
+    }
+}

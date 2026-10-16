@@ -122,6 +122,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     var parsed=ParseDefinition(id,text,map=>maps.Entries.TryGetValue(map,out var mapPath)
                         ?resources.ReadText(mapPath,Budget):throw new InvalidDataException("Dungeon room resource is missing"),
                         code=>monsters.Entries.ContainsKey(code),maze)!;
+                    parsed=PrepareFrostGate(resources,parsed,maps,monsters);
                     branches.Add(parsed);if(connections.IsEmpty)ordinaryAdded=true;
                 }
                 if(ordinaryAdded)result.Add(id,branches.ToImmutable());
@@ -150,6 +151,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
+            var cinematics=new LocalDungeonCinematicBindings(resources);
+            foreach(uint id in result.Keys.ToArray())result[id]=result[id].Select(cinematics.Bind).ToImmutableArray();
+            sky=sky.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Dungeon=cinematics.Bind(pair.Value.Dungeon)});
+            foreach(uint id in ordinary.Keys.ToArray())ordinary[id]=cinematics.Bind(ordinary[id]);
+            advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
+            mainline=mainline?.BindCinematics(cinematics);
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement};return _snapshot;
         }
     }

@@ -77,6 +77,8 @@ public static class LocalDungeonSettlementModule
                 }
                 if(outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.LeaseLost or LocalDungeonSettlementStatus.PersistenceFailure)
                     throw new ProtocolException(outcome.Reason??"Settlement rejected without a confirmed failure packet");
+                if(outcome.Result==LocalDungeonSettlementStatus.RetiredWindow)
+                    return new("LocalDungeonSettlementRetiredWindow",outcome.Reason);
                 var character=outcome.Account.Selected??throw new ProtocolException("Settlement has no selected character");
                 var profile=character.Gameplay.Progression;
                 switch(outcome.Result)

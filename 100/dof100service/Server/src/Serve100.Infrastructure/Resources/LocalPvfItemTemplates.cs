@@ -114,6 +114,14 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
         bool craftMaterial=id is 3242 or 10313057;
+        string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
+        if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`"
+            || CommerceResourceTexts.Section(definition,"item group name").Trim()!=awakeningMaterialGroup
+            || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
+            throw new InvalidDataException("Awakening hand-in material requires its verified ordinary material shape");
         if(craftMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
             || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(id==3242?"`[free]`":"`[trade]`")
             || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(id==3242?"`stuff etc`":"`mineral stuff`")
@@ -151,7 +159,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && awakeningMaterialGroup is null &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)

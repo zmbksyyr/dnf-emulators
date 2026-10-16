@@ -77,6 +77,8 @@ internal static class Program
                 .Concat(Group(nameof(TournamentGameplayTests),TournamentGameplayTests.Cases()))
                 .Concat(Group(nameof(ScriptTerminalTests),ScriptTerminalTests.Cases()))
                 .Concat(Group(nameof(ScriptTerminalTransactionTests),ScriptTerminalTransactionTests.Cases()))
+                .Concat(Group(nameof(FrostGateTests),FrostGateTests.Cases())).Concat(suite=="full"?Group(nameof(FrostGateTests),FrostGateTests.FullCases()):[])
+                .Concat(suite=="full"?Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.CinematicFullCases()):[])
                 .Concat(Group(nameof(AwakeningMaterialResourceTests),AwakeningMaterialResourceTests.Cases()))
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
                 .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
@@ -108,6 +110,7 @@ internal static class Program
                 .Concat(Group(nameof(MainlineCommunicatorTests),MainlineCommunicatorTests.Cases()))
                 .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
                 .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(LocalGameplayRulesTests),LocalGameplayRulesTests.QuestMaterialFullCases()):[])
                 .Concat(Group(nameof(MainlineQuestionTests),MainlineQuestionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MainlineDungeonResourceTests),MainlineDungeonResourceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(MainlineCommunicatorTests),MainlineCommunicatorTests.FullCases()):[])
@@ -144,7 +147,7 @@ internal static class Program
                 .Concat(Group(nameof(FateStorageTests),FateStorageTests.Cases())).Concat(Group(nameof(FateStoryCloseTests),FateStoryCloseTests.Cases()))
                 .Concat(Group(nameof(WeaponQualificationTests),WeaponQualificationTests.Cases()))
                 .Concat(evidenceSeen?Group(nameof(EvidenceTests),EvidenceTests.Cases()):[]).Concat(evidenceSeen?Group(nameof(InputPreflightTests),InputPreflightTests.FullCases()):[]).Concat(Group(nameof(TestSelectionTests),TestSelectionTests.Cases())).ToArray();
-            tests=tests.Concat(Group(nameof(LocalGmGameTests),LocalGmGameTests.Cases())).Concat(Group(nameof(LocalGmWireTests),LocalGmWireTests.Cases()))
+            tests=tests.Concat(Group(nameof(LocalGmSpecialTests),LocalGmSpecialTests.Cases())).Concat(Group(nameof(LocalGmGameTests),LocalGmGameTests.Cases())).Concat(Group(nameof(LocalGmWireTests),LocalGmWireTests.Cases()))
                 .Concat(Group(nameof(LocalGmHostTests),LocalGmHostTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();

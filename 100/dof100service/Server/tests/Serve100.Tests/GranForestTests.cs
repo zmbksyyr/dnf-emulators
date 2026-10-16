@@ -404,7 +404,10 @@ internal static partial class GranForestTests
         // Exact next-frame order proves no second fatigue/permission/selector
         // notification or synthetic settings ACK precedes the true entry.
         await EntryReplies(socket,24,id);
-        Check.Equal(account,f.Account);
+        // Settings197 commits its 372-byte snapshot before entry16. Entry must
+        // preserve every other account/character fact, including revisions.
+        Check.True(LocalAssetsRules.SameAccountFacts(account with
+            {GameOptions=ImmutableArray.CreateRange(settings.AsSpan(4).ToArray())},f.Account));
         Check.Equal(LocalDungeonPhase.Loading,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[8],25);await Until(socket,0,3);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);

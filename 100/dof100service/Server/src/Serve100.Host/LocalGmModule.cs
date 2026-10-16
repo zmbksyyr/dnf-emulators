@@ -16,6 +16,7 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             commerce?.PrepareGiftBoxes([id],items);
             avatars?.PrepareGiftBoxes(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
             items.Prepare([id]);
+            if(items.Get(id) is null)commerce?.PrepareGmSpecialItem(id);
             carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
         }) { }
     private readonly object _preparation=new();
@@ -41,7 +42,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             var effect=await context.Session.SubmitAsync(new LocalGmCommand(text,Guid.NewGuid().ToString("N")),token);
             var outcome=effect.Outcome as LocalGmOutcome??throw new ProtocolException("Unexpected GM owner result");
             await context.RecordResultAsync("LocalGm"+outcome.Result,JsonSerializer.Serialize(new
-                {outcome.Operation,outcome.Id,outcome.Count,outcome.Reason,Account=outcome.Account.Account,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+                {outcome.Operation,outcome.Id,outcome.Count,outcome.Reason,Account=outcome.Account.Account,Revision=outcome.Account.Selected?.Revision,
+                    SpecialInstances=outcome.SpecialGrants.Select(row=>new{row.InstanceId,Detail=LocalSpecialAssetsRules.DetailIdentity(row),Serial=row.Pet?.NativeSerial}),ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGmStatus.LeaseLost)throw new ProtocolException("GM account lease lost");
             if(outcome.Result==LocalGmStatus.KillPlanned)
             {
@@ -55,10 +57,16 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 }
                 await context.RecordResultAsync("LocalGmKillCompleted",JsonSerializer.Serialize(new{outcome.KillRunId,killed,Planned=outcome.KillActors.Length,AtomicBatch=false}));
             }
-            else if(outcome.Result is LocalGmStatus.Granted or LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
+            else if((outcome.Result is LocalGmStatus.Granted or LocalGmStatus.QuestAccepted or LocalGmStatus.QuestCleared
+                ||outcome.Result==LocalGmStatus.Replay&&outcome.RefreshSpecialAssets)
                 &&outcome.Assets is {} assets&&outcome.Account.Selected is {} character)
             {
-                if(outcome.Operation==LocalGmOperation.Item)await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
+                if(outcome.Operation==LocalGmOperation.Item)
+                {
+                    await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
+                    if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character))
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
+                }
                 else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests,
                     inDungeon:context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}))
                     await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body,compressed:projection.Opcode==356),token);
