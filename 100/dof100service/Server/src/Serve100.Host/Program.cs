@@ -118,6 +118,8 @@ public static class Program
                 builder.Services.AddSingleton<ILocalArcadeCatalog>(sp=>sp.GetRequiredService<LocalArcadeCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalCommerceCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalCommerceCatalog>(sp=>sp.GetRequiredService<LocalCommerceCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalEquipmentCraftCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCommerceCatalog>()));
+                builder.Services.AddSingleton<ILocalEquipmentCraftCatalog>(sp=>sp.GetRequiredService<LocalEquipmentCraftCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalCashAvatarCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalCashAvatarCatalog>(sp=>sp.GetRequiredService<LocalCashAvatarCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalPvfItemTemplates(sp.GetRequiredService<PvfResourceProvider>()));
@@ -188,7 +190,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateExchangeCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateRewardBoxCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalArcadeCatalog>() : null));
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalArcadeCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalEquipmentCraftCatalog>() : null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -258,7 +261,7 @@ public static class Program
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
             .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(services.GetRequiredService<LocalEntryModule>().Routes()))))
-            .Concat(LocalCommerceModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(LocalFateExchangeModule.Routes())
+            .Concat(LocalCommerceModule.Routes()).Concat(LocalEquipmentCraftModule.Routes()).Concat(LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes()).Concat(LocalFateExchangeModule.Routes())
             .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes())
             .Select(LocalGoldExpansionModule.WithState).Concat(LocalGoldExpansionModule.Routes());
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
@@ -301,6 +304,7 @@ public static class Program
             services.GetRequiredService<ILocalSkillCatalog>(),progression,services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalCommerceExecutor(assets,services.GetRequiredService<ILocalCommerceCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor,
             services.GetRequiredService<ILocalCashAvatarCatalog>());
+        executor=new LocalEquipmentCraftExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor);
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
@@ -326,7 +330,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalDungeonCardRewardCatalog? dungeonCards=null,LocalPlayerMailPolicy? mailPolicy=null,LocalDungeonPaidCardRewardCatalog? dungeonPaidCards=null,
     LocalCashAvatarCatalog? cashAvatars=null,LocalAwakeningMaterialDropCatalog? awakeningMaterials=null,
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
-    LocalArcadeCatalog? arcade=null) : IHostedService
+    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -393,6 +397,12 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);
             itemCount=items.Prepare(commerce.TemplateIds);
+            if(equipmentCraft is not null)
+            {
+                int craftEquipment=equipmentCraft.Prepare(items.PreparedTemplateIds.Concat(existingIds));
+                itemCount=items.Prepare(equipmentCraft.TemplateIds);
+                log.LogInformation("LocalEquipmentCraftReady Equipment={Equipment} Policy=Native100Standard Upgrade=80 Forge=430 EnchantBead=272 ClientUI=NOT_OBSERVED",craftEquipment);
+            }
             if(localStore is SqliteStateStore weaponStore)weaponStore.BindWeaponTemplates(items);
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
             log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);

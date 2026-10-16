@@ -94,6 +94,24 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 
 静态依据为SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址`0x140000000`的匹配研究映像。发送RVA03B34836..03B34935写44及上述15B；033CD1F5..033CD203将44注册至033CA7C0。成功消费者033CA7E3..033CA818读取slot/list/两个U32，033CAB43..033CAB98执行库存使用；失败033CABE3..033CAC22无条件读取list和两个U32。固定生命单位与既有Serve100 ItemUseService及CharacterService的hpTenths/mpTenths一致。该轮REA/Ghidra环境检查通过Node与引擎检查，但缺java.exe，未取得Ghidra反编译；使用同哈希原始PE字节的有界反汇编补证。原始字节和工具输出保存在仓库外，不宣称存在原服成功抓包或游戏内验收。
 
+## 装备打造80、430与272
+
+[打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。
+
+| C2S Game/class1 | 完整字段 | 长度 |
+| --- | --- | --- |
+| 80 | method U8,list U8,slot U16,itemId U32,material I16,protection I16,name DSTR,npc I16,npcMaterial I16 | 20+nameBytes |
+| 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
+| 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
+
+80本轮接method0标准强化、1标准增幅；430接普通mode0；升级券、保护券、NPC额外材料和高级模式须由自己的资格规则接入，不能只改method让其成功。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。
+
+80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。普通模式consumableKind0，未消费保护券时FFFF；余额取已提交的实际来源槽，不回显客户端自报数量。
+
+430成功ACK共13B：`01,materialSlot I16,remaining I32,old U8,result U8,new U8,list U8,slot U16`，result0成功、1保留等级的概率失败。272成功ACK共4B：`01,targetList U8,targetSlot U16`。三条失败均使用公共`00,error U16`，没有成功尾。本服普通拒绝默认error19，详细原因写诊断；未逐项宣称原生提示文本匹配。80/430消费者读旧材料和旧目标，故先ACK，再普通背包13、穿戴14和Actor2；272消费者只查更新后的目标，按参考实现先绝对更新再ACK。重放按同样包序投影已提交结果。
+
+研究映像SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000。请求发送RVA03B2F07D..03B2F1CE（80）、03B2AC12..03B2ACE2（430）、040924F6..0409256E（272）；80消费033C6B40，430静态注册0003248C/00032496到03955DB0并在03955E76..03955ED0读字段，272注册033CD6D6到033A79D0。核心读取038EEC0E和038EEC5A分别读取卡片14..17与升级数18，030DEE44..030DEE99及030DED49..030DED9E写入实例；参考服务端私有99B核心的13/17偏移不属于线上119核心。REA本次doctor仍缺java.exe，以上为匹配原字节的有界Capstone与参考托管IL交叉核对，原始材料不进入Git。独立向量和合成TCP不替代客户端操作验收；业务范围见[装备打造](Modules/Equipment.md#标准装备打造)。
+
 ## NPC装备修理23
 
 Game/class1/C2S23是完整8字节：`list:U8, slot:U16, npc:U16, mode:U16, quick:U8`。普通NPC模式为mode0/quick0；list0为普通背包、list3为普通穿戴，list0/slotFFFF修理两者全部损坏装备。实际客户端的普通入口会在没有显式NPC上下文时写npcFFFF：已观察穿戴单件`030C00FFFF000000`和背包单件`000B00FFFF000000`。该哨兵由服务端核对当前区域确有可见、已准入的修理商人后接入；不是任意场景修理许可。7字节自动服务、非零mode/quick及特殊容器继续拒绝。

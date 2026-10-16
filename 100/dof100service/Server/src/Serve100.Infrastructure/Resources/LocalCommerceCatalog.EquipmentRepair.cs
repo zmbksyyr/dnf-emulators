@@ -9,6 +9,7 @@ public sealed partial class LocalCommerceCatalog
     private readonly Dictionary<uint,LocalEquipmentRepairDefinition> _repairItems=[];
     private bool _repairRatePrepared;
     private float? _repairRate;
+    private bool _craftedRepairPrepared,_craftedRepair;
     public void RequireRepair(LocalCharacter character,uint npc)
     {
         Ready();
@@ -47,7 +48,18 @@ public sealed partial class LocalCommerceCatalog
                 _repairRatePrepared=true;
             }
             if(_repairRate is not {} rate)return;
-            var definition=new LocalEquipmentRepairDefinition(id,_resources.Hash(path),grade,price,durability,rate);
+            if(!_craftedRepairPrepared)
+            {
+                bool UnitRates(string path)
+                {
+                    string? script=_resources.OptionalText(path);if(script is null)return false;
+                    string field=CommerceResourceTexts.Block(script,"repair cost rate by upgrade level");
+                    var values=field.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+                    return values.Length==108 && values.All(value=>float.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out float number)&&number==1f);
+                }
+                _craftedRepair=UnitRates("etc/upgrade.etc")&&UnitRates("etc/amplifyupgrade.etc");_craftedRepairPrepared=true;
+            }
+            var definition=new LocalEquipmentRepairDefinition(id,_resources.Hash(path),grade,price,durability,rate){SupportsCrafted=_craftedRepair};
             _=LocalEquipmentRepairRules.Cost(definition,0);
             _repairItems.Add(id,definition);
         }

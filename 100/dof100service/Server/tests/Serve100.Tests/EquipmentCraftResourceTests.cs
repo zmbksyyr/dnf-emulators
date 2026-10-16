@@ -1,0 +1,245 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class EquipmentCraftResourceTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Equipment craft native100 upgrade rows select weapon and100lv prices with staged float rounding",()=>Run(UpgradeQuotes));
+        yield return("Equipment craft strict24 operand grammar rejects obsolete19 rows and ambiguous resource fields",()=>Run(UpgradeMalformed));
+        yield return("Equipment craft forging probabilities floor materials and enforce weapon and maximum level",()=>Run(ForgeQuotes));
+        yield return("Equipment craft forging grammar rejects duplicate materials and invalid probability dimensions",()=>Run(ForgeMalformed));
+        yield return("Equipment craft native100 destruction preserves cube floor selection fractional souls and independent capacity options",()=>Run(Destruction));
+        yield return("Equipment craft destruction rejects weighted dedicated and epic-piece wallet recipes",()=>Run(DestructionRestrictions));
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {yield return("Equipment craft actual100 beamsword101040585 prices materials penalties and forging limits",ActualResources);}
+    private static Task Run(Action action){action();return Task.CompletedTask;}
+
+    private static LocalEquipmentCraftEquipmentDefinition Equipment(short slot=12,int level=100,int grade=50,int rarity=4)
+        =>new(100,"synthetic-equipment",slot==12?"[weapon]":"[coat]",slot,level,grade,rarity);
+
+    private static Task ActualResources()
+    {
+        using var effective=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
+        var commerce=new LocalCommerceCatalog(provider);commerce.Prepare();
+        var catalog=new LocalEquipmentCraftCatalog(provider,commerce);catalog.Prepare([101040585]);
+        var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),2,2,0,0,0,0,"");
+        commerce.RequireCraft(character,LocalEquipmentCraftMethod.Reinforce,17);
+        commerce.RequireCraft(character with {Area=6},LocalEquipmentCraftMethod.Amplify,26);
+        var shonan=character with {Town=11,Area=1};
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1));
+        shonan=shonan with {Gameplay=shonan.Gameplay with {Quests=shonan.Gameplay.Quests with {Cleared=shonan.Gameplay.Quests.Cleared.SetItem(3616,1)}}};
+        commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,-1);
+        commerce.RequireCraft(shonan,LocalEquipmentCraftMethod.Forge,124);
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Town=8,Area=2},LocalEquipmentCraftMethod.Forge,-1));
+        Check.Throws<InvalidDataException>(()=>commerce.RequireCraft(character with {Area=255},LocalEquipmentCraftMethod.Reinforce,-1));
+        var equipment=catalog.FindEquipment(101040585)??throw new InvalidDataException("Actual100 beamsword crafting definition missing");
+        Check.Equal(100,equipment.MinimumLevel);Check.Equal(105,equipment.Grade);Check.Equal(6,equipment.Rarity);
+        Check.Equal((short)12,equipment.TargetEquipmentSlot);Check.Equal("[weapon]",equipment.EquipmentType);
+        var first=catalog.QuoteUpgrade(equipment,0,LocalEquipmentCraftMethod.Reinforce);
+        Check.Equal(354600L,first.Gold);Check.Equal(3037u,first.MaterialId);Check.Equal(10u,first.MaterialCount);
+        Check.Equal(0,first.FailureWeight);
+        var normal=catalog.QuoteUpgrade(equipment,10,LocalEquipmentCraftMethod.Reinforce);
+        Check.Equal(1063800L,normal.Gold);Check.Equal(120u,normal.MaterialCount);
+        Check.Equal(75000,normal.FailureWeight);Check.Equal(2,normal.PenaltyType);Check.Equal(3,normal.PenaltyLoss);
+        var destroyed=catalog.QuoteUpgrade(equipment,12,LocalEquipmentCraftMethod.Reinforce);
+        Check.Equal(3,destroyed.PenaltyType);Check.Equal(11u,destroyed.DestroyRewards[3243]);
+        var amplify=catalog.QuoteUpgrade(equipment,10,LocalEquipmentCraftMethod.Amplify);
+        Check.Equal(739200L,amplify.Gold);Check.Equal(3242u,amplify.MaterialId);Check.Equal(11u,amplify.MaterialCount);
+        Check.Equal(60000,amplify.FailureWeight);Check.Equal(3,amplify.PenaltyType);
+        Check.Equal(1u,amplify.DestroyRewards[3243]);Check.Equal(1u,amplify.DestroyRewards[3244]);
+        Check.Equal(221625L,catalog.QuoteUpgrade(equipment with{MinimumLevel=95,Grade=101,Rarity=3},0,LocalEquipmentCraftMethod.Reinforce).Gold);
+        Check.Equal(354600L,catalog.QuoteUpgrade(equipment with{MinimumLevel=96,Rarity=3},0,LocalEquipmentCraftMethod.Reinforce).Gold);
+        var forge=catalog.QuoteForge(equipment,7);
+        Check.Equal(0L,forge.Gold);Check.Equal(3326u,forge.MaterialId);Check.Equal(124u,forge.MaterialCount);
+        Check.Equal(92500,forge.FailureWeight);Check.Equal(1,forge.PenaltyType);
+        Check.Equal(71u,catalog.QuoteForge(equipment,0).MaterialCount);
+        Check.Equal((ushort)0,catalog.AmplificationBonus(0,1));Check.Equal((ushort)35,catalog.AmplificationBonus(10,4));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteUpgrade(equipment,31,LocalEquipmentCraftMethod.Reinforce));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteForge(equipment,8));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteForge(equipment with{TargetEquipmentSlot=14},0));
+        for(int seed=0;seed<20;seed++)
+        {
+            var returns=catalog.DestructionRewards(equipment,seed);
+            // This beamsword has a dedicated event-result triple; it overrides ordinary cube/soul returns.
+            Check.Equal(60u,returns[10313057]);Check.Equal(1,returns.Count);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static void UpgradeQuotes()
+    {
+        var rules=LocalEquipmentCraftCatalog.ParseUpgradeRules(UpgradeText(),"normal","synthetic-normal");
+        var weapon=rules.Quote(Equipment(),10);
+        Check.Equal(11000,weapon.FailureWeight);Check.Equal(2,weapon.PenaltyType);Check.Equal(3,weapon.PenaltyLoss);
+        Check.Equal(3037u,weapon.MaterialId);Check.Equal(110u,weapon.MaterialCount);
+        Check.Equal(142u,weapon.DestroyRewards[3243]); // attempted11: (11-1)^2*1.42f, truncated.
+        Check.Equal("synthetic-normal",weapon.ResourceHash);
+        var armor=rules.Quote(Equipment(14),10);
+        Check.Equal(22000,armor.FailureWeight);Check.Equal(3,armor.PenaltyType);
+        Check.Equal(0,armor.PenaltyLoss);
+        // Float32 prices are rounded after type, rarity, and level weighting separately.
+        Check.Equal(8L,rules.Quote(Equipment(),0).Gold);
+        Check.Equal(6L,rules.Quote(Equipment(level:95,grade:2),0).Gold);
+        Check.Equal(8L,rules.Quote(Equipment(14),0).Gold);
+        Check.Equal(9L,rules.Quote(Equipment(24),0).Gold);
+        Check.Equal(3,rules.Quote(Equipment(rarity:0),8).PenaltyType);
+        Check.Equal(rules.Quote(Equipment(),18).Gold,rules.Quote(Equipment(),30).Gold);
+        foreach(var equipment in new[]{Equipment(13),Equipment(11),Equipment(26),Equipment(level:101),Equipment(rarity:8),Equipment(grade:-1)})
+            Check.Throws<InvalidDataException>(()=>rules.Quote(equipment,0));
+        Check.Throws<InvalidDataException>(()=>rules.Quote(Equipment(),31));
+        Check.Equal(0,rules.Quote(Equipment(grade:1),10).DestroyRewards.Count);
+    }
+
+    private static void UpgradeMalformed()
+    {
+        string text=UpgradeText();
+        foreach(string invalid in new[]{
+            text.Replace(Row(0),string.Join(' ',Row(0).Split(' ').Take(19))),
+            text+"[type]\n1\n",text.Replace("[type]\n","[type missing]\n"),
+            text.Replace("`common` 8","`common` 8 `common` 9"),
+            text.Replace("`common` 8","`unknown` 8"),
+            text.Replace("[cost weight by upgrade level]\n0 1.1 1.3","[cost weight by upgrade level]\n0 1.1"),
+            text.Replace("3037 10","-1 10"),text.Replace("3037 10","3037 10.5"),
+            text.Replace(Row(0),Row(0).Replace("1000 2000","100001 2000")),
+            text.Replace(Row(0),Row(0)+" garbage")})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseUpgradeRules(invalid,"normal","bad"));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseUpgradeRules(text,"absent","bad"));
+        string another="[table]\n[table type]\n`event` "+Row(0)+"\n[/table]\n";
+        Check.Equal(31,LocalEquipmentCraftCatalog.ParseUpgradeRules(text+another,"normal","good").Rows.Length);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseUpgradeRules(text+another.Replace("`event`","`normal`"),"normal","bad"));
+        string absentLevelCost=text[..text.IndexOf("[cost weight by upgrade level]",StringComparison.Ordinal)];
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseUpgradeRules(absentLevelCost,"normal","bad"));
+        Check.Equal(7L,LocalEquipmentCraftCatalog.ParseUpgradeRules(absentLevelCost,"normal","good",true).Quote(Equipment(),0).Gold);
+    }
+
+    private static void ForgeQuotes()
+    {
+        var rules=LocalEquipmentCraftCatalog.ParseForgeRules(ForgeText(),"synthetic-forge");
+        var first=rules.Quote(Equipment(),0);
+        Check.Equal(0L,first.Gold);Check.Equal(3326u,first.MaterialId);Check.Equal(71u,first.MaterialCount);
+        Check.Equal(0,first.FailureWeight);Check.Equal(1,first.PenaltyType);Check.Equal(0,first.PenaltyLoss);
+        Check.Equal(0,first.DestroyRewards.Count);Check.Equal("synthetic-forge",first.ResourceHash);
+        Check.Equal(75000,rules.Quote(Equipment(),7).FailureWeight);
+        Check.Equal(124u,rules.Quote(Equipment(),7).MaterialCount);
+        Check.Equal(50u,rules.Quote(Equipment(level:95,grade:50,rarity:3),0).MaterialCount);
+        Check.Equal(71u,rules.Quote(Equipment(level:96,rarity:3),0).MaterialCount);
+        Check.Equal(1u,rules.Quote(Equipment(level:95,grade:1,rarity:0),0).MaterialCount);
+        foreach(var equipment in new[]{Equipment(14),Equipment(level:101),Equipment(grade:108),Equipment(level:95,grade:2)})
+            Check.Throws<InvalidDataException>(()=>rules.Quote(equipment,0));
+        Check.Throws<InvalidDataException>(()=>rules.Quote(Equipment(),8));
+    }
+
+    private static void ForgeMalformed()
+    {
+        string text=ForgeText();
+        foreach(string invalid in new[]{
+            text.Replace("[separate upgrade max]\n8","[separate upgrade max]\n9"),
+            text.Replace("2 1 10000 1","2 1 10001 1"),
+            text.Replace("2 1 10000 1","2 1 10000 -1"),
+            text.Replace("1 3326 1","1 3326 1 1 3326 2"),
+            text.Replace("[item weights by grade 100lv]\n","[item weights by grade 100lv]\n96 0 1 "),
+            text.Replace("[item weights by rarity]\n0.4","[item weights by rarity]\n0.4 0.4"),
+            text.Replace("[table]\n","[table]\n1 "),text+"[level]\n8\n"})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseForgeRules(invalid,"bad"));
+    }
+
+    private static void Destruction()
+    {
+        var rules=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),"[rate]\n500 300 200\n",PiecesText());
+        var definition=rules.Prepare(Equipment(rarity:6),"[value]\n10000\n");
+        var random=new SequenceRandom([1,200000,0,400000,400000,50000]);
+        var rewards=definition.Roll(random);
+        Check.Equal(75u,rewards[3037]);Check.Equal(5u,rewards[11]);Check.Equal(4u,rewards[12]);Check.Equal(3,rewards.Count);
+        Check.True(random.Bounds.SequenceEqual(new[]{2,1000000,1000000,1000000,1000000,1000000}));
+        var excluded=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText().Replace("[exclude additional result expand]\n","[exclude additional result expand]\n100\n"),"[rate]\n500 300 200\n",PiecesText())
+            .Prepare(Equipment(rarity:6),"[value]\n10000\n").Roll(new Random(1));
+        Check.True(!excluded.ContainsKey(12));
+        foreach(string suffix in new[]{"[impossible contents]\n`[disjoint]`\n","[attach type]\n`[trade delete]`\n"})
+        {
+            var prohibited=rules.Prepare(Equipment(rarity:6),"[value]\n10000\n"+suffix);
+            Check.Equal(0,prohibited.Roll(new Random(1)).Count);
+            Check.Equal(1,prohibited.CapacityOptions().Length);Check.Equal(0,prohibited.CapacityOptions()[0].Count);
+        }
+        var options=definition.CapacityOptions();Check.Equal(2,options.Length);
+        Check.True(options.All(option=>option[3037]==75 && option[12]==4 && option.Count==3));
+        Check.True(options.Any(option=>option.GetValueOrDefault(10u)==5 && !option.ContainsKey(11)));
+        Check.True(options.Any(option=>option.GetValueOrDefault(11u)==5 && !option.ContainsKey(10)));
+        var noSoul=definition with {SuppressSoul=true};Check.True(noSoul.CapacityOptions().All(option=>!option.ContainsKey(12)));
+        var noAdditional=definition with {Row=definition.Row with {Additional=[]}};
+        Check.Equal(1,noAdditional.CapacityOptions().Length);Check.Equal(2,noAdditional.CapacityOptions()[0].Count);
+        var normalOnly=definition with {Row=definition.Row with {AdditionalGreatChance=0,AdditionalNormalChance=0}};
+        Check.True(normalOnly.CapacityOptions().All(option=>option.GetValueOrDefault(10u)+option.GetValueOrDefault(11u)==2));
+        var greatOnly=definition with {Row=definition.Row with {AdditionalGreatChance=100,NormalDivisor=1}};
+        Check.True(greatOnly.CapacityOptions().All(option=>option.GetValueOrDefault(10u)+option.GetValueOrDefault(11u)==5));
+        var noSoulChance=definition with {Row=definition.Row with {SoulNormalChance=0}};
+        Check.True(noSoulChance.CapacityOptions().All(option=>!option.ContainsKey(12)));
+        var noGreatSoul=definition with {Row=definition.Row with {SoulGreatChance=0}};
+        Check.True(noGreatSoul.CapacityOptions().All(option=>option[12]==3));
+        var sharedIdentity=definition with {Row=definition.Row with {Additional=[3037],SoulId=3037}};
+        Check.Equal(84u,sharedIdentity.CapacityOptions()[0][3037]);Check.Equal(1,sharedIdentity.CapacityOptions()[0].Count);
+        for(int seed=0;seed<20;seed++)
+        {
+            var first=definition.Roll(new Random(seed));var second=definition.Roll(new Random(seed));
+            Check.True(first.Count==second.Count && first.All(p=>second.GetValueOrDefault(p.Key)==p.Value));
+            Check.True(options.Any(option=>first.All(pair=>option.GetValueOrDefault(pair.Key)>=pair.Value)));
+        }
+    }
+    private static void DestructionRestrictions()
+    {
+        const string price="[rate]\n500 300 200\n";
+        string specific="[particular item]\n[input index]\n100\n[output index]\n3333 1000 7\n[/particular item]\n";
+        var fixedRule=LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific,price,PiecesText());
+        var fixedDefinition=fixedRule.Prepare(Equipment(),"[value]\n10000\n");
+        Check.Equal(7u,fixedDefinition.Roll(new Random(1))[3333]);
+        Check.Equal(1,fixedDefinition.CapacityOptions().Length);Check.Equal(7u,fixedDefinition.CapacityOptions()[0][3333]);
+        Check.Equal(1,fixedDefinition.CapacityOptions()[0].Count);
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText()+specific.Replace("1000 7","999 7"),price,PiecesText())
+            .Prepare(Equipment(),"[value]\n10000\n"));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(DestructionText(),price,PiecesText().Replace("999 900","100 900"))
+            .Prepare(Equipment(),"[value]\n10000\n"));
+        foreach(string invalid in new[]{DestructionText().Replace("3037 3037 3037","3038 3037 3037"),
+            DestructionText().Replace("[cube creation const]\n100","[cube creation const]\n0"),
+            DestructionText().Replace("[additional result]\n","[additional result]\n1 "),
+            DestructionText().Replace("20 50 25 20","20 50 101 20"),
+            DestructionText()+specific.Replace("[/particular item]","")})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseDestructionRules(invalid,price,PiecesText()));
+    }
+    private sealed class SequenceRandom(int[] values):Random
+    {
+        private int _at;internal List<int> Bounds{get;}=[];
+        public override int Next(int maximum){Bounds.Add(maximum);int value=values[_at++];Check.True(value>=0 && value<maximum);return value;}
+    }
+    private static string PiecesText()=>"[equipment piece drop info]\n[piece list]\n999 900\n[/piece list]\n[/equipment piece drop info]\n";
+    private static string DestructionText()=>"[cube index]\n`[no element]` 3037 3037 3037 3037 3037 3037 3037 3037 3037 3037\n"+
+        "[cube creation const]\n100 1.5 1.5 1.5 1.5 1.5 1.5 1.5 1.5\n[additional result]\n0 0 0 0 0 0 2 10 11 0\n"+
+        "[additional result const]\n0 0 0 0 0 0 20 50 25 20 0\n[additional result expand]\n0 0 0 0 0 0 1 12 0\n"+
+        "[additional result expand const]\n0 0 0 0 0 0 40 10 50 0\n[exclude additional result expand]\n[event result]\n";
+
+    private static string Row(int index)
+    {
+        string[] values=Enumerable.Repeat("0",24).ToArray();
+        values[0]="0.125";values[8]=((index+1)*1000).ToString(CultureInfo.InvariantCulture);
+        values[9]=((index+1)*2000).ToString(CultureInfo.InvariantCulture);
+        values[10]="2";values[11]="3";values[12]="3";values[13]="0";
+        values[14]="3037";values[15]=((index+1)*10).ToString(CultureInfo.InvariantCulture);
+        return string.Join(' ',values);
+    }
+    internal static string UpgradeText()=>"[table]\n[table type]\n`normal` "+string.Join(' ',Enumerable.Range(0,31).Select(Row))+"\n[/table]\n"+
+        "[notice]\n12\n[cost weights by rarity]\n1 1 1 1 1.3 1 1 1\n[cost weights by rarity 100lv]\n1 1 1 1 1.4 1 1 1\n"+
+        "[type]\n1.2 0 1 1 1 1 1 1 1 1 1 1 1\n[cost]\n0 2 3\n[cost 100lv]\n4 4 4 4 4\n"+
+        "[destroy level by rarity]\n`common` 8\n[disjoint bonus item]\n3243\n[equip level const]\n2\n"+
+        "[upgrade failed bonus weight by rarity]\n`epic` 1.42\n[upgrade const for bonus item count]\n1\n[correction grade by rarity]\n`epic` 1\n"+
+        "[cost weight by upgrade level]\n0 1.1 1.3 18 16 16\n";
+    internal static string ForgeText()=>"[table]\n2 1 10000 1 3 2 5000 1.11 4 3 5000 1.21 6 4 3000 1.32 8 5 3000 1.42 13 9 1500 1.53 18 12 1500 1.63 25 18 2500 1.74\n"+
+        "[separate upgrade max]\n8\n[level]\n8\n[item weights by grade]\n1 3326 1 50 3326 40\n"+
+        "[item weights by grade 100lv]\n96 3326 51 100 3326 51\n[item weights by rarity]\n0.4 0.7 1 1.25 1.4 1.1 1.3 1.4\n"+
+        "[item weights by rarity 100lv]\n0.4 0.7 1 1.4 1.4 1.1 1.4 1.4\n";
+}

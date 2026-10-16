@@ -113,6 +113,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
+        bool craftMaterial=id is 3242 or 10313057;
+        if(craftMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(id==3242?"`[free]`":"`[trade]`")
+            || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(id==3242?"`stuff etc`":"`mineral stuff`")
+            || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
+            throw new InvalidDataException("Craft material requires its verified ordinary material and attachment shape");
         // The pinned rare/unique disassembly products use ordinary material
         // cores and personal bag slots; subtype 1 is not a special detail owner.
         if(elementCrystal && (equipment || minimum!=1 || jobs!=ushort.MaxValue
@@ -145,7 +151,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
@@ -158,6 +164,9 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 throw new InvalidDataException("Stackable subtype requires an unsupported use/detail owner");
             (int start,int end)=match.Groups[1].Value.ToLowerInvariant() switch
             {"waste"=>(65,120),"material"=>(121,176),"material expert job"=>(233,288),"quest"=>(177,232),
+                // Acquisition retains the ordinary stack core. Actual use is
+                // independently authorized by the prepared bead/card catalog.
+                "enchant waste" when match.Groups[2].Value=="0"=>(65,120),
                 "avatar emblem" when emblem=>(289,360),
                 "unlimited waste" when LocalCommunicatorResources.SupportsItem(id,definition,hash)=>(65,120),
                 _=>throw new InvalidDataException("Stackable requires an unsupported use/detail owner")};
@@ -167,6 +176,17 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         var qualification=ParseQualification(definition,kind,tokens);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
             {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification};
+        if(!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
+        {
+            string trade=CommerceResourceTexts.Section(definition,"trade limit").Trim();
+            if(trade.Length!=0)
+            {
+                if(!Regex.IsMatch(trade,@"^1\s+`\[account\]`$")
+                    || CommerceResourceTexts.Section(definition,"attach type").Trim() is not ("" or "`[free]`"))
+                    throw new InvalidDataException("Enchant bead trade policy requires its existing verified fresh-instance shape");
+                template=template with {PvfGiftItem=true,AccountAfterFirstTrade=true};
+            }
+        }
         if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ordinary item template is invalid");return template;
     }
     private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,IReadOnlyList<LocalItemRequirementToken>? tokens)

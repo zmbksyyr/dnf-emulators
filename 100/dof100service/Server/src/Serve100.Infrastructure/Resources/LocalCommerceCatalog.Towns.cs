@@ -38,9 +38,10 @@ public sealed partial class LocalCommerceCatalog
             string role;
             try{role=CommerceResourceTexts.Block(script,"role");}
             catch(InvalidDataException ex){_townGaps.Add(new(npc,0,path!,ex.Message));continue;}
+            PrepareCraftNpc(npc,script);
             var roles=Regex.Matches(role,@"`\[item shop\]`\s+(\d+)(?=\s|$)",RegexOptions.IgnoreCase);
             bool disassembly=Regex.IsMatch(role,@"`\[disjoint item\]`\s+0(?=\s|$)",RegexOptions.IgnoreCase);
-            if(roles.Count==0&&!disassembly)continue;
+            if(roles.Count==0&&!disassembly && !_craftNpcs.Values.Any(npcs=>npcs.Contains(npc)))continue;
             scripts.Add(npc,script);
             if(disassembly){_disassemblers.Add(npc);_merchantNpcs.Add(npc);}
             foreach(Match match in roles)
