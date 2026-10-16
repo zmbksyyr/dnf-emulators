@@ -51,7 +51,7 @@ public static class LocalPotionRules
             ??throw new InvalidDataException("Potion source slot is empty");
         if(source.Template.TemplateId!=use.TemplateId||source.Template.Kind!=LocalItemKind.Stackable
             ||source.Template.ResourceHash!=definition.ResourceHash||source.InstanceId==Guid.Empty||source.Count==0
-            ||source.Slot<65||source.Slot>LocalItemRules.BagLastSlot(source,before)||source.Template.FirstBagSlot!=65
+            ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Template.FirstBagSlot!=65
             ||source.Attributes.Locked||source.Attributes.ExpiresAt is {} expiry&&expiry<=now/1000
             ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
             ||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))

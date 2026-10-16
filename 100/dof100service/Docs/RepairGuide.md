@@ -12,6 +12,7 @@
 | 已保存武器不显示/重连后丢失 | [Equipment](Modules/Equipment.md) | [LocalEquippedWeapon](../Server/src/Serve100.Game/LocalEquippedWeapon.cs) | LocalEntry存储 → Host角色适配 → Roster/Mode0/Mode1/Mode3 |
 | 普通武器穿脱/包格交换/背包刷新 | [Assets](Modules/Assets.md) | [LocalAssets](../Server/src/Serve100.Game/LocalAssets.cs) | op19请求与11/9字节ACK → 单owner prepared事务 → NOTI13/14/Mode1；未知119字节保留，首次城镇投影与重复同步分开 |
 | 普通背包丢弃断线/数量未扣/重选恢复 | [Assets](Modules/Assets.md#普通背包丢弃) | [LocalInventoryDiscard](../Server/src/Serve100.Game/LocalInventoryDiscard.cs) | 非空C18与活动空上报分流 → 冻结资源许可与来源 → Commerce共同事务 → 完整ACK18和绝对背包 |
+| 消耗品拖入快捷栏提示空间不足/快捷用药不扣数量 | [Assets](Modules/Assets.md#消耗品快捷栏)、[Potions](Modules/Potions.md) | [LocalItemQuickSlots](../Server/src/Serve100.Game/LocalItemQuickSlots.cs) | list0/3～8与65～120共用UID → op19位置及当前数量 → 保存/重选 → op44真实扣除与清槽 |
 | 面板或普通攻击伤害异常 | [Combat](Modules/Combat.md) | 先核对角色/武器初始化与匹配客户端计算 | 区域增益、动作倍率、目标属性、取整、压缩及同次扣血；服务端战斗计算尚未实现 |
 | 普通药水不恢复、未扣除或冷却异常 | [Potions](Modules/Potions.md) | [LocalPotionModule](../Server/src/Serve100.Host/LocalPotionModule.cs) | 44请求/回调 → 冻结PVF恢复规则 → 来源与场景资格 → 数量/恢复/冷却共同事务 |
 | 半包/粘包/坏CRC/收发队列 | [Framework](Modules/Framework.md) | [PacketCodec](../Server/src/Serve100.Protocol/PacketCodec.cs) | FrameAccumulator → TcpServer → Routing |

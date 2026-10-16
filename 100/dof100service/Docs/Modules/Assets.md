@@ -4,6 +4,16 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
+## 消耗品快捷栏
+
+list0的3～8是六个原生消耗品快捷格，与65～120消耗品背包共用真实物品实例。此前只按模板背包起止格检查位置，导致客户端将65号以后的物品交换到空快捷格时被误报为容量不足。当前对已支持的普通消耗品开放这六格，沿原op19、单owner及prepared资产事务执行整堆移动、交换、拆分和合并；保留数量、UID、属性、核心与detail，不建立快捷栏副本或复制道具。锁定、到期、材料/装备/任务、特殊盒与期限物品，以及有独立使用合同的无限通讯器不因本规则获得快捷格资格。
+
+客户端可能把空快捷格放在source、背包物品放在destination，并以count0请求整实例交换；两侧仍按当前完整快照验证。自动选择空背包格继续从模板原背包区间分配，不借空快捷栏扩充背包容量。已有快捷堆叠可接收兼容奖励和邮件合并，重量仍计入list0；原发奖receipt可登记真实快捷格。SQL支持原slot字段，无schema升级，不重写旧模板或已有存档。
+
+NOTI13本已允许3～8号物品行，成功仍先发完整ACK19，再发已提交背包、穿戴和角色投影。重放、保存失败、未知COMMIT和换角沿原移动合同；快捷栏药剂使用及最后一单位清槽见[Potions](Potions.md)，普通丢弃也复用同一合法来源位置。`ItemQuickSlotsTests`验证六格、双向交换、拆分合并、错类/锁/关闭格拒绝、SQL回滚/重连、奖励合并、药水与真实TCP。实际客户端拖入、移回、快捷键使用和重选显示待用户验收。
+
+依据为2026-10-16本版真实28字节请求：空list0/slot8、template0/count0，与list0/slot67、template490703929交换；服务端旧日志拒绝原因为目标类别/容量不符。参考DLL951DED…的ItemSlotBoundService与普通库存规则确认3～8边界，既有原生ACK19/NOTI13依据复用[下文](#请求与投影)。没有新增opcode或应用填充，也不将死亡之塔临时库存规则视为普通资产实现。定向验证入口为`Tool/Commands/TEST.bat --group ItemQuickSlotsTests`，实际PVF验证追加`--suite full`。
+
 ## 普通背包丢弃
 
 原生C18非空请求经Commerce串行owner处理，命运活动的原生9字节和参考16字节空上报继续由活动模块处理。当前支持城镇就绪时丢弃普通自由交易装备、药剂或材料，整件装备数量必须为1，堆叠可指定正数量；批量最多64个不同来源格。客户端模板号只用于核对当前槽位，不能指定持久化UID。仅开放已预热且与存档冻结模板/资源摘要相符的删除许可；锁定、到期/特殊详情、任务、礼盒、账号材料、穿戴和仓库等不在范围，有删除/掉落/任务/锁或期限相关资源标记时保守拒绝。没有资源许可的旧实例保留原样，不以未知字段推定允许删除。
@@ -98,6 +108,8 @@ Actor Mode1/3使用 `LocalEquipmentView` 与独立 `LocalEquipmentPackets.ActorR
 Cargo13使用来源已证实的list2 `U16(8)/count U16/rows/U8(0)`，list12 `U16(0)/U32(0)/count U16/rows`；容量用于服务端校验，不写入未知字段。配套启动器在NOTI13的34022A7及NOTI14的3418486应用ItemRaw119，原始未适配reader的153字节不能直接用于此处。ACK19消费者33B21E0、失败公共消费者3A4201E与33B397A、穿戴清槽341871F/341873E/3418768沿用既有核证。来源参考固定Serve100 `fd59e68`，本迁移不复制独立owner、JSON存档或旧发奖入口。
 
 ## 验证边界
+
+已知验证缺口：`SharedMaterialStorageTests.Upgrade`仍断言升级后版本为8，而当前初始化会连续升级到13；需要单独整理该迁移级别测试。固定共享材料格已满时，`PlanGrant`仍可能返回同格重复条目的无效计划，后续写入校验会拒绝，但规划阶段的拒绝测试尚未通过。这两项不能登记为自动验证通过。
 
 [AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP普通装备穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
 
