@@ -2,6 +2,8 @@
 
 入口为 [LocalPotionModule](../../Server/src/Serve100.Host/LocalPotionModule.cs)、[药水规则与执行器](../../Server/src/Serve100.Game/LocalPotions.cs)、[PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalPvfPotionCatalog.cs)和[44协议](../../Server/src/Serve100.Protocol/LocalPotionPackets.cs)。复用已有角色owner、串行命令和一次prepared资产事务，不改变主线任务、副本死亡、掉落或结算规则。
 
+疲劳恢复使用独立的507/action58入口，覆盖与限制见[疲劳恢复道具](FatigueItems.md)，不从普通44药剂路径分派。
+
 ## 资源与资格
 
 普通背包内的`waste`子类0、1、4可以接入自身HP/MP恢复，允许`+`固定值、`%`百分比及混合恢复，保留每段持续毫秒数。百分比按各自最大值计算并向下取整，封顶到最大值；固定值沿既有角色/native生命单位以每点10个内部单位保存。`minimum level`、可选`maximum level`及职业资格来自同一资源，`cool time`单位为毫秒。显式`cooltime group=0`是有效公共组；缺少该字段才按物品模板独立计时。HP组0与MP组1不互相阻止。

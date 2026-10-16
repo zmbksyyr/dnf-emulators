@@ -20,6 +20,14 @@ ACK507成功8B为`01 / slot U16 / list U8 / action U32`，失败10B为`00 / erro
 
 证据绑定客户端SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，映像基址0x140000000：标签RVA0536ED66→05370989、注册039F22C7/039F22DA→039FCBA0，直接发送039FCCD7..039FCD62；UI表01F58EA8[kind5]→01F58A5C、01F58B48读取grow；ACK回调表00032F00无193回调，39EC600[193-64]重映射26→039EB00E。16段原字节/1065条指令复核，复用同哈希分析，未获得新的REA/Ghidra结果或游戏内UI验收。
 
+## 疲劳恢复507/action58
+
+`[add fatigue]`使用C2S/Game/class1/op507，完整19B：`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`，action58，list和三个其余U32均0。请求不携带模板、恢复量或native reference，服务端从源槽查冻结资源。复用`LocalQuestTicketPackets`公共19B解析器，由`LocalFatigueItemModule`只截取58，其余action透传原处理器；list非0关闭本次协议会话，不回显未知库存索引。
+
+成功ACK8B：`01 / slot U16 / list U8 / action U32`；失败ACK10B：`00 / error U16(0) / slot U16 / list U8 / action U32`。action58没有额外尾。确定提交后先ACK，再N36的`used U16 / limit U16 / 0 U16 / 0 U16 / 0 U16`，最后完整库存13。立即重放用失败ACK及同样N36/13，防止再次触发成功扣源。恢复量保存在剩余疲劳，N36投影used=limit-remaining；不重建整套actor。独立样本slot65请求为`410000000000003A0000000000000000000000`，成功`014100003A000000`，失败`0000004100003A000000`。
+
+本轮匹配AF044678…4507E、ImageBase140000000：发送03A04279～03A042FF，ACK039EA3D0/039EA42B～444读取公共字段；action58无符号低于switch起点0x40，走039EB00E无额外payload。N36消费者033FD128/132读取used/limit，033FD418更新used，033FD426～473更新limit。REA6.5.0/Ghidra12.1.4原字节切片成功，逐字段汇编核对；无action58专用尾不等于共享使用虚函数无本地副效，完整界限及资源覆盖见[疲劳道具](Modules/FatigueItems.md)。游戏内NOT_OBSERVED，未记录原服成功帧。
+
 ## 任务完成券507与预检1422
 
 [LocalQuestTicketPackets](../Server/src/Serve100.Protocol/LocalQuestTicketPackets.cs)接入C2S/Game/class1/op507，解码体严格19B：`slot U16 / list U8 / reserved U32 / action U32 / argument0 U32 / argument1 U32`。当前只接受list0、reserved和两个argument均0，来源资源与action须匹配。已证动作119一觉、122二觉、241三觉、130指定任务、77外传、99成就、101全部、137辅助、181主线、183侧线、171GM券。`use action packet=0`不代表无需请求；130有独立确认回调，仍发送同一507。239通讯器继续交原处理器。
