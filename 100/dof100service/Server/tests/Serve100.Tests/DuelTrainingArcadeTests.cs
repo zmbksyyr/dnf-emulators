@@ -36,11 +36,14 @@ internal static class DuelTrainingArcadeTests
         Check.Bytes(room,LocalArcadePackets.Room(1,7,50036,LocalArcadePackets.PracticeMode));
         Check.Bytes([1,0,6,1,0,255,255,255],LocalArcadePackets.Leave(1,LocalArcadePackets.PracticeMode));
         Check.Bytes([1,0,0,0,0x74,0xC3,6,0,0,0,0],LocalArcadePackets.RemoveRoom(1,50036,LocalArcadePackets.PracticeMode));
+        Check.Bytes([1,0,1,0,0x74,0xC3,6,0,0,0,0],LocalArcadePackets.ReturnToWait(1,50036,LocalArcadePackets.PracticeMode));
+        Check.Bytes([1,0,1,0,0x74,0xC3,10,0,0,0,0],LocalArcadePackets.ReturnToWait(1,50036));
         foreach(byte mode in new byte[]{0,1,2,3,9,11,255})
         {
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.Room(1,7,50036,mode));
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.Leave(1,mode));
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.RemoveRoom(1,50036,mode));
+            Check.Throws<ProtocolException>(()=>LocalArcadePackets.ReturnToWait(1,50036,mode));
         }
         return Task.CompletedTask;
     }

@@ -56,8 +56,14 @@ public static class LocalArcadePackets
         return new PacketWriter(8).U16(roomId).U8(mode).U8(1).U8(0).U8(255).U16(ushort.MaxValue).Bytes();
     }
     public static byte[] RemoveRoom(ushort roomId,ushort map,byte mode=Mode)
+        =>RoomState(roomId,map,mode,0);
+    // Native0340DB9C..DBD9 returns a finished battle (+404) to WAIT
+    // while currentRoom and its self seat still exist. Clear/delete follows it.
+    public static byte[] ReturnToWait(ushort roomId,ushort map,byte mode=Mode)
+        =>RoomState(roomId,map,mode,1);
+    private static byte[] RoomState(ushort roomId,ushort map,byte mode,byte state)
     {
         if(mode is not (Mode or PracticeMode))throw new ProtocolException("Unsupported local room mode");
-        return new PacketWriter(11).U16(roomId).U8(0).U8(0).U16(map).U8(mode).U32(0).Bytes();
+        return new PacketWriter(11).U16(roomId).U8(state).U8(0).U16(map).U8(mode).U32(0).Bytes();
     }
 }

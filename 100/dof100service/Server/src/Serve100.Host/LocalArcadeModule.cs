@@ -49,6 +49,10 @@ public static class LocalArcadeModule
             else if(outcome.Result is LocalArcadeStatus.Left or LocalArcadeStatus.LeaveReplay)
             {
                 var run=outcome.Run!;
+                // Reset the native finished-battle state before dropping its
+                // room/seat. N43 alone leaves state6 and a freed result cache.
+                if(outcome.Result==LocalArcadeStatus.Left)
+                    packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.ReturnToWait(run.RoomId,run.Map,run.Mode)));
                 packets.Add((0,LocalArcadePackets.SeatsChangedOpcode,LocalArcadePackets.Leave(run.RoomId,run.Mode)));
                 packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(run.RoomId,run.Map,run.Mode)));
             }

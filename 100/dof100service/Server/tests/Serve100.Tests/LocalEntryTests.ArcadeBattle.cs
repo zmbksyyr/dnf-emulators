@@ -119,9 +119,17 @@ internal static partial class LocalEntryTests
             byte[] leave=[0,0,10,1,0,255,255,255];
             byte[] removed=[0,0,0,0,0x74,0xC3,10,0,0,0,0];
             BinaryPrimitives.WriteUInt16LittleEndian(leave,room);BinaryPrimitives.WriteUInt16LittleEndian(removed,room);
+            byte[] wait=removed.ToArray();wait[2]=1;
+            Check.Bytes(wait,(await ReadExpected(client,0,42,sequence)).Body);
             Check.Bytes(leave,(await ReadExpected(client,0,43,sequence)).Body);
             Check.Bytes(removed,(await ReadExpected(client,0,42,sequence)).Body);
             await ArcadeBarrier(client,++sequence);Check.True(owner.Snapshot.Get<LocalArcadeState>()!.Closed);
+            // A repeated leave must not reinitialize an already deleted room.
+            var closed=owner.Snapshot.Get<LocalArcadeState>();
+            await Send(client,52,[0,254],++sequence);
+            Check.Bytes(leave,(await ReadExpected(client,0,43,sequence)).Body);
+            Check.Bytes(removed,(await ReadExpected(client,0,42,sequence)).Body);
+            await ArcadeBarrier(client,++sequence);Check.True(ReferenceEquals(closed,owner.Snapshot.Get<LocalArcadeState>()));
             Check.True(ReferenceEquals(account,owner.Snapshot.Get<LocalAccountSnapshot>()));
             Check.Equal(rows,DatabaseRows(f.Database));Check.Equal(writes,observed.PreparedWrites);sequence++;
         }

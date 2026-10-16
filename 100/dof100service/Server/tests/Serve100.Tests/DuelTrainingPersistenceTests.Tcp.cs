@@ -125,6 +125,8 @@ internal static partial class DuelTrainingPersistenceTests
             {
                 await LocalEntryTests.Send(socket,52,[0,254],++sequence);
                 byte[] left=[0,0,6,1,0,255,255,255];BinaryPrimitives.WriteUInt16LittleEndian(left,practice.RoomId);
+                byte[] wait=TcpRoomRemoval(practice.RoomId,6);wait[2]=1;
+                Check.Bytes(wait,(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);
                 Check.Bytes(left,(await LocalEntryTests.ReadExpected(socket,0,43,sequence)).Body);
                 Check.Bytes(TcpRoomRemoval(practice.RoomId,6),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);Sync();
                 Check.True(f.Room!.Closed&&f.Room.TrainingQualified);Check.Equal(before,f.F.Facts());
