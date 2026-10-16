@@ -38,11 +38,12 @@ internal static class LocalGmGameTests
         public CommandContext Context=>new(Account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
             .Add(typeof(LocalAccountSnapshot),Account).Add(typeof(LocalAssetsSnapshot),Assets)
             .Add(typeof(LocalDungeonState),Run??LocalDungeonState.Empty)));
-        public LocalGmExecutor Executor(ILocalQuestCatalog? quests=null,LocalGmPolicy? policy=null,ILocalAssetsStore? store=null,Drops? drops=null)
+        public LocalGmExecutor Executor(ILocalQuestCatalog? quests=null,LocalGmPolicy? policy=null,ILocalAssetsStore? store=null,Drops? drops=null,
+            Func<uint,LocalGiftSpecialProduct?>? specialItems=null)
         {
             quests??=new LocalGameplayRulesTests.QuestCatalog();store??=Store;
             var combat=new LocalDungeonCombatExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),false,drops);
-            return new(store,quests,id=>id==110?Stack:id==120?Weapon:null,policy??new LocalGmPolicy(["local"]),combat);
+            return new(store,quests,id=>id==110?Stack:id==120?Weapon:null,policy??new LocalGmPolicy(["local"]),combat,specialItems);
         }
         public CommandEffect Apply(CommandEffect effect)
         {

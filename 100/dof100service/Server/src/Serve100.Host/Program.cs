@@ -23,6 +23,7 @@ public static class Program
         {
             if(args.Contains("--create-release-database",StringComparer.Ordinal))return await ReleaseDatabaseCommand.RunAsync(args);
             if(args.Contains("--gm-cera",StringComparer.Ordinal))return await LocalGmOperatorService.RunClientAsync(args);
+            if(args.Contains("--gm-wallet",StringComparer.Ordinal))return await LocalGmOperatorService.RunWalletClientAsync(args);
             string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
             {
@@ -316,7 +317,7 @@ public static class Program
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<ILocalItemTemplates>().Get,
-            services.GetRequiredService<LocalGmPolicy>(),executor);
+            services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem);
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());
@@ -397,8 +398,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds),items);
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
-            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates));
-            foreach(uint id in quests.RewardTemplateIds.Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
+            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates));
+            foreach(uint id in quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(existingIds).Distinct().Where(id=>items.Get(id) is not null))
                 commerce.PreheatItem(id);
             itemCount=items.Prepare(commerce.TemplateIds);
             if(equipmentCraft is not null)

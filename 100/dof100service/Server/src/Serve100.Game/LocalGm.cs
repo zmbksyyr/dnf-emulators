@@ -22,6 +22,8 @@ public sealed record LocalGmOutcome(LocalGmStatus Result,LocalAccountSnapshot Ac
 {
     public string Status=>Result.ToString();
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; }=[];
+    public ImmutableArray<LocalSpecialAsset> SpecialGrants {get;init;}=[];
+    public bool RefreshSpecialAssets {get;init;}
     public Guid KillRunId { get; init; }
     public ImmutableArray<ushort> KillActors { get; init; }=[];
     public LocalQuestAcceptReplay? QuestReplay { get; init; }

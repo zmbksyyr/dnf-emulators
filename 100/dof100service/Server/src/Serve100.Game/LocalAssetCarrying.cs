@@ -29,7 +29,8 @@ public static class LocalAssetCarryingRules
         if(goldLimit<0 || maximumWeight<0)throw new InvalidDataException("Prepared carrying policy contains a negative limit");
         // An old balance/weight may exceed today's limit. Reading, paying and
         // reducing it remain possible; this operation may not increase it.
-        if(next.Gold>before.Gold && next.Gold>goldLimit)throw LimitError(LocalAssetLimitKind.Gold);
+        if(next.Gold>before.Gold && next.Gold>goldLimit
+            &&!LocalGmWalletExecution.IsExactOperatorCredit(account,before,next,nextCharacter))throw LimitError(LocalAssetLimitKind.Gold);
         var oldBag=Bag(before);var newBag=Bag(next);
         bool quantityGrows=newBag.Any(pair=>pair.Value>oldBag.GetValueOrDefault(pair.Key));
         if(!quantityGrows)return;

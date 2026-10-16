@@ -1,0 +1,77 @@
+using System.Collections.Immutable;
+
+namespace Serve100.Game;
+
+public sealed record LocalDungeonCinematicDestroyRule(byte Index,uint Movie,byte? TriggerIndex,string Hash);
+public sealed class LocalCinematicAwaitingBossException : Exception;
+
+public static class LocalDungeonCinematicDestroy
+{
+    public const string Version="TrustedLocalClientCinematicDestroy/v1";
+    public static bool Matches(LocalDungeonDeathCommand report)=>!report.GmAuthorized
+        &&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue
+        &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0&&report.CompleteBody[68]==7;
+    public static LocalDungeonCinematicDestroyRule? Rule(LocalDungeonRoom room,int index)
+        =>room.CinematicDestroys.SingleOrDefault(r=>r.Index==index);
+    public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
+    {
+        if(quest.Id!=id||quest.Hash!=hash||hash.Length!=64||!hash.All(Uri.IsHexDigit)
+            ||!quest.DestinationDungeons.Contains(checked((int)dungeon)))
+            throw new InvalidDataException("Cinematic destruction has no matching frozen accepted quest");
+    }
+    public static LocalScriptTerminalProof Prepare(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
+        LocalDungeonRoom room,ushort actor,LocalDungeonDeathCommand report,ILocalQuestCatalog quests)
+    {
+        var definition=run.Definition??throw new InvalidDataException("Cinematic destruction has no dungeon");
+        int index=actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
+        var rule=Rule(room,index)??throw new InvalidDataException("No frozen cinematic DESTROY for this generated actor");
+        if(!Matches(report)||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
+            ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0)
+            throw new InvalidDataException("Cinematic destruction requires its current loaded living owner");
+        var quest=definition.QuestConnections.Order().Select(quests.Get).FirstOrDefault(q=>q is not null
+            &&character.Gameplay.Quests.Active.TryGetValue(q.Id,out var active)&&active.ObjectiveHash==q.Hash
+            &&character.Gameplay.Quests.Cleared.GetValueOrDefault(q.Id)==0&&LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
+            ??throw new InvalidDataException("Cinematic destruction requires an accepted current quest maze");
+        ValidateQuest(quest,quest.Id,quest.Hash,definition.Id);
+        ImmutableArray<ushort> actors=[];
+        if(rule.TriggerIndex is {} trigger)
+        {
+            ushort dependency=checked((ushort)(LocalDungeonNavigation.ActorBase(run with {Room=room})+trigger));
+            if(!run.DeadActors.Contains(dependency)&&!assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(run,room,dependency)))
+                throw new LocalCinematicAwaitingBossException();
+            var result=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,dependency,false);
+            if(room.Monsters[trigger] is not {Type:3,Dummy:false}||result.Actor!=dependency)
+                throw new InvalidDataException("Cinematic trigger boss has not durably died");
+            actors=[dependency];
+        }
+        return new(quest.Id,quest.Hash,actors){Cinematic=rule};
+    }
+    public static void ValidateCommitted(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result,LocalRewardReceipt receipt,
+        Func<ushort,(LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result,LocalRewardReceipt Receipt)> readDependency)
+    {
+        var proof=input.ScriptTerminal??throw new InvalidDataException("Missing cinematic proof");
+        var rule=proof.Cinematic??throw new InvalidDataException("Missing cinematic binding");
+        var body=Convert.FromBase64String(input.Body).ToImmutableArray();
+        var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
+        if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
+            ||input.AiScriptIndex is not null||!Matches(report)||rule.Movie==0||rule.Hash.Length!=64||!rule.Hash.All(Uri.IsHexDigit)
+            ||proof.QuestId==0||proof.QuestHash.Length!=64||!proof.QuestHash.All(Uri.IsHexDigit)
+            ||input.Actor<402+rule.Index||input.CleanupBossActor!=0||input.CompanionActor!=0
+            ||input.ExperienceAward!=0||result.ExperienceAward!=0||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null
+            ||!receipt.Grants.IsEmpty||proof.PrerequisiteActors.IsDefault||proof.PrerequisiteActors.Length!=(rule.TriggerIndex is null?0:1))
+            throw new InvalidDataException("Cinematic receipt differs from its strict zero-reward source");
+        if(rule.TriggerIndex is {} trigger)
+        {
+            ushort actor=checked((ushort)(input.Actor-rule.Index+trigger));
+            if(trigger==rule.Index||proof.PrerequisiteActors[0]!=actor)throw new InvalidDataException("Cinematic trigger actor changed");
+            var dependency=readDependency(actor);var before=dependency.Input;
+            if(before.Type!=3||before.Dummy||before.ScriptTerminal is not null||before.CleanupBossActor!=0
+                ||before.Actor!=actor||before.Dungeon!=input.Dungeon||before.MazeIndex!=input.MazeIndex
+                ||before.RunId!=input.RunId||before.OwnerGuid!=input.OwnerGuid||before.Epoch!=input.Epoch||before.Character!=input.Character
+                ||before.RoomX!=input.RoomX||before.RoomY!=input.RoomY||before.MapId!=input.MapId||!before.Maps.SequenceEqual(input.Maps)
+                ||before.ResourceHash!=input.ResourceHash||dependency.Receipt.Revision>=receipt.Revision||dependency.Receipt.Revision<=0)
+                throw new InvalidDataException("Cinematic destruction lacks its earlier real boss death");
+        }
+    }
+}
