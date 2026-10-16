@@ -583,6 +583,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         {
             LocalDungeonSpecialRewardRules.Validate(special);
             byte used=LocalDungeonSpecialRewardRules.Used(assets,special.Day);
+            if(specialRewards is null||special.Limit>LocalDungeonSpecialRewardCredits.Limit(assets,special.Day,specialRewards.GhentDailyLimit))
+                throw new InvalidDataException("Special-card frozen limit lacks its original or explicit additional allowance");
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
         }

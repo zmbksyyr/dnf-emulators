@@ -28,10 +28,11 @@ internal static partial class LocalDungeonSettlementTests
         public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)
         {
             Calls++;long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
-            if(used>=6)return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,6,0,0,[]);
+            byte limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,GhentDailyLimit);
+            if(used>=limit)return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,limit,0,0,[]);
             var first=LocalGiftBoxRules.Grant(SpecialMaterial(10313056),22,now);
             var second=LocalGiftBoxRules.Grant(SpecialMaterial(490023243),23,now);
-            return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,6,(byte)(used+1),10313357,
+            return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,limit,(byte)(used+1),10313357,
                 [new(first.Template,first.Count,first.Attributes,first.Raw119,[]),new(second.Template,second.Count,second.Attributes,second.Raw119,[])]);
         }
     }

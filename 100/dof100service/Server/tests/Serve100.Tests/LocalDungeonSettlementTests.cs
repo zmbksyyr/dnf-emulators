@@ -18,6 +18,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Ghent offline special credits preserve original claims cold persistence frozen empty cards and next-day reset",GhentSpecialCredits);
+        yield return("Ghent offline special credits reject tampering duplicate operations and preserve SQL rollback unknown commit recovery",GhentSpecialCreditFailures);
         yield return("Ghent ordinary unowned death clears the room without kill rewards and preserves cold replay",GhentUnownedDeath);
         yield return("Ghent ordinary unowned death source guards real SQL rollback and unknown COMMIT preserve facts",GhentUnownedFailures);
         yield return("Ghent ordinary unowned death real TCP zero reward removal and heartbeat permit the next room",GhentUnownedTcp);

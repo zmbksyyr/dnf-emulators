@@ -29,6 +29,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         LocalAssetsRules.Validate(assets,account);
         long day=LocalProgressionRules.DayKey(_time.GetUtcNow());
         byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
+        limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,limit);
         return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,used,limit));
     }
 }

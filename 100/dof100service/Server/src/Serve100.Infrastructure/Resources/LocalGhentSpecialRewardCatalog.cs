@@ -166,7 +166,8 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             ||!source.Definitions.TryGetValue(run.Definition.MazeIndex,out var definition)||!definition.MatchesPreparedVariant(run.Definition))
             throw new InvalidDataException("Ghent special card requires its current cleared frozen run");
         long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
-        if(used>=source.Limit)return new(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,source.Limit,0,0,[]);
+        byte limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,source.Limit);
+        if(used>=limit)return new(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,limit,0,0,[]);
         var random=new Draw(run,source.Hash,character.Job,character.Gameplay.Progression.GrowType,day);
         Choice containerChoice=Select(source.Rows[run.Definition.Difficulty],random);
         Container container=source.Containers[containerChoice.Id];var rewards=ImmutableArray.CreateBuilder<LocalDungeonSpecialItemReward>();
@@ -180,7 +181,7 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             if(pool.IsEmpty)throw new InvalidDataException("Ghent smart card lacks a prepared job pool");
             Add(pool[(int)random.Next((uint)pool.Length)].Template,1);
         }
-        var plan=new LocalDungeonSpecialRewardPlan(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,source.Limit,
+        var plan=new LocalDungeonSpecialRewardPlan(LocalDungeonSpecialRewardRules.Policy,source.Hash,day,limit,
             checked((byte)(used+1)),container.Id,rewards.ToImmutable());LocalDungeonSpecialRewardRules.Validate(plan);return plan;
         void Add(LocalItemTemplate template,uint count)
         {
