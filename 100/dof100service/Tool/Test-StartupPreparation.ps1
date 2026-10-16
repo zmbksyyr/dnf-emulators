@@ -79,6 +79,19 @@ function Check([string]$Name,[scriptblock]$Body){
 }
 $failure=$null
 try{
+    Check 'first interactive BuildRun selects client even with a valid example path then reuses saved choice' {
+        $f=Fixture 'first-interactive';[IO.File]::Delete($f.Local)
+        $script:choices.Enqueue((Join-Path $f.Client 'DNF.exe'))
+        $result=Prepare $f -Force
+        Assert ($result.Client -ceq $f.Client -and ($script:pickerNames -join ',') -ceq 'DNF.exe' -and $script:buildCalls -eq 1) 'First BuildRun did not explicitly select the client'
+        $script:pickerNames.Clear();$null=Prepare $f -Force
+        Assert ($script:pickerNames.Count -eq 0 -and $script:buildCalls -eq 2) 'Saved choice was not reused on the next BuildRun'
+    }
+    Check 'first picker cancellation leaves missing config and runtime inputs untouched' {
+        $f=Fixture 'first-cancel';[IO.File]::Delete($f.Local)
+        Rejected {Prepare $f -Force}
+        Assert ($script:pickerNames.Count -eq 1 -and $script:buildCalls -eq 0 -and ![IO.File]::Exists($f.Local) -and ![IO.File]::Exists($f.Pvf)) 'Cancelled first startup wrote configuration or prepared inputs'
+    }
     Check 'fresh checkout saves first local config after preparing both inputs' {
         $f=Fixture 'fresh';[IO.File]::Delete($f.Local);$result=Prepare $f -NonInteractive
         Assert ($script:buildCalls -eq 1 -and [IO.File]::Exists($f.Pvf) -and [IO.File]::Exists($f.Local) -and [IO.File]::Exists($result.Launcher)) 'Fresh checkout did not prepare all inputs'
