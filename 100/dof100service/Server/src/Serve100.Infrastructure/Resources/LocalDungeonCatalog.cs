@@ -122,6 +122,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     var parsed=ParseDefinition(id,text,map=>maps.Entries.TryGetValue(map,out var mapPath)
                         ?resources.ReadText(mapPath,Budget):throw new InvalidDataException("Dungeon room resource is missing"),
                         code=>monsters.Entries.ContainsKey(code),maze)!;
+                    parsed=PrepareFrostGate(resources,parsed,maps,monsters);
                     branches.Add(parsed);if(connections.IsEmpty)ordinaryAdded=true;
                 }
                 if(ordinaryAdded)result.Add(id,branches.ToImmutable());

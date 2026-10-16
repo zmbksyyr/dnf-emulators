@@ -77,6 +77,7 @@ internal static class Program
                 .Concat(Group(nameof(TournamentGameplayTests),TournamentGameplayTests.Cases()))
                 .Concat(Group(nameof(ScriptTerminalTests),ScriptTerminalTests.Cases()))
                 .Concat(Group(nameof(ScriptTerminalTransactionTests),ScriptTerminalTransactionTests.Cases()))
+                .Concat(Group(nameof(FrostGateTests),FrostGateTests.Cases())).Concat(suite=="full"?Group(nameof(FrostGateTests),FrostGateTests.FullCases()):[])
                 .Concat(Group(nameof(AwakeningMaterialResourceTests),AwakeningMaterialResourceTests.Cases()))
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
                 .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
