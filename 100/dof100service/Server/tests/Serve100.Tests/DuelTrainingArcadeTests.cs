@@ -14,6 +14,7 @@ internal static class DuelTrainingArcadeTests
         yield return("Duel training Arcade refuses missing stages delegation target collisions and mismatched difficulty",Admission);
         yield return("Duel training losses cannot restart in place and ordinary Arcade never qualifies a training callback",Isolation);
         yield return("Duel combination C50 kind1 zero difficulty retains its independent native header grammar",PracticeWire);
+        yield return("Native N41 custom title length preserves room map mode and self UID for practice and Arcade",RoomTitle);
         yield return("Duel combination WAIT rooms admit only their delegated callback and transfer to Arcade after persisted stage1",PracticeRooms);
     }
     private static Task PracticeWire()
@@ -28,8 +29,8 @@ internal static class DuelTrainingArcadeTests
         }
         Check.Throws<ProtocolException>(()=>LocalArcadePackets.ReadCreate(body.AsSpan(0,body.Length-1)));
         Check.Throws<ProtocolException>(()=>LocalArcadePackets.ReadCreate([..body,0]));
-        var room=new byte[39];room[0]=1;room[2]=1;room[5]=1;room[7]=0x74;room[8]=0xC3;room[9]=1;room[10]=1;room[11]=7;
-        for(int at=13;at<34;at++)room[at]=255;
+        var room=new byte[43];room[0]=1;room[2]=1;room[9]=1;room[11]=0x74;room[12]=0xC3;room[13]=1;room[14]=1;room[15]=7;
+        for(int at=17;at<38;at++)room[at]=255;
         Check.Bytes(room,LocalArcadePackets.Room(1,7,50036,1));
         Check.Bytes([1,0,1,1,0,255,255,255],LocalArcadePackets.Leave(1,1));
         Check.Bytes([1,0,0,0,0x74,0xC3,1,0,0,0,0],LocalArcadePackets.RemoveRoom(1,50036,1));
@@ -40,6 +41,37 @@ internal static class DuelTrainingArcadeTests
             Check.Throws<ProtocolException>(()=>LocalArcadePackets.RemoveRoom(1,50036,mode));
         }
         return Task.CompletedTask;
+    }
+    private static Task RoomTitle()
+    {
+        // Independent consumer grammar from 0340D4FF..0340D7DB and
+        // 04FB420E: preset0 always reads U32, including the fallback title.
+        // Captured failing body, character2: missing length shifts map to2
+        // and removes self UID from every seat; it also exhausts the tail.
+        byte[] reported=Convert.FromHexString("0100010000010074C301010200FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF0000000000");
+        Check.Throws<EndOfStreamException>(()=>Consume(reported,1));
+        foreach(byte mode in new byte[]{1,10})Consume(LocalArcadePackets.Room(1,2,50036,mode),mode);
+        return Task.CompletedTask;
+
+        static void Consume(byte[] body,byte expectedMode)
+        {
+            using var stream=new MemoryStream(body);using var reader=new BinaryReader(stream);
+            ushort count=reader.ReadUInt16();ushort room=reader.ReadUInt16();byte title=reader.ReadByte();
+            if(title==0)
+            {
+                uint length=reader.ReadUInt32();
+                if(length is >0 and <64)
+                    for(uint i=0;i<length;i++)reader.ReadByte();
+            }
+            byte state=reader.ReadByte();sbyte master=reader.ReadSByte();ushort map=reader.ReadUInt16();byte mode=reader.ReadByte();
+            var seats=new (byte State,ushort Uid)[8];
+            for(int i=0;i<8;i++)seats[i]=(reader.ReadByte(),reader.ReadUInt16());
+            byte tail=reader.ReadByte();uint last=reader.ReadUInt32();
+            Check.Equal(stream.Length,stream.Position);Check.Equal((ushort)1,count);Check.Equal((ushort)1,room);
+            Check.Equal((byte)1,state);Check.Equal((sbyte)0,master);Check.Equal((ushort)50036,map);Check.Equal(expectedMode,mode);
+            Check.Equal(((byte)1,(ushort)2),seats[0]);Check.True(seats.Skip(1).All(s=>s==((byte)255,ushort.MaxValue)));
+            Check.Equal((byte)0,tail);Check.Equal(0u,last);
+        }
     }
     private static LocalQuestDefinition Quest(ushort id)=>LocalQuestCatalog.Parse(id,LocalGameplayRulesTests.MeetNpc) with
     {

@@ -38,12 +38,13 @@ public static class LocalArcadePackets
     }
     public static byte[] Created()=>[1];
     public static byte[] Rejected()=>[0,0,0];
-    // Native0340D4C0: 37-byte room row, no title string and no bot actor.
+    // Native0340D5C3/04FB41D0: title preset0 consumes a U32 byte length.
+    // Zero selects the native fallback title; the row is then 41 bytes.
     // The native mode10 manager creates its APC from the selected PVF list.
     public static byte[] Room(ushort roomId,ushort characterId,ushort map,byte mode=Mode)
     {
         if(roomId==0 || characterId is 0 or ushort.MaxValue || map==0 || mode is not (Mode or PracticeMode))throw new ProtocolException("Invalid Arcade room identity");
-        var writer=new PacketWriter(39).U16(1).U16(roomId).U8(0).U8(1).U8(0).U16(map).U8(mode);
+        var writer=new PacketWriter(43).U16(1).U16(roomId).U8(0).U32(0).U8(1).U8(0).U16(map).U8(mode);
         writer.U8(1).U16(characterId);
         for(int seat=1;seat<8;seat++)writer.U8(255).U16(ushort.MaxValue);
         return writer.U8(0).U32(0).Bytes();

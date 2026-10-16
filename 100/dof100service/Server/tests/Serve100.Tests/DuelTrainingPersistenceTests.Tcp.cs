@@ -209,9 +209,9 @@ internal static partial class DuelTrainingPersistenceTests
     }
     private static byte[] TcpRoom(ushort room,ushort character,byte mode)
     {
-        var body=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(body,1);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),room);body[5]=1;
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(7),50036);body[9]=mode;body[10]=1;
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(11),character);Array.Fill(body,(byte)255,13,21);return body;
+        var body=new byte[43];BinaryPrimitives.WriteUInt16LittleEndian(body,1);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),room);body[9]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(11),50036);body[13]=mode;body[14]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(15),character);Array.Fill(body,(byte)255,17,21);return body;
     }
     private static HashSet<uint> TcpAvailable(byte[] body)
     {

@@ -20,10 +20,10 @@ internal static partial class LocalEntryTests
     private static byte[] ArcadeCreateVector(byte difficulty)=>[0,2,0,0,0,65,73,0,0,0,3,(byte)(difficulty+1)];
     private static byte[] ArcadeRoomVector(ushort room,ushort character)
     {
-        byte[] body=[1,0,0,0,0,1,0,0x74,0xC3,10,1,0,0,
+        byte[] body=[1,0,0,0,0,0,0,0,0,1,0,0x74,0xC3,10,1,0,0,
             255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,0,0,0,0,0];
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),room);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(11),character);return body;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(15),character);return body;
     }
     private static byte[] ArcadeReportVector(byte phase,uint opponent,byte total,byte round,bool won=true)
     {
