@@ -81,18 +81,20 @@ internal static partial class LocalEntryTests
         Check.Equal(BinaryPrimitives.ReadUInt32LittleEndian(SyntheticExit.AsSpan(7)),IndependentCrc(SyntheticExit.AsSpan(11)));
         byte[] body=CreateBody("ENTRYA");var create=LocalEntryPackets.ReadCreateRequest(body);
         Check.Equal((byte)0,create.Job);Check.Equal("ENTRYA",create.Name);Check.Bytes(KnownCreateOptions,create.Options);
-        Check.True(LocalEntryPackets.IsSupportedCreateOptions(0,create.Options));
-        Check.True(LocalEntryPackets.IsSupportedCreateOptions(2,create.Options));
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(1,create.Options));
-        var changed=(byte[])KnownCreateOptions.Clone();changed[0]=1;
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(0,changed));
-        for(int i=0;i<KnownCreateOptions.Length;i++)
+        for(byte job=0;job<16;job++)
         {
-            var invalid=(byte[])KnownCreateOptions.Clone();invalid[i]^=1;
-            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,invalid));
+            Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,create.Options));
+            Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,[]));
+            for(int i=0;i<KnownCreateOptions.Length;i++)
+            {
+                var invalid=(byte[])KnownCreateOptions.Clone();invalid[i]^=1;
+                Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,invalid));
+            }
+            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions[..^1]));
+            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
         }
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions[..^1]));
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
+        foreach(byte job in new byte[]{16,255})
+        {Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions));Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,[]));}
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([0,0]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadCreateRequest([0,31,0,0,0]));

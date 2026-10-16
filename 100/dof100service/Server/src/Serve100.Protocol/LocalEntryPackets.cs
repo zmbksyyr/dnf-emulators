@@ -161,10 +161,13 @@ public static class LocalEntryPackets
     {
         // Independently recorded C2S5 bodies (job0 and job2) have this exact twelve-byte
         // opaque tail. It is not a recovered grammar for gender/grow type/etc.
+        // The local standard-create policy accepts this shape for every native job;
+        // the Game owner still requires that job's actual template. Only job0/2
+        // have independently recorded bodies; this is not capture evidence for others.
         // Empty tails retain the fixed fae local request form; every other
         // nonempty value remains PENDING and must be rejected by the owner.
-        return job<=15 && (options.IsEmpty || job is 0 or 2
-            && options.SequenceEqual(new byte[]{0,0,0,0,0,0,255,0,1,0,0,0}));
+        return job<=15 && (options.IsEmpty
+            || options.SequenceEqual(new byte[]{0,0,0,0,0,0,255,0,1,0,0,0}));
     }
     public static LocalSelectCharacterRequest ReadSelectRequest(ReadOnlySpan<byte> body)
     {
