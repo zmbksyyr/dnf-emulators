@@ -137,6 +137,7 @@ internal static class EquipmentRepairTests
         Check.Throws<InvalidDataException>(()=>catalog.RequireRepair(character with {Area=ushort.MaxValue},ushort.MaxValue));
         Check.Equal(1680,definition!.RepairPrice);Check.Equal(3,definition.Grade);Check.Equal((ushort)45,definition.MaximumDurability);
         Check.Equal(0.08415f,definition.CostRate);Check.Equal(113u,LocalEquipmentRepairRules.Cost(definition,0));
+        Check.True(definition.SupportsCrafted,"Actual native100 upgrade and amplify repair multipliers must all be1 before permitting crafted repairs");
         return Task.CompletedTask;
     }
 }
