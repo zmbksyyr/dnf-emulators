@@ -134,7 +134,7 @@ public static class LocalDungeonSettlementRules
                 ushort actor=checked((ushort)(offset+i));
                 if(!run.DeadActors.Contains(actor))continue;
                 var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
-                if(death.CleanupBossActor!=0||death.ScriptedRemoval)continue;
+                if(death.CleanupBossActor!=0||death.ScriptedRemoval||death.UnattributedDeath)continue;
                 weight=checked(weight+(room.Monsters[i].Type==3?4U:room.Monsters[i].Type is 1 or 2?2U:1U));
             }
             offset=checked(offset+room.Monsters.Length+room.Companions.Length);
