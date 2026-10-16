@@ -51,3 +51,17 @@
 发放通过当前 GameSession 串行队列进入 `LocalGmExecutor`，复验 durable owner/epoch/revision，再以既有 shared prepared 事务共同保存账号CERA、共享资产revision、角色revision及 `gm-cera:{operationId:N}` 永久收据。收据记录完整目标/金额/理由、原余额与结果余额、实际授权owner/epoch、原revision及执行器构建身份；不修改物品、任务、经验或奖励。现有收据位于审计角色1，因此入口固定该角色，以避免把角色范围去重误当作账号跨角色去重。
 
 提交后以相同操作再次进入 owner，仅通过实际SQL读取及完整收据核验进行幂等重放，不第二次发放。未能确认 COMMIT 时保持 GameSession 原异常与退休语义；重连后同 ID 可以读取实际持久结果。管道不越过连接 owner 写客户端socket；原生请求63仍通过现有 `LocalAccountInfoCommand` 返回通知53，客户端重连也从已提交账号余额恢复。实际客户端余额显示未由运营命令返回值证明。
+
+## 本机组合钱包发放
+
+`--gm-wallet`复用同一当前Windows用户管道和当前串行owner，可对已授权`local`账号任一已选角色，在一个shared prepared事务中同时追加账号点券和该角色背包金币。两个金额均为非负且至少一个大于零，原余额加增量不能超过有符号32位上限；拒绝未授权、非当前角色和非就绪城镇，不提供客户端聊天入口。旧`--gm-cera`及其角色1收据策略保持原合同。
+
+组合操作的GUID前四字节固定为目标角色的uint16小端值、`57 31`，剩余12字节随机；字符串首段为`3157`加角色ID的四位十六进制。该约束使一个操作ID无法更换目标角色，从而让角色内`gm-wallet:{operationId:N}`收据提供明确的重放边界。发放前冻结完整命令、稳定ID及理由；不能因超时换ID。
+
+```powershell
+# 示例：第一次发放前生成一次并保存，后续核查必须复用原值。
+$id = '31570003-' + ([guid]::NewGuid().ToString().Substring(9))
+.\Serve100.Host.exe --root <Server根目录> --gm-wallet $id --cera 10000000 --gold 1000000000 --account local --character 3 --reason "用户授权追加测试货币"
+```
+
+命令的完整输入、前后两种余额、owner/epoch/revision及构建身份与资产共同提交。取消准备或SQL失败整体不生效；COMMIT不明继续沿用owner退休语义。再次以原命令通过SQL读取核验收据后返回`ReadBack=true`、`WalletGrant`和`CurrentCera/CurrentGold`，不以提议快照代替实际保存。`LocalGmCeraTests`覆盖真实SQLite回滚、两种余额、超限及身份拒绝、重登录重放，以及角色3经当前用户管道发放并冷读一个回执；客户端显示由玩家重登录验收。
