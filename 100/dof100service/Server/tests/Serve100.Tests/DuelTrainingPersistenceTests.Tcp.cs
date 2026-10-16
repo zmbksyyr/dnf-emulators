@@ -129,6 +129,7 @@ internal static partial class DuelTrainingPersistenceTests
                 Check.Bytes(wait,(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);
                 Check.Bytes(left,(await LocalEntryTests.ReadExpected(socket,0,43,sequence)).Body);
                 Check.Bytes(TcpRoomRemoval(practice.RoomId,6),(await LocalEntryTests.ReadExpected(socket,0,42,sequence)).Body);Sync();
+                await LocalEntryTests.ReadArcadeLobby(socket,sequence,f.F.Account.Selected!.Id);
                 Check.True(f.Room!.Closed&&f.Room.TrainingQualified);Check.Equal(before,f.F.Facts());
             }
             await LocalEntryTests.Send(socket,33,TcpTrigger(id,1),++sequence);

@@ -24,6 +24,7 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
     // For Arcade this requires every admitted round to have a matching win.
     // Practice uses a separately admitted local-client callback qualification.
     public bool TrainingQualified {get;init;}
+    public int RevivesUsed {get;init;}
     public static LocalArcadeState Empty { get; }=new(Guid.Empty,0,0,0,0,new(0,0,0,ImmutableHashSet<uint>.Empty,string.Empty),[],Closed:true);
     public bool Finished=>Mode==ArcadeMode&&Start is null && (CompletedRounds==Definition.Rounds || LastCompletion is {Won:false});
     public bool BelongsTo(LocalAccountSnapshot account)=>Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==account.Selected?.Id;
@@ -38,6 +39,7 @@ public sealed record LocalArcadeOutcome(LocalArcadeStatus Result,LocalAccountSna
     bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public LocalArcadeState? ReplacedRoom { get; init; }
+    public LocalTownPoint? ReturnPosition {get;init;}
     string IModuleOutcome.Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply && Run is {} run?[run]:[];
 }
@@ -54,7 +56,9 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalArcadeState>();
         CommandEffect Result(LocalArcadeStatus result,LocalArcadeState? next=null,bool apply=false,string? reason=null,LocalArcadeState? replaced=null)=>
-            new("LocalArcade",new LocalArcadeOutcome(result,account,next??run,apply,reason){ReplacedRoom=replaced});
+            new("LocalArcade",new LocalArcadeOutcome(result,account,next??run,apply,reason){ReplacedRoom=replaced,
+                ReturnPosition=result is LocalArcadeStatus.Left or LocalArcadeStatus.LeaveReplay
+                    ?context.Snapshot.Get<LocalChannelState>()?.Position:null});
         CommandEffect Reject(string reason)=>Result(LocalArcadeStatus.Rejected,reason:reason);
         if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         var current=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
@@ -134,7 +138,12 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                     || report.Round>run.Definition.Rounds || !run.Definition.Opponents.Contains(report.Opponent))
                     return Reject("Arcade report does not match the admitted resource definition");
                 if(report==run.Start || report==run.LastCompletion)return Result(LocalArcadeStatus.ReportReplay);
-                if(run.Finished)return Reject("The finished Arcade room requires a fresh creation");
+                // Native mode10 can revive in the same room/round without C50.
+                // Its cumulative time advances; an old start cannot revive it.
+                bool revive=run.Finished&&run.LastCompletion is {Won:false} loss&&report.Phase==0
+                    &&report.Round==loss.Round&&report.Opponent==loss.Opponent&&report.Elapsed>loss.Elapsed
+                    &&run.RevivesUsed<run.Definition.MaximumRevives;
+                if(run.Finished&&!revive)return Reject("The finished Arcade room requires a fresh creation or an eligible revive");
                 if(run.TrainingQuestId!=0)
                 {
                     var quest=quests?.Get(run.TrainingQuestId);
@@ -155,9 +164,10 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 if(report.Phase==0)
                 {
                     if(run.Start is not null || report.Won)return Reject("Invalid Arcade round start");
-                    return Result(LocalArcadeStatus.RoundStarted,run with {Start=report},true);
+                    return Result(LocalArcadeStatus.RoundStarted,run with {Start=report,RevivesUsed=run.RevivesUsed+(revive?1:0)},true);
                 }
-                if(run.Start is not {} started || started.Opponent!=report.Opponent || started.Round!=report.Round)
+                if(run.Start is not {} started || started.Opponent!=report.Opponent || started.Round!=report.Round
+                    ||report.Elapsed<started.Elapsed)
                     return Reject("Arcade completion has no matching start");
                 int completed=run.CompletedRounds+(report.Won?1:0);
                 var finished=run with {Start=null,LastCompletion=report,CompletedRounds=completed,
