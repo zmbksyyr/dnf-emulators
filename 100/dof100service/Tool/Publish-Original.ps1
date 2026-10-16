@@ -19,6 +19,15 @@ try {
     if($LASTEXITCODE -ne 0){throw 'Source build failed'}
     & dotnet publish (Join-Path $taskNext 'src/Serve100.Host/Serve100.Host.csproj') -c Release -r $Rid --self-contained true --nologo -o $taskOutput
     if($LASTEXITCODE -ne 0){throw 'Self-contained publish failed'}
+    # Build a pristine distribution database from the current schema. This
+    # command refuses every existing destination; no local player DB is copied.
+    $taskSeedJson=& (Join-Path $taskOutput 'Serve100.Host.exe') --root $taskOutput --create-release-database
+    if($LASTEXITCODE -ne 0){throw 'Release initial account database creation failed'}
+    $taskSeed=$taskSeedJson|ConvertFrom-Json
+    $taskSeedPath='runtime/data/next-local.db'
+    if($taskSeed.Account -ne 'local' -or $taskSeed.Cera -ne 1000000 -or $taskSeed.Characters -ne 0 -or
+        $taskSeed.Policy -ne 'release-local-account/v1' -or
+        (Get-FileHash -LiteralPath (Join-Path $taskOutput $taskSeedPath) -Algorithm SHA256).Hash -ne $taskSeed.SHA256){throw 'Release initial account database validation failed'}
     [IO.Directory]::CreateDirectory((Join-Path $taskOutput 'config'))|Out-Null
     $taskConfig=Get-Content -LiteralPath (Join-Path $taskNext 'config/server.json') -Raw|ConvertFrom-Json
     $taskConfig.Gameplay.ChannelScript='Data/channel_info.etc';$taskConfig.Resources.Pvf='Data/Pvf/Script.pvf'
@@ -94,12 +103,13 @@ try {
     $taskResourcePaths=@($taskResourceManifest.Files|ForEach-Object{'Data/'+[string]$_.Path})
     $taskFiles=@(Get-ChildItem -LiteralPath $taskOutput -Recurse -File|ForEach-Object {
         $taskRelative=$_.FullName.Substring($taskOutput.Length+1).Replace('\','/')
-        if(($taskRelative -match '(^|/)(runtime|private-inputs|local.json)(/|$)' -or $_.Extension -in @('.pvf','.npk','.db','.pcap','.pcapng','.dmp')) -and $taskRelative -notin $taskResourcePaths){throw 'Private input/output appeared in release folder'}
+        $taskIsSeed=$taskRelative -eq $taskSeedPath -and (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -eq $taskSeed.SHA256
+        if(($taskRelative -match '(^|/)(runtime|private-inputs|local.json)(/|$)' -or $_.Extension -in @('.pvf','.npk','.db','.pcap','.pcapng','.dmp')) -and $taskRelative -notin $taskResourcePaths -and !$taskIsSeed){throw 'Private input/output appeared in release folder'}
         @{Path=$taskRelative;Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
     })
     $taskIdentity=Get-Content -LiteralPath (Join-Path $taskNext 'artifacts/build/identity.json') -Raw|ConvertFrom-Json
     $taskManifest=@{Schema=1;Rid=$Rid;SelfContained=$true;SourceCommit=$taskCommit;SourceDigest=$taskIdentity.SourceDigest;BuildId=$taskIdentity.BuildId;
-        SourceDirty=$taskIdentity.RepoDirty;TopLevelLicense='PENDING';ActualResourceStartup='NOT_RUN_BY_PUBLISH';ClientUI='NOT_OBSERVED';Files=$taskFiles}
+        SourceDirty=$taskIdentity.RepoDirty;TopLevelLicense='PENDING';ActualResourceStartup='NOT_RUN_BY_PUBLISH';ClientUI='NOT_OBSERVED';InitialAccount=$taskSeed;Files=$taskFiles}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'release-manifest.json'),($taskManifest|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     Compress-Archive -Path (Join-Path $taskOutput '*') -DestinationPath ($taskOutput+'.zip') -CompressionLevel Optimal
     $taskHash=(Get-FileHash -LiteralPath ($taskOutput+'.zip') -Algorithm SHA256).Hash

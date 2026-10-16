@@ -21,6 +21,7 @@ public static class Program
         EventHandler<UnobservedTaskExceptionEventArgs>? unobservedHandler=null;
         try
         {
+            if(args.Contains("--create-release-database",StringComparer.Ordinal))return await ReleaseDatabaseCommand.RunAsync(args);
             if(args.Contains("--gm-cera",StringComparer.Ordinal))return await LocalGmOperatorService.RunClientAsync(args);
             string root=Directory.GetCurrentDirectory();bool requestStop=false,prepareClient=false,checkInputs=false,boundedConsole=false;string? evidenceRoot=null,runId=null;
             for(int i=0;i<args.Length;i++)
