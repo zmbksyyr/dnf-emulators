@@ -13,6 +13,7 @@ internal static partial class LocalGameplayRulesTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in QuestMaterialCases())yield return test;
         yield return("Gameplay skill batch final prerequisites refunds free grants and explicit unsupported modes",Skills);
         foreach(var test in TpSkillCases())yield return test;
         foreach(var test in SkillResetCases())yield return test;
