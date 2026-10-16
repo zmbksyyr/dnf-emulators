@@ -32,6 +32,15 @@ public sealed class LocalPvfGiftBoxCatalog
     public IEnumerable<LocalGiftSpecialProduct> SpecialProducts=>_specialProducts.Values;
     public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
     public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
+    public LocalGiftSpecialProduct? GetSpecialProduct(uint id)=>_specialProducts.GetValueOrDefault(new(id,0,0));
+    public LocalGiftSpecialProduct? PrepareSpecialProduct(uint id)
+    {
+        lock(_prepareGate)
+        {
+            PrepareCore([],id);
+            return GetSpecialProduct(id);
+        }
+    }
 
     private static ImmutableArray<LocalGiftUpgrade> ParseUpgrades(Dictionary<string,string> fields)
     {
@@ -61,7 +70,7 @@ public sealed class LocalPvfGiftBoxCatalog
     {
         lock(_prepareGate)return PrepareCore(roots);
     }
-    private int PrepareCore(IEnumerable<uint> roots)
+    private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null)
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
         var attachTypes=_attachTypes.ToBuilder();
@@ -173,6 +182,7 @@ public sealed class LocalPvfGiftBoxCatalog
             }
         }
         foreach(uint id in roots.Distinct())Visit(id);
+        if(specialRoot is {} direct)ResolveSpecial(direct,1,0,0);
         _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
         _attachTypes=attachTypes.ToImmutable();
         _specialProducts=specialProducts.ToImmutable();

@@ -14,7 +14,7 @@ public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
-    LocalGmPolicy policy,ICommandExecutor inner) : ICommandExecutor
+    LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null) : ICommandExecutor
 {
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -77,6 +77,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             LocalAssetGrant? grant=null;LocalQuestDefinition? quest=null;string resourceHash;
             if(request!.Operation==LocalGmOperation.Item)
             {
+                if(items(request.Id) is null && specialItems?.Invoke(request.Id) is {} special)
+                    return await LocalGmSpecialExecution.ExecuteAsync(store,account,assets,intent,operationId,request,special,token);
                 var template=items(request.Id)??throw new InvalidDataException("Unknown or unsupported prepared item template");
                 if(template.TemplateId!=request.Id||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared item template is invalid");
                 byte[] seed=SHA256.HashData(Encoding.UTF8.GetBytes($"gm:{operationId:N}:{request.Id}:{template.ResourceHash}"));

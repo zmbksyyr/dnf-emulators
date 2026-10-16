@@ -14,7 +14,7 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 // Independent ASCII bridge vectors over real loopback TCP. Client UI remains NOT_OBSERVED.
-internal static class LocalGmHostTests
+internal static partial class LocalGmHostTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -22,6 +22,7 @@ internal static class LocalGmHostTests
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
+        yield return("GM special direct grants TCP project avatar pet artifact containers and real creature serial",SpecialItems);
     }
     private static async Task LaunchReadiness()
     {
@@ -38,6 +39,7 @@ internal static class LocalGmHostTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("GM actual PVF dynamic item preparation carries weight and persists TCP grant without bypassing rejection",ActualResources);
+        yield return("GM special actual PVF dynamic direct grants prepare full products and project three categories",ActualSpecialItems);
     }
     private sealed record BootstrapSeed : SessionCommand;
     private sealed record SeedOutcome(LocalGmGameTests.Fixture Fixture) : IModuleOutcome
@@ -64,26 +66,28 @@ internal static class LocalGmHostTests
         public LocalPvfItemTemplates? Items;public LocalPlayerMailPolicy? Carrying;
         public static async Task<Harness> New(string name,LocalGmPolicy policy,ILocalQuestCatalog? quests=null,
             Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false,
-            PvfResourceProvider? resources=null,long weight=1000)
+            PvfResourceProvider? resources=null,long weight=1000,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,bool specialResources=false)
         {
             var executor=new DelegatingExecutor();var owner=new GameSession(8,executor);
             try
             {
                 var items=resources is null?null:new LocalPvfItemTemplates(resources);
+                var commerce=specialResources?new LocalCommerceCatalog(resources!):null;
+                specialItems??=commerce is null?null:commerce.FindGmSpecialItem;
                 var carrying=resources is null?null:new LocalPlayerMailPolicy(resources,items!);
                 carrying?.Prepare([]); // Gold limits only; the requested item is first prepared by the production handler.
                 var fixture=existing is null?await LocalGmGameTests.New("host-"+name,owner.Id,carrying,weight):await Restore(existing,owner.Id,carrying);
                 if(seed is not null)await seed(fixture);
                 var store=new ObservedStore(fixture.Store);quests??=new LocalGameplayRulesTests.QuestCatalog();
-                executor.Inner=items is null?fixture.Executor(quests,policy,store)
-                    :new LocalGmExecutor(store,quests,items.Get,policy,new FoundationExecutor());executor.Fixture=fixture;
+                executor.Inner=items is null?fixture.Executor(quests,policy,store,specialItems:specialItems)
+                    :new LocalGmExecutor(store,quests,items.Get,policy,new FoundationExecutor(),specialItems);executor.Fixture=fixture;
                 if(invalidOwner)fixture.Account=fixture.Account with {OwnerGuid=Guid.NewGuid()};
                 await owner.SubmitAsync(new BootstrapSeed());
                 var sink=new MemorySink();Harness? harness=null;
-                var gm=items is not null?new LocalGmModule(policy,quests,items,carrying!):new LocalGmModule(policy,quests,id=>
+                var gm=items is not null?new LocalGmModule(policy,quests,items,carrying!,commerce):new LocalGmModule(policy,quests,id=>
                 {
                     Interlocked.Increment(ref harness!.ResourcePreparations);
-                    if(id!=110)throw new InvalidDataException("Synthetic PVF has no requested item template");
+                    if(id!=110&&specialItems?.Invoke(id) is null)throw new InvalidDataException("Synthetic PVF has no requested item template");
                 });
                 var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes()),sink,NullLogger.Instance,()=>owner);
                 harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink,Items=items,Carrying=carrying};
