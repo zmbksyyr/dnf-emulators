@@ -80,6 +80,11 @@ public static partial class LocalAssetsRules
     public static bool CanMove(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)=>!(recovery is {SelectorOnly:false} pending && pending.Current(account)) && account.Selected is not null
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
+    public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
+        =>CanMove(account,run,recovery)
+            || ((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+                && run is {InCinematicLayer:false}
+                && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
@@ -180,9 +185,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 try{return new("LocalAssets",Prepared:new ImportPrepared(migration,account,before,imported.Character,imported.Assets));}
                 catch{migration.Dispose();throw;}
             }
-            if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Weapon moves require a ready town scene");
             var request=((LocalAssetsMoveCommand)command).Move;
+            if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
+                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a cleared dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)
