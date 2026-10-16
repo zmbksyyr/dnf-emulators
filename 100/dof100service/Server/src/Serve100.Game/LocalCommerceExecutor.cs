@@ -231,6 +231,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         cashDebit=checked(cashDebit+cashOffer.Cera);
                         if(cashOffer.AccountRestriction!=0)
                         {
+                            if(cashOffer.AccountRestriction>int.MaxValue || cashOffer.AccountLimit is 0 or >byte.MaxValue)
+                                throw new InvalidDataException("Cash account restriction definition is invalid");
                             long period=LocalCashPurchaseLimits.WeekStart(purchaseTime);
                             var previousPurchase=purchases.GetValueOrDefault(cashOffer.AccountRestriction);
                             if(previousPurchase is not null && previousPurchase.PeriodStart>period)throw new InvalidDataException("Cash purchase period cannot move backwards");
@@ -264,6 +266,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             var raw=new byte[119];System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
                             cashGrants.Add(new(cashTemplate,cashOffer.Count,new(0,0,ExpiresAt:expiry),raw.ToImmutableArray()));
                         }
+                        else if(cashTemplate.PvfGiftItem)cashGrants.Add(LocalGiftBoxRules.Grant(cashTemplate,cashOffer.Count,purchaseTime));
                         else cashGrants.Add(Grant(cashOffer.TemplateId,cashOffer.Count));
                         if(cashOffer.BonusItems.IsDefault || cashOffer.BonusItems.Length>255 || cashOffer.BonusItems.Any(bonus=>bonus.Count==0))
                             throw new InvalidDataException("Cash product bonus list is unavailable");

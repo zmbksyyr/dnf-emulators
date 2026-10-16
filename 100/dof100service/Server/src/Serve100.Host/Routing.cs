@@ -8,6 +8,7 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     Func<string,string?,ValueTask> RecordResultAsync)
 {
     public int ChannelId { get; init; } = 19;
+    public IReadOnlyDictionary<uint,uint>? CashPurchaseLimits { get; init; }
 }
 public interface IFrameHandler
 {

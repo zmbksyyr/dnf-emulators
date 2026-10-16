@@ -16,10 +16,12 @@ internal static partial class CommerceIntegrationTests
         yield return("Cash package intact expiry account limit across characters rollback and restart",CashPackageStorage);
         yield return("Cash package real TCP intact inventory expiry and weekly851 snapshot reconnect",CashPackageTcp);
         yield return("Cash Linus mould TCP purchase rollback material slot and replay",CashMouldTcp);
+        yield return("Cash weekly gift SQLite purchase lifetime rollback replay opening and restart",CashGiftStorage);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCashProductCases()
     {
         yield return("Cash products actual PVF coin packs pet eggs and intact autumn packages",ActualCashProducts);
+        yield return("Cash weekly gift actual PVF qualified105700 and unknown flag rejection",CashGiftCatalogTests.Actual);
     }
     private static Task ActualCashProducts()
     {

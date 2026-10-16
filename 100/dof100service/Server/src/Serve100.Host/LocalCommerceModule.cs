@@ -7,6 +7,25 @@ namespace Serve100.Host;
 
 public static class LocalCommerceModule
 {
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithCatalog(
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalCommerceCatalog catalog)
+        =>routes.Select(route=>new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new CatalogHandler(route.Value,catalog,
+            route.Key is {Transport:TransportKind.Game,Class:1,Opcode:120 or 143 or 64})));
+    private sealed class CatalogHandler(IFrameHandler inner,ILocalCommerceCatalog catalog,bool reportUnknown) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var limits=catalog.CashPurchaseLimits;
+            var result=await inner.HandleAsync(packet,context with {CashPurchaseLimits=limits},token);
+            if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+            {
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)).Order().ToArray();
+                if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
+                    System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
+            }
+            return result;
+        }
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort opcode in new ushort[]{18,20,21,22,23,26,64,95,96,134,160,393,510})
@@ -92,7 +111,7 @@ public static class LocalCommerceModule
                         await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
                         await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
                     }
-                    if(assets.CashPurchases.Count!=0)await Notice(851,CashLimitsPacket(assets));
+                    if(assets.CashPurchases.Count!=0)await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits));
                     break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
@@ -169,12 +188,20 @@ public static class LocalCommerceModule
         }
     }
     private static LocalBagItemView View(LocalItemAsset row)=>LocalAssetsModule.ItemView(row);
-    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets)
+    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? limits=null,DateTimeOffset? now=null)
     {
-        long start=LocalCashPurchaseLimits.WeekStart(DateTimeOffset.UtcNow);
-        var purchase=assets.CashPurchases.GetValueOrDefault(310u);
-        uint remaining=purchase is not null && purchase.PeriodStart>=start?0u:1u;
-        return LocalCommercePackets.CashPurchaseLimits([(310,checked((uint)(start+7*24*60*60)),remaining)]);
+        // The no-catalog overload retains the preexisting, proven schema9 restriction only.
+        limits??=System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty.Add(310,1);
+        if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
+            throw new ProtocolException("Cash purchase limit definition is invalid");
+        long start=LocalCashPurchaseLimits.WeekStart(now??DateTimeOffset.UtcNow);
+        return LocalCommercePackets.CashPurchaseLimits(limits.OrderBy(row=>row.Key).Select(row=>
+        {
+            var purchase=assets.CashPurchases.GetValueOrDefault(row.Key);
+            uint used=purchase is not null && purchase.PeriodStart>=start?purchase.Count:0;
+            uint remaining=purchase is not null && purchase.PeriodStart>start || used>=row.Value?0:row.Value-used;
+            return(row.Key,checked((uint)(start+7*24*60*60)),remaining);
+        }).ToArray());
     }
     public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account,bool announceUnread=true)
     {
