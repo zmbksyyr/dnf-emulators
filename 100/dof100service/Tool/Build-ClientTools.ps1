@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Root = '',
     [string]$ClientDirectory = '',
@@ -284,8 +284,9 @@ try {
     Assert-ClientToolsNoReparse $OutputRoot
     $outputDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($OutputRoot))
     if ($outputDrive.AvailableFreeSpace -lt 256MB) { throw 'Client tools build requires at least 256 MiB of free output space.' }
-    $memory = Get-CimInstance Win32_OperatingSystem
-    if ($memory.FreePhysicalMemory -lt 2560*1024 -or $memory.FreeVirtualMemory -lt 2560*1024) { throw 'Client tools build requires at least 2560 MiB of available physical and virtual memory.' }
+    # Free physical memory is a transient snapshot; Windows can reclaim cache
+    # and page committed memory. Let the owned build report actual allocation
+    # failures instead of rejecting a build before the compiler has run.
     if ($ClientDirectory) {
         $ClientDirectory = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($ClientDirectory)) { $ClientDirectory } else { Join-Path $Root $ClientDirectory })).TrimEnd('\','/')
         Assert-ClientToolsClientIdle $ClientDirectory
