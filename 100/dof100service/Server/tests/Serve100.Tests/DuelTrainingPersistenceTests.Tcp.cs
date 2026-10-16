@@ -15,8 +15,8 @@ internal static partial class DuelTrainingPersistenceTests
     {
         public string Status=>"SyntheticTrainingAdmission";
         public ImmutableArray<IModuleState> StateChanges=>Fixture.Training is {} training
-            ?[Fixture.F.Account,Fixture.F.Assets,Fixture.F.Replay,Fixture.Channel,Fixture.Room??LocalArcadeState.Empty,training]
-            :[Fixture.F.Account,Fixture.F.Assets,Fixture.F.Replay,Fixture.Channel,Fixture.Room??LocalArcadeState.Empty];
+            ?[Fixture.F.Account,Fixture.F.Assets,Fixture.F.Replay,Fixture.Channel,Fixture.Room??LocalArcadeState.Empty,Fixture.Automatic,training]
+            :[Fixture.F.Account,Fixture.F.Assets,Fixture.F.Replay,Fixture.Channel,Fixture.Room??LocalArcadeState.Empty,Fixture.Automatic];
     }
     private sealed class TcpExecutor:ICommandExecutor
     {
@@ -34,7 +34,7 @@ internal static partial class DuelTrainingPersistenceTests
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticTrainingAdmission"));
         using var entry=new LocalEntryModule(f.F.Store,[],()=>0);var sink=new MemorySink();
         var routes=new LocalQuestsModule(f.Catalog,LocalAssetsModule.ProjectGameplayAsync)
-            .Routes(LocalSkillsModule.Routes(LocalArcadeModule.Routes(entry.Routes())));
+            .Routes(LocalSkillsModule.Routes(LocalArcadeModule.Routes(entry.Routes()),f.Catalog));
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=16,SendQueueCapacity=16,SessionQueueCapacity=16},
             new RouteRegistry(routes),sink,NullLogger.Instance,()=>owner);
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));await server.StartAsync(deadline.Token);
@@ -45,9 +45,11 @@ internal static partial class DuelTrainingPersistenceTests
         await Accept(2672,0x40201);
         // Acceptance in the ordinary handbook persists; only the later training
         // operations require entering the ranked Sizki scene.
-        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.Spawn(LocalChannelKind.RankedDuel));
         await f.SelectPhase();await owner.SubmitAsync(new ObserveFrameCommand("SyntheticTrainingAdmission"));
-        await AutoSkills(2672);
+        await LobbyAutoSkills();ordinary=Ordinary(f.F.Account.Selected!);
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+        await owner.SubmitAsync(new ObserveFrameCommand("SyntheticTrainingAdmission"));
         string autoFact=f.F.Facts();await Confirm(2672,0,0x40200);Check.Equal(autoFact,f.F.Facts());
         await Practice(2672,12,false);await Battle(2672);await Claim(2672,2673,9,0);
         await Accept(2673,1);
@@ -70,7 +72,7 @@ internal static partial class DuelTrainingPersistenceTests
         await server.StopAsync();
 
         void Sync()
-        {f.F.Sync(owner);f.Training=owner.Snapshot.Get<LocalDuelTrainingSkills>();f.Room=owner.Snapshot.Get<LocalArcadeState>();}
+        {f.F.Sync(owner);f.Training=owner.Snapshot.Get<LocalDuelTrainingSkills>();f.Room=owner.Snapshot.Get<LocalArcadeState>();f.Automatic=owner.Snapshot.Get<LocalDuelAutoAllocation>()??LocalDuelAutoAllocation.Empty;}
         async Task Accept(ushort id,uint remaining)
         {
             byte[] body=[31,0,0,0];BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),id);
@@ -87,7 +89,20 @@ internal static partial class DuelTrainingPersistenceTests
             await LocalEntryTests.Send(socket,29,Convert.FromHexString("00010C00000203"),++sequence);
             Check.Bytes(Convert.FromHexString("0100FE29000001020C00020003"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
             AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,10750,0,[new(10,1,0),new(11,1,1),new(12,2,2)]);
+            await Projection(id,0x40200,[id]);
             Sync();Check.Equal(0u,f.Active(id).Remaining[0]);Check.Equal(ordinary,Ordinary(f.F.Account.Selected!));
+        }
+        async Task LobbyAutoSkills()
+        {
+            // Actual reported path: C483/0001 then C29/mode1, not the training-only mode3.
+            await LocalEntryTests.Send(socket,483,[0,1],++sequence);
+            AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,98,4,[new(10,1,6),new(11,1,101)]);
+            Check.Bytes([1,0,1],(await LocalEntryTests.ReadExpected(socket,1,483,sequence)).Body);Sync();
+            Check.Equal(1u,f.Active(2672).Remaining[0]);
+            await LocalEntryTests.Send(socket,29,Convert.FromHexString("00010C00000201"),++sequence);
+            Check.Bytes(Convert.FromHexString("01004E00040001000C00020001"),(await LocalEntryTests.ReadExpected(socket,1,29,sequence)).Body);
+            AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,78,4,[new(10,1,6),new(11,1,101),new(12,2,0)]);
+            await Projection(2672,0x40200,[2672]);Sync();Check.Equal(0u,f.Active(2672).Remaining[0]);
         }
         async Task Confirm(ushort id,int stage,uint remaining)
         {
@@ -153,7 +168,7 @@ internal static partial class DuelTrainingPersistenceTests
             if(id!=2674){expected[0]=1;BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(1),id);BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),25);}
             Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,1,34,sequence)).Body);
             cleared.Add(id);await Projection(0,0,next==0?[]:[next]);
-            AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,88,checked((ushort)(tp-5)),[new(10,2,6),new(11,1,101)]);
+            AssertTcpSkills((await LocalEntryTests.ReadExpected(socket,0,19,sequence)).Body,78,checked((ushort)(tp-5)),[new(10,1,6),new(11,1,101),new(12,2,0)]);
             await LocalEntryTests.ReadExpected(socket,0,2,sequence);await Assets(manuals);Sync();
         }
         async Task Projection(ushort id,uint remaining,uint[] available)

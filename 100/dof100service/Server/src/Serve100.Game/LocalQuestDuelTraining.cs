@@ -13,14 +13,17 @@ public static class LocalQuestDuelTraining
         {Kind:LocalQuestKind.DuelTraining,Subtype:-1,UnsupportedReason:null,Data.Length:4}
         &&IsKnown(q.Id)&&q.Data.SequenceEqual(q.Id==2673?new[]{1,0,0,2}:new[]{1,1,1,q.Id==2672?0:1});
     public static bool Ready(LocalAccountSnapshot account,LocalChannelState? channel,
+        LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>LobbyReady(account,channel,dungeon,recovery)
+        &&channel!.Position!.Area==4;
+    public static bool LobbyReady(LocalAccountSnapshot account,LocalChannelState? channel,
         LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>
         account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}
-        &&channel is {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:4}}
+        &&channel is {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:0 or 4}}
         &&dungeon is not {Phase:not LocalDungeonPhase.Idle}&&recovery?.Current(account)!=true;
     // Taking the quest from the handbook does not perform a training action.
     // Ordinary town acceptance still uses the same owner and resource checks.
     public static bool ReadyToAccept(LocalAccountSnapshot account,LocalChannelState? channel,
-        LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>Ready(account,channel,dungeon,recovery)
+        LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>LobbyReady(account,channel,dungeon,recovery)
         ||account is {Phase:LocalEntryPhase.TownReady,Selected:{Level:>=50,Gameplay.Initialized:true}}
             &&channel is {Kind:LocalChannelKind.Town}
             &&dungeon is not {Phase:not LocalDungeonPhase.Idle}&&recovery?.Current(account)!=true;
@@ -74,4 +77,29 @@ public static class LocalQuestDuelTraining
             throw new InvalidDataException("Training manual has not been received");
         return Advance(character,q,stage);
     }
+}
+
+// One pending ordinary-lobby automatic allocation. It grants no progress until
+// the matching C29 batch commits, and never survives character revision changes.
+public sealed record LocalDuelAutoAllocation(Guid Owner,long Epoch,ushort CharacterId,long Revision,
+    ushort QuestId,string ObjectiveHash,string AcceptanceKey,byte Tree) : IModuleState
+{
+    public static LocalDuelAutoAllocation Empty {get;}=new(Guid.Empty,0,0,0,0,string.Empty,string.Empty,0);
+    public static LocalDuelAutoAllocation Arm(LocalAccountSnapshot account,ILocalQuestCatalog quests,byte tree)
+    {
+        if(account.Selected is not {} character)return Empty;
+        var active=character.Gameplay.Quests.Active.Where(row=>LocalQuestDuelTraining.IsKnown(row.Key)).ToArray();
+        if(active.Length!=1||active[0].Key is not (2672 or 2674))return Empty;
+        var q=quests.Get(active[0].Key);if(!LocalQuestDuelTraining.Supported(q))return Empty;
+        try
+        {
+            LocalQuestDuelTraining.ValidateActive(q!,active[0].Value);
+            if(active[0].Value.Remaining[0]==0)return Empty;
+            return new(account.OwnerGuid,account.Epoch,character.Id,character.Revision,q!.Id,q.Hash,
+                LocalQuestDuelTraining.AcceptanceKey(active[0].Value),tree);
+        }
+        catch(InvalidDataException){return Empty;}
+    }
+    public bool Matches(LocalAccountSnapshot account,ILocalQuestCatalog quests,byte tree)=>
+        this!=Empty && this==Arm(account,quests,tree);
 }

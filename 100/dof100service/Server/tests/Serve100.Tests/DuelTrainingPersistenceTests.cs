@@ -15,6 +15,7 @@ internal static partial class DuelTrainingPersistenceTests
     {
         yield return("Duel training SQLite skill preparation rollback reconnect and old owner never overwrite ordinary skills",SkillTransactions);
         yield return("Duel training handbook town acceptance persists once without permitting town training or rewards",TownAcceptance);
+        yield return("Ranked lobby automatic allocation commits training stage with skills and fences rollback reset identity and reconnect",LobbyAutomatic);
         yield return("Duel training SQLite chain requires four advanced wins and atomically consumes its manual for TP once",ChainAndManual);
         yield return("Real TCP duel training skills practice Arcade and manual TP reward preserve packet order with synthetic final battle admission",TcpFlow);
     }
@@ -61,6 +62,7 @@ internal static partial class DuelTrainingPersistenceTests
         public Quests Catalog {get;}=new();
         public Skills Skills {get;}=new();
         public LocalDuelTrainingSkills? Training;
+        public LocalDuelAutoAllocation Automatic=LocalDuelAutoAllocation.Empty;
         public LocalArcadeState? Room;
         public bool Delegated=true;
         public LocalChannelState Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
@@ -69,14 +71,16 @@ internal static partial class DuelTrainingPersistenceTests
         public uint Manuals=>LocalItemRules.All(F.Assets).Where(i=>i.Location==0&&i.Template.TemplateId==LocalQuestDuelTraining.Manual).Aggregate(0u,(n,i)=>n+i.Count);
         public CommandContext Context()
         {
-            var context=F.Context();var modules=context.Snapshot.Modules!.SetItem(typeof(LocalChannelState),Channel);
+            var context=F.Context();var modules=context.Snapshot.Modules!.SetItem(typeof(LocalChannelState),Channel)
+                .SetItem(typeof(LocalDuelAutoAllocation),Automatic);
             if(Training is not null)modules=modules.SetItem(typeof(LocalDuelTrainingSkills),Training);
             if(Room is not null)modules=modules.SetItem(typeof(LocalArcadeState),Room);
             return context with {Snapshot=context.Snapshot with {Modules=modules}};
         }
         public ICommandExecutor Executor(SessionCommand command)=>command switch
         {
-            LocalSkillResetCommand or LocalSkillTrainCommand or LocalSkillSlotCommand=>new LocalDuelTrainingSkillsExecutor(F.Store,Skills,Catalog,new FoundationExecutor(),Delegated),
+            LocalSkillResetCommand or LocalSkillTrainCommand or LocalSkillSlotCommand=>new LocalDuelTrainingSkillsExecutor(F.Store,Skills,Catalog,
+                new LocalSkillsExecutor(F.Store,Skills,new Progression(),new FoundationExecutor(),quests:Catalog,delegatedCombat:Delegated),Delegated),
             LocalDuelTrainingManualCommand=>new LocalDuelTrainingManualExecutor(F.Store,Catalog,id=>id==Manual.TemplateId?Manual:null,new FoundationExecutor(),Delegated),
             LocalArcadeCreateCommand or LocalArcadeRoundCommand or LocalArcadeLeaveCommand=>new LocalArcadeExecutor(F.Store,new Arcade(),new FoundationExecutor(),Delegated,Catalog),
             _=>new LocalQuestsExecutor(F.Store,Catalog,new Progression(),id=>id==Manual.TemplateId?Manual:null,new FoundationExecutor(),skills:Skills,delegatedCombat:Delegated)
@@ -90,13 +94,14 @@ internal static partial class DuelTrainingPersistenceTests
             {
                 F.Account=result.Account;F.Assets=result.Assets!;F.Replay=result.QuestReplay??F.Replay;
                 Training=result.TrainingSkills??Training;
+                Automatic=result.AutoAllocation??Automatic;
             }
             return result;
         }
         public async Task Unchanged(string facts,LocalAssetsSnapshot assets)
         {Check.Equal(facts,F.Facts());Check.True(LocalItemRules.SameAssets(assets,await F.Store.ReadAssetsAsync(F.Account,default)));}
         public async Task Reconnect()
-        {await F.Reconnect(Guid.NewGuid());await SelectPhase();Training=null;Room=null;F.Replay=LocalQuestAcceptReplay.Empty;}
+        {await F.Reconnect(Guid.NewGuid());await SelectPhase();Training=null;Automatic=LocalDuelAutoAllocation.Empty;Room=null;F.Replay=LocalQuestAcceptReplay.Empty;}
         public async Task SelectPhase(LocalEntryPhase phase=LocalEntryPhase.Selected)
         {
             using(var write=await F.Store.PrepareSaveAsync(F.Account,F.Account with {Phase=phase},false,default))
@@ -124,7 +129,7 @@ internal static partial class DuelTrainingPersistenceTests
             await ArcadeApply(new LocalArcadeRoundCommand(0,opponent,total,round,0,0,false,123,456),LocalArcadeStatus.RoundStarted);
             await ArcadeApply(new LocalArcadeRoundCommand(1,opponent,total,round,500,0,true,123,456),round==total?LocalArcadeStatus.Completed:LocalArcadeStatus.RoundFinished);
         }
-        private async Task ArcadeApply(SessionCommand command,LocalArcadeStatus expected)
+        public async Task ArcadeApply(SessionCommand command,LocalArcadeStatus expected)
         {
             string before=F.Facts();var effect=await Executor(command).ExecuteAsync(command,Context(),default);
             Check.True(effect.Prepared is null);var result=(LocalArcadeOutcome)effect.Outcome!;Check.Equal(expected,result.Result);
@@ -174,6 +179,34 @@ internal static partial class DuelTrainingPersistenceTests
         await f.Apply(new LocalSkillResetCommand(0,3),LocalGameplayStatus.SkillsReset);
         await f.Apply(Learn(),LocalGameplayStatus.Learned);Check.Equal(0u,f.Active(2672).Remaining[0]);
         Check.Equal(ordinary,Ordinary(f.F.Account.Selected!));
+    }
+
+    private static async Task LobbyAutomatic()
+    {
+        var f=await Fixture.Create("lobby-auto");f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.Spawn(LocalChannelKind.RankedDuel));
+        string ordinary=JsonSerializer.Serialize(new{f.F.Account.Selected!.Gameplay.Skills,f.F.Account.Selected.Gameplay.Progression});
+        await f.Apply(new LocalQuestAcceptCommand(2672),LocalGameplayStatus.Accepted);
+        var learn=new LocalSkillTrainCommand(new(0,1,[new(12,2,false)]));
+        // Mode1 without a preceding accepted automatic reset cannot finish a quest.
+        await f.Apply(learn,LocalGameplayStatus.Learned);Check.Equal(1u,f.Active(2672).Remaining[0]);
+        await f.Apply(new LocalSkillResetCommand(0,1),LocalGameplayStatus.SkillsReset);
+        await f.Apply(new LocalSkillResetCommand(0,1),LocalGameplayStatus.Unchanged);
+        var pending=f.Automatic;Check.True(pending.Matches(f.F.Account,f.Catalog,0));
+        Check.True(!pending.Matches(f.F.Account,f.Catalog,1));Check.Equal(1u,f.Active(2672).Remaining[0]);
+        string facts=f.F.Facts();var assets=f.F.Assets;
+        f.F.Sql("CREATE TRIGGER reject_lobby_auto BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'automatic allocation rollback'); END");
+        try{await f.Apply(learn,LocalGameplayStatus.PersistenceFailure);await f.Unchanged(facts,assets);Check.Equal(pending,f.Automatic);Check.Equal(1u,f.Active(2672).Remaining[0]);}
+        finally{f.F.Sql("DROP TRIGGER reject_lobby_auto");}
+        await f.Apply(new LocalSkillTrainCommand(new(0,1,[new(999,1,false)])),LocalGameplayStatus.Rejected);
+        await f.Unchanged(facts,assets);Check.Equal(pending,f.Automatic);
+        await f.Apply(learn,LocalGameplayStatus.Learned);Check.Equal(0u,f.Active(2672).Remaining[0]);
+        Check.Equal(LocalDuelAutoAllocation.Empty,f.Automatic);
+        Check.Equal(ordinary,JsonSerializer.Serialize(new{f.F.Account.Selected!.Gameplay.Skills,f.F.Account.Selected.Gameplay.Progression}));
+        await f.Apply(Trigger(2672,1),LocalGameplayStatus.Rejected);
+        await f.Reconnect();Check.Equal(0u,f.Active(2672).Remaining[0]);Check.True(!pending.Matches(f.F.Account,f.Catalog,0));
+        f.Channel=new(LocalChannelKind.RankedDuel,true,LocalDuelEntryRules.ArcadeEntrance);
+        await f.ArcadeApply(new LocalArcadeCreateCommand(0,true,[0,2,0,0,0,65,73,0,0,0,1,0]){Kind=1},LocalArcadeStatus.Created);
+        Check.Equal((byte)1,f.Room!.TrainingStage);
     }
 
     private static async Task SkillTransactions()

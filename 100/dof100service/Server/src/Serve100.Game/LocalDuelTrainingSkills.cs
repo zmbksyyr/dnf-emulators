@@ -134,7 +134,8 @@ public sealed class LocalDuelTrainingSkillsExecutor(ILocalAssetsStore store,ILoc
             }
             var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalDuelTrainingSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
-                (saved,items)=>new LocalGameplayOutcome(status,saved,items,training,QuestId:id,Apply:true){TrainingSkills=next}));}
+                (saved,items)=>new LocalGameplayOutcome(status,saved,items,training,QuestId:id,Apply:true)
+                    {TrainingSkills=next,AutoAllocation=LocalDuelAutoAllocation.Empty}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalSkillRuleException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message,ex.Code);}

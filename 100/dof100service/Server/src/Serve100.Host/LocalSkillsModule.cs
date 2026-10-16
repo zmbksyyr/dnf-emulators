@@ -6,14 +6,14 @@ namespace Serve100.Host;
 
 public static class LocalSkillsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,ILocalQuestCatalog? quests=null)
     {
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:120 or 143}
                 ?new(route.Key,new InitializationHandler(route.Value)):route;
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler());
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler());
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler(quests));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler(quests));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
     }
     private sealed class InitializationHandler(IFrameHandler entry) : IFrameHandler
     {
@@ -34,7 +34,7 @@ public static class LocalSkillsModule
             return result;
         }
     }
-    private sealed class SkillHandler : IFrameHandler
+    private sealed class SkillHandler(ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -68,7 +68,14 @@ public static class LocalSkillsModule
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
             // ACK28 swaps the native slot pointers. A full NOTI19 clears and
             // rebuilds the skill objects, so do not append it to a slot move.
-            if(outcome.Result==LocalGameplayStatus.Learned)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+            if(outcome.Result==LocalGameplayStatus.Learned)
+            {
+                await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+                if(quests is not null&&LocalQuestDuelTraining.IsKnown(outcome.QuestId)&&outcome.Assets is {} assets)
+                    foreach(var projection in LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests))
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,
+                            packet.Sequence,projection.Body,compressed:projection.Opcode==356),token);
+            }
             return new("LocalSkills"+outcome.Result,outcome.Reason);
         }
     }

@@ -9,9 +9,11 @@ public sealed record LocalGameplayOutcome(LocalGameplayStatus Result,LocalAccoun
     public string Status=>Result.ToString();
     public LocalQuestAcceptReplay? QuestReplay { get; init; }
     public LocalDuelTrainingSkills? TrainingSkills {get;init;}
+    public LocalDuelAutoAllocation? AutoAllocation {get;init;}
     public LocalQuestReply QuestReply { get; init; }=LocalQuestReply.FullProjection;
-    public ImmutableArray<IModuleState> StateChanges=>Apply && Assets is not null
+    private ImmutableArray<IModuleState> Changes=>Apply && Assets is not null
         ? TrainingSkills is {} training ? [Account,Assets,training] : QuestReplay is {} replay ? [Account,Assets,replay] : [Account,Assets] : [];
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&AutoAllocation is {} automatic?Changes.Add(automatic):Changes;
 }
 public sealed record LocalGameplayInitializeCommand : SessionCommand;
 public sealed record LocalSkillTrainCommand(LocalSkillTrainingRequest Request) : SessionCommand;
@@ -52,7 +54,7 @@ public sealed class LocalGameplayCharacterTemplates(ILocalCharacterTemplates inn
 }
 
 public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatalog skills,ILocalProgressionCatalog progression,
-    ICommandExecutor inner,Func<DateTimeOffset>? clock=null) : ICommandExecutor
+    ICommandExecutor inner,Func<DateTimeOffset>? clock=null,ILocalQuestCatalog? quests=null,bool delegatedCombat=false) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -76,6 +78,12 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             var original=selected.Gameplay;
+            bool trainingLobby=delegatedCombat&&quests is not null
+                &&LocalQuestDuelTraining.LobbyReady(account,context.Snapshot.Get<LocalChannelState>(),
+                    context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>())
+                &&context.Snapshot.Get<LocalArcadeState>() is not {Closed:false};
+            LocalDuelAutoAllocation Automatic(LocalAccountSnapshot saved)=>trainingLobby&&command is LocalSkillResetCommand {Action:1} automatic
+                ?LocalDuelAutoAllocation.Arm(saved,quests!,automatic.Tree):LocalDuelAutoAllocation.Empty;
             if(duel && !initialize && original.DuelSkills is null)return Reject(LocalGameplayStatus.Rejected,"Duel skills are not initialized");
             var profile=duel && !initialize?LocalSkillBuilds.ForDuel(original):original;
             LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
@@ -83,7 +91,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             {
                 var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
-                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty});
+                if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});
                 profile=initialized;status=LocalGameplayStatus.Initialized;
             }
             else if(command is LocalSkillResetCommand reset)
@@ -91,7 +99,7 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 if(reset.Tree>1 || reset.Action>1)return Reject(LocalGameplayStatus.Rejected,"Unsupported reset style or duel mode",19);
                 training=LocalSkillResetRules.Reset(selected.Job,selected.Level,profile,reset.Tree,skills);
                 if(training.Sp==profile.Progression.Sp && training.Tp==profile.Progression.Tp && training.Skills.SequenceEqual(profile.Skills))
-                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty});
+                    return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=Automatic(account)});
                 profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};
                 status=LocalGameplayStatus.SkillsReset;
             }
@@ -107,9 +115,18 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             }
             if(duel && !initialize)profile=LocalSkillBuilds.SaveDuel(original,profile);
             var character=selected with {Gameplay=profile};
+            ushort trainingQuest=0;
+            if(trainingLobby&&command is LocalSkillTrainCommand {Request.Mode:1} automaticTrain
+                &&context.Snapshot.Get<LocalDuelAutoAllocation>() is {} pending
+                &&pending.Matches(account,quests!,automaticTrain.Request.Tree))
+            {
+                character=LocalQuestDuelTraining.Advance(character,quests!.Get(pending.QuestId)!,0);
+                trainingQuest=pending.QuestId;
+            }
             var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
-                (next,items)=>new LocalGameplayOutcome(status,next,items,training,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty}));}
+                (next,items)=>new LocalGameplayOutcome(status,next,items,training,QuestId:trainingQuest,Apply:true)
+                    {TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=Automatic(next)}));}
             catch{write.Dispose();throw;}
         }
         catch(LocalSkillRuleException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message,ex.Code);}
