@@ -64,6 +64,8 @@ internal static class LocalGmCeraTests
         Check.Equal(LocalGmStatus.LeaseLost,(await Grant(f,Intent(1))).Result);
     }
     private sealed record Seed : SessionCommand;
+    private sealed class WalletCarry : ILocalAssetCarryPolicy
+    {public long GoldCarryLimit(byte level)=>10000;public long ItemWeight(uint template)=>0;}
     private static LocalGmWalletGrantCommand WalletIntent(ushort character=1)
     {
         byte[] bytes=Guid.NewGuid().ToByteArray();System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(bytes,character);bytes[2]=0x57;bytes[3]=0x31;
@@ -71,7 +73,8 @@ internal static class LocalGmCeraTests
     }
     private static async Task WalletGrant()
     {
-        var f=await LocalGmGameTests.New("wallet");var intent=WalletIntent();var before=f.Assets;
+        var f=await LocalGmGameTests.New("wallet",carry:new WalletCarry());var intent=WalletIntent();var before=f.Assets;
+        Check.Throws<InvalidDataException>(()=>LocalAssetMutations.PlanChange(f.Account,before,[],[],new(Gold:1000000000)));
         async Task<LocalGmOutcome> Run(LocalGmWalletGrantCommand command)=>
             (LocalGmOutcome)f.Apply(await f.Executor().ExecuteAsync(command,f.Context,default)).Outcome!;
         var disabled=await f.Executor(policy:new LocalGmPolicy([])).ExecuteAsync(intent,f.Context,default);
@@ -89,6 +92,8 @@ internal static class LocalGmCeraTests
         Check.Equal(before.Cera+intent.CeraAmount,f.Assets.Cera);Check.Equal(before.Gold+intent.GoldAmount,f.Assets.Gold);
         Check.True(LocalItemRules.SameAssets(before,f.Assets with {Gold=before.Gold,Cera=before.Cera,AccountRevision=before.AccountRevision,Receipts=before.Receipts}));
         var actual=f.Assets;Check.Equal(LocalGmStatus.Replay,(await Run(intent)).Result);await f.ColdUnchanged(actual);
+        Check.Throws<InvalidDataException>(()=>LocalAssetMutations.PlanChange(f.Account,actual,[],[],new(Gold:1)));
+        var paid=LocalAssetMutations.PlanChange(f.Account,actual,[],[],new(Gold:-1));Check.Equal(actual.Gold-1,paid.Gold);
         Check.Equal(LocalGmStatus.Rejected,(await Run(intent with {GoldAmount=1})).Result);await f.ColdUnchanged(actual);
         Check.Equal(LocalGmStatus.Rejected,(await Run(WalletIntent() with {GoldAmount=int.MaxValue})).Result);await f.ColdUnchanged(actual);
         using(var login=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();f.Account=login.Proposed;}

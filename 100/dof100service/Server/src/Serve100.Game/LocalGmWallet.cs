@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Text.Json;
 
 namespace Serve100.Game;
@@ -7,6 +8,7 @@ public sealed record LocalGmWalletGrantCommand(string Account,ushort Character,l
     Guid OperationId,string Reason) : SessionCommand;
 public sealed record LocalGmWalletAuditResult(long CeraBefore,long CeraAfter,long GoldBefore,long GoldAfter,
     Guid Owner,long Epoch,long CharacterRevision,long AccountRevision,Guid ExecutorBuild);
+public sealed record LocalGmWalletAuditInput(string Source,string Version,LocalGmWalletGrantCommand Intent);
 
 /// <summary>Operator-only combined wallet grant, using the current owner and one shared transaction.</summary>
 internal static class LocalGmWalletExecution
@@ -17,6 +19,37 @@ internal static class LocalGmWalletExecution
     {
         Span<byte> bytes=stackalloc byte[16];operation.TryWriteBytes(bytes);
         return character!=0&&BinaryPrimitives.ReadUInt16LittleEndian(bytes)==character&&bytes[2]==0x57&&bytes[3]==0x31;
+    }
+    internal static bool IsExactOperatorCredit(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAssetsSnapshot next,LocalCharacter? character)
+    {
+        // Only a complete operator receipt can exceed the ordinary carry table. Other
+        // assets, character progression and normal reward transactions remain unchanged.
+        if(account.Account!=LocalAccountSnapshot.LocalAccount||account.Selected is not {} selected
+            ||character is not null&&!LocalAssetsRules.SameAccountFacts(account,account with {Selected=character,
+                Characters=account.Characters.Select(c=>c.Id==character.Id?character:c).ToImmutableArray()})
+            ||next.Receipts.Count!=before.Receipts.Count+1
+            ||before.Receipts.Any(pair=>!next.Receipts.TryGetValue(pair.Key,out var prior)||!LocalItemRules.SameReceipt(pair.Value,prior))
+            ||!LocalItemRules.SameAssets(before,next with {Gold=before.Gold,Cera=before.Cera,Receipts=before.Receipts}))return false;
+        var added=next.Receipts.Where(pair=>!before.Receipts.ContainsKey(pair.Key)).ToArray();
+        if(added.Length!=1)return false;
+        var receipt=added[0].Value;
+        try
+        {
+            var input=JsonSerializer.Deserialize<LocalGmWalletAuditInput>(receipt.Input);
+            if(input is null||input.Source!="LocalOperator"||input.Version!="AuthorizedWalletGrant/v1")return false;
+            if(input.Intent is not {} intent)return false;
+            if(intent.Account!=account.Account||intent.Character!=selected.Id||!Targets(intent.OperationId,intent.Character)
+                ||intent.GoldAmount<=0||intent.CeraAmount<0||intent.CeraAmount>int.MaxValue
+                ||next.Gold>int.MaxValue||next.Cera>int.MaxValue
+                ||checked(before.Gold+intent.GoldAmount)!=next.Gold||checked(before.Cera+intent.CeraAmount)!=next.Cera
+                ||string.IsNullOrWhiteSpace(intent.Reason)||intent.Reason.Length>256||intent.Reason.Any(char.IsControl)
+                ||receipt.Key!=$"gm-wallet:{intent.OperationId:N}"||added[0].Key!=receipt.Key
+                ||receipt.Input!=JsonSerializer.Serialize(input)||receipt.Revision!=0||receipt.Grants.IsDefault||!receipt.Grants.IsEmpty)return false;
+            var expected=new LocalGmWalletAuditResult(before.Cera,next.Cera,before.Gold,next.Gold,account.OwnerGuid,
+                account.Epoch,before.Revision,before.AccountRevision,typeof(LocalGmExecutor).Assembly.ManifestModule.ModuleVersionId);
+            return receipt.Result==JsonSerializer.Serialize(expected);
+        }
+        catch(Exception error) when(error is JsonException or OverflowException or ArgumentException){return false;}
     }
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,LocalGmPolicy policy,
         LocalGmWalletGrantCommand command,CommandContext context,CancellationToken token)
@@ -40,7 +73,7 @@ internal static class LocalGmWalletExecution
         {
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
             string key=$"gm-wallet:{command.OperationId:N}";
-            string input=JsonSerializer.Serialize(new {Source="LocalOperator",Version="AuthorizedWalletGrant/v1",Intent=command});
+            string input=JsonSerializer.Serialize(new LocalGmWalletAuditInput("LocalOperator","AuthorizedWalletGrant/v1",command));
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
                 if(prior.Key!=key||prior.Input!=input||prior.Revision<=0||prior.Revision>assets.Revision||prior.Grants.IsDefault||!prior.Grants.IsEmpty)
