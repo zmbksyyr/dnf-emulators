@@ -16,6 +16,8 @@ public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwner
     // Only Game's authorized GM wrapper may synthesize this separate event source.
     internal bool GmAuthorized { get; init; }
 }
+public sealed record LocalDungeonPendingCleanup(byte X,byte Y,uint MapId,ImmutableArray<byte> CompleteBody);
+public sealed record LocalDungeonDrainCleanupCommand(Guid RunId,ushort Actor) : SessionCommand;
 public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte MazeIndex,byte RoomX,byte RoomY,uint MapId,ImmutableArray<uint> Maps,
     ushort Actor,uint Code,byte Level,byte Type,bool BlocksRoom,string ResourceHash,decimal ExperienceMultiplier,
@@ -47,7 +49,7 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     [JsonIgnore]
     public ushort CleanupBossActor { get; init; }
 }
-public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected }
+public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected,Deferred }
 public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,LocalDungeonState Run,ushort Actor=0,uint ExperienceAward=0,
     bool QuestChanged=false,bool LeveledUp=false,bool Apply=false,string? Reason=null) : IModuleOutcome
@@ -58,7 +60,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
     public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Result==LocalDungeonCombatStatus.Deferred?[Run]:Apply&&Assets is not null?[Account,Assets,Run]:[];
 }
 public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
 {
@@ -264,12 +266,21 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not LocalDungeonDeathCommand report)return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
+        LocalDungeonDeathCommand report;
+        if(command is LocalDungeonDrainCleanupCommand drain)
+        {
+            if(drain.RunId!=run.RunId||run.Room is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
+                ||pending.X!=current.X||pending.Y!=current.Y||pending.MapId!=current.MapId)
+                return Result(LocalDungeonCombatStatus.Rejected,drain.Actor,"Deferred cleanup no longer belongs to the current run and room");
+            report=new(drain.Actor,ushort.MaxValue,pending.CompleteBody);
+        }
+        else report=(LocalDungeonDeathCommand)command;
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
@@ -321,7 +332,38 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(cleanup)
         {
             try{cleanupBoss=LocalDungeonCombatRules.CommittedCleanupBoss(account,assets,run,room);}
-            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+            catch(InvalidDataException error)
+            {
+                // Native boss cleanup C39 may precede the attributed boss C39 on the
+                // same connection. Preserve the report, but award and clear nothing.
+                bool waiting=false;
+                if(command is LocalDungeonDeathCommand&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
+                    &&!run.DeadActors.Contains(actor)&&!assets.Receipts.ContainsKey(key))
+                {
+                    try
+                    {
+                        for(int n=0;n<room.Monsters.Length;n++)
+                            if(room.Monsters[n] is {Type:3,Dummy:false})
+                            {
+                                ushort boss=checked((ushort)(first+n));
+                                if(run.DeadActors.Contains(boss))LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,boss);
+                                else waiting=true;
+                            }
+                    }
+                    catch(InvalidDataException){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+                }
+                if(!waiting)return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);
+                if(run.PendingBossCleanup.TryGetValue(actor,out var existing))
+                {
+                    if(existing.X!=room.X||existing.Y!=room.Y||existing.MapId!=room.MapId||!existing.CompleteBody.AsSpan().SequenceEqual(report.CompleteBody.AsSpan()))
+                        return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup conflicts with its frozen original report");
+                    return Result(LocalDungeonCombatStatus.Deferred,actor,"Waiting for committed boss death");
+                }
+                if(run.PendingBossCleanup.Count>=Math.Min(256,room.Monsters.Length))return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup capacity exceeded");
+                var pendingRun=run with {PendingBossCleanup=run.PendingBossCleanup.Add(actor,new(room.X,room.Y,room.MapId,report.CompleteBody))};
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,pendingRun,actor,
+                    Apply:true,Reason:"Waiting for committed boss death"));
+            }
         }
         uint award=terminal||cleanup||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof);
@@ -391,7 +433,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!cleanup&&(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"The run has exhausted its ground scene slots");
         var ground=terminal||cleanup?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
-        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),
+        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
         bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y));
