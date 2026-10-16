@@ -126,18 +126,24 @@ function Invoke-ReleaseStart {
         $client = Resolve-ReleaseClient $clientConfig $ClientDirectory $SelectClient.IsPresent $NonInteractive.IsPresent
         $launcher = Join-Path $packageRoot 'ClientTools/Launcher/DNF100Launcher.exe'
         $resource = Join-Path $packageRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe'
-        foreach ($file in @($launcher,$resource,(Join-Path $packageRoot 'Serve100.Host.exe'))) {
+        $pluginScript = Join-Path $packageRoot 'ClientTools/QuickTest-Plugin.ps1'
+        $pluginRoot = Join-Path $packageRoot 'Plugins/QuickTest100'
+        foreach ($file in @($launcher,$resource,$pluginScript,(Join-Path $packageRoot 'Serve100.Host.exe'))) {
             if (![IO.File]::Exists($file)) { throw ('发布包不完整，缺少：' + $file) }
         }
+        . $pluginScript
+        $plugin = Get-QuickTestPackage $pluginRoot
         $bridge = Join-Path $runtime 'client-launch'
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') @{
             server=@{channelListen='127.0.0.1:7001';advertiseIp='127.0.0.1'}
             protocol=@{showBootstrapChannel=$true;gameOuterToken='de509f65e9ccaae621cb7278fc2b8e6c';gameUpperHeader='server16';gameUpperBodyCodec='plaintext';gameUpperClientBodyCodec='plaintext'}
-            client=@{directory=$client;initialGamePort=0}
+            client=@{directory=$client;initialGamePort=0;localGmCommands=$false}
         }
         $arguments = @('--client-dir',$client,'--delegate-launcher',$launcher,'--project',$bridge,'--server-verified')
         & $resource @arguments --check-only
         if ($LASTEXITCODE -ne 0) { throw '客户端兼容检查失败；未保存新目录、未启动服务端，请查看 runtime/client-launch/runtime/logs。' }
+        & $plugin.Loader --verify-only --dll $plugin.Dll --client-dir $client
+        if ($LASTEXITCODE -ne 0) { throw '测试插件静态检查失败；未启动游戏或服务端。' }
         # Commit the selection only after the paired tools and matching client pass validation.
         Save-ReleaseJson $clientConfig @{Schema=1;ClientDirectory=$client}
         if ($CheckOnly) { Write-Host '检查通过，客户端目录已保存；未启动游戏或服务端。'; return }
@@ -155,10 +161,14 @@ function Invoke-ReleaseStart {
             try { Stop-ReleaseServer $packageRoot $owned } catch { Write-Warning $_.Exception.Message }
             throw $original
         }
+        $bridgeConfig = Read-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json')
+        $bridgeConfig.client.localGmCommands = ($ready.LocalGmCommands -eq $true)
+        Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') $bridgeConfig
         Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
         $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}
         $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
         if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { $start.Verb = 'RunAs' }
+        $clientStarted = [DateTime]::UtcNow.Ticks
         $clientProcess = Start-Process @start
         try {
             # Wait only for the bounded compatibility helper, not its running game descendants.
@@ -170,6 +180,7 @@ function Invoke-ReleaseStart {
             }
             if ($clientProcess.ExitCode -ne 0) { throw '客户端启动失败；服务端保留运行，请查看 runtime/client-launch/runtime/logs。' }
         } finally { $clientProcess.Dispose() }
+        Invoke-QuickTestPlugin -PluginRoot $pluginRoot -ClientRoot $client -ResourceLog (Join-Path $bridge 'runtime/logs/texture-path-latest.log') -StartedAfterUtcTicks $clientStarted
         Write-Host '启动完成。退出游戏后，可运行 stop-server.bat 关闭服务端。'
     } finally {
         if ($server) { $server.Dispose() }

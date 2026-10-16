@@ -2,6 +2,8 @@
 
 服务端以 `Gameplay.GmAccounts` 按账号精确授权，默认空名单。当前本地账号为 `local`；在本机 `Server/config/local.json` 的 `Gameplay` 中设置 `"GmAccounts": ["local"]`，重启服务端后生效。这个本机权限配置不提交 Git。
 
+本地 Release 发布模板显式将 `local` 加入权限名单，首次启动生成自己的 config/local.json；不改变源码运行配置的默认空名单，也不覆盖已有配置。Release 一键启动从当前进程的就绪记录读取实际生效权限，再启用客户端聊天桥接；将本机名单改为 `[]` 并重启两端可关闭。插件与 GM 的发布用法见 [发布包说明](../PublishedReadme.md)。
+
 使用包含 GM 桥接的源码构建启动器，从仓库一键启动进入游戏，按 Enter 在聊天框输入：
 
 | 命令 | 功能 |

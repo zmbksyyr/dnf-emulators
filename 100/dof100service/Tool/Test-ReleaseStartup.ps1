@@ -10,7 +10,7 @@ function Assert($Condition,[string]$Message){if(!$Condition){throw $Message}}
 function Must-Fail([scriptblock]$Action,[string]$Message){$failed=$false;try{& $Action}catch{$failed=$true};Assert $failed $Message}
 $testServer=$null
 try {
-    foreach($relative in @('Tool/Release/Start-Game.ps1','Tool/Publish-Original.ps1')){
+    foreach($relative in @('Tool/Release/Start-Game.ps1','Tool/Publish-Original.ps1','Tool/Publish-QuickTest.ps1','ClientTools/QuickTest-Plugin.ps1')){
         $file=Join-Path $Root $relative
         $tokens=$null;$errors=$null
         [void][Management.Automation.Language.Parser]::ParseFile($file,[ref]$tokens,[ref]$errors)
@@ -61,6 +61,7 @@ using System.Web.Script.Serialization;
 public static class ReleaseFixture {
     public static int Main(string[] args) {
         string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+        if (Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)=="QuickTestLoader.exe") return 0;
         if (Path.GetFileName(Process.GetCurrentProcess().MainModule.FileName)=="DNF100ResourceLauncher.exe") {
             root=Path.GetFullPath(Path.Combine(root,"../.."));
             if(File.Exists(Path.Combine(root,"fail-check")))return 7;
@@ -80,7 +81,7 @@ public static class ReleaseFixture {
         using(var p=Process.GetCurrentProcess())using(var sha=SHA256.Create()) {
             string host=Path.Combine(root,"Serve100.Host.dll");
             var row=new {RunId=run,ProcessId=p.Id,StartedUtcTicks=p.StartTime.ToUniversalTime().Ticks,HostPath=host,
-                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,ChannelPort=7001,GamePort=10019};
+                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),ChannelPort=7001,GamePort=10019};
             File.WriteAllText(Path.Combine(runtime,"next-ready.json"),new JavaScriptSerializer().Serialize(row));
         }
         DateTime deadline=DateTime.UtcNow.AddSeconds(90);
@@ -91,10 +92,46 @@ public static class ReleaseFixture {
 '@
     Add-Type -TypeDefinition $fixture -ReferencedAssemblies @('System.Core','System.Web.Extensions') -OutputAssembly (Join-Path $testRoot 'Serve100.Host.exe') -OutputType ConsoleApplication
     Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $testRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe')
+    $pluginRoot=Join-Path $testRoot 'Plugins/QuickTest100'
+    $pluginRelease=Join-Path $pluginRoot 'releases/test'
+    [IO.Directory]::CreateDirectory($pluginRelease)|Out-Null
+    $pluginNames=@('DNF100QuickTest.dll','QuickTestLoader.exe','QuickTestLoader.dll','QuickTestLoader.deps.json','QuickTestLoader.runtimeconfig.json')
+    foreach($name in $pluginNames){[IO.File]::WriteAllText((Join-Path $pluginRelease $name),'fixture')}
+    Copy-Item -LiteralPath (Join-Path $testRoot 'Serve100.Host.exe') -Destination (Join-Path $pluginRelease 'QuickTestLoader.exe') -Force
+    $pluginManifest=@{Schema=1;Files=@($pluginNames|ForEach-Object{@{Name=$_;SHA256=(Get-FileHash -LiteralPath (Join-Path $pluginRelease $_)).Hash}})}
+    Save-ReleaseJson (Join-Path $pluginRoot 'current.json') @{Schema=1;Release='test'}
+    Save-ReleaseJson (Join-Path $pluginRelease 'manifest.json') $pluginManifest
+    . (Join-Path $Root 'ClientTools/QuickTest-Plugin.ps1')
+    [void](Get-QuickTestPackage $pluginRoot)
+    foreach($name in @('coreclr.dll','hostfxr.dll','hostpolicy.dll','System.Private.CoreLib.dll')){
+        [IO.File]::WriteAllText((Join-Path $pluginRelease $name),'fixture runtime')
+        $pluginManifest.Files+=@{Name=$name;SHA256=(Get-FileHash -LiteralPath (Join-Path $pluginRelease $name)).Hash}
+    }
+    $pluginManifest.Schema=2;$pluginManifest.Kind='QuickTestSelfContained'
+    Save-ReleaseJson (Join-Path $pluginRelease 'manifest.json') $pluginManifest
+    [void](Get-QuickTestPackage $pluginRoot)
+    [IO.File]::WriteAllText((Join-Path $pluginRelease 'coreclr.dll'),'tampered')
+    Must-Fail {Get-QuickTestPackage $pluginRoot} 'Tampered loader runtime accepted'
+    [IO.File]::WriteAllText((Join-Path $pluginRelease 'coreclr.dll'),'fixture runtime')
+    $pluginManifest.Files+=@{Name='../escape.dll';SHA256=('A'*64)}
+    Save-ReleaseJson (Join-Path $pluginRelease 'manifest.json') $pluginManifest
+    Must-Fail {Get-QuickTestPackage $pluginRoot} 'Plugin manifest traversal accepted'
+    $pluginManifest.Files=@($pluginManifest.Files|Where-Object{$_.Name -ne '../escape.dll'})
+    Save-ReleaseJson (Join-Path $pluginRelease 'manifest.json') $pluginManifest
+    $pluginMock=@'
+function Invoke-QuickTestPlugin {
+    param($PluginRoot,$ClientRoot,$ResourceLog,$StartedAfterUtcTicks)
+    $testPackageRoot=Split-Path -Parent (Split-Path -Parent $PluginRoot)
+    if(![IO.File]::Exists((Join-Path $testPackageRoot 'client-launched'))){throw 'Plugin dispatched before client startup'}
+    [IO.File]::AppendAllText((Join-Path $testPackageRoot 'plugin-loaded'),"loaded`n")
+}
+'@
+    [IO.File]::WriteAllText((Join-Path $testRoot 'ClientTools/QuickTest-Plugin.ps1'),([IO.File]::ReadAllText((Join-Path $Root 'ClientTools/QuickTest-Plugin.ps1'))+"`n"+$pluginMock),[Text.UTF8Encoding]::new($true))
     $entry=Join-Path $testRoot 'Start-Game.ps1'
     & $shell -NoProfile -STA -File $entry -Root $testRoot -ClientDirectory $client -CheckOnly -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'Check-only failed'
     Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/next-ready.json'))) 'Check-only started server'
+    Assert (![IO.File]::Exists((Join-Path $testRoot 'plugin-loaded'))) 'Check-only loaded plugin'
     $lease=[IO.File]::Open((Join-Path $testRoot 'runtime/game-start.lock'),'OpenOrCreate','ReadWrite','None')
     try {
         & $shell -NoProfile -STA -File $entry -Root $testRoot -CheckOnly -NonInteractive
@@ -113,13 +150,17 @@ public static class ReleaseFixture {
     Assert ($null -ne $testServer) 'Current server identity was not recognized'
     Must-Fail {Wait-ReleaseReady $testRoot $testServer 'wrong-run-id' 1} 'Stale readiness was accepted'
     Assert ([IO.File]::Exists((Join-Path $testRoot 'client-launched'))) 'Client helper not invoked after readiness'
+    Assert ([IO.File]::Exists((Join-Path $testRoot 'plugin-loaded'))) 'Plugin not dispatched after client startup'
+    Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $true) 'Authorized GM bridge was not enabled'
     $oldPid=$testServer.Id
     $foreignRoot=Join-Path $testRoot 'foreign'
     Assert ($null -eq (Get-ReleaseServer $ready $foreignRoot)) 'Foreign root accepted'
     $bad=$ready|Select-Object *;$bad.StartedUtcTicks=1
     Assert ($null -eq (Get-ReleaseServer $bad $testRoot)) 'Stale PID creation time accepted'
+    [IO.File]::WriteAllText((Join-Path $testRoot 'gm-off'),'off')
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'Repeated orchestrated startup failed'
+    Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $false) 'Disabled GM bridge was enabled'
     Assert ($testServer.HasExited) 'Previous server was not shut down before replacement'
     $testServer.Dispose();$testServer=$null
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')

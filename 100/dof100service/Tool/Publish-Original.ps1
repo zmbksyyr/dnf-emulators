@@ -1,12 +1,13 @@
 ﻿[CmdletBinding()]
 param([ValidateSet('win-x64')][string]$Rid='win-x64',
-    [string]$Root='',[string]$Output='')
+    [string]$Root='',[string]$Output='',[string]$PluginCompiler=$env:QUICKTEST100_COMPILER)
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 $taskRoot=[IO.Path]::GetFullPath($Root);$taskNext=Join-Path $taskRoot 'Server'
 $taskShell=if($env:OS -eq 'Windows_NT'){Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'}else{'pwsh'}
 try {
+    $PluginCompiler=& (Join-Path $taskRoot 'Tool/Publish-QuickTest.ps1') -Root $taskRoot -Compiler $PluginCompiler -ResolveOnly
     & (Join-Path $taskRoot 'Tool/Check-Resources.ps1') -Root $taskRoot
     if($LASTEXITCODE -ne 0){throw 'Bundled resource verification failed'}
     $taskCommit=(@(& git -C $taskRoot rev-parse HEAD)[0]);if($LASTEXITCODE -ne 0){throw 'Publish requires a Git snapshot'}
@@ -23,7 +24,7 @@ try {
     $taskConfig.Gameplay.ChannelScript='Data/channel_info.etc';$taskConfig.Resources.Pvf='Data/Pvf/Script.pvf'
     [IO.File]::WriteAllText((Join-Path $taskOutput 'config/server.json'),($taskConfig|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
     $taskExample=@{Resources=@{Pvf='Data/Pvf/Script.pvf';ClientProfile='Data/Pvf/Client100Profile.json'};
-        Gameplay=@{ChannelScript='Data/channel_info.etc';LocalAccountEnabled=$true}}
+        Gameplay=@{ChannelScript='Data/channel_info.etc';LocalAccountEnabled=$true;GmAccounts=@('local')}}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'config/local.example.json'),($taskExample|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     $taskInit="@echo off`r`nsetlocal`r`nif exist `"%~dp0config\local.json`" exit /b 0`r`ncopy /b `"%~dp0config\local.example.json`" `"%~dp0config\local.json`" >nul`r`nexit /b %errorlevel%`r`n"
     [IO.File]::WriteAllText((Join-Path $taskOutput 'init-config.bat'),$taskInit,[Text.UTF8Encoding]::new($false))
@@ -42,6 +43,8 @@ try {
     $taskLauncherHash=(Get-FileHash -LiteralPath (Join-Path $taskLauncherOutput 'DNF100Launcher.exe') -Algorithm SHA256).Hash
     & dotnet publish (Join-Path $taskRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj') -c Release -r $Rid --self-contained true --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:DelegateLauncherSHA256=$taskLauncherHash" -p:DelegateResourcePathsExternal=true -o $taskResourceOutput
     if($LASTEXITCODE -ne 0){throw 'Release resource compatibility publish failed'}
+    & (Join-Path $taskRoot 'Tool/Publish-QuickTest.ps1') -Root $taskRoot -Output (Join-Path $taskOutput 'Plugins/QuickTest100') -Compiler $PluginCompiler
+    Copy-Item -LiteralPath (Join-Path $taskRoot 'ClientTools/QuickTest-Plugin.ps1') -Destination (Join-Path $taskOutput 'ClientTools/QuickTest-Plugin.ps1')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.ps1') -Destination $taskOutput
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.bat') -Destination (Join-Path $taskOutput '一键启动.bat')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Docs/PublishedReadme.md') -Destination (Join-Path $taskOutput 'README.md')

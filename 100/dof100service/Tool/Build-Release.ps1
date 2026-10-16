@@ -2,7 +2,8 @@
 param(
     [string]$Root = '',
     [ValidateSet('win-x64')][string]$Rid = 'win-x64',
-    [string]$Output = ''
+    [string]$Output = '',
+    [string]$PluginCompiler = $env:QUICKTEST100_COMPILER
 )
 $ErrorActionPreference = 'Stop'
 if (!$Root) { $Root = Split-Path -Parent $PSScriptRoot }
@@ -13,6 +14,7 @@ $releaseRun = $null
 try {
     $releaseSource = Get-LocalCandidateSourceState $Root
     $releaseRoot = $releaseSource.Root
+    $PluginCompiler = & (Join-Path $releaseRoot 'Tool/Publish-QuickTest.ps1') -Root $releaseRoot -Compiler $PluginCompiler -ResolveOnly
     $releaseName = 'Server100-' + $Rid + '-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss-fff')
     if (!$Output) { $Output = Join-Path $releaseRoot ('dist/' + $releaseName) }
     elseif (![IO.Path]::IsPathRooted($Output)) { $Output = Join-Path $releaseRoot $Output }
@@ -45,7 +47,7 @@ try {
     Write-Host '正在隔离目录构建 Windows x64 Release 并压缩，请稍候。不会启动或关闭游戏及服务端。'
     Write-Host ('构建日志目录：' + $releaseRun)
     $releaseBuild = Invoke-LocalCandidateNative $releaseShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',
-        (Join-Path $releaseCandidate 'Tool/Publish-Original.ps1'),'-Root',$releaseCandidate,'-Rid',$Rid,'-Output',$releaseStaging) $releaseCandidate
+        (Join-Path $releaseCandidate 'Tool/Publish-Original.ps1'),'-Root',$releaseCandidate,'-Rid',$Rid,'-Output',$releaseStaging,'-PluginCompiler',$PluginCompiler) $releaseCandidate
     [IO.File]::WriteAllText((Join-Path $releaseRun 'build.stdout.log'),$releaseBuild.Stdout,[Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText((Join-Path $releaseRun 'build.stderr.log'),$releaseBuild.Stderr,[Text.UTF8Encoding]::new($false))
     if ($releaseBuild.Stdout) { Write-Host $releaseBuild.Stdout.TrimEnd("`r","`n") }

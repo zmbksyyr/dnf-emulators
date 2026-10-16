@@ -21,6 +21,19 @@ internal static class LocalGmHostTests
         yield return("GM real TCP item projection unknown text class rejection and reconnect retain committed UID",Items);
         yield return("GM real TCP forbidden and invalid owner never prepare resources or write player facts",Forbidden);
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
+        yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
+    }
+    private static async Task LaunchReadiness()
+    {
+        await using var h=await Harness.New("launch-readiness",new LocalGmPolicy([]));
+        string root=Path.Combine(Program.Work,"gm launch readiness");Directory.CreateDirectory(Path.Combine(root,"runtime"));
+        foreach(var (local,enabled,expected) in new[]{(true,false,false),(true,true,true),(false,true,false)})
+        {
+            await ClientLaunchPreparation.WriteReadyAsync(root,h.Server,local,default,"test-run",localGmCommands:enabled);
+            using var ready=System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(ClientLaunchPreparation.ReadyPath(root)));
+            Check.Equal(expected,ready.RootElement.GetProperty("LocalGmCommands").GetBoolean());
+            Check.Equal(h.Server.GamePort,ready.RootElement.GetProperty("GamePort").GetInt32());
+        }
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {

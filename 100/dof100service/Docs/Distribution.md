@@ -1,6 +1,6 @@
 # 构建与分发程序
 
-Git源码分发包含代码、文档、入口和三个配套资源，不包含Script.pvf。PUBLISH.bat另生成Windows x64自包含Host程序目录，目标Windows机器无需.NET Runtime，但构建机器需SDK和NuGet访问，并需要本地已补齐匹配PVF。顶层许可待定，当前输出仅为待发布候选。
+Git源码分发包含代码、文档、入口和三个配套资源，不包含Script.pvf。PUBLISH.bat另生成Windows x64自包含Host程序目录，目标Windows机器无需.NET Runtime，但构建机器需SDK、NuGet访问和 Zig 0.16.0，并需要本地已补齐匹配PVF。顶层许可待定，当前输出仅为待发布候选。
 
 ```powershell
 .\构建Release.bat
@@ -11,6 +11,10 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 一键入口经 `Tool/Build-Release.ps1` 冻结当前源码（包含未提交的源码修改），复用 `Publish-Original.ps1` 在独立 Git worktree 构建。默认输出 `dist/Server100-win-x64-时间戳/`、同名 `.zip` 和 `.zip.sha256`；`-Output 'dist/自定义名称'` 可指定仓库 dist 内尚不存在的目录。已有目录或归档拒绝覆盖，失败不替换旧发布包。成功/失败日志和源码快照留在 `Work/ReleaseBuilds/<id>/`，临时检出在结束时移除。不会覆盖 `Server/artifacts`，不启动或停止现有游戏及服务端，也不执行开发测试。
 
 发布包包含独立服务端、自包含的成对客户端启动器与资源兼容工具，以及“一键启动.bat”；不包含游戏客户端、抓包入口或抓包查看工具。启动器先编译，实际 EXE 的 SHA256 编入资源兼容工具，两个工具均无需目标机器安装 .NET。它复用本地 `Server/Data/Pvf/Script.pvf` 及三个 Git 配套资源；个人配置、运行数据和抓包不进入源码快照或发布包。当前源码未提交时，发布清单保留 `SourceDirty` 与实际源码摘要，不能只用 HEAD 当作完整产物身份。
+
+发布包同时从冻结源码编译测试插件，放入 `Plugins/QuickTest100/releases/bundled`，自包含加载器随包分发。`Tool/Publish-QuickTest.ps1` 只构建、打包和校验文件，不执行开发测试。Zig 按 `-PluginCompiler` / `QUICKTEST100_COMPILER`、插件 Work/Toolchain、最近通过的插件构建记录、PATH 顺序寻找；隔离构建前解析为完整路径传给发布脚本，不复制工具链。插件 manifest Schema 2 标记 `QuickTestSelfContained`，枚举并校验整个托管/原生运行文件集；已有五文件 Schema 1 运行包继续可用。
+
+一键启动先校验插件包和匹配客户端，资源就绪后复用 `ClientTools/QuickTest-Plugin.ps1` 按本次 PID、启动时间、客户端路径自动加载；初始秒杀与移速均关闭。发布 local.example.json 默认仅授权 `local` 账号的 GM。Host 就绪记录的 LocalGmCommands 来自实际生效的服务端权限；启动脚本核对就绪身份后才写入客户端桥接开关，不在脚本里另行推导配置优先级。现存 local.json 保持原值，关闭权限后重启两端即可关闭桥接。命令范围与保存合同见 [GM 模块](Modules/Gm.md)。
 
 分发时提供完整ZIP，不能只拿EXE；config/local.json和runtime不会从源码运行目录复制。当前本地发布工具仍先核对清单列出的四个运行输入，再随Data目录复制到发布输出，包含用户自行提供的Script.pvf；`IncludedInGit=false` 只限定Git跟踪，不改变本地程序包复制行为。按输出README使用“一键启动.bat”启动两端，或使用start-server.bat、stop-server.bat独立启停服务端。
 

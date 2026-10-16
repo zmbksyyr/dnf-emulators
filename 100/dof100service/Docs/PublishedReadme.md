@@ -1,6 +1,6 @@
 # Windows x64 Release 使用说明
 
-完整解压后保留 Serve100.Host.exe、DLL、原生依赖、ClientTools、config 和 Licenses。服务端和配套客户端启动工具均为自包含程序，不需要另装 .NET Runtime 或 SDK。游戏客户端需自行准备，与包内 PVF 保持匹配。
+完整解压后保留 Serve100.Host.exe、DLL、原生依赖、ClientTools、Plugins、config 和 Licenses。服务端、客户端启动工具和测试插件加载器均为自包含程序，不需要另装 .NET Runtime 或 SDK。游戏客户端需自行准备，与包内 PVF 保持匹配。
 
 本页适用于本地PUBLISH工具生成的程序包。发布工具已经校验并复制四个运行输入到本程序目录：Data/channel_info.etc、Data/Pvf/Script.pvf、Data/Pvf/sk.dat和Data/Pvf/Client100Profile.json。PVF来自构建机器自行提供的匹配原始文件，profile用于封装读取；清单见Data/resource-manifest.json。这种完整程序包无需再补资源。Git仓库及Git源码ZIP仅提供另外三个资源，不提供PVF；清单的IncludedInGit标记说明Git范围，不改变本地程序包内容。
 
@@ -15,6 +15,12 @@
 当前匹配启动器和业务入口只支持已验收的本机地址，未宣称已适配远端。客户端启动器要求管理员权限，与服务端运行分开处理。
 
 退出游戏后运行 stop-server.bat 关闭服务端；前台独立服务端也可按 Ctrl+C。Release 不附带抓包入口和抓包查看工具，不打开抓包窗口。服务端内部诊断日志仍保留在 runtime/logs，数据为 runtime/data/next-local.db，就绪记录为 runtime/next-ready.json。
+
+一键启动会在客户端资源就绪后自动加载测试插件，两项功能初始关闭。单独按 Insert 开关当前及后续房间的敌怪秒杀；单独按反引号（Esc 下方、数字1左侧）开关城镇 ×5、副本 ×3 移速，再按恢复。按住、后台或带 Ctrl/Shift/Alt/Win 不重复切换。插件位于 Plugins/QuickTest100，日志在该目录的 Logs 及 releases/bundled；加载失败会报错，退出游戏后重试。
+
+本发布包首次生成的 config/local.json 默认授权本地账号 local 使用 GM。在游戏中按 Enter，输入 `//item 物品ID [数量]` 发物品、`//quest 任务ID` 接任务、`//questclear2 任务ID` 标记任务完成（不补发奖励），或 `//kill` 清除当前房间怪物。物品和任务命令要求城镇就绪，清怪要求已进入副本房间。未知或不支持的内容仍会拒绝，成功效果沿正常存档和通知流程生效。
+
+关闭 GM 时将 config/local.json 中 Gameplay.GmAccounts 改为 `[]`，重启两端。已有配置不会被一键启动覆盖；从旧包迁移配置时，需要手动加入 `"GmAccounts": ["local"]` 才能授权。客户端聊天桥接以当前服务端实际生效权限为准，真正的命令授权仍在服务端。
 
 当前没有--help/--version；普通运行只验证自己的配置和必要资源，不调用固定客户端研究预检。正常停服后备份数据，不只复制单个EXE，不要混入配套清单以外的profile、玩家数据库或完整抓包。
 

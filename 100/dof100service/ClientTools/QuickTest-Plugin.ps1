@@ -6,8 +6,19 @@ function Get-QuickTestPackage {
     if($pointer.Schema -ne 1 -or [string]$pointer.Release -notmatch '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'){throw 'Invalid QuickTest release pointer.'}
     $release=Join-Path (Join-Path $root 'releases') $pointer.Release
     $manifest=Get-Content -LiteralPath (Join-Path $release 'manifest.json') -Raw | ConvertFrom-Json
-    $names=@('DNF100QuickTest.dll','QuickTestLoader.exe','QuickTestLoader.dll','QuickTestLoader.deps.json','QuickTestLoader.runtimeconfig.json')
-    if($manifest.Schema -ne 1 -or @($manifest.Files).Count -ne $names.Count){throw 'Invalid QuickTest manifest.'}
+    $required=@('DNF100QuickTest.dll','QuickTestLoader.exe','QuickTestLoader.dll','QuickTestLoader.deps.json','QuickTestLoader.runtimeconfig.json')
+    $names=$required
+    if($manifest.Schema -eq 2 -and $manifest.Kind -ceq 'QuickTestSelfContained'){
+        $names=@($manifest.Files|ForEach-Object{[string]$_.Name})
+        if($names.Count -lt $required.Count -or $names.Count -gt 256){throw 'Invalid self-contained QuickTest file count.'}
+        $unique=New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach($name in $names){
+            if($name -cnotmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*\.(exe|dll|json)$' -or !$unique.Add($name)){throw 'Invalid self-contained QuickTest file name.'}
+        }
+        foreach($name in @($required)+@('coreclr.dll','hostfxr.dll','hostpolicy.dll','System.Private.CoreLib.dll')){
+            if(!$unique.Contains($name)){throw ('Missing self-contained QuickTest file: '+$name)}
+        }
+    }elseif($manifest.Schema -ne 1 -or @($manifest.Files).Count -ne $names.Count){throw 'Invalid QuickTest manifest.'}
     $files=@()
     foreach($name in $names){
         $row=@($manifest.Files|Where-Object{$_.Name -ceq $name})
