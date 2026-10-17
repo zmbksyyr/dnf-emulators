@@ -137,7 +137,10 @@ internal static partial class SqliteSchemaMigrations
                     WHERE instance_id=OLD.instance_id AND location=3 AND slot=12;
                 END;
                 """),
-             Sql(13, "保存命运兑换永久回执", FateExchangeSql)])
+             Sql(13, "保存命运兑换永久回执", FateExchangeSql),
+             new(14, "保存完整角色金库容量与武器槽位", UpgradePersonalCargoAsync),
+             new(15, "保留旧装扮栏容量并记录原生扩展格数", UpgradeAvatarCapacityAsync),
+             new(16, "修正宠物栏分区并保留旧宠物装备身份", UpgradePetBagAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

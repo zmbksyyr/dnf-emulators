@@ -15,10 +15,10 @@ public static class LocalSpecialMoveRules
         LocalSpecialItemKind kind;
         if(request.SourceList==1 || request.DestinationList==1)kind=LocalSpecialItemKind.Avatar;
         else if(request.SourceList==3 && request.SourceSlot==26 || request.DestinationList==3 && request.DestinationSlot==26
-            || request.SourceList==7 && request.DestinationList==7 && request.SourceSlot is >=100 and <=139 && request.DestinationSlot is >=100 and <=139)
+            || request.SourceList==7 && request.DestinationList==7 && request.SourceSlot<=159 && request.DestinationSlot<=159)
             kind=LocalSpecialItemKind.Pet;
         else kind=LocalSpecialItemKind.PetArtifact;
-        var bag=LocalSpecialAssetsRules.Bag(kind);byte sourceList=request.SourceList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.SourceList;
+        var bag=LocalSpecialAssetsRules.Bag(kind,profile.SpecialAssets.AvatarExpansion);byte sourceList=request.SourceList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.SourceList;
         byte destinationList=request.DestinationList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.DestinationList;
         bool bagOnly=sourceList==bag.List && destinationList==bag.List;
         bool sourceWorn=sourceList==3 && destinationList==bag.List,destinationWorn=sourceList==bag.List && destinationList==3;

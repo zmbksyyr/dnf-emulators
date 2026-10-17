@@ -16,10 +16,12 @@ internal static partial class CommerceIntegrationTests
         yield return("Cash package intact expiry account limit across characters rollback and restart",CashPackageStorage);
         yield return("Cash package real TCP intact inventory expiry and weekly851 snapshot reconnect",CashPackageTcp);
         yield return("Cash Linus mould TCP purchase rollback material slot and replay",CashMouldTcp);
+        yield return("Cash weekly gift SQLite purchase lifetime rollback replay opening and restart",CashGiftStorage);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCashProductCases()
     {
         yield return("Cash products actual PVF coin packs pet eggs and intact autumn packages",ActualCashProducts);
+        yield return("Cash weekly gift actual PVF qualified105700 and unknown flag rejection",CashGiftCatalogTests.Actual);
     }
     private static Task ActualCashProducts()
     {
@@ -64,7 +66,13 @@ internal static partial class CommerceIntegrationTests
             Check.Equal(content.Template.TemplateId==490709628?5u:1u,content.Count);
             Check.Equal(content.Template.TemplateId==490709586?1902348000L:1922997600L,content.Template.ResourceExpiration!.Value);
         }
-        foreach(uint discounted in new uint[]{108749,108750})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(character,discounted));
+        foreach(uint discounted in new uint[]{108749,108750})
+        {
+            var discountedOffer=catalog.ResolveCash(character,discounted);
+            Check.Equal(106034u,discountedOffer.OriginalCommodity);
+            Check.True(!discountedOffer.RequiredCouponTemplates.IsEmpty);
+            Check.Equal(large.TemplateId,discountedOffer.TemplateId);
+        }
         return Task.CompletedTask;
     }
     private static async Task CashMouldTcp()
@@ -114,7 +122,7 @@ internal static partial class CommerceIntegrationTests
             var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             Check.Equal(10L,saved.Coin);Check.Equal(29320L,saved.Cera);Check.Equal(0,LocalItemRules.All(saved).Length);
             committed=fixture.Account.Selected!.Gameplay.SpecialAssets;
-            var pet=committed.Items.Single();Check.Equal(63022u,pet.Template.TemplateId);Check.Equal((ushort)100,pet.Slot);
+            var pet=committed.Items.Single();Check.Equal(63022u,pet.Template.TemplateId);Check.Equal((ushort)0,pet.Slot);
             Check.True(pet.InstanceId!=Guid.Empty && pet.Pet!.DetailId!=Guid.Empty && pet.Pet.NativeSerial!=0);
             Check.Equal((byte)1,pet.Pet!.Level);Check.Equal((byte)100,pet.Pet.Satiety);
             string facts=CashCartFacts(path);
@@ -151,7 +159,7 @@ internal static partial class CommerceIntegrationTests
         string path=Path.Combine(Program.Work,"cash-package-storage.db");await Seed(path);
         Sql(path,"UPDATE local_entry_accounts SET cera=50000,asset_revision=asset_revision+1");
         var catalog=CommerceTests.FixtureCatalog(cashServices:true);var store=new SqliteStateStore(path);
-        var now=new DateTimeOffset(2026,10,15,5,59,59,TimeSpan.FromHours(8));
+        var now=new DateTimeOffset(2026,10,19,5,59,59,TimeSpan.FromHours(8));
         LocalItemAsset committed;
         await using(var owner=new GameSession(8,new LocalCommerceExecutor(store,catalog,new Items(),new LocalEntryExecutor(store,new Characters()),clock:()=>now)))
         {

@@ -76,7 +76,7 @@ internal static partial class CommerceIntegrationTests
             a with {Template=GiftTemplate(GiftStackId) with {StackLimit=0}},
             a with {Template=GiftTemplate(GiftStackId) with {ResourceExpiration=GiftNow.ToUnixTimeSeconds()}},
             new LocalGiftBoxReward(20,57,GiftTemplate(20)),
-            new LocalGiftBoxReward(700007,41,null){SpecialProduct=new(new(700007,LocalSpecialItemKind.Pet,26,0,1,ushort.MaxValue,Hash),
+            new LocalGiftBoxReward(700007,161,null){SpecialProduct=new(new(700007,LocalSpecialItemKind.Pet,26,0,1,ushort.MaxValue,Hash),
                 ImmutableDictionary<byte,ushort>.Empty,0,0,0)},
             a with {Template=GiftTemplate(GiftStackId) with {ResourceExpiration=null,RelativeLifetimeSeconds=int.MaxValue}}})
         {

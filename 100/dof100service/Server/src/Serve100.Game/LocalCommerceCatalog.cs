@@ -8,15 +8,32 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
 public sealed record LocalCashBonus(uint TemplateId,uint Count);
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
+    public uint Gold { get; init; }
+    public bool NativeFreePointOnly { get; init; }
     public System.Collections.Immutable.ImmutableArray<LocalCashBonus> BonusItems { get; init; }=[];
+    public uint OriginalCommodity { get; init; }
+    public System.Collections.Immutable.ImmutableArray<LocalItemTemplate> RequiredCouponTemplates { get; init; }=[];
     public ushort TargetBagExpansion { get; init; }
+    public ushort TargetPersonalCargoCapacity { get; init; }
+    public ushort TargetAccountCargoCapacity { get; init; }
+    public ushort TargetAvatarExpansion { get; init; }
+    public LocalCashNameTagOffer? NameTag { get; init; }
     public bool RevivalCoins { get; init; }
     public LocalSpecialTemplate? PetTemplate { get; init; }
     public uint AccountRestriction { get; init; }
     public uint AccountLimit { get; init; }
+    public LocalCashPurchasePeriod AccountPeriod { get; init; }=LocalCashPurchasePeriod.Weekly;
+    public uint CharacterRestriction { get; init; }
+    public uint CharacterDailyLimit { get; init; }
+    public LocalCashPurchasePeriod CharacterPeriod { get; init; }=LocalCashPurchasePeriod.Daily;
+    public System.Collections.Immutable.ImmutableArray<uint> OwnedItemExclusions { get; init; }=[];
 }
 public interface ILocalCommerceCatalog
 {
+    IReadOnlyDictionary<uint,uint> CashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
+    IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies=>System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
+    IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
+    IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies=>System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;

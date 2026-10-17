@@ -21,7 +21,7 @@ public static class LocalPotionModule
             if(outcome.Result is LocalPotionStatus.Used or LocalPotionStatus.Replay)
             {
                 var assets=outcome.Assets??throw new ProtocolException("Potion omitted its committed inventory");
-                // The native ACK consumes/executes the old source, including its PVF duration and cooldown.
+                // Complete the native callback while its old source still exists; effect timing depends on the native item kind.
                 // Replace the bag only afterwards. A repeated request must not execute that callback again.
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             }

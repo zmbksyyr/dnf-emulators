@@ -972,7 +972,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
             // Recovery restores mailbox pages without a second unread alarm; that is
             // owned by LocalMailAlarm. The heartbeat below detects any extra packet.
-            foreach(ushort opcode in new ushort[]{13,13,105,14,14,97})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
+            foreach(ushort opcode in new ushort[]{13,13,105,14,14,14,97})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             Check.Bytes(Convert.FromHexString("0E00000008131204080B10031204080B1003"),(await LocalEntryTests.ReadExpected(client,0,19,sequence)).Body);
             Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(client,0,561,sequence)).Body);
             Check.Bytes(Convert.FromHexString("0400000008151002"),(await LocalEntryTests.ReadExpected(client,0,21,sequence)).Body);

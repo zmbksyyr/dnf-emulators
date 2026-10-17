@@ -34,8 +34,8 @@ internal static class LocalGmSpecialTests
             var row=outcome.SpecialGrants.Single();Check.True(outcome.RefreshSpecialAssets);
             Check.True(row.InstanceId!=Guid.Empty&&LocalSpecialAssetsRules.DetailIdentity(row)!=Guid.Empty);Check.Equal(153,row.Core153.Length);
             if(id==Avatar){Check.Equal((byte)1,row.Location);Check.Equal((ushort)0,row.Slot);Check.Equal((ushort)3,row.Attributes.Durability);}
-            if(id==Pet){Check.Equal((byte)7,row.Location);Check.Equal((ushort)100,row.Slot);Check.Equal(1U,row.Pet!.NativeSerial);Check.Equal("TEST PET",row.Pet.Name);}
-            if(id==Artifact){Check.Equal((ushort)140,row.Slot);Check.Equal((byte)27,row.Artifact!.Color);}
+            if(id==Pet){Check.Equal((byte)7,row.Location);Check.Equal((ushort)0,row.Slot);Check.Equal(1U,row.Pet!.NativeSerial);Check.Equal("TEST PET",row.Pet.Name);}
+            if(id==Artifact){Check.Equal((ushort)160,row.Slot);Check.Equal((byte)27,row.Artifact!.Color);}
         }
         Check.True(f.Assets.Items.IsEmpty&&f.Assets.Weapons.IsEmpty);Check.Equal(3,f.Assets.Receipts.Count);
         var source=f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(row=>row.Template.TemplateId==Pet);
@@ -71,9 +71,9 @@ internal static class LocalGmSpecialTests
         foreach(var invalid in new[]{Product(Pet)! with {Template=Product(Pet)!.Template with {ResourceExpiration=2000000000}},
             Product(Pet)! with {ResourcePeriod=7},Product(Pet)! with {Template=Product(Pet)!.Template with {RelativeLifetimeSeconds=60}}})
             Check.Equal(LocalGmStatus.Rejected,(await Grant(f,command,_=>invalid)).Result);
-        Check.Equal(LocalGmStatus.Rejected,(await Grant(f,Intent(Pet,41))).Result);
+        Check.Equal(LocalGmStatus.Rejected,(await Grant(f,Intent(Pet,161))).Result);
         Check.True(f.Account.Selected!.Gameplay.SpecialAssets.Items.IsEmpty&&f.Assets.Receipts.IsEmpty);
-        Check.Equal(LocalGmStatus.Granted,(await Grant(f,Intent(Pet,40))).Result);
+        Check.Equal(LocalGmStatus.Granted,(await Grant(f,Intent(Pet,160))).Result);
         var before=f.Account.Selected.Gameplay;long revision=f.Assets.Revision;
         Check.Equal(LocalGmStatus.Rejected,(await Grant(f,command)).Result);Check.Equal(revision,f.Assets.Revision);
         Check.True(LocalItemRules.SameProfile(before,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay));

@@ -73,10 +73,10 @@ public static class LocalAssetsPackets
     }
     public static byte[] Cargo(byte list,ushort capacity,IReadOnlyList<LocalBagItemView> items)
     {
-        if(list is not (2 or 12) || capacity>(list==2?152:256) || items.Count>capacity
+        if(list is not (2 or 12) || capacity>(list==2?264:256) || items.Count>capacity
             || items.Any(x=>x.Slot>=capacity) || items.Select(x=>x.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Cargo capacity or slot mismatch");
-        var writer=new PacketWriter(9+items.Count*119).U8(list).U16(list==2?(ushort)8:(ushort)0);
+        var writer=new PacketWriter(9+items.Count*119).U8(list).U16(capacity);
         if(list==12)writer.U32(0);writer.U16(checked((ushort)items.Count));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return list==2?writer.U8(0).Bytes():writer.Bytes();
     }

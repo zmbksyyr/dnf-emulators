@@ -15,8 +15,19 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    private LocalPetHatchCatalog? _petHatches;
+    public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
+    public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
+    private LocalAvatarDyeCatalog? _avatarDyes;
+    public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
+    public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
+    {AvatarDyes.Prepare(roots);items?.RegisterGiftTemplates(AvatarDyes.SourceTemplates);}
     private ImmutableDictionary<uint,LocalCashPackageOffer> _packages=ImmutableDictionary<uint,LocalCashPackageOffer>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
+    public IReadOnlyDictionary<uint,uint> CashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
+    public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
+    public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
+    public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
@@ -78,6 +89,59 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in LocalPvfCashDisguiseCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPvfCashMaterialCatalog.Prepare(_resources)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalCashCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalCashAccountCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalCashAvatarCapacityCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        var nameTags=new LocalCashNameTagCatalog(_resources);nameTags.Prepare();
+        foreach(var offer in nameTags.Offers)_cash.Add(offer.Commodity,new(offer.Commodity,offer.Template.TemplateId,1,offer.Cera){NameTag=offer});
+        _giftBoxes??=new(_resources);
+        foreach(var offer in LocalPvfCashGiftCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashFatigueCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalAvatarDyeCatalog.PrepareCash(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashOrdinaryCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashCommunityMaterialCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashMonthlyCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashGoldCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashFreeWeeklyCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashCouponCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
+        {
+            _cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);
+            foreach(var coupon in offer.RequiredCouponTemplates)supported.Add(coupon.TemplateId);
+        }
+        var limits=ImmutableDictionary.CreateBuilder<uint,uint>();
+        foreach(var offer in LocalPvfCashOwlCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
+        {_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        var policies=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchasePolicy>();
+        // Existing schema9 records retain their already proven account-week interpretation.
+        limits.Add(310,1);
+        policies.Add(310,new(1,LocalCashPurchasePeriod.Weekly));
+        foreach(var offer in _cash.Values.Where(offer=>offer.AccountRestriction!=0))
+        {
+            if(offer.AccountRestriction>int.MaxValue || offer.AccountLimit is 0 or >byte.MaxValue
+                || offer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)
+                || limits.TryGetValue(offer.AccountRestriction,out uint known) && known!=offer.AccountLimit
+                || policies.TryGetValue(offer.AccountRestriction,out var policy) && policy.Period!=offer.AccountPeriod)
+                throw new InvalidDataException("Cash restriction identity has incompatible account limits");
+            limits[offer.AccountRestriction]=offer.AccountLimit;
+            policies[offer.AccountRestriction]=new(offer.AccountLimit,offer.AccountPeriod);
+        }
+        CashPurchaseLimits=limits.ToImmutable();
+        CashPurchasePolicies=policies.ToImmutable();
+        var characterLimits=ImmutableDictionary.CreateBuilder<uint,uint>();
+        var characterPolicies=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchasePolicy>();
+        foreach(var offer in _cash.Values.Where(offer=>offer.CharacterRestriction!=0))
+        {
+            if(offer.CharacterRestriction>int.MaxValue || offer.CharacterDailyLimit is 0 or >byte.MaxValue
+                || offer.AccountRestriction!=0 || limits.ContainsKey(offer.CharacterRestriction)
+                || offer.CharacterPeriod is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime)
+                || characterPolicies.TryGetValue(offer.CharacterRestriction,out var knownPolicy)&&knownPolicy.Period!=offer.CharacterPeriod
+                || characterLimits.TryGetValue(offer.CharacterRestriction,out uint known) && known!=offer.CharacterDailyLimit)
+                throw new InvalidDataException("Cash restriction identity has incompatible character limits");
+            characterLimits[offer.CharacterRestriction]=offer.CharacterDailyLimit;
+            characterPolicies[offer.CharacterRestriction]=new(offer.CharacterDailyLimit,offer.CharacterPeriod);
+        }
+        CharacterCashPurchaseLimits=characterLimits.ToImmutable();
+        CharacterCashPurchasePolicies=characterPolicies.ToImmutable();
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;

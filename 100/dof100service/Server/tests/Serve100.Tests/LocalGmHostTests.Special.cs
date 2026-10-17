@@ -40,7 +40,10 @@ internal static partial class LocalGmHostTests
         if(granted==LocalGmSpecialTests.Artifact||granted==400960001)
             Check.True(Enumerable.Range(0,BinaryPrimitives.ReadUInt16LittleEndian(pets.Body.AsSpan(1)))
                 .Any(n=>BinaryPrimitives.ReadUInt32LittleEndian(pets.Body.AsSpan(3+119*n+2))==granted));
-        await LocalEntryTests.ReadExpected(socket,0,14,sequence);await LocalEntryTests.ReadExpected(socket,0,14,sequence);
+        await LocalEntryTests.ReadExpected(socket,0,14,sequence);
+        var wornPet=await LocalEntryTests.ReadExpected(socket,0,14,sequence);
+        Check.Equal(122,wornPet.Body.Length);Check.Bytes([3,1,0,26,0,255,255,255,255],wornPet.Body[..9]);
+        await LocalEntryTests.ReadExpected(socket,0,14,sequence);
         await NoReply(socket);
     }
     private static async Task ActualSpecialItems()

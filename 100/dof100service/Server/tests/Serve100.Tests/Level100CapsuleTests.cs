@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
@@ -16,6 +17,8 @@ internal static class Level100CapsuleTests
         yield return("Level100 capsule SQLite debit progression replay replacement owner and level100 refusal share one commit",Lifecycle);
         yield return("Level100 capsule qualification cancellation discarded preparation and SQL rollback preserve all prior facts",Rejections);
         yield return("Level100 capsule uncertain COMMIT retires owner and restores only actual persisted growth and source count",UnknownCommit);
+        yield return("Level capsule family four U64 targets grant only reached skills SP TP and preserve branch and quests",FamilyTargets);
+        yield return("Level capsule family actual source selection quick slot shared cooldown lifetime and old DPL deadline are independent",FamilyLifecycle);
     }
 
     private static LocalCharacter Character(byte level,byte grow=0x21)=>new(1,0,"CAPSULE",0,level,1,0,
@@ -90,7 +93,9 @@ internal static class Level100CapsuleTests
     private sealed class FaultStore(SqliteStateStore actual):ILocalAssetsStore
     {
         public Fault Next;public int Calls,Disposals;public IOException Cause {get;}=new("Synthetic uncertain capsule COMMIT");
-        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
+        public LocalAssetsSnapshot? ReadOverride;
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>
+            ReadOverride is {} saved?Task.FromResult(saved):actual.ReadAssetsAsync(expected,token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
             =>actual.PrepareAssetsAsync(expected,before,next,token);
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
@@ -109,20 +114,33 @@ internal static class Level100CapsuleTests
         public required QuestCinematicTests.Fixture F;
         public required FaultStore Store;
         public required LocalLevel100CapsuleDefinition Definition;
+        public Dictionary<uint,LocalLevel100CapsuleDefinition>? Definitions;
+        public long Now=1_000_000;
         public LocalLevel100CapsuleReplay? Replay;
         public LocalLevel100CapsuleCommand Request=>new(65,0,0,Definition.NativeAction,0,0,321);
-        public ICommandExecutor Executor=>new LocalLevel100CapsuleExecutor(Store,()=>Definition,SkillCatalog,ProgressionCatalog,new Towns(),F.Executor(),()=>1_000_000);
+        public ICommandExecutor Executor=>Definitions is {} definitions
+            ?new LocalLevel100CapsuleExecutor(Store,id=>definitions.GetValueOrDefault(id),SkillCatalog,ProgressionCatalog,new Towns(),F.Executor(),()=>Now)
+            :new LocalLevel100CapsuleExecutor(Store,()=>Definition,SkillCatalog,ProgressionCatalog,new Towns(),F.Executor(),()=>Now);
         public CommandContext Context(LocalAccountSnapshot? account=null)
         {
             var context=F.Context(account);return Replay is null?context:context with {Snapshot=context.Snapshot with
                 {Modules=context.Snapshot.Modules!.SetItem(typeof(LocalLevel100CapsuleReplay),Replay)}};
         }
         public uint SourceCount=>LocalItemRules.All(F.Assets).Where(i=>i.Template.TemplateId==LocalLevel100CapsuleRules.TemplateId).Aggregate(0u,(n,i)=>n+i.Count);
+        public async Task<LocalItemAsset> Grant(LocalLevel100CapsuleDefinition definition)
+        {
+            Definitions??=new(){{Definition.Template.TemplateId,Definition}};Definitions.Add(definition.Template.TemplateId,definition);
+            var grant=LocalGiftBoxRules.Grant(definition.Template,2,DateTimeOffset.FromUnixTimeMilliseconds(Now));
+            var next=LocalAssetsRules.PlanGrant(F.Account,F.Assets,grant);
+            using(var write=await F.Store.PrepareGameplayChangeAsync(F.Account,F.Assets,F.Account.Selected!,next,default))
+            {write.Commit();F.Account=write.ProposedAccount;F.Assets=write.ProposedAssets;}
+            return LocalItemRules.All(F.Assets).Single(i=>i.Template.TemplateId==definition.Template.TemplateId);
+        }
         public async Task<LocalLevel100CapsuleOutcome> Apply(LocalLevel100CapsuleStatus expected,LocalLevel100CapsuleCommand? request=null)
         {
             var effect=await Executor.ExecuteAsync(request??Request,Context(),default);using var prepared=effect.Prepared;
             var published=prepared is null?effect:prepared.Commit()??prepared.Success;var result=(LocalLevel100CapsuleOutcome)published.Outcome!;
-            Check.Equal(expected,result.Result);
+            Check.True(expected==result.Result,$"Expected {expected}, got {result.Result}: {result.Reason}");
             foreach(var state in result.StateChanges)switch(state)
             {case LocalAccountSnapshot a:F.Account=a;break;case LocalAssetsSnapshot a:F.Assets=a;break;case LocalLevel100CapsuleReplay r:Replay=r;break;}
             return result;
@@ -139,6 +157,82 @@ internal static class Level100CapsuleTests
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             return new(){F=f,Store=new(f.Store),Definition=new(template,LocalLevel100CapsuleRules.NativeAction,100,1000,["seria room"])};
         }
+    }
+
+    private static Task FamilyTargets()
+    {
+        foreach(byte target in new byte[]{85,95,96,100})
+        foreach(byte level in new byte[]{1,(byte)(target-1)})
+        {
+            var before=Character(level);var after=LocalLevel100CapsuleRules.Use(before,target,0,ProgressionCatalog,SkillCatalog);
+            Check.Equal(target,after.Level);Check.Equal((ulong)(target-1)*(ulong)(target-1)*1_000_000,after.Gameplay.Progression.Experience);
+            Check.Equal((ushort)(17+(target-level)*2),after.Gameplay.Progression.Sp);
+            Check.Equal((ushort)(57+(target-level)*2),after.Gameplay.DuelSkills!.Sp);
+            Check.Equal((ushort)(3+Enumerable.Range(level+1,target-level).Count(n=>n>=50)),after.Gameplay.Progression.Tp);
+            Check.Equal(1000L+target,after.Stats.Get("hp_max"));Check.Equal((byte)0x21,after.Gameplay.Progression.GrowType);
+            Check.Equal(before.Gameplay.Quests,after.Gameplay.Quests);Check.Equal(new LocalLearnedSkill(10,3,8),after.Gameplay.Skills.Single(s=>s.Id==10));
+            Check.Equal(target==100,after.Gameplay.Skills.Any(s=>s.Id==20));
+            var novice=LocalLevel100CapsuleRules.Use(Character(level,0),target,1,ProgressionCatalog,SkillCatalog);
+            Check.Equal(target,novice.Level);Check.Equal((byte)1,novice.Gameplay.Progression.GrowType);
+            Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleRules.Use(Character(target),target,0,ProgressionCatalog,SkillCatalog));
+        }
+        foreach(byte target in new byte[]{0,1,101,255})
+            Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleRules.Use(Character(1),target,0,ProgressionCatalog,SkillCatalog));
+        return Task.CompletedTask;
+    }
+
+    private static async Task FamilyLifecycle()
+    {
+        var f=await Fixture.Create();var original=f.F.Account.Selected!;
+        await f.F.Save(original with {Gameplay=original.Gameplay with {Level100CapsuleCooldownUntilMilliseconds=f.Now+50_000}});
+        LocalLevel100CapsuleDefinition Definition(uint id,byte target)=>new(
+            new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash){PvfGiftItem=true},193,target,1000,["seria room"])
+            {MaximumLevel=(byte)(target-1),CooldownGroup=0};
+        var first=await f.Grant(Definition(990001,85));var second=await f.Grant(Definition(990002,95));
+        // Intact gift templates retain the existing container policy: quick slots reject PvfGiftItem.
+        Check.True(!LocalItemQuickSlots.Eligible(first.Template));
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.F.Account,f.F.Assets,
+            ItemQuickSlotsTests.Move(3,first.Slot,first.Template.TemplateId)));
+        var use=f.Request with {Slot=first.Slot};await f.Apply(LocalLevel100CapsuleStatus.Used,use);
+        Check.Equal((byte)85,f.F.Account.Selected!.Level);Check.Equal(7_056_000_000UL,f.F.Account.Selected.Gameplay.Progression.Experience);
+        Check.Equal(1u,LocalItemRules.All(f.F.Assets).Single(i=>i.InstanceId==first.InstanceId).Count);Check.Equal(2u,f.SourceCount);
+        Check.Equal(1_001_000L,f.F.Account.Selected.Gameplay.PotionCooldowns["group:0"]);
+        Check.Equal(1_050_000L,f.F.Account.Selected.Gameplay.Level100CapsuleCooldownUntilMilliseconds);
+        string facts=f.F.Facts();var saved=f.F.Assets;var next=f.Request with {Slot=second.Slot,Sequence=322};
+        await f.Apply(LocalLevel100CapsuleStatus.Rejected,next);await f.Unchanged(facts,saved);
+        f.Now=1_001_000;await f.Apply(LocalLevel100CapsuleStatus.Used,next);Check.Equal((byte)95,f.F.Account.Selected!.Level);
+        Check.Equal(8_836_000_000UL,f.F.Account.Selected.Gameplay.Progression.Experience);
+        Check.True(!f.F.Account.Selected.Gameplay.Skills.Any(s=>s.Id==20));Check.Equal(original.Gameplay.Quests,f.F.Account.Selected.Gameplay.Quests);
+        facts=f.F.Facts();saved=f.F.Assets;await f.Apply(LocalLevel100CapsuleStatus.Replay,next);await f.Unchanged(facts,saved);
+        await f.F.Reconnect(Guid.NewGuid());f.Replay=null;Check.Equal((byte)95,f.F.Account.Selected!.Level);
+        Check.Equal(1_002_000L,f.F.Account.Selected.Gameplay.PotionCooldowns["group:0"]);
+        Check.Equal(1u,LocalItemRules.All(f.F.Assets).Single(i=>i.InstanceId==second.InstanceId).Count);
+
+        var guarded=await Fixture.Create();guarded.Now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var deadline=Definition(990003,85) with
+            {Template=Definition(990003,85).Template with {RelativeLifetimeSeconds=1296000},CooldownMilliseconds=0};
+        long expires=guarded.Now/1000+deadline.Template.RelativeLifetimeSeconds;
+        var timed=await guarded.Grant(deadline);var request=guarded.Request with {Slot=timed.Slot};
+        Check.Equal(expires,timed.Attributes.ExpiresAt!.Value);
+        Check.Equal(checked((int)expires),BinaryPrimitives.ReadInt32LittleEndian(timed.Raw119.AsSpan(56,4)));
+        Check.True(LocalItemRules.OrdinaryNew(timed));
+        facts=guarded.F.Facts();saved=guarded.F.Assets;
+        foreach(var invalid in new[]{timed with {Attributes=timed.Attributes with {ExpiresAt=null}},timed with {Slot=3},timed with {Slot=120}})
+        {
+            guarded.Store.ReadOverride=LocalItemRules.WithItems(saved,LocalItemRules.All(saved).Select(i=>i.InstanceId==timed.InstanceId?invalid:i))
+                with {BagExpansion=0};
+            await guarded.Apply(LocalLevel100CapsuleStatus.Rejected,request with {Slot=invalid.Slot});await guarded.Unchanged(facts,saved);
+        }
+        guarded.Store.ReadOverride=null;guarded.Now=checked(expires*1000);
+        await guarded.Apply(LocalLevel100CapsuleStatus.Rejected,request);await guarded.Unchanged(facts,saved);
+        guarded.Now=checked(expires*1000-1);await guarded.Apply(LocalLevel100CapsuleStatus.Used,request);
+        var remaining=LocalItemRules.All(guarded.F.Assets).Single(i=>i.InstanceId==timed.InstanceId);
+        Check.Equal(expires,remaining.Attributes.ExpiresAt!.Value);
+        Check.Equal(checked((int)expires),BinaryPrimitives.ReadInt32LittleEndian(remaining.Raw119.AsSpan(56,4)));
+        var wrongJob=await Fixture.Create();var restricted=Definition(990004,96) with
+            {Template=Definition(990004,96).Template with {MinimumLevel=50,UsableJobs=1<<5}};
+        var restrictedSource=await wrongJob.Grant(restricted);
+        await wrongJob.F.Save(wrongJob.F.Account.Selected! with {Level=50});facts=wrongJob.F.Facts();saved=wrongJob.F.Assets;
+        await wrongJob.Apply(LocalLevel100CapsuleStatus.Rejected,wrongJob.Request with {Slot=restrictedSource.Slot});await wrongJob.Unchanged(facts,saved);
     }
 
     private static async Task Lifecycle()

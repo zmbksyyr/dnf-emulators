@@ -11,6 +11,8 @@ internal static partial class CommerceIntegrationTests
     private static IEnumerable<(string,Func<Task>)> GiftLifetimeCases()
     {
         yield return("Gift acquisition daily weekly expiry boundaries and sealed complete core invariants",GiftLifecycleRules);
+        yield return("Gift native weekly calendar covers all weekdays malformed fields and narrow legacy compatibility",GiftWeeklyCalendar);
+        yield return("Gift weekly material SQLite open rollback replay and reconnect retain frozen expiry",GiftWeeklyMaterialStorage);
         yield return("Gift weapon frozen templates retain complete metadata and reject canonical column substitution",GiftWeaponTemplates);
         yield return("Gift SQLite timed equipment and sealed weapons rollback wear old JSON and reconnect without renewing expiry",GiftEquipmentLifetimeStorage);
     }

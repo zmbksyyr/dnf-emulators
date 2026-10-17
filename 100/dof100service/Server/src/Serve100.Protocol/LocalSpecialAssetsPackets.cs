@@ -5,7 +5,7 @@ namespace Serve100.Protocol;
 
 public sealed record LocalAvatarWireDetail(byte[] Sockets,byte[] Colors,uint Option);
 public sealed record LocalCreatureView(uint TemplateId,uint NativeSerial,string Name,byte Level,uint Exp,byte Satiety,
-    byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag,bool TownDisplay=false);
+    byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag,bool TownDisplay=false,byte[]? Core119=null,int RemainingSeconds=-1);
 public sealed record LocalSpecialItemView(ushort Slot,uint TemplateId,uint QualitySeed,ushort Durability,byte[] Core153,
     LocalAvatarWireDetail? Avatar=null,LocalCreatureView? Pet=null,byte Reinforcement=0,byte Forge=0,byte AmplificationType=0,
     ushort AmplificationValue=0,byte Binding=0);
@@ -23,7 +23,10 @@ public static class LocalSpecialAssetsPackets
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2),item.TemplateId);
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
         if(item.Pet is not null)
-        {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");return raw;}
+        {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");
+            // 038F3340 -> 03AEA491 -> 03ABD1F0: remaining seconds, not the serial. -1 is permanent.
+            if(item.Pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(0x16),item.Pet.RemainingSeconds);return raw;}
         raw[10]=item.Reinforcement;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(11),item.Durability);raw[13]=item.Binding;
         raw[19]=item.AmplificationType;BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(20),item.AmplificationValue);raw[0x57]=item.Forge;return raw;
     }
@@ -32,17 +35,18 @@ public static class LocalSpecialAssetsPackets
         if(avatar.Sockets.Length>30 || avatar.Colors.Length>4)throw new ProtocolException("Avatar buffer exceeds native capacity");
         writer.Block(avatar.Sockets).Block(avatar.Colors).U32(avatar.Option);
     }
-    public static byte[] AvatarBag(IReadOnlyList<LocalSpecialItemView> items)
+    public static byte[] AvatarBag(IReadOnlyList<LocalSpecialItemView> items,ushort expansion=0)
     {
-        if(items.Count>210 || items.Any(r=>r.Slot>209 || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
+        if(expansion>360 || expansion%8!=0 || items.Count>120+expansion
+            || items.Any(r=>r.Slot>=120+expansion || r.Avatar is null || r.Pet is not null) || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Avatar bag rows are invalid");
-        var w=new PacketWriter(40000).U8(1).U16(0).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot)){w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}return w.Bytes();
+        var w=new PacketWriter(80000).U8(1).U16(expansion).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot)){w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}return w.Bytes();
     }
     public static byte[] PetBag(IReadOnlyList<LocalSpecialItemView> items)
     {
-        if(items.Count>89 || items.Any(r=>r.Slot is <100 or >188 || r.Avatar is not null || (r.Slot<=139)!=(r.Pet is not null))
+        if(items.Count>216 || items.Any(r=>r.Slot>215 || r.Avatar is not null || (r.Slot<=159)!=(r.Pet is not null))
             || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)throw new ProtocolException("Pet/artifact bag rows are invalid");
-        var w=new PacketWriter(11000).U8(7).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot))w.Raw(Core(row));return w.Bytes();
+        var w=new PacketWriter(26000).U8(7).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot))w.Raw(Core(row));return w.Bytes();
     }
     public static byte[] AvatarWorn(IReadOnlyList<LocalSpecialItemView> items)
     {
@@ -57,12 +61,20 @@ public static class LocalSpecialAssetsPackets
             throw new ProtocolException("Artifact worn rows are invalid");
         var w=new PacketWriter(360).U8(3).U16(3);for(ushort slot=27;slot<=29;slot++){var row=items.SingleOrDefault(r=>r.Slot==slot);w.Raw(row is null?Empty(slot):Core(row));}return w.Bytes();
     }
+    // NOTI14 034185BF requires the existing object created by Mode1/3 before refreshing slot26.
+    // NOTI105 updates serial details but cannot populate the worn inventory endpoint.
+    public static byte[] PetWorn(LocalSpecialItemView? pet)
+    {
+        if(pet is not null && (pet.Slot!=26 || pet.Pet is null || pet.Avatar is not null))
+            throw new ProtocolException("Worn creature must own slot26 and its serial detail");
+        return new PacketWriter(122).U8(3).U16(1).Raw(pet is null?Empty(26):Core(pet)).Bytes();
+    }
     // Pinned100 33F6E90 consumes the independent serial and all pet fields. The serial is not a Guid hash or quality seed.
     public static byte[] Creatures(IReadOnlyList<LocalCreatureView> pets)
     {
-        if(pets.Count>41 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
+        if(pets.Count>161 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
             || pets.Select(p=>p.NativeSerial).Distinct().Count()!=pets.Count)throw new ProtocolException("Creature serial/detail fields are invalid");
-        var w=new PacketWriter(2200).U8((byte)pets.Count);foreach(var p in pets.OrderBy(p=>p.NativeSerial))
+        var w=new PacketWriter(10000).U8((byte)pets.Count);foreach(var p in pets.OrderBy(p=>p.NativeSerial))
         {
             byte[] name=TextEncoding.GetBytes(p.Name);if(name.Length>29)throw new ProtocolException("Pet name exceeds native capacity");
             w.U32(p.NativeSerial).U8(p.Satiety).U8(p.ModeFlag).U32(p.Exp);if(p.ModeFlag==1)w.U8(p.Evolution).U8(p.EvolutionProgress);

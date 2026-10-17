@@ -133,7 +133,7 @@ public static partial class LocalGiftBoxRules
             }
             else if(reward.SpecialProduct is {} product)
             {
-                var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind);
+                var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind,account.Selected!.Gameplay.SpecialAssets.AvatarExpansion);
                 if(product.Template.TemplateId!=reward.TemplateId || reward.Count==0 || reward.Count>bag.Last-bag.First+1)
                     throw new InvalidDataException("Gift special reward identity or quantity is invalid");
                 byte ability=reward.FixedAbility??attributes.SingleOrDefault(a=>a.TemplateId==reward.TemplateId)?.Ability

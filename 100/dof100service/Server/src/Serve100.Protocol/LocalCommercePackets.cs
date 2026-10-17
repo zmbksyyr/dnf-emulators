@@ -8,7 +8,11 @@ public sealed record LocalSaleRequest(uint Npc,uint Shop,LocalSaleRow[] Rows);
 public sealed record LocalDisassemblyRequest(byte List,ushort ToolSlot,uint Npc,ushort[] Slots);
 public sealed record LocalMailRequest(long[] Ids,ushort State);
 public sealed record LocalCommerceItemView(ushort Slot,uint TemplateId,uint CountOrQuality,ushort Durability,byte[] Raw119);
-public sealed record LocalCashSelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel);
+public sealed record LocalCashSelection(uint Commodity,byte AvatarFlag,byte AbilityId,byte PurchaseModel)
+{
+    public uint CouponTemplate { get; init; }
+    public ushort CouponSlot { get; init; }
+}
 public sealed record LocalGiftBoxChoice(uint TemplateId,byte Option);
 public sealed record LocalGiftBoxRequest(ushort Slot,LocalGiftBoxChoice[] Selections);
 public sealed record LocalSelectionBoxRequest(ushort Slot,byte Category,byte Subcategory,uint[] Items);
@@ -136,24 +140,30 @@ public static class LocalCommercePackets
     public static uint[] ReadCashCart(ReadOnlySpan<byte> body)
     {
         var selections=ReadCashSelections(body);
-        if(selections.Any(row=>row.AvatarFlag!=0 || row.AbilityId!=255 || row.PurchaseModel is not (0 or 255)))
+        if(selections.Any(row=>row.AvatarFlag!=0 || row.AbilityId!=255 || row.PurchaseModel is not (0 or 255)
+            || row.CouponTemplate!=0 || row.CouponSlot!=0))
             throw new ProtocolException("Ordinary cash products have no avatar ability or purchase-model selection");
         return selections.Select(row=>row.Commodity).ToArray();
     }
     public static LocalCashSelection[] ReadCashSelections(ReadOnlySpan<byte> body)
     {
-        if(body.Length<4 || body[0]!=0 || body[1]!=0 || body[2]==0 || body[3]!=0 || body.Length!=4+15*body[2])
+        if(body.Length<4 || body[0]!=0 || body[1]!=0 || body[2]==0 || body[3]>1 || body.Length!=4+15*body[2])
             throw new ProtocolException("Cash cart length/count/payment/gift/coupon mismatch");
         var items=new LocalCashSelection[body[2]];
         for(int i=0;i<items.Length;i++)
         {
             var row=body.Slice(4+15*i,15);
-            if(row[0]>1 || row[7..].IndexOfAnyExcept((byte)0)>=0)
+            if(row[0]>1 || row[7]!=0 || row[8]!=0)
                 throw new ProtocolException("Cash cart has unsupported clothing flag, variable detail or coupon fields");
             uint item=BinaryPrimitives.ReadUInt32LittleEndian(row[3..]);
             if(item is 0 or uint.MaxValue)throw new ProtocolException("Cash commodity is invalid");
-            items[i]=new(item,row[0],row[1],row[2]);
+            uint coupon=BinaryPrimitives.ReadUInt32LittleEndian(row[9..]);ushort slot=BinaryPrimitives.ReadUInt16LittleEndian(row[13..]);
+            if(coupon==uint.MaxValue || coupon==0&&slot!=0 || coupon!=0&&(row[0]!=0||slot is <65 or >120))
+                throw new ProtocolException("Cash coupon identity or source slot is invalid");
+            items[i]=new(item,row[0],row[1],row[2]){CouponTemplate=coupon,CouponSlot=slot};
         }
+        if((body[3]==1)!=items.Any(row=>row.CouponTemplate!=0))
+            throw new ProtocolException("Cash coupon header differs from its cart rows");
         return items;
     }
     public static LocalMailRequest ReadMail(ReadOnlySpan<byte> body,bool withState)

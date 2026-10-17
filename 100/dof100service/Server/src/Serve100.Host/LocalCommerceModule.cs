@@ -7,6 +7,27 @@ namespace Serve100.Host;
 
 public static class LocalCommerceModule
 {
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithCatalog(
+        IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalCommerceCatalog catalog)
+        =>routes.Select(route=>new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new CatalogHandler(route.Value,catalog,
+            route.Key is {Transport:TransportKind.Game,Class:1,Opcode:120 or 143 or 64})));
+    private sealed class CatalogHandler(IFrameHandler inner,ILocalCommerceCatalog catalog,bool reportUnknown) : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var limits=catalog.CashPurchaseLimits;
+            var result=await inner.HandleAsync(packet,context with
+                {CashPurchaseLimits=limits,CashPurchasePolicies=catalog.CashPurchasePolicies,CharacterCashPurchaseLimits=catalog.CharacterCashPurchaseLimits,
+                    CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
+            if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
+            {
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)).Order().ToArray();
+                if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
+                    System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
+            }
+            return result;
+        }
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort opcode in new ushort[]{18,20,21,22,23,26,64,95,96,134,160,393,510})
@@ -84,15 +105,25 @@ public static class LocalCommerceModule
                     for(int i=0;i<cash.Commodities.Length;i++)
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();
-                    if(cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
-                        outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                    if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
+                    if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
+                    if(outcome.RefreshAvatarCapacity || cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
+                        outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),outcome.Account.Selected!.Gameplay.SpecialAssets.AvatarExpansion));
+                    if(outcome.RefreshNameTag)
+                    {
+                        var actor=LocalEntryModule.View(outcome.Account.Selected!);
+                        await Notice(2,LocalEntryPackets.Mode1(actor));await Notice(2,LocalEntryPackets.Mode0(actor));
+                    }
                     if(outcome.RefreshPets)
                     {
                         var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
                         await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
                         await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
                     }
-                    if(assets.CashPurchases.Count!=0)await Notice(851,CashLimitsPacket(assets));
+                    if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
+                        await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits,
+                            character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
+                            characterPolicies:context.CharacterCashPurchasePolicies));
                     break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
@@ -130,7 +161,7 @@ public static class LocalCommerceModule
             {
                 await Bag();var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
                 if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind==LocalSpecialItemKind.Avatar))
-                    await Notice(13,LocalSpecialAssetsPackets.AvatarBag(special.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                    await Notice(13,LocalSpecialAssetsPackets.AvatarBag(special.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),special.AvatarExpansion));
                 if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind!=LocalSpecialItemKind.Avatar))
                 {
                     await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
@@ -160,7 +191,8 @@ public static class LocalCommerceModule
                 case 64:
                     var cash=LocalCommercePackets.ReadCashSelections(packet.Body);
                     return new LocalCashBuyCommand(packet.Sequence,cash.Select(row=>row.Commodity).ToImmutableArray())
-                        {Selections=cash.Select(row=>new LocalCashBuySelection(row.Commodity,row.AvatarFlag,row.AbilityId,row.PurchaseModel)).ToImmutableArray()};
+                        {Selections=cash.Select(row=>new LocalCashBuySelection(row.Commodity,row.AvatarFlag,row.AbilityId,row.PurchaseModel)
+                            {CouponTemplate=row.CouponTemplate,CouponSlot=row.CouponSlot}).ToImmutableArray()};
                 case 95:var claim=LocalCommercePackets.ReadMail(packet.Body,false);return new LocalMailClaimCommand(packet.Sequence,claim.Ids.ToImmutableArray());
                 case 96:LocalEntryPackets.ReadEmptyRequest(packet.Body);return new LocalMailReadCommand();
                 case 134:var change=LocalCommercePackets.ReadMail(packet.Body,true);return new LocalMailChangeCommand(packet.Sequence,change.Ids.ToImmutableArray(),change.State);
@@ -169,12 +201,46 @@ public static class LocalCommerceModule
         }
     }
     private static LocalBagItemView View(LocalItemAsset row)=>LocalAssetsModule.ItemView(row);
-    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets)
+    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? limits=null,DateTimeOffset? now=null,
+        LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null,IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? policies=null,
+        IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? characterPolicies=null)
     {
-        long start=LocalCashPurchaseLimits.WeekStart(DateTimeOffset.UtcNow);
-        var purchase=assets.CashPurchases.GetValueOrDefault(310u);
-        uint remaining=purchase is not null && purchase.PeriodStart>=start?0u:1u;
-        return LocalCommercePackets.CashPurchaseLimits([(310,checked((uint)(start+7*24*60*60)),remaining)]);
+        // The no-catalog overload retains the preexisting, proven schema9 restriction only.
+        limits??=System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty.Add(310,1);
+        if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
+            throw new ProtocolException("Cash purchase limit definition is invalid");
+        if(policies is not null && policies.Any(row=>row.Value is null || !limits.TryGetValue(row.Key,out uint limit)
+            || limit!=row.Value.Limit || row.Value.Period is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
+            throw new ProtocolException("Account cash purchase period disagrees with the frozen catalog");
+        var instant=now??DateTimeOffset.UtcNow;
+        var rows=limits.Select(row=>
+        {
+            var period=policies?.GetValueOrDefault(row.Key)?.Period??LocalCashPurchasePeriod.Weekly;
+            var purchase=assets.CashPurchases.GetValueOrDefault(row.Key);
+            var window=LocalCashPurchaseLimits.Resolve(period,instant,purchase);
+            uint remaining=window.Future || window.Used>=row.Value?0:row.Value-window.Used;
+            return(row.Key,checked((uint)window.Reset),remaining);
+        }).ToList();
+        if(characterLimits is {Count:>0})
+        {
+            if(character is null || character.Gameplay.CharacterCashPurchases is not {} purchases
+                || characterLimits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue || limits.ContainsKey(row.Key))
+                || purchases.Count>4096 || purchases.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is null
+                    || row.Value.PeriodStart<=0 || row.Value.Count>byte.MaxValue))
+                throw new ProtocolException("Character cash purchase projection is unavailable or invalid");
+            if(characterPolicies is not null&&characterPolicies.Any(row=>row.Value is null||!characterLimits.TryGetValue(row.Key,out uint limit)
+                ||limit!=row.Value.Limit||row.Value.Period is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime)))
+                throw new ProtocolException("Character cash period disagrees with the frozen catalog");
+            foreach(var row in characterLimits)
+            {
+                var purchase=purchases.GetValueOrDefault(row.Key);
+                var period=characterPolicies?.GetValueOrDefault(row.Key)?.Period??LocalCashPurchasePeriod.Daily;
+                var window=LocalCashPurchaseLimits.Resolve(period,instant,purchase);
+                uint remaining=window.Future||window.Used>=row.Value?0:row.Value-window.Used;
+                rows.Add((row.Key,checked((uint)window.Reset),remaining));
+            }
+        }
+        return LocalCommercePackets.CashPurchaseLimits(rows.OrderBy(row=>row.Key).ToArray());
     }
     public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account,bool announceUnread=true)
     {
