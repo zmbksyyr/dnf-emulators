@@ -14,10 +14,13 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
     public LocalSpecialTemplate? PetTemplate { get; init; }
     public uint AccountRestriction { get; init; }
     public uint AccountLimit { get; init; }
+    public uint CharacterRestriction { get; init; }
+    public uint CharacterDailyLimit { get; init; }
 }
 public interface ILocalCommerceCatalog
 {
     IReadOnlyDictionary<uint,uint> CashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
+    IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;

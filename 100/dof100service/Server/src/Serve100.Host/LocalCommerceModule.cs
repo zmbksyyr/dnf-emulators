@@ -16,7 +16,8 @@ public static class LocalCommerceModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var limits=catalog.CashPurchaseLimits;
-            var result=await inner.HandleAsync(packet,context with {CashPurchaseLimits=limits},token);
+            var result=await inner.HandleAsync(packet,context with
+                {CashPurchaseLimits=limits,CharacterCashPurchaseLimits=catalog.CharacterCashPurchaseLimits},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
                 uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)).Order().ToArray();
@@ -111,7 +112,9 @@ public static class LocalCommerceModule
                         await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
                         await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
                     }
-                    if(assets.CashPurchases.Count!=0)await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits));
+                    if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0)
+                        await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits,
+                            character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits));
                     break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
@@ -188,20 +191,39 @@ public static class LocalCommerceModule
         }
     }
     private static LocalBagItemView View(LocalItemAsset row)=>LocalAssetsModule.ItemView(row);
-    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? limits=null,DateTimeOffset? now=null)
+    public static byte[] CashLimitsPacket(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? limits=null,DateTimeOffset? now=null,
+        LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null)
     {
         // The no-catalog overload retains the preexisting, proven schema9 restriction only.
         limits??=System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty.Add(310,1);
         if(limits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue))
             throw new ProtocolException("Cash purchase limit definition is invalid");
-        long start=LocalCashPurchaseLimits.WeekStart(now??DateTimeOffset.UtcNow);
-        return LocalCommercePackets.CashPurchaseLimits(limits.OrderBy(row=>row.Key).Select(row=>
+        var instant=now??DateTimeOffset.UtcNow;
+        long start=LocalCashPurchaseLimits.WeekStart(instant);
+        var rows=limits.Select(row=>
         {
             var purchase=assets.CashPurchases.GetValueOrDefault(row.Key);
             uint used=purchase is not null && purchase.PeriodStart>=start?purchase.Count:0;
             uint remaining=purchase is not null && purchase.PeriodStart>start || used>=row.Value?0:row.Value-used;
             return(row.Key,checked((uint)(start+7*24*60*60)),remaining);
-        }).ToArray());
+        }).ToList();
+        if(characterLimits is {Count:>0})
+        {
+            if(character is null || character.Gameplay.CharacterCashPurchases is not {} purchases
+                || characterLimits.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is 0 or >byte.MaxValue || limits.ContainsKey(row.Key))
+                || purchases.Count>4096 || purchases.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is null
+                    || row.Value.PeriodStart<=0 || row.Value.Count>byte.MaxValue))
+                throw new ProtocolException("Character cash purchase projection is unavailable or invalid");
+            long day=LocalCashPurchaseLimits.DayStart(instant);
+            foreach(var row in characterLimits)
+            {
+                var purchase=purchases.GetValueOrDefault(row.Key);
+                uint used=purchase is not null && purchase.PeriodStart>=day?purchase.Count:0;
+                uint remaining=purchase is not null && purchase.PeriodStart>day || used>=row.Value?0:row.Value-used;
+                rows.Add((row.Key,checked((uint)(day+24*60*60)),remaining));
+            }
+        }
+        return LocalCommercePackets.CashPurchaseLimits(rows.OrderBy(row=>row.Key).ToArray());
     }
     public static (ushort Opcode,byte[] Body)[] MailboxProjection(LocalAccountSnapshot account,bool announceUnread=true)
     {

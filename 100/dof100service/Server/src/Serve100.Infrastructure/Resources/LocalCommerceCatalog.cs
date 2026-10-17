@@ -17,6 +17,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private bool _prepared;
     private ImmutableDictionary<uint,LocalCashPackageOffer> _packages=ImmutableDictionary<uint,LocalCashPackageOffer>.Empty;
     public IReadOnlyDictionary<uint,uint> CashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
+    public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(GiftTemplateIds)
@@ -81,6 +82,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         _giftBoxes??=new(_resources);
         foreach(var offer in LocalPvfCashGiftCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalPvfCashFatigueCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         var limits=ImmutableDictionary.CreateBuilder<uint,uint>();
         // Existing schema9 records retain their already proven account-week interpretation.
         limits.Add(310,1);
@@ -92,6 +94,16 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
             limits[offer.AccountRestriction]=offer.AccountLimit;
         }
         CashPurchaseLimits=limits.ToImmutable();
+        var characterLimits=ImmutableDictionary.CreateBuilder<uint,uint>();
+        foreach(var offer in _cash.Values.Where(offer=>offer.CharacterRestriction!=0))
+        {
+            if(offer.CharacterRestriction>int.MaxValue || offer.CharacterDailyLimit is 0 or >byte.MaxValue
+                || offer.AccountRestriction!=0 || limits.ContainsKey(offer.CharacterRestriction)
+                || characterLimits.TryGetValue(offer.CharacterRestriction,out uint known) && known!=offer.CharacterDailyLimit)
+                throw new InvalidDataException("Cash restriction identity has incompatible character limits");
+            characterLimits[offer.CharacterRestriction]=offer.CharacterDailyLimit;
+        }
+        CharacterCashPurchaseLimits=characterLimits.ToImmutable();
         _resources.Text("etc/disjoint.etc");
         foreach(uint id in supported)PreheatItem(id);
         _prepared=true;return _npc.Count+_dungeonNpc.Count+_cash.Count;

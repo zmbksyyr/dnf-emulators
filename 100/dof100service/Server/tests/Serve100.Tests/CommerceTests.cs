@@ -91,7 +91,8 @@ internal static partial class CommerceTests
             ["equipment/pricetable.tbl"]="[rate]\n200\n",
             ["etc/disjoint.etc"]="",
             ["etc/(r)cerashop.etc"]="[recoveryitem]\n"+(recoveryRows??"99 10 3 0 0 7 `ordinary` 0 0")+"\n[/recoveryitem]\n"+cashSuffix,
-            ["etc/chn_cerashop_multibonus.etc"]=""
+            ["etc/chn_cerashop_multibonus.etc"]="",
+            ["etc/chn_coupon.etc"]=""
         };
         var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
         { ["town"]=new Dictionary<long,string>{{38,"town/local.twn"}},["npc"]=new Dictionary<long,string>{{1,"npc/local.npc"}},

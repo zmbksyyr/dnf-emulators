@@ -226,9 +226,31 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     long cashDebit=0,coinCredit=0;var cashGrants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
                     var petGrants=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
                     var purchases=before.CashPurchases;
+                    var characterPurchases=character.Gameplay.CharacterCashPurchases;
                     foreach(var cashOffer in cashOffers)
                     {
                         cashDebit=checked(cashDebit+cashOffer.Cera);
+                        if(cashOffer.CharacterRestriction!=0)
+                        {
+                            if(cashOffer.AccountRestriction!=0 || cashOffer.AccountLimit!=0
+                                || cashOffer.CharacterRestriction>int.MaxValue || cashOffer.CharacterDailyLimit is 0 or >byte.MaxValue
+                                || characterPurchases is null || characterPurchases.Count>4096
+                                || characterPurchases.Any(row=>row.Key is 0 or >int.MaxValue || row.Value is null
+                                    || row.Value.PeriodStart<=0 || row.Value.Count>byte.MaxValue))
+                                throw new InvalidDataException("Cash character restriction or saved counter is invalid");
+                            long period=LocalCashPurchaseLimits.DayStart(purchaseTime);
+                            var previous=characterPurchases.GetValueOrDefault(cashOffer.CharacterRestriction);
+                            if(previous is not null && previous.PeriodStart>period)
+                                throw new InvalidDataException("Character cash purchase period cannot move backwards");
+                            uint bought=checked((previous?.PeriodStart==period?previous.Count:0)+1);
+                            if(bought>cashOffer.CharacterDailyLimit)
+                                throw new InvalidDataException("Character daily cash purchase limit is reached");
+                            if(!characterPurchases.ContainsKey(cashOffer.CharacterRestriction) && characterPurchases.Count>=4096)
+                                throw new InvalidDataException("Character cash restriction state capacity is full");
+                            characterPurchases=characterPurchases.SetItem(cashOffer.CharacterRestriction,new(period,bought));
+                        }
+                        else if(cashOffer.CharacterDailyLimit!=0)
+                            throw new InvalidDataException("Character cash limit has no restriction identity");
                         if(cashOffer.AccountRestriction!=0)
                         {
                             if(cashOffer.AccountRestriction>int.MaxValue || cashOffer.AccountLimit is 0 or >byte.MaxValue)
@@ -283,6 +305,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         nextCharacter=nextCharacter with {Gameplay=LocalSpecialAssetsRules.PlanGrant(nextCharacter.Gameplay,petGrants.ToImmutable())};
                         refreshPets=true;
                     }
+                    nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with {CharacterCashPurchases=characterPurchases}};
                     next=LocalAssetMutations.PlanChange(account,before,[],cashGrants.ToImmutable(),new(Coin:coinCredit,Cera:-cashDebit),nextCharacter:nextCharacter)
                         with {CashPurchases=purchases};status=LocalCommerceStatus.CashBought;break;
                 case LocalSellCommand sale:
