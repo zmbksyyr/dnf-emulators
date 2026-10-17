@@ -45,6 +45,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry AI arcade three difficulties complete native room round and leave flow",ArcadeBattleRoundTrip);
         yield return("Local entry AI arcade invalid reports and unavailable owners preserve durable facts",ArcadeBattleRejected);
         yield return("Local entry AI arcade retired owner cannot publish late room creation",ArcadeBattleStale);
+        yield return("Local entry duel practice main lobby TCP creates repeats leaves and reenters without a quest or saved changes",DuelPracticeLobby);
         yield return("Local entry independent synthetic exit frame and source-defined create tail boundaries",Vectors);
         yield return("Local entry synthetic scene124 actor9 complete frames CRC and independent field bounds",SceneControlVectors);
         yield return("Local entry real TCP scene controls require current selected owner and never repeat on synchronization",SceneControlOwners);

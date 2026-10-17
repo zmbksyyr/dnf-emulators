@@ -52,6 +52,16 @@ LocalChannelState由同一个GameSession持有，并记录大厅当前坐标。�
 
 自动回归覆盖三档TCP建房/回合/退出、重复、失败后重试、非法参数、禁用委托、普通频道拒绝、换角清理和旧owner取消，以及角色数据零写入。实际资源用例从full选择ArcadeResourceTests。用户游戏验收：点击AI决斗出现难度窗口，各档出现可行动AI并完成胜负/下一轮，失败后重试及中途退出能返回；普通频道重进后角色位置和资产保持原值。字节与证据见[AI决斗协议](../Protocols/Entry.md#单人ai决斗)。
 
+## 决斗练习
+
+自由501与排位252的已就绪主大厅（town10/area0）接纳底栏“决斗练习”的C50 kind1/difficulty0，直接创建地图50036、mode6的单人练习房间。无需风云崛起任务，也不要求先进入风铃area4；角色仍须达到50级，启用ClientDelegatedCombatEnabled，并通过现有owner/epoch/revision核对。普通频道、加载中、非主大厅位置和非法参数拒绝，主大厅不因此开放kind3 AI建房。
+
+房间复用LocalArcadeState、原生练习界面及既有ACK50→N41入房序列；无AI回合资源、无后台工作、不修改角色存档或资产。活动中相同请求只确认，不重建；C52按N42(state1)→N43→N42(state0)→N23→N24退出并恢复原主大厅位置，重复退出省略state1，退出后可再次进入。已有房间的场景保护、换角清理和旧owner失效继续适用。
+
+主大厅练习不绑定活动任务，TrainingQuestId、PracticeIndex均为0，TrainingQualified为false，不接受C1279作为AI战绩，也不能为2672/2674的C33任务完成提供资格。风铃area4的任务连续技仍按原任务阶段准入，不因普通练习放宽。练习项目选择和本地动作由原生mode6界面处理，服务端不伪造练习胜利或奖励。
+
+自动验证覆盖两种频道的建房、重复、退出重入、加载中拒绝、任务资格隔离及角色零写入。用户待验：点击后显示可操作的练习界面，选择练习项目并练连招，退出返回主大厅，随后能够再次进入；客户端UI为NOT_OBSERVED。请求与消费者依据见[决斗练习协议](../Protocols/Entry.md#普通决斗练习入口)。
+
 ## 依赖与验收
 
 需要匹配频道脚本、PVF及该封装的外部profile；玩家模板字段由资源provider校验。协议与通知顺序见[Entry协议](../Protocols/Entry.md)。入口修复用TEST.bat --group entry及受影响用例；框架/存储变化扩展实际依赖边界，实际资源联调从full选择对应用例，原始兼容另需显式外部证据。完整套件按需要选择。客户端UI另行记录，缺失观察保持NOT_OBSERVED。

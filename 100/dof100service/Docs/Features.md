@@ -8,6 +8,7 @@
 | ENTRY-CHARACTER | 名称、16个基础职业及资源支持的转职分支创建、列表、选择和退出 | LocalEntry/LocalEntryPackets | 条件拒绝、提交、回滚、断线和恢复；full逐职业/分支实际PVF建角、重新登录与进城 | NOT_OBSERVED |
 | ENTRY-DUEL-PREFLIGHT | 决斗场195选择、自由13/排位8独立频道、自动选角与大厅投影 | LocalEntry/LocalChannelCatalog/LocalDuelEntryPackets；[范围](Modules/Entry.md#决斗场选择入口) | 独立字节、真实TCP往返/重复/拒绝、旧owner、独立端点和存档位置不变 | NOT_OBSERVED；不包含匹配、对战和结算 |
 | ENTRY-AI-ARCADE | AI按钮、三档单人原生AI建房/回合/重试/退出 | LocalArcadeModule/LocalArcadeExecutor/LocalArcadeCatalog；[范围](Modules/Entry.md#单人ai决斗) | 独立字节、三档TCP、拒绝/重复/旧owner、资源解析及存档零写入 | NOT_OBSERVED；客户端委托战斗，无永久消耗和奖励，不包含玩家匹配 |
+| ENTRY-DUEL-PRACTICE | 自由/排位主大厅决斗练习、退出及重入 | LocalArcadeExecutor；[范围](Modules/Entry.md#决斗练习) | 两频道真实TCP、完整mode6房间与退出包序、重复/拒绝、任务资格隔离及存档零写入 | NOT_OBSERVED；原生本地练习，无奖励，不要求训练任务 |
 | TOWN-38 | 38/0↔38/1、38/0↔38/2、38/0↔38/3↔39/0、任务资格与返回点恢复 | LocalTownRoutes/LocalEntry/Town测试 | 动态回环TCP、原生36拒绝保活、完成态资格、共享状态和事务 | 38/0→38/2已实测；新增桥/贝尔玛尔路线及拒绝画面NOT_OBSERVED，由用户验收 |
 | TOWN-SERIA-WARP | 赛丽亚传送阵四选项（含月光酒馆后街39/2）、五陵117/1返回与重连 | LocalTownRoutes/LocalEntry；[规则](Modules/Town.md#赛丽亚房间传送阵) | 独立原生36字节、XUI等级/任务和矩形、SQLite与真实TCP、重复拒绝与恢复 | NOT_OBSERVED；菜单点击、目标画面和返回由用户验收 |
 | TOWN-WEST-COAST | 39/0↔40/0、西海岸全声明区域资格与40/3↔40/7、共用房间和完整返回点 | LocalTownRoutes/TownRouteCatalog/LocalEntry；[规则与边界](Modules/Town.md#西海岸道路与共用房间) | PVF目录、真实TCP和SQLite、重复拒绝保活及重连 | NOT_OBSERVED；3160→3161任务资格保留，选图仍独立验收 |
