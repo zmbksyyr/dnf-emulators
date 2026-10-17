@@ -25,6 +25,69 @@ internal static class QuestTicketResourceTests
     {
         yield return("Quest ticket actual675 empty prerequisite exception is bound to the original decoded source",MagicStonePrerequisite);
         yield return("Equipment slot actual PVF manual projection enables all three native130 tickets and removes cleared targets",EquipmentSlotProjection);
+        yield return("Quest ticket actual DPL village-only resources commit second awakening and all equipment slots inside Seria room",RoomTicketTransactions);
+    }
+
+    private sealed class TicketItems(LocalItemTemplate template):ILocalItemTemplates
+    {public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:null;}
+    private sealed class TicketTown:ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>town==38&&area==1;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+    }
+    private static async Task RoomTicketTransactions()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var skills=new LocalSkillCatalog(resources);skills.Prepare([0]);
+        var f=await QuestCinematicTests.Fixture.Create("actual-room-tickets");
+        var c=f.Account.Selected!;
+        await f.Save(c with {Level=100,Gameplay=LocalSkillsRules.Advance(0,100,c.Gameplay,0x11,skills)});
+        await f.Position(38,1,450,234);
+        var index=resources.ReadIndex("stackable",1024*1024);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        foreach(uint id in new uint[]{490016729,490016730,490016731,490016732})
+        {
+            string path=index.Entries[id],text=resources.ReadText(path,1024*1024),hash=resources.Probe(path).Sha256;
+            var ticket=LocalQuestTicketResources.Parse(id,text,hash);
+            Check.True(ticket.UsablePlaces.SequenceEqual(new[]{"village"}));
+            var template=LocalPvfGiftItemTemplates.Parse(id,false,text,hash);
+            var raw=new byte[119];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56,4),checked((int)template.ResourceExpiration!.Value));
+            var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(template,1,
+                new(0,0,ExpiresAt:template.ResourceExpiration),raw.ToImmutableArray()));
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            var source=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==id);
+            var executor=new LocalQuestTicketExecutor(f.Store,key=>key==id?ticket:null,quests,skills,
+                new LocalGameplayRulesTests.ProgressionCatalog(),new TicketItems(template),new TicketTown(),f.Executor(),()=>now);
+            var request=new LocalQuestTicketCommand(source.Slot,0,0,ticket.NativeAction,0,0,1);
+            var effect=await executor.ExecuteAsync(request,f.Context(),default);
+            Check.True(effect.Prepared is not null,((LocalQuestTicketOutcome?)effect.Outcome)?.Reason??"Ticket did not prepare");
+            using(var prepared=effect.Prepared!)
+            {
+                Check.True(prepared.Commit() is null);
+                var outcome=(LocalQuestTicketOutcome)prepared.Success.Outcome!;
+                Check.Equal(LocalQuestTicketStatus.Used,outcome.Result);f.Account=outcome.Account;f.Assets=outcome.Assets!;
+            }
+            Check.True(LocalItemRules.All(f.Assets).All(i=>i.InstanceId!=source.InstanceId));
+            if(id==490016729)Check.Equal((byte)0x21,f.Account.Selected!.Gameplay.Progression.GrowType);
+            else foreach(uint quest in ticket.Arguments)
+                Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[(ushort)quest]);
+            string committed=f.Facts();
+            var duplicate=await executor.ExecuteAsync(request with {Sequence=2},f.Context(),default);
+            Check.Equal(LocalQuestTicketStatus.Rejected,((LocalQuestTicketOutcome)duplicate.Outcome!).Result);
+            Check.True(duplicate.Prepared is null);Check.Equal(committed,f.Facts());
+        }
+        Check.Equal((byte)0x13,LocalEquipmentSlotRules.UnlockMask(f.Account.Selected!.Gameplay.Quests));
+        Check.Equal(4,f.Assets.Receipts.Count);
+        await f.Reconnect(Guid.NewGuid());
+        Check.Equal((byte)0x21,f.Account.Selected!.Gameplay.Progression.GrowType);
+        Check.Equal((byte)0x13,LocalEquipmentSlotRules.UnlockMask(f.Account.Selected.Gameplay.Quests));
+        Check.Equal(4,f.Assets.Receipts.Count);
+        Check.True(!LocalItemRules.All(f.Assets).Any());
     }
 
     private sealed class NoSkills:ILocalSkillCatalog

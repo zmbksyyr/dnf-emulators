@@ -81,15 +81,15 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
                 nextCharacter=nextCharacter with {Gameplay=nextCharacter.Gameplay with
                     {QuestTicketCooldowns=cooldowns.SetItem(ticket.TemplateId,checked(now+ticket.CooldownMilliseconds))}};
             }
-            var grants=plan.Titles.Select(reward=>
+            var grants=plan.Titles.Concat(plan.FunctionalItems).Select(reward=>
             {
-                var t=items.Get(reward.Template)??throw new InvalidDataException("Quest ticket title template is unavailable");
+                var t=items.Get(reward.Template)??throw new InvalidDataException("Quest ticket reward template is unavailable");
                 uint quality=t.Kind==LocalItemKind.Stackable?0u:(uint)RandomNumberGenerator.GetInt32(1,999999999);
                 return new LocalAssetGrant(t,reward.Count,new(quality,t.MaximumDurability));
             }).ToImmutableArray();
             var receipt=new LocalRewardReceipt($"quest-ticket:{source.InstanceId:N}:{checked(before.Revision+1)}",
                 JsonSerializer.Serialize(new{Request=(LocalQuestTicketCommand)command,Source=source.InstanceId,Ticket=ticket.TemplateId,Hash=ticket.ResourceHash}),
-                JsonSerializer.Serialize(new{Version=1,Quests=plan.Completed,Gold=plan.Gold,Titles=plan.Titles,Grow=nextCharacter.Gameplay.Progression.GrowType}));
+                JsonSerializer.Serialize(new{Version=2,Quests=plan.Completed,Gold=plan.Gold,Titles=plan.Titles,Items=plan.FunctionalItems,Grow=nextCharacter.Gameplay.Progression.GrowType}));
             var planned=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],grants,new(Gold:plan.Gold),receipt,nextCharacter);
             var acceptReplay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             foreach(ushort id in plan.Completed)acceptReplay=acceptReplay.Forget(id);
@@ -126,7 +126,11 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
             ||c.Gameplay.QuestTicketCooldowns.GetValueOrDefault(ticket.TemplateId)>now)
             throw new InvalidDataException(ticket.UnsupportedReason??"Quest ticket source, level, job, expiry or cooldown is not qualified");
         bool room=towns.IsRoom(c.Town,c.Area);
-        if(!ticket.UsablePlaces.IsEmpty&&!ticket.UsablePlaces.Contains(room?"seria room":"village"))
+        // Native ticket use in Seria's room accepts village-only resources too.
+        // Room is a town subtype, not an alternative to village; an explicit
+        // seria-room-only resource must still reject outdoor use.
+        if(!ticket.UsablePlaces.IsEmpty&&!ticket.UsablePlaces.Contains("village")
+            &&!(room&&ticket.UsablePlaces.Contains("seria room")))
             throw new InvalidDataException("Quest ticket cannot be used in this town scene");
     }
 }
