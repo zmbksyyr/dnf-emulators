@@ -336,6 +336,7 @@ internal static class OculusPartyTests
         public TimeProvider MonotonicClock {get;set;}=TimeProvider.System;
         public Func<long>? RevivalClock {get;set;}
         public ILocalAssetsStore? AdmissionStore {get;set;}
+        public ILocalAssetsStore? RevivalStore {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
         public LocalEntryModule? Module {get;private set;}
@@ -344,7 +345,7 @@ internal static class OculusPartyTests
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
-            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false)
+            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -364,6 +365,11 @@ internal static class OculusPartyTests
             {
                 using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
                 Check.Equal(1,seed.ExecuteNonQuery());
+                if(revivalCoins is {} coins)
+                {
+                    seed.CommandText="UPDATE local_entry_characters SET coin=$coin WHERE id=1";
+                    seed.Parameters.AddWithValue("$coin",coins);Check.Equal(1,seed.ExecuteNonQuery());
+                }
             }
             var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null,
                 MonotonicClock=monotonicClock??TimeProvider.System,Catalog=new(sceneRooms),DelegatedCombat=delegatedCombat};
@@ -386,7 +392,7 @@ internal static class OculusPartyTests
             ICommandExecutor entry=new LocalEntryExecutor(Store,new LocalEntryTests.SyntheticTemplates(),towns,oculus:Catalog);
             entry=new LocalDungeonExecutor(Store,towns,new OrdinaryCatalog(),entry,
                 DelegatedCombat?Store:null,DelegatedCombat?new LocalGameplayRulesTests.QuestCatalog():null,DelegatedCombat);
-            entry=new LocalRevivalExecutor(Store,entry,RevivalClock);
+            entry=new LocalRevivalExecutor(RevivalStore??Store,entry,RevivalClock);
             if(DelegatedCombat)
             {
                 entry=new LocalDungeonCombatExecutor(Store,new LocalGameplayRulesTests.QuestCatalog(),

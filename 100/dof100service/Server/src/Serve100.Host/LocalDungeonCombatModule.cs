@@ -80,6 +80,8 @@ public static class LocalDungeonCombatModule
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests,inDungeon:true));
                     if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
+                    if(outcome.Oculus is {Phase:LocalOculusPhase.Running,Coins:not null} party)
+                        bodies.Add((1771,LocalOculusModule.RunningState(party)));
                 }
                 if(outcome.QuestItemsChanged)
                 {

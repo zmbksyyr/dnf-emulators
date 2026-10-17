@@ -75,6 +75,8 @@ public static class LocalRevivalModule
             var result=await context.Session.SubmitAsync(command,token);
             if(result.Outcome is LocalOculusOutcome returned)
             {
+                if(packet.Opcode==41)
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,41,packet.Sequence,LocalRevivalPackets.Rejected()),token);
                 await LocalOculusModule.SendAsync(returned,oculus??throw new ProtocolException("Oculus return lacks its prepared catalog"),context,packet.Sequence,null,token);
                 return new("LocalOculus"+returned.Result,returned.Reason);
             }
@@ -96,6 +98,7 @@ public static class LocalRevivalModule
             await Reply(41,LocalRevivalPackets.Accepted(character.Id));
             await Notice(32,LocalRevivalPackets.State(character.Id,true));
             await Notice(14,LocalRevivalPackets.Coin(checked((uint)outcome.Assets!.Coin)));
+            if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         }
         else if(outcome.Result==LocalRevivalStatus.Returned)
         {

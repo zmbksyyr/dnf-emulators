@@ -85,6 +85,9 @@ internal static class OculusResourceTests
             Check.Throws<InvalidDataException>(()=>Catalog(firstDungeon:Dungeon(0).Replace("[coin limit]\n2",
                 "[coin limit]\n"+limit.ToString(System.Globalization.CultureInfo.InvariantCulture),StringComparison.Ordinal)));
         Check.Equal(255,Catalog(firstDungeon:Dungeon(0).Replace("[coin limit]\n2","[coin limit]\n255",StringComparison.Ordinal)).Get(0)!.SourceCoinLimit);
+        foreach(int bonus in new[]{-1,0,256})
+            Check.Throws<InvalidDataException>(()=>Catalog(rules:rules.Replace("0 75 4 2 75 4 6 75 4",
+                "0 75 "+bonus.ToString(System.Globalization.CultureInfo.InvariantCulture)+" 2 75 4 6 75 4",StringComparison.Ordinal)));
         return Task.CompletedTask;
     }
 

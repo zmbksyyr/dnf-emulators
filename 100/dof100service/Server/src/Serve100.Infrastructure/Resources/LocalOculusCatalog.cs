@@ -143,13 +143,15 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
             string hash=Hash("OculusBase/v1\n"+mode.ToString(CultureInfo.InvariantCulture)+"\n"+shared.SourceHash+"\n"+definition.ResourceHash);
             definition=definition with {UsesOrdinaryRewards=false,EntryFatigueCost=rules.NeedFatigue,RoomFatigueCost=0,
                 SelectableDifficulties=[4],ResourceHash=hash};
-            result.Add(new(mode,definition,rules,shared)
+            var prepared=new LocalOculusModeDefinition(mode,definition,rules,shared)
             {
                 StartMaps=starts,WarpConditions=warps,ClearMapId=clearMap,ClearMapRawValue=clear[1],
                 SpawnPlanKind=planKind,SpawnPlans=plans,SourceDungeonEntryFatigue=rawFatigue,
                 SourceCoinLimit=U8(Positive(Scalar(dungeonText,"coin limit"))),
                 SourcePathgateObjectsRaw=Values(dungeonText,"pathgate object"),SourceHash=hash
-            });
+            };
+            _=LocalOculusCoinRules.Start(prepared);
+            result.Add(prepared);
         }
         return result.MoveToImmutable();
     }

@@ -31,6 +31,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
 {
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
+    public LocalOculusState? Oculus { get; init; }
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -38,7 +39,8 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
         {
             if(!Apply || Assets is null)return [];
             ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
-            return CancelledSelector?changes.Add(LocalDungeonSettlementState.Empty):changes;
+            if(CancelledSelector)changes=changes.Add(LocalDungeonSettlementState.Empty);
+            return Oculus is {} party?changes.Add(party):changes;
         }
     }
 }

@@ -74,8 +74,9 @@ public static class LocalOculusModule
         {
             var mode=catalog.Get(outcome.Party!.Mode)??throw new ProtocolException("Oculus mode disappeared after owner publication");
             bool failed=outcome.Result is LocalOculusStatus.Failed or LocalOculusStatus.TimedOut;
+            var coins=outcome.Party.Coins??LocalOculusCoinRules.Start(mode);
             await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:failed?5U:2U,
-                failed?2U:0U,outcome.Party.PrayerProgress,checked((byte)mode.SourceCoinLimit),0,0));
+                failed?2U:0U,outcome.Party.PrayerProgress,coins.Total,coins.Used,0));
             if(outcome.LobbyPoint is not null)
             {
                 await Lobby(outcome,context,sequence,token);
@@ -89,6 +90,12 @@ public static class LocalOculusModule
             outcome.Counts,ClientUI="NOT_OBSERVED"}));
         async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
             PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
+
+    public static byte[] RunningState(LocalOculusState party)
+    {
+        var coins=party.Coins??throw new ProtocolException("Oculus running state lacks committed revival counters");
+        return LocalOculusPackets.State(2,0,party.PrayerProgress,coins.Total,coins.Used,0);
     }
 
     private static async ValueTask Lobby(LocalOculusOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
