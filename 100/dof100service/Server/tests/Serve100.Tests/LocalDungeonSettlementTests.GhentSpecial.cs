@@ -24,24 +24,30 @@ internal static partial class LocalDungeonSettlementTests
     private sealed class SpecialCards:ILocalDungeonSpecialRewardCatalog
     {
         public byte GhentDailyLimit {get;init;}=6;
+        public uint Dungeon {get;init;}=LocalDungeonSpecialRewardRules.Ghent;
+        public ImmutableArray<LocalDungeonSpecialRewardLimit> DailyLimits=>GhentDailyLimit==0?[]:
+            Dungeon==LocalDungeonSpecialRewardRules.MemoryLand?[new(LocalDungeonSpecialRewardRules.Ghent,GhentDailyLimit),new(Dungeon,3)]:[new(Dungeon,GhentDailyLimit)];
         public int Calls;
         public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)
         {
-            Calls++;long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
-            byte limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,GhentDailyLimit);
-            if(used>=limit)return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,limit,0,0,[]);
-            var first=LocalGiftBoxRules.Grant(SpecialMaterial(10313056),22,now);
-            var second=LocalGiftBoxRules.Grant(SpecialMaterial(490023243),23,now);
-            return new(LocalDungeonSpecialRewardRules.Policy,new('E',64),day,limit,(byte)(used+1),10313357,
-                [new(first.Template,first.Count,first.Attributes,first.Raw119,[]),new(second.Template,second.Count,second.Attributes,second.Raw119,[])]);
+            uint dungeon=run.Definition!.Id;bool memory=dungeon==LocalDungeonSpecialRewardRules.MemoryLand;
+            LocalDungeonSpecialRewardPlan Bind(LocalDungeonSpecialRewardPlan plan)=>plan with {DungeonId=memory?dungeon:0};
+            Calls++;long day=LocalProgressionRules.DayKey(now);byte used=LocalDungeonSpecialRewardRules.Used(assets,day,dungeon);
+            byte limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,memory?(byte)3:GhentDailyLimit,dungeon);
+            if(used>=limit)return Bind(new(LocalDungeonSpecialRewardRules.PolicyFor(dungeon),new('E',64),day,limit,0,0,[]));
+            var first=LocalGiftBoxRules.Grant(SpecialMaterial(memory?10313057U:10313056U),memory?10U:22U,now);
+            var second=LocalGiftBoxRules.Grant(SpecialMaterial(memory?490023244U:490023243U),memory?11U:23U,now);
+            return Bind(new(LocalDungeonSpecialRewardRules.PolicyFor(dungeon),new('E',64),day,limit,(byte)(used+1),memory?10313358U:10313357U,
+                [new(first.Template,first.Count,first.Attributes,first.Raw119,[]),new(second.Template,second.Count,second.Attributes,second.Raw119,[])]));
         }
     }
     private static async Task StartSpecialRound(Fixture f,int round,CardRewards gold,SpecialCards special,SpecialClock clock)
     {
-        var definition=f.Run.Definition! with {Id=LocalDungeonSpecialRewardRules.Ghent};
+        var definition=f.Run.Definition! with {Id=special.Dungeon};
+        if(special.Dungeon==LocalDungeonSpecialRewardRules.MemoryLand)definition=definition with {Difficulty=1,SelectableDifficulties=[1,2]};
         f.Settlement=null;f.Pending=LocalDungeonPendingConfirmationState.Empty;
-        f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,183,
-            [LocalDungeonSpecialRewardRules.Ghent],definition,(uint)round)
+        f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,special.Dungeon==LocalDungeonSpecialRewardRules.MemoryLand?184:183,
+            [special.Dungeon],definition,(uint)round)
             {RunId=Guid.NewGuid(),ActorFirst=checked((ushort)(402+round*4)),Room=definition.Start,RewardLevel=1,
                 StartedAtTimestamp=Stopwatch.GetTimestamp(),Visited=ImmutableHashSet.Create(((byte)0,(byte)0)),
                 InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
@@ -145,9 +151,13 @@ internal static partial class LocalDungeonSettlementTests
         return Task.CompletedTask;
     }
 
-    private static async Task GhentSpecialRecoveryTcp()
+    private static Task GhentSpecialRecoveryTcp()=>SpecialRecoveryTcp(LocalDungeonSpecialRewardRules.Ghent);
+    private static Task MemorySpecialRecoveryTcp()=>SpecialRecoveryTcp(MemoryDaily);
+    private static async Task SpecialRecoveryTcp(uint dungeon)
     {
-        var clock=new SpecialClock();var gold=new CardRewards(37);var special=new SpecialCards();
+        var clock=new SpecialClock();var gold=new CardRewards(37);var special=new SpecialCards {Dungeon=dungeon};
+        bool memory=dungeon==MemoryDaily;uint material=memory?10313057U:10313056U,golden=memory?490023244U:490023243U;
+        uint quantity=memory?10U:22U,goldenQuantity=memory?11U:23U;
         var unknown=await Seed("ghent-special-unknown");await StartSpecialRound(unknown,0,gold,special,clock);
         var cause=new IOException("Synthetic special-card result lost after actual COMMIT");
         var executor=new LocalDungeonSettlementExecutor(unknown.Store,new UnknownStore(unknown.Store,cause),
@@ -160,7 +170,7 @@ internal static partial class LocalDungeonSettlementTests
         unknown.Account=await cold.ReadLocalEntryAsync(unknown.Account.OwnerGuid,unknown.Account.Epoch,default);
         unknown.Assets=await cold.ReadAssetsAsync(unknown.Account,default);
         long revision=unknown.Assets.Revision;
-        Check.Equal(37L,unknown.Assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(unknown.Assets,LocalProgressionRules.DayKey(clock.Now)));
+        Check.Equal(37L,unknown.Assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(unknown.Assets,LocalProgressionRules.DayKey(clock.Now),dungeon));
         await Execute(unknown,Free(),rewards:gold,specialRewards:special,timeProvider:clock);
         Check.Equal(revision,unknown.Assets.Revision);Check.Equal(2,LocalItemRules.All(unknown.Assets).Length);
 
@@ -186,7 +196,7 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.ReadExpected(client,0,34,seq);await LocalEntryTests.ReadExpected(client,0,37,seq);
             var result=(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body;
             Check.Equal(285,result.Length);Check.Equal((byte)3,result[159]);
-            foreach(var row in new[]{(164,37U),(168,10313056U),(172,22U),(176,490023243U),(180,23U)})
+            foreach(var row in new[]{(164,37U),(168,material),(172,quantity),(176,golden),(180,goldenQuantity)})
                 Check.Equal(row.Item2,BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(row.Item1)));
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
             for(int attempt=0;attempt<2;attempt++)
@@ -194,16 +204,16 @@ internal static partial class LocalDungeonSettlementTests
                 await LocalEntryTests.Send(client,71,attempt==0?[0,0]:[0],seq);
                 Check.Bytes(EmptyCardVector(true,false),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
                 var update=new byte[360];update[1]=3;BinaryPrimitives.WriteUInt32LittleEndian(update.AsSpan(9),37);
-                SpecialRow(121,10313056,22).CopyTo(update,122);SpecialRow(122,490023243,23).CopyTo(update,241);
+                SpecialRow(121,material,quantity).CopyTo(update,122);SpecialRow(122,golden,goldenQuantity).CopyTo(update,241);
                 Check.Bytes(update,(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);
                 var bag=new byte[481];bag[3]=4;BinaryPrimitives.WriteUInt32LittleEndian(bag.AsSpan(11),37);
                 bag[124]=1;BinaryPrimitives.WriteUInt32LittleEndian(bag.AsSpan(126),1);
-                SpecialRow(121,10313056,22).CopyTo(bag,243);SpecialRow(122,490023243,23).CopyTo(bag,362);
+                SpecialRow(121,material,quantity).CopyTo(bag,243);SpecialRow(122,golden,goldenQuantity).CopyTo(bag,362);
                 Check.Bytes(bag,(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body);
-                Check.Bytes([1,2,225,245,5,5],(await LocalEntryTests.ReadExpected(client,0,1734,seq)).Body);
+                Check.Bytes(memory?Convert.FromHexString("0202E1F50506B1E1F50502"):[1,2,225,245,5,5],(await LocalEntryTests.ReadExpected(client,0,1734,seq)).Body);
                 seq++;
                 var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
-                Check.Equal(37L,assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(assets,LocalProgressionRules.DayKey(clock.Now)));
+                Check.Equal(37L,assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(assets,LocalProgressionRules.DayKey(clock.Now),dungeon));
                 if(attempt==0)
                 {
                     revision=assets.Revision;
@@ -215,7 +225,7 @@ internal static partial class LocalDungeonSettlementTests
             var saved=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
             var durable=await f.Store.ReadAssetsAsync(saved,deadline.Token);
             Check.Equal(revision,durable.Revision);Check.Equal(37L,durable.Gold);
-            Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(durable,LocalProgressionRules.DayKey(clock.Now)));
+            Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(durable,LocalProgressionRules.DayKey(clock.Now),dungeon));
         }
         finally
         {

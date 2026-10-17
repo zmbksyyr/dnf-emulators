@@ -13,31 +13,51 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
     ILocalDungeonPaidCardRewardCatalog ordinary) : ILocalDungeonPaidCardRewardCatalog
 {
     public const string Policy="LocalGhentResourcePremium/v1";
-    private sealed record Choice(uint Count,uint Weight);
+    public const string MemoryLandPolicy="LocalMemoryLandResourcePremium/v1";
+    private static string PolicyFor(uint dungeon)=>dungeon==LocalDungeonSpecialRewardRules.Ghent?Policy:MemoryLandPolicy;
+    private sealed record Choice(uint Count,uint Weight)
+    {
+        public uint Id {get;init;}=10312874;
+    }
     private sealed record Snapshot(string Hash,uint Chance,uint Cost,LocalItemTemplate Template,
-        ImmutableArray<Choice> Choices,ImmutableDictionary<byte,LocalDungeonDefinition> Definitions);
-    private Snapshot? _snapshot;
+        ImmutableArray<Choice> Choices,ImmutableDictionary<byte,LocalDungeonDefinition> Definitions)
+    {
+        public LocalItemTemplate? Crystal {get;init;}
+    }
+    private Snapshot? _snapshot,_memory;
     public string Hash=>_snapshot?.Hash??ordinary.Hash;
     public uint Chance=>_snapshot?.Chance??0;
     public uint Cost=>_snapshot?.Cost??0;
+    public uint MemoryLandCost=>_memory?.Cost??0;
     internal ImmutableArray<(uint Count,uint Weight)> Weights=>_snapshot?.Choices.Select(row=>(row.Count,row.Weight)).ToImmutableArray()??[];
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var prepared=definitions.Where(row=>row.Id==LocalDungeonSpecialRewardRules.Ghent).ToImmutableArray();
-        if(prepared.IsEmpty)return 0;
+        var all=definitions.ToImmutableArray();
+        var ghent=PrepareDungeon(all,LocalDungeonSpecialRewardRules.Ghent);
+        var memory=PrepareDungeon(all,LocalDungeonSpecialRewardRules.MemoryLand);
+        var templates=new[]{ghent,memory}.Where(source=>source is not null).SelectMany(source=>source!.Crystal is {} crystal
+            ?new[]{source.Template,crystal}:new[]{source.Template}).DistinctBy(template=>template.TemplateId).ToArray();
+        items!.Prepare(templates.Select(template=>template.TemplateId));
+        _snapshot=ghent;_memory=memory;return templates.Length;
+    }
+    private Snapshot? PrepareDungeon(ImmutableArray<LocalDungeonDefinition> definitions,uint dungeon)
+    {
+        var prepared=definitions.Where(row=>row.Id==dungeon).ToImmutableArray();
+        if(prepared.IsEmpty)return null;
         var provider=resources??throw new InvalidOperationException("Premium resources are absent");
         string special=provider.ReadText("etc/dungeonspecialreward.etc",1024*1024);
-        var row=PremiumRow(special);
-        var index=provider.ReadCommerceIndex("stackable");
+        var row=PremiumRow(special,dungeon);var index=provider.ReadCommerceIndex("stackable");
         string booster=provider.ReadText(index.Entries[row.Container],1024*1024);
-        var choices=BoosterRows(booster);
-        uint materialId=choices.Material;
-        string path=index.Entries[materialId],text=provider.ReadText(path,1024*1024);
-        var template=LocalPvfGiftItemTemplates.Parse(materialId,false,text,provider.Probe(path).Sha256,null);
-        _snapshot=Create(special,booster,template,prepared);
-        items!.Prepare([materialId]);
-        return 1;
+        var choices=BoosterRows(booster,dungeon);
+        LocalItemTemplate Read(uint id)
+        {
+            string path=index.Entries[id],text=provider.ReadText(path,1024*1024);
+            return LocalPvfGiftItemTemplates.Parse(id,false,text,provider.Probe(path).Sha256,null);
+        }
+        var template=Read(choices.Material);
+        var crystal=choices.Choices.Any(choice=>choice.Id==10312873)?Read(10312873):null;
+        return Create(special,booster,template,prepared,dungeon,crystal);
     }
     internal static LocalGhentPremiumCardRewardCatalog Parse(string special,string booster,LocalItemTemplate template,
         IEnumerable<LocalDungeonDefinition> definitions,ILocalDungeonPaidCardRewardCatalog ordinary)
@@ -45,8 +65,10 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
 
     public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
     {
-        if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Ghent)return ordinary.Plan(run,weightedKills);
-        var source=_snapshot??throw new InvalidOperationException("Ghent premium cards must be prepared before listening");
+        if(run.Definition is not {} current||!LocalDungeonSpecialRewardRules.Supported(current.Id))return ordinary.Plan(run,weightedKills);
+        string policy=PolicyFor(current.Id);
+        var source=(current.Id==LocalDungeonSpecialRewardRules.Ghent?_snapshot:_memory)
+            ??throw new InvalidOperationException("Dungeon premium cards must be prepared before listening");
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
             ||run.RewardLevel is <1 or >100||run.Definition is not {} definition
             ||!source.Definitions.TryGetValue(definition.MazeIndex,out var prepared)||!prepared.MatchesPreparedVariant(definition)
@@ -59,19 +81,19 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
             // Even a miss must retain the rule which decided not to create the
             // premium card. The result receipt still freezes the ordinary items.
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.Hash+"\n"+fallback.ResourceHash)));
-            return fallback with {Policy=Policy+";ordinary="+fallback.Policy,ResourceHash=hash};
+            return fallback with {Policy=policy+";ordinary="+fallback.Policy,ResourceHash=hash};
         }
         uint total=checked((uint)source.Choices.Sum(choice=>(long)choice.Weight));
-        uint ticket=random.Next(total),count=0;
+        uint ticket=random.Next(total),count=0,id=0;
         foreach(var choice in source.Choices)
         {
-            if(ticket<choice.Weight){count=choice.Count;break;}
+            if(ticket<choice.Weight){count=choice.Count;id=choice.Id;break;}
             ticket-=choice.Weight;
         }
         if(count==0)throw new InvalidDataException("Ghent premium booster draw is incomplete");
-        var grant=LocalGiftBoxRules.Grant(source.Template,count,DateTimeOffset.UnixEpoch);
+        var grant=LocalGiftBoxRules.Grant(id==source.Template.TemplateId?source.Template:source.Crystal??throw new InvalidDataException("Premium material was not prepared"),count,DateTimeOffset.UnixEpoch);
         var item=new LocalDungeonPaidCardItemReward(grant.Template,grant.Attributes,grant.Raw119,[]){StackCount=count};
-        var plan=new LocalDungeonPaidCardRewardPlan(Policy,source.Hash,source.Cost,0,[item]){Surprise=true};
+        var plan=new LocalDungeonPaidCardRewardPlan(policy,source.Hash,source.Cost,0,[item]){Surprise=true};
         LocalDungeonSettlementRules.ValidatePaidPlan(plan);return plan;
     }
     internal static bool Hit(uint ticket,uint chance)
@@ -79,38 +101,42 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
         if(ticket>=10000||chance>10000)throw new InvalidDataException("Premium chance is outside its reference table scale");
         return ticket<chance;
     }
-    private static Snapshot Create(string special,string booster,LocalItemTemplate template,ImmutableArray<LocalDungeonDefinition> definitions)
+    private static Snapshot Create(string special,string booster,LocalItemTemplate template,ImmutableArray<LocalDungeonDefinition> definitions,uint dungeon=LocalDungeonSpecialRewardRules.Ghent,LocalItemTemplate? crystal=null)
     {
-        var row=PremiumRow(special);var pool=BoosterRows(booster);
+        var row=PremiumRow(special,dungeon);var pool=BoosterRows(booster,dungeon);
         if(template.TemplateId!=pool.Material||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template)
             ||template.AccountCommonInventory||template.FateCollection||template.ResourceExpiration is not null
             ||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null
-            ||definitions.IsDefaultOrEmpty||definitions.Length>16||definitions.Any(definition=>definition.Id!=LocalDungeonSpecialRewardRules.Ghent
+            ||definitions.IsDefaultOrEmpty||definitions.Length>16||definitions.Any(definition=>definition.Id!=dungeon
                 ||definition.DisableClearReward||!definition.UsesOrdinaryRewards))
             throw new InvalidDataException("Ghent premium card requires complete ordinary material and dungeon qualifications");
         foreach(var choice in pool.Choices)
         {
-            var grant=LocalGiftBoxRules.Grant(template,choice.Count,DateTimeOffset.UnixEpoch);
-            if(!LocalItemRules.OrdinaryNew(new(Guid.Empty,template,choice.Count,0,template.FirstBagSlot,grant.Attributes,grant.Raw119,
+            var item=choice.Id==template.TemplateId?template:crystal??throw new InvalidDataException("Premium crystal is absent");
+            if(item.TemplateId!=choice.Id||!LocalItemRules.ValidTemplate(item)||item.Kind!=LocalItemKind.Stackable
+                ||item.AccountCommonInventory||item.FateCollection||item.ResourceExpiration is not null||item.RelativeLifetimeSeconds!=0
+                ||item.DailyDeletion||item.WeeklyDeletionDay is not null)throw new InvalidDataException("Unsupported premium material lifecycle");
+            var grant=LocalGiftBoxRules.Grant(item,choice.Count,DateTimeOffset.UnixEpoch);
+            if(!LocalItemRules.OrdinaryNew(new(Guid.Empty,item,choice.Count,0,item.FirstBagSlot,grant.Attributes,grant.Raw119,
                 grant.Detail.IsDefault?[]:grant.Detail)))
                 throw new InvalidDataException("Ghent premium reward is not an ordinary supported material");
         }
-        string identity=Policy+"\n"+special+"\n"+booster+"\n"+template.ResourceHash+"\n"
+        string identity=PolicyFor(dungeon)+"\n"+special+"\n"+booster+"\n"+template.ResourceHash+"\n"+(crystal is null?"":crystal.ResourceHash+"\n")
             +string.Join('\n',definitions.OrderBy(definition=>definition.MazeIndex).Select(definition=>definition.ResourceHash));
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),row.Chance,row.Cost,template,
-            pool.Choices,definitions.ToImmutableDictionary(definition=>definition.MazeIndex));
+            pool.Choices,definitions.ToImmutableDictionary(definition=>definition.MazeIndex)){Crystal=crystal};
     }
-    private static (uint Container,uint Chance,uint Cost) PremiumRow(string text)
+    private static (uint Container,uint Chance,uint Cost) PremiumRow(string text,uint dungeon=LocalDungeonSpecialRewardRules.Ghent)
     {
         var values=Numbers(LocalGameplayResourceText.Section(text,"dungeon premium card reward"));
         if(values.Length==0||values.Length>1024||values.Length%4!=0)
             throw new InvalidDataException("Premium reward table requires complete four-integer rows");
-        var rows=values.Chunk(4).Where(row=>row[0]==LocalDungeonSpecialRewardRules.Ghent).ToArray();
-        if(rows.Length!=1||rows[0][1]!=10313918||rows[0][2]>10000||rows[0][3]==0)
+        var rows=values.Chunk(4).Where(row=>row[0]==dungeon).ToArray();
+        if(rows.Length!=1||rows[0][1]!=(dungeon==LocalDungeonSpecialRewardRules.Ghent?10313918U:10313919U)||rows[0][2]>10000||rows[0][3]==0)
             throw new InvalidDataException("Ghent premium container chance or price is unsupported");
         return(rows[0][1],rows[0][2],rows[0][3]);
     }
-    private static (uint Material,ImmutableArray<Choice> Choices) BoosterRows(string text)
+    private static (uint Material,ImmutableArray<Choice> Choices) BoosterRows(string text,uint dungeon=LocalDungeonSpecialRewardRules.Ghent)
     {
         if(LocalGameplayResourceText.Section(text,"stackable type").Trim()!="`[booster]` 0")
             throw new InvalidDataException("Ghent premium container must be an ordinary booster");
@@ -124,9 +150,9 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
         uint material=values[1];var choices=ImmutableArray.CreateBuilder<Choice>();
         for(int at=1;at<values.Length;at+=3)
         {
-            if(values[at]!=10312874||values[at]!=material||values[at+1]==0||values[at+2] is 0 or >1000000)
+            if(values[at]!=10312874&&(dungeon!=LocalDungeonSpecialRewardRules.MemoryLand||values[at]!=10312873)||values[at+1]==0||values[at+2] is 0 or >1000000)
                 throw new InvalidDataException("Ghent premium booster has an unsupported reward or weight");
-            choices.Add(new(values[at+2],values[at+1]));
+            choices.Add(new(values[at+2],values[at+1]){Id=values[at]});
         }
         if(choices.Sum(choice=>(long)choice.Weight)>uint.MaxValue)
             throw new InvalidDataException("Premium booster total weight exceeds its supported scale");

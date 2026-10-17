@@ -18,6 +18,12 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Memory Land premium crystal actual SQL split merge rollback unknown COMMIT and cold replay preserve one payment",MemoryPremiumAtomic);
+        yield return("Memory Land premium real TCP native301 crystal quantity price and replay preserve one reward",MemoryPremiumTcp);
+        yield return("Memory Land special card three daily grants isolated counters cold replay and exact06 reset",MemorySpecialDaily);
+        yield return("Memory Land special card SQL rollback capacity and unknown COMMIT preserve entitlement",MemorySpecialFailures);
+        yield return("Memory Land special real TCP item tuples complete two-dungeon snapshot replay and cold recovery",MemorySpecialRecoveryTcp);
+        yield return("Memory Land remaining snapshot carries both independent dungeon rows and rejects duplicate identities",MemorySpecialWire);
         yield return("Ghent offline special credits preserve original claims cold persistence frozen empty cards and next-day reset",GhentSpecialCredits);
         yield return("Ghent offline special credits reject tampering duplicate operations and preserve SQL rollback unknown commit recovery",GhentSpecialCreditFailures);
         yield return("Ghent ordinary unowned death clears the room without kill rewards and preserves cold replay",GhentUnownedDeath);

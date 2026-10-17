@@ -39,11 +39,12 @@ public static class LocalDungeonSpecialRewardsModule
         var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
-        if(count.Limit==0)return;
+        if(count.Rows.IsEmpty)return;
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
             LocalDungeonSpecialRewardPackets.CountNotification,sequence,
-            LocalDungeonSpecialRewardPackets.GhentRemaining(count.Remaining)),token);
-        await context.RecordResultAsync("LocalGhentSpecialRewardCount",
-            $"Day={count.Day}; Used={count.Used}; Remaining={count.Remaining}; Limit={count.Limit}; UI=NOT_OBSERVED");
+            LocalDungeonSpecialRewardPackets.Remaining(count.Rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
+        foreach(var row in count.Rows)
+            await context.RecordResultAsync("LocalDungeonSpecialRewardCount",
+                $"Dungeon={row.Dungeon}; Day={count.Day}; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");
     }
 }

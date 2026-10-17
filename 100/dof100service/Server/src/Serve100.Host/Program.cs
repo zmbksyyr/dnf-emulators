@@ -412,6 +412,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 int specialItems=ghentSpecial.Prepare(nativeGhent.PreparedDefinitions());
                 log.LogInformation("LocalGhentSpecialRewardsReady Templates={Templates} DailyLimit={Limit} Hash={Hash} ClientUI=NOT_OBSERVED",
                     specialItems,ghentSpecial.GhentDailyLimit,ghentSpecial.Hash);
+                log.LogInformation("LocalMemoryLandSpecialRewardsReady DailyLimit={Limit} ClientUI=NOT_OBSERVED",
+                    ghentSpecial.DailyLimit(LocalDungeonSpecialRewardRules.MemoryLand));
             }
             if(ghentPremium is not null)
             {

@@ -13,10 +13,16 @@ public static class LocalDungeonSpecialRewardCredits
     public const string Version="local100-ghent-special-credit/v1";
     public static string Key(long day,byte slot)=>$"dungeon-special-credit:{LocalDungeonSpecialRewardRules.Ghent}:{day}:{slot}";
 
-    public static byte Limit(LocalAssetsSnapshot assets,long day,byte baseLimit)
+    public static byte Limit(LocalAssetsSnapshot assets,long day,byte baseLimit,uint dungeon=LocalDungeonSpecialRewardRules.Ghent)
     {
         if(day<20000101||baseLimit is 0 or >32)throw new InvalidDataException("Invalid special-credit day or base limit");
-        byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
+        byte used=LocalDungeonSpecialRewardRules.Used(assets,day,dungeon);
+        // Existing offline credits belong only to Ghent; they never raise another dungeon's limit.
+        if(dungeon!=LocalDungeonSpecialRewardRules.Ghent)
+        {
+            if(used>baseLimit)throw new InvalidDataException("Special claims exceed their resource allowance");
+            return baseLimit;
+        }
         int limit=baseLimit;bool gap=false;long previousRevision=0;var operations=new HashSet<Guid>();
         for(byte slot=1;slot<=32;slot++)
         {

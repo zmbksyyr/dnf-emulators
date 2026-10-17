@@ -8,8 +8,14 @@ public static class LocalDungeonSpecialRewardPackets
     // This is separate from the class1/1734 equipment acknowledgement.
     public const ushort CountNotification=1734;
     public static byte[] GhentRemaining(byte remaining)
+        =>Remaining([(100000002U,remaining)]);
+    public static byte[] Remaining(IReadOnlyList<(uint Dungeon,byte Remaining)> rows)
     {
-        if(remaining>32)throw new ProtocolException("Special reward remaining count exceeds its supported limit");
-        return new PacketWriter(6).U8(1).U32(100000002).U8(remaining).Bytes();
+        if(rows.Count is 0 or >2||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
+            ||rows.Any(row=>row.Dungeon is not (100000002 or 100000177)||row.Remaining>32))
+            throw new ProtocolException("Special reward remaining snapshot exceeds its supported limits");
+        var writer=new PacketWriter(1+5*rows.Count).U8((byte)rows.Count);
+        foreach(var row in rows)writer.U32(row.Dungeon).U8(row.Remaining);
+        return writer.Bytes();
     }
 }

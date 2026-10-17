@@ -235,13 +235,13 @@ public static class LocalDungeonSettlementRules
             if(result.PaidCardReward is {} paid)
             {
                 ValidatePaidPlan(paid);
-                if(paid.Surprise&&run.Definition?.Id!=LocalDungeonSpecialRewardRules.Ghent)
+                if(paid.Surprise&&run.Definition?.Id!=PremiumDungeon(paid))
                     throw new InvalidDataException("Ghent surprise card belongs to a different dungeon");
             }
             if(result.SpecialReward is {} special)
             {
                 LocalDungeonSpecialRewardRules.Validate(special);
-                if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Ghent||result.FreeCardReward is null)
+                if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Dungeon(special)||result.FreeCardReward is null)
                     throw new InvalidDataException("Special-card qualification belongs to a different dungeon");
             }
             if((run.Definition is not {} definition||definition.DisableClearReward||!definition.UsesOrdinaryRewards)
@@ -268,11 +268,17 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Free-card claim conflicts with its original committed reward");
         LocalDungeonSpecialRewardRules.ValidateGrants(result.SpecialReward,previous.Grants);
         if(result.SpecialReward is {Ordinal:>0} special
-            &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal),out var counter)
+            &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(special)),out var counter)
                 ||!LocalItemRules.SameReceipt(previous with {Key=counter.Key},counter)))
             throw new InvalidDataException("Free-card special rewards lack their jointly committed daily ordinal");
         return true;
     }
+    public static uint PremiumDungeon(LocalDungeonPaidCardRewardPlan reward)=>reward.Policy switch
+    {
+        "LocalGhentResourcePremium/v1"=>LocalDungeonSpecialRewardRules.Ghent,
+        "LocalMemoryLandResourcePremium/v1"=>LocalDungeonSpecialRewardRules.MemoryLand,
+        _=>0
+    };
     public static void ValidatePaidPlan(LocalDungeonPaidCardRewardPlan reward)
     {
         if(string.IsNullOrWhiteSpace(reward.Policy) || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64}
@@ -283,7 +289,7 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Frozen paid-card reward or no-charge unsupported plan is invalid");
         if(reward.Items.Any(item=>item is null||item.Template is null))
             throw new InvalidDataException("Paid-card item qualification is absent");
-        if(reward.Surprise&&(reward.Policy!="LocalGhentResourcePremium/v1"||reward.UnavailableReason is not null
+        if(reward.Surprise&&(PremiumDungeon(reward)==0||reward.UnavailableReason is not null
             ||reward.Gold!=0||reward.Items.Length!=1||reward.Items[0].Template.Kind!=LocalItemKind.Stackable))
             throw new InvalidDataException("Ghent surprise card requires one complete material reward");
         foreach(var item in reward.Items)
@@ -470,7 +476,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     if(result.PaidCardReward is {} paidPlan)
                     {
                         LocalDungeonSettlementRules.ValidatePaidPlan(paidPlan);
-                        if(paidPlan.Surprise&&run.Definition.Id!=LocalDungeonSpecialRewardRules.Ghent)
+                        if(paidPlan.Surprise&&run.Definition.Id!=LocalDungeonSettlementRules.PremiumDungeon(paidPlan))
                             throw new InvalidDataException("Surprise-card planning belongs to a different dungeon");
                     }
                     if(result.SpecialReward is {} specialPlan)LocalDungeonSpecialRewardRules.Validate(specialPlan);
@@ -582,8 +588,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(result.SpecialReward is {} special)
         {
             LocalDungeonSpecialRewardRules.Validate(special);
-            byte used=LocalDungeonSpecialRewardRules.Used(assets,special.Day);
-            if(specialRewards is null||special.Limit>LocalDungeonSpecialRewardCredits.Limit(assets,special.Day,specialRewards.GhentDailyLimit))
+            uint dungeon=LocalDungeonSpecialRewardRules.Dungeon(special);
+            byte used=LocalDungeonSpecialRewardRules.Used(assets,special.Day,dungeon);
+            if(specialRewards is null||special.Limit>LocalDungeonSpecialRewardCredits.Limit(assets,special.Day,specialRewards.DailyLimit(dungeon),dungeon))
                 throw new InvalidDataException("Special-card frozen limit lacks its original or explicit additional allowance");
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
@@ -591,7 +598,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var planned=LocalAssetMutations.PlanChange(account,assets,[],LocalDungeonSpecialRewardRules.Grants(result.SpecialReward),new(Gold:reward.Gold),receipt);
         if(result.SpecialReward is {Ordinal:>0} grantedSpecial)
             planned=LocalAssetMutations.PlanChange(account,planned,[],[],new(),
-                receipt with {Key=LocalDungeonSpecialRewardRules.Key(grantedSpecial.Day,grantedSpecial.Ordinal)});
+                receipt with {Key=LocalDungeonSpecialRewardRules.Key(grantedSpecial.Day,grantedSpecial.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(grantedSpecial))});
         var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
         try
         {

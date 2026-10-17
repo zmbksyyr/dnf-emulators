@@ -112,8 +112,8 @@ public static class LocalDungeonSettlementModule
                             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
                             if(outcome.Receipt.SpecialReward is not null)await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
                             if(outcome.Receipt.SpecialReward is {} special)
-                                await context.RecordResultAsync("LocalGhentSpecialRewardClaim",
-                                    $"Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day)}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
+                                await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
+                                    $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
                         }
                         break;
                     case LocalDungeonSettlementStatus.EmptyPaidCard:

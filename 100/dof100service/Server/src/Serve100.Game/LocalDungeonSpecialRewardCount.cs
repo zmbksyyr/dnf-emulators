@@ -3,8 +3,13 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalDungeonSpecialRewardCountCommand : SessionCommand;
+public sealed record LocalDungeonSpecialRewardCountRow(uint Dungeon,byte Used,byte Limit)
+{
+    public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
+}
 public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,byte Limit) : IModuleOutcome
 {
+    public ImmutableArray<LocalDungeonSpecialRewardCountRow> Rows {get;init;}=[];
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
     public string Status=>"Current";
     public ImmutableArray<IModuleState> StateChanges=>[];
@@ -21,15 +26,18 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         if(account is null||!LocalEntryRules.Owns(account,context.SessionId)
             ||account.Selected is not {Gameplay.Initialized:true})throw new LocalEntryLeaseException();
-        byte limit=catalog.GhentDailyLimit;
-        // A resource catalog without an admitted Ghent definition has no projection.
-        if(limit==0)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
-        if(limit>32)throw new InvalidDataException("Ghent count exceeds its supported daily limit");
+        var limits=catalog.DailyLimits;
+        if(limits.IsEmpty)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
+        if(limits.Length>2||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
+            ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)||row.Limit is 0 or >32))
+            throw new InvalidDataException("Special count lacks its bounded prepared dungeon limits");
         var assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
         LocalAssetsRules.Validate(assets,account);
         long day=LocalProgressionRules.DayKey(_time.GetUtcNow());
-        byte used=LocalDungeonSpecialRewardRules.Used(assets,day);
-        limit=LocalDungeonSpecialRewardCredits.Limit(assets,day,limit);
-        return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,used,limit));
+        var rows=limits.OrderBy(row=>row.Dungeon).Select(row=>new LocalDungeonSpecialRewardCountRow(row.Dungeon,
+            LocalDungeonSpecialRewardRules.Used(assets,day,row.Dungeon),
+            LocalDungeonSpecialRewardCredits.Limit(assets,day,row.Limit,row.Dungeon))).ToImmutableArray();
+        var first=rows[0];
+        return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,first.Used,first.Limit){Rows=rows});
     }
 }

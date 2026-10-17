@@ -7,7 +7,7 @@ namespace Serve100.Tests;
 
 internal static partial class MainlineDungeonResourceTests
 {
-    private static Task GhentSpecialSource()
+    private static async Task GhentSpecialSource()
     {
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
@@ -96,7 +96,7 @@ internal static partial class MainlineDungeonResourceTests
                 Policy=LocalDungeonSpecialRewardRules.Policy,special.Hash,ClientUI="NOT_OBSERVED"});
         }
         var premium=new LocalGhentPremiumCardRewardCatalog(resources,items,new GhentPremiumFallback());
-        Check.Equal(1,premium.Prepare(definitions));Check.Equal(500U,premium.Chance);Check.Equal(50000U,premium.Cost);
+        Check.Equal(2,premium.Prepare(definitions));Check.Equal(500U,premium.Chance);Check.Equal(50000U,premium.Cost);
         Check.True(premium.Weights.SequenceEqual(new[]{(2U,60000U),(3U,35000U),(4U,5000U)}));
         foreach(byte difficulty in new byte[]{0,1})
         {
@@ -112,10 +112,13 @@ internal static partial class MainlineDungeonResourceTests
             }
             Check.True(found);
         }
+        MemorySpecialSource(dungeons,special,premium);
+        var actualGold=new LocalDungeonCardRewardCatalog(resources);actualGold.Prepare();
+        await LocalDungeonSettlementTests.MemoryResourceSettlement(dungeons,special,premium,actualGold);
         evidence.Add(new{PremiumChance=premium.Chance,PremiumCost=premium.Cost,PremiumWeights=premium.Weights,PremiumHash=premium.Hash,
             ProbabilityEvidence="Matching reference's four-column premium table uses ticket0..9999; not ground creation-rate semantics",ClientUI="NOT_OBSERVED"});
         File.WriteAllText(Path.Combine(Program.Work,"ghent-special-resource-evidence.json"),JsonSerializer.Serialize(evidence,new JsonSerializerOptions{WriteIndented=true}));
-        return Task.CompletedTask;
+
     }
     private sealed class GhentPremiumFallback:ILocalDungeonPaidCardRewardCatalog
     {

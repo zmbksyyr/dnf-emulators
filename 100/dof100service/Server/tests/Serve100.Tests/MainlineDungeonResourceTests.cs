@@ -52,7 +52,7 @@ internal static partial class MainlineDungeonResourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return("Actual Ghent special rewards material quantities difficulty weights job pools and frozen replay",GhentSpecialSource);
+        yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
     }
     private static Task MapNames()
