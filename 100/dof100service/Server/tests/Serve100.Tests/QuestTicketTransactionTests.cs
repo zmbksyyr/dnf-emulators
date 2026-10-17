@@ -32,7 +32,7 @@ internal static class QuestTicketTransactionTests
     }
     private sealed class Towns:ILocalTownRoutes
     {
-        public bool IsRoom(ushort town,ushort area)=>false;
+        public bool IsRoom(ushort town,ushort area)=>town==38&&area==1;
         public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)=>true;
         public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
         public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
@@ -123,6 +123,7 @@ internal static class QuestTicketTransactionTests
     private static async Task Lifecycle()
     {
         var f=await Fixture.Create();await f.F.Apply(new LocalQuestAcceptCommand(QuestId),LocalGameplayStatus.Accepted);
+        await f.F.Position(38,1,450,234); // Village-only tickets also work inside Seria's room.
         Check.True(f.F.Account.Selected!.Gameplay.Quests.Active.ContainsKey(QuestId));var before=f.F.Assets;
         var experience=f.F.Account.Selected.Gameplay.Progression.Experience;long revision=f.F.Account.Selected.Revision;
         await f.Use(LocalQuestTicketStatus.Used);
@@ -170,6 +171,13 @@ internal static class QuestTicketTransactionTests
         {await f.Use(LocalQuestTicketStatus.Rejected,request);await f.Unchanged(original,assets);}
         var ticket=f.Ticket;f.Ticket=ticket with {MinimumLevel=100};await f.Use(LocalQuestTicketStatus.Rejected);f.Ticket=ticket;
         await f.Unchanged(original,assets);
+        f.Ticket=ticket with {UsablePlaces=["seria room"]};
+        await f.Use(LocalQuestTicketStatus.Rejected);await f.Unchanged(original,assets);f.Ticket=ticket;
+        var loading=f.Context();var account=f.F.Account with {Phase=LocalEntryPhase.TownLoading};
+        loading=loading with {Snapshot=loading.Snapshot with {Modules=loading.Snapshot.Modules!.SetItem(typeof(LocalAccountSnapshot),account)}};
+        var notReady=await f.Executor.ExecuteAsync(f.Request,loading,default);
+        Check.Equal(LocalQuestTicketStatus.Rejected,((LocalQuestTicketOutcome)notReady.Outcome!).Result);
+        Check.True(notReady.Prepared is null);await f.Unchanged(original,assets);
         using(var canceled=new CancellationTokenSource())
         {canceled.Cancel();await Check.ThrowsAsync<OperationCanceledException>(async()=>await f.Executor.ExecuteAsync(f.Request,f.Context(),canceled.Token));}
         await f.Unchanged(original,assets);

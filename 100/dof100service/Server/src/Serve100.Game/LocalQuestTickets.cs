@@ -126,7 +126,11 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
             ||c.Gameplay.QuestTicketCooldowns.GetValueOrDefault(ticket.TemplateId)>now)
             throw new InvalidDataException(ticket.UnsupportedReason??"Quest ticket source, level, job, expiry or cooldown is not qualified");
         bool room=towns.IsRoom(c.Town,c.Area);
-        if(!ticket.UsablePlaces.IsEmpty&&!ticket.UsablePlaces.Contains(room?"seria room":"village"))
+        // Native ticket use in Seria's room accepts village-only resources too.
+        // Room is a town subtype, not an alternative to village; an explicit
+        // seria-room-only resource must still reject outdoor use.
+        if(!ticket.UsablePlaces.IsEmpty&&!ticket.UsablePlaces.Contains("village")
+            &&!(room&&ticket.UsablePlaces.Contains("seria room")))
             throw new InvalidDataException("Quest ticket cannot be used in this town scene");
     }
 }
