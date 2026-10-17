@@ -115,8 +115,25 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         }
         if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
-            && context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
-            return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
+            && context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement && settlement.Current(account,run))
+        {
+            if(command is not LocalPlayerDeathCommand lateDeath)
+                return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
+            if(lateDeath.RelatedActor!=0 && lateDeath.RelatedActor!=account.Selected!.Id)
+                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+            // Native C40 may arrive after C117/C46 when a remaining attack kills
+            // the local player. Preserve the committed clear and card plans;
+            // ignoring this report grants no death, revival or reward fact.
+            // Re-read even a cached snapshot to fence a replaced durable owner.
+            assets=await store.ReadAssetsAsync(account,token);
+            try
+            {
+                var entry=LocalDungeonSettlementRules.ReadEntry(account,assets,run);
+                if(settlement.ResultSent)LocalDungeonSettlementRules.ReadResult(assets,run,entry);
+            }
+            catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
+        }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
             return Result(LocalRevivalStatus.Ignored);

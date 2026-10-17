@@ -83,13 +83,18 @@ internal static partial class LocalDungeonSettlementTests
             await server.StartAsync(deadline.Token);await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
             bootstrap.Fixture=f;bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,
                 new LocalRevivalExecutor(f.Store,new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters())),free,paid);
-            await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort seq=1;
+            // Install the already committed entry as well as its run/account.
+            await owner.SubmitAsync(new SyntheticRetryBootstrapCommand(),deadline.Token);ushort seq=1;
+            // Synthetic native C40 races the already committed C117 entry.
+            // C46 must still complete over the same real socket.
+            await LocalEntryTests.Send(client,40,[0x23,0x01,0x56,0x04,0,0],seq++);
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
             await LocalEntryTests.ReadExpected(client,0,34,seq);await LocalEntryTests.ReadExpected(client,0,37,seq);
             var result=(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body;
             Check.Equal(50000U,BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(175)));
             Check.Bytes([], (await LocalEntryTests.ReadExpected(client,0,301,seq)).Body);
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
+            await LocalEntryTests.Send(client,40,[0x23,0x01,0x56,0x04,0,0],seq++);
             await LocalEntryTests.Send(client,70,[],seq);await LocalEntryTests.ReadExpected(client,1,70,seq);seq++;
             for(int repeat=0;repeat<2;repeat++)
             {
@@ -106,6 +111,8 @@ internal static partial class LocalDungeonSettlementTests
                 await LocalEntryTests.ReadExpected(client,0,13,seq);seq++;
                 var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(50000L,assets.Gold);
                 Check.Equal(3U,LocalItemRules.All(assets).Single().Count);
+                await LocalEntryTests.Send(client,40,[0x23,0x01,0x56,0x04,0,0],seq++);
+                await LocalEntryTests.Send(client,70,[],seq);await LocalEntryTests.ReadExpected(client,1,70,seq);seq++;
             }
             Check.Equal(1,paid.Calls.Count);
         }

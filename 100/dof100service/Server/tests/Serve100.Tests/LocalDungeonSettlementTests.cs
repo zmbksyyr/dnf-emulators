@@ -24,7 +24,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Ghent ordinary unowned death source guards real SQL rollback and unknown COMMIT preserve facts",GhentUnownedFailures);
         yield return("Ghent ordinary unowned death real TCP zero reward removal and heartbeat permit the next room",GhentUnownedTcp);
         yield return("Ghent premium material split merge SQL rollback quantity receipt and cold replay preserve one payment",GhentPremiumAtomic);
-        yield return("Ghent premium real TCP native301 price quantity bag update and replay preserve one reward",GhentPremiumTcp);
+        yield return("Ghent premium real TCP late player death native301 price quantity bag update and replay preserve one reward",GhentPremiumTcp);
+        yield return("Dungeon settlement late player death preserves committed cards and rejects forged proof and stale owner",LateSettlementDeath);
         yield return("Ghent special card six daily atomic grants exact replay saved ordinals and next-day reset",GhentSpecialDaily);
         yield return("Ghent special card actual SQL rollback and full material bag preserve gold items and daily entitlement",GhentSpecialFailures);
         yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
