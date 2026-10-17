@@ -3,7 +3,10 @@ using System.Collections.Immutable;
 namespace Serve100.Game;
 
 public sealed record LocalQuestTicketCompletion(LocalCharacter Character,ImmutableArray<ushort> Completed,
-    long Gold,ImmutableArray<LocalQuestItemRequirement> Titles);
+    long Gold,ImmutableArray<LocalQuestItemRequirement> Titles)
+{
+    public ImmutableArray<LocalQuestItemRequirement> FunctionalItems {get;init;}=[];
+}
 
 /// <summary>Pure ticket policy over frozen quest metadata. Ordinary objectives,
 /// material debits, experience and ordinary item rewards are deliberately absent.</summary>
@@ -37,6 +40,26 @@ public static class LocalQuestTicketRules
 
     public static LocalQuestTicketCompletion Complete(LocalCharacter character,LocalQuestTicketDefinition ticket,
         ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog skills,CancellationToken token=default)
+        =>Plan(character,ticket,definitions,skills,token);
+
+    // Action130 uses these existing IDs in N21 before it will send the use request.
+    // The eligibility-only plan shares completion qualification, without applying
+    // skill refunds or publishing its tentative character. It never accepts a quest.
+    public static IEnumerable<ushort> DplCandidates(LocalCharacter character,ILocalQuestTicketCatalog catalog)
+    {
+        foreach(uint id in new uint[]{490016733,490016791})
+        {
+            var ticket=new LocalQuestTicketDefinition(id,LocalQuestTicketKind.AnyQuest,"",id==490016733?(byte)50:(byte)100,
+                255,ushort.MaxValue,[],0,id==490016733?[6225,6226,6227,6228,6229,8725,8726]:[6410,6411,6412,6413],false,130);
+            LocalQuestTicketCompletion plan;
+            try{plan=Plan(character,ticket,catalog.TicketQuests,null,default);}
+            catch(InvalidDataException){continue;}
+            foreach(ushort quest in plan.Completed)yield return quest;
+        }
+    }
+
+    private static LocalQuestTicketCompletion Plan(LocalCharacter character,LocalQuestTicketDefinition ticket,
+        ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog? skills,CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if(!character.Gameplay.Initialized||character.Job>15||character.Level==0
@@ -57,7 +80,7 @@ public static class LocalQuestTicketRules
         {
             int branch=character.Gameplay.Progression.GrowType&15;
             if(character.Gameplay.Progression.GrowType>>4!=stage-1||character.Level<(stage==1?50:stage==2?75:100)
-                ||(character.Job is 9 or 10?branch!=0:branch==0||!skills.SupportsBranch(character.Job,(byte)branch)))
+                ||(character.Job is 9 or 10?branch!=0:branch==0||skills is null||!skills.SupportsBranch(character.Job,(byte)branch)))
                 throw new InvalidDataException("Awakening ticket requires the immediately preceding supported stage");
         }
         // These resources contain no target IDs and their text does not establish
@@ -78,6 +101,13 @@ public static class LocalQuestTicketRules
             epicCap=Math.Min(character.Level,ticket.Arguments[0]==75?74:checked((int)ticket.Arguments[0]));
         }
         var catalog=definitions.ToDictionary(q=>q.Id);
+        // This PVF retired6410..6412 but retained6413 as the upper-stage flag,
+        // skill-discount effect and scroll reward. Do not fabricate the retired
+        // quests or clear the replacement story12313. The latter collides with6413.
+        bool legacyUpper=ticket.Kind==LocalQuestTicketKind.AnyQuest&&ticket.TemplateId==490016791
+            &&ticket.Arguments.SequenceEqual(new uint[]{6410,6411,6412,6413})
+            &&!catalog.ContainsKey(6410)&&!catalog.ContainsKey(6411)&&!catalog.ContainsKey(6412)
+            &&catalog.GetValueOrDefault((ushort)6413) is {LegacyUpperAwakening:true};
         var explicitIds=ticket.Kind==LocalQuestTicketKind.AnyQuest?ticket.Arguments.Select(id=>(ushort)id).ToHashSet():[];
         bool Scope(LocalQuestTicketQuestDefinition q)=>ticket.Kind switch
         {
@@ -144,7 +174,7 @@ public static class LocalQuestTicketRules
                 return "Quest ticket target collides with an active or completed choice";
             if(q.Answers.Any(a=>c.Gameplay.Quests.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1))
                 return "Quest ticket target answer branch does not match";
-            if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>Prerequisite(c,id))))
+            if(!(legacyUpper&&q.Id==6413)&&!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>Prerequisite(c,id))))
                 return "Quest ticket prerequisite is not cleared";
             if(!nested&&q.Parent!=0)
             {
@@ -195,8 +225,11 @@ public static class LocalQuestTicketRules
             }
             byte grow=q.AwakeningAward is null?next.Gameplay.Progression.GrowType:LocalQuestAdvancement.RewardGrowType(next,Advancement(q));
             var profile=next.Gameplay with {Quests=next.Gameplay.Quests with {Cleared=cleared,Active=active}};
-            if(grow!=profile.Progression.GrowType)profile=LocalSkillsRules.Advance(next.Job,next.Level,profile,grow,skills);
-            if(!q.SkillEffects.IsEmpty)profile=LocalSkillsRules.ApplyQuestEffects(next.Job,next.Level,next.Gameplay,profile,q.SkillEffects,skills);
+            if(skills is not null)
+            {
+                if(grow!=profile.Progression.GrowType)profile=LocalSkillsRules.Advance(next.Job,next.Level,profile,grow,skills);
+                if(!q.SkillEffects.IsEmpty)profile=LocalSkillsRules.ApplyQuestEffects(next.Job,next.Level,next.Gameplay,profile,q.SkillEffects,skills);
+            }
             after=next with {Gameplay=profile};planned.Add(q);visiting.Remove(q.Id);return true;
         }
 
@@ -245,7 +278,8 @@ public static class LocalQuestTicketRules
                     throw new InvalidDataException("Explicit quest ticket includes an unsupported matching target");
             }
         return new(current,completed.Distinct().Order().ToImmutableArray(),gold,
-            titles.OrderBy(p=>p.Key).Select(p=>new LocalQuestItemRequirement(p.Key,p.Value)).ToImmutableArray());
+            titles.OrderBy(p=>p.Key).Select(p=>new LocalQuestItemRequirement(p.Key,p.Value)).ToImmutableArray())
+            {FunctionalItems=legacyUpper&&completed.Contains(6413)?catalog[6413].Rewards:[]};
     }
 
     private static LocalQuestDefinition Advancement(LocalQuestTicketQuestDefinition q)=>new(q.Id,LocalQuestKind.MeetNpc,-1,[],q.Hash,

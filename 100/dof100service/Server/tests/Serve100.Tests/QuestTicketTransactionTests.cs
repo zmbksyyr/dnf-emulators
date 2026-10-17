@@ -16,6 +16,7 @@ internal static class QuestTicketTransactionTests
         yield return("Quest ticket SQLite preview is readonly and gold or title-only awards share the source transaction",AwardsAndPreview);
         yield return("Quest ticket SQLite qualification discard and SQL failure preserve the complete prior state",RejectionsAndRollback);
         yield return("Quest ticket uncertain SQLite COMMIT retires the owner and recovers only actual persisted facts",UnknownCommit);
+        yield return("DPL upper coupon SQLite scroll and flag commit together rollback bag-full replay and reconnect",UpperScroll);
     }
 
     private sealed class Catalog(ImmutableArray<LocalQuestTicketQuestDefinition> quests):ILocalQuestTicketCatalog
@@ -24,7 +25,8 @@ internal static class QuestTicketTransactionTests
     {
         public LocalItemTemplate? Get(uint id)=>id switch
         {
-            TicketId=>new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash){PvfGiftItem=true},
+            TicketId or 490016791=>new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash){PvfGiftItem=true},
+            10313702=>new(id,LocalItemKind.Stackable,177,232,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash),
             TitleId=>new(id,LocalItemKind.Equipment,9,64,13,1,45,1,ushort.MaxValue,Hash){WornSlotIsNative=true},
             OrdinaryRewardId=>new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash),
             _=>null
@@ -94,12 +96,12 @@ internal static class QuestTicketTransactionTests
         }
         public async Task Use(LocalQuestTicketStatus expected,LocalQuestTicketCommand? request=null)
             =>Check.Equal(expected,((LocalQuestTicketOutcome)await Apply(request??Request)).Result);
-        public uint SourceCount=>LocalItemRules.All(F.Assets).Where(row=>row.Template.TemplateId==TicketId).Aggregate(0u,(sum,row)=>sum+row.Count);
+        public uint SourceCount=>LocalItemRules.All(F.Assets).Where(row=>row.Template.TemplateId==Ticket.TemplateId).Aggregate(0u,(sum,row)=>sum+row.Count);
         public async Task Unchanged(string facts,LocalAssetsSnapshot assets)
         {
             Check.Equal(facts,F.Facts());Check.True(LocalItemRules.SameAssets(assets,await F.Store.ReadAssetsAsync(F.Account,default)));
         }
-        public static async Task<Fixture> Create(LocalQuestTicketKind kind=LocalQuestTicketKind.AnyQuest,Guid? owner=null)
+        public static async Task<Fixture> Create(LocalQuestTicketKind kind=LocalQuestTicketKind.AnyQuest,Guid? owner=null,bool upper=false)
         {
             string grade=kind==LocalQuestTicketKind.Achievement?"achievement":"side";
             var ordinary=LocalQuestCatalog.Parse(QuestId,LocalGameplayRulesTests.MeetNpc.Replace("`[normal]`",$"`[{grade}]`",StringComparison.Ordinal)
@@ -110,14 +112,46 @@ internal static class QuestTicketTransactionTests
             if(kind==LocalQuestTicketKind.Achievement)definition=definition with {RewardType="item",TitleRewards=[TitleId],
                 Rewards=[new(TitleId,1),new(OrdinaryRewardId,7)],RewardRows=[new(new(TitleId,1)),new(new(OrdinaryRewardId,7))]};
             var f=await QuestCinematicTests.Fixture.Create("ticket-"+kind,owner,new LocalGameplayRulesTests.QuestCatalog(ordinary));
-            var source=new Items().Get(TicketId)!;
+            uint itemId=upper?490016791:TicketId;
+            if(upper)
+            {
+                var c=f.Account.Selected!;
+                await f.Save(c with {Level=100,Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {GrowType=0x21}}});
+                definition=definition with {Id=6413,MinimumLevel=100,MaximumLevel=255,LegacyUpperAwakening=true,AdvancementChain=4,
+                    Required=[[6412]],Collisions=[12313],ProhibitedFlags=["exposed by npc"],Rewards=[new(10313702,1)]};
+            }
+            var source=new Items().Get(itemId)!;
             var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(source,2,new(0,0)));
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             uint action=kind switch {LocalQuestTicketKind.Quest=>77u,LocalQuestTicketKind.Achievement=>99u,_=>130u};
-            return new(){F=f,Quest=definition,Faults=new(f.Store),Ticket=new(TicketId,kind,Hash,1,255,ushort.MaxValue,["village"],1000,
-                kind==LocalQuestTicketKind.AnyQuest?[QuestId]:[],false,action)};
+            return new(){F=f,Quest=definition,Faults=new(f.Store),Ticket=new(itemId,kind,Hash,1,255,ushort.MaxValue,["village"],1000,
+                upper?[6410,6411,6412,6413]:kind==LocalQuestTicketKind.AnyQuest?[QuestId]:[],false,action)};
         }
+    }
+
+    private static async Task UpperScroll()
+    {
+        var f=await Fixture.Create(upper:true);var before=f.F.Assets;string original=f.F.Facts();
+        f.F.Sql("CREATE TRIGGER reject_upper_scroll BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'upper scroll rollback'); END");
+        try{await f.Use(LocalQuestTicketStatus.PersistenceFailure);await f.Unchanged(original,before);}
+        finally{f.F.Sql("DROP TRIGGER reject_upper_scroll");}
+        await f.Use(LocalQuestTicketStatus.Used);
+        Check.Equal(1u,f.SourceCount);Check.Equal((byte)1,f.F.Account.Selected!.Gameplay.Quests.Cleared[6413]);
+        Check.True(!f.F.Account.Selected.Gameplay.Quests.Cleared.ContainsKey(12313));
+        Check.Equal((byte)0x21,f.F.Account.Selected.Gameplay.Progression.GrowType);
+        var scroll=LocalItemRules.All(f.F.Assets).Single(i=>i.Template.TemplateId==10313702);Check.Equal(1u,scroll.Count);
+        var saved=f.F.Assets;string committed=f.F.Facts();await f.Use(LocalQuestTicketStatus.Replay);await f.Unchanged(committed,saved);
+        await f.F.Reconnect(Guid.NewGuid());f.Replay=null;f.Now+=1000;
+        await f.Use(LocalQuestTicketStatus.Rejected);Check.Equal(1u,f.SourceCount);
+        Check.True(LocalItemRules.All(f.F.Assets).Any(i=>LocalItemRules.Same(i,scroll)));
+        var full=await Fixture.Create(upper:true);
+        Check.Equal((ushort)0,full.F.Assets.BagExpansion);
+        var grant=LocalAssetsRules.PlanGrant(full.F.Account,full.F.Assets,new LocalAssetGrant(new Items().Get(10313702)!,3200,new(0,0)));
+        using(var write=await full.F.Store.PrepareGameplayChangeAsync(full.F.Account,full.F.Assets,full.F.Account.Selected!,grant,default))
+        {write.Commit();full.F.Account=write.ProposedAccount;full.F.Assets=write.ProposedAssets;}
+        original=full.F.Facts();before=full.F.Assets;await full.Use(LocalQuestTicketStatus.Rejected);await full.Unchanged(original,before);
+        Check.Equal(2u,full.SourceCount);
     }
 
     private static async Task Lifecycle()

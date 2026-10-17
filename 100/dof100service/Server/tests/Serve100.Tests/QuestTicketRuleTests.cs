@@ -16,6 +16,7 @@ internal static class QuestTicketRuleTests
         yield return("Quest ticket awakening requires ordered stages and applies free skills and quest SP effects",Awakening);
         yield return("Quest ticket unsupported exact targets reject atomically while broad targets remain bounded",Unsupported);
         yield return("Equipment slot manual candidates preserve level prerequisite branch collision and unsupported boundaries",SlotCandidates);
+        yield return("DPL upper coupon restores only the retired upper-stage endpoint and functional scroll",DplUpper);
     }
 
     private static LocalCharacter Character(byte level=100,byte packed=1)=>new(1,0,"TICKET",0,level,1,0,
@@ -30,6 +31,32 @@ internal static class QuestTicketRuleTests
 
     private sealed class VisibilityCatalog(params LocalQuestTicketQuestDefinition[] rows):ILocalQuestTicketCatalog
     {public ImmutableArray<LocalQuestTicketQuestDefinition> TicketQuests=>rows.ToImmutableArray();}
+    private static Task DplUpper()
+    {
+        var q=Quest(6413,100,"achievement") with {LegacyUpperAwakening=true,AdvancementChain=4,
+            Required=[[6412]],Collisions=[12313],ProhibitedFlags=["exposed by npc"],Rewards=[new(10313702,1)]};
+        var ticket=Ticket(LocalQuestTicketKind.AnyQuest,6410,6411,6412,6413) with {TemplateId=490016791,MinimumLevel=100};
+        var c=Character(100,0x21);var result=Complete(c,ticket,q);
+        Check.True(result.Completed.SequenceEqual(new ushort[]{6413}));
+        Check.Equal(new LocalQuestItemRequirement(10313702,1),result.FunctionalItems.Single());
+        Check.True(result.Titles.IsEmpty);Check.Equal(0L,result.Gold);Check.Equal(c.Gameplay.Progression,result.Character.Gameplay.Progression);
+        Check.True(LocalQuestTicketRules.DplCandidates(c,new VisibilityCatalog(q)).SequenceEqual(new ushort[]{6413}));
+        Check.True(!LocalQuestTicketRules.DplCandidates(result.Character,new VisibilityCatalog(q)).Any());
+        Check.Throws<InvalidDataException>(()=>Complete(result.Character,ticket,q));
+        foreach(var actor in new[]{Character(99,0x21),Character(100,1),Character(100,0x11),Character(100,0x31),
+            c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Add(12313,1)}}},
+            c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Add(12313,new(Hash,[1],ImmutableHashSet<string>.Empty))}}}})
+        {
+            Check.Throws<InvalidDataException>(()=>Complete(actor,ticket,q));
+            Check.True(!LocalQuestTicketRules.DplCandidates(actor,new VisibilityCatalog(q)).Any());
+        }
+        Check.Throws<InvalidDataException>(()=>Complete(c,ticket,q with {LegacyUpperAwakening=false}));
+        Check.Throws<InvalidDataException>(()=>Complete(c,ticket with {TemplateId=123},q));
+        Check.Throws<InvalidDataException>(()=>Complete(c,ticket with {Arguments=[6413]},q));
+        Check.Throws<InvalidDataException>(()=>Complete(c,ticket,q with {ProhibitedFlags=["account quest"]}));
+        Check.Throws<InvalidDataException>(()=>Complete(c,ticket,q,Quest(6412,100) with {UnsupportedReason="unverified restored resource"}));
+        return Task.CompletedTask;
+    }
     private static Task SlotCandidates()
     {
         var first=Quest(674,60) with {EquipmentSlotQuest=true};
