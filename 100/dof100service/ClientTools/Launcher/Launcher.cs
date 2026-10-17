@@ -44,6 +44,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-monster-death-visibility")return MonsterDeathVisibilitySelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-quest-dungeon-completion")return QuestDungeonCompletionSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-client-scope")return ClientLaunchScopeSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-helper-filter")return HelperFilterSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
