@@ -15,6 +15,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    private LocalAvatarDyeCatalog? _avatarDyes;
+    public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
+    public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
+    {AvatarDyes.Prepare(roots);items?.RegisterGiftTemplates(AvatarDyes.SourceTemplates);}
     private ImmutableDictionary<uint,LocalCashPackageOffer> _packages=ImmutableDictionary<uint,LocalCashPackageOffer>.Empty;
     public IReadOnlyDictionary<uint,uint> CashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
@@ -90,6 +94,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         _giftBoxes??=new(_resources);
         foreach(var offer in LocalPvfCashGiftCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfCashFatigueCatalog.Prepare(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
+        foreach(var offer in LocalAvatarDyeCatalog.PrepareCash(_resources,_giftBoxes)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfCashOrdinaryCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfCashCommunityMaterialCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         foreach(var offer in LocalPvfCashMonthlyCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet())){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}

@@ -55,6 +55,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated avatar dye transactions");
     ValueTask<IPreparedLocalAssetsWrite> PrepareCommunicatorAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCommunicatorPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
