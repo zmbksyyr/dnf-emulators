@@ -38,6 +38,16 @@ public static class LocalOculusModule
         }
     }
 
+    public static async ValueTask SendRetreatAsync(LocalOculusOutcome outcome,RouteContext context,ushort sequence,byte option,CancellationToken token)
+    {
+        bool accepted=outcome.Result is LocalOculusStatus.Retreated or LocalOculusStatus.RetreatReplay;
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,72,sequence,
+            accepted?LocalDungeonSettlementPackets.Exit(1,2):LocalDungeonSettlementPackets.ExitRejected(option)),token);
+        if(outcome.Result==LocalOculusStatus.Retreated)await Lobby(outcome,context,sequence,token);
+        await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+        {outcome.Reason,outcome.Party?.PartyId,outcome.Party?.Scenes?.Generation,ClientUI="NOT_OBSERVED"}));
+    }
+
     // The connection clock uses the same projection and existing serialized
     // send path as a native request, without manufacturing a client ACK.
     public static async ValueTask SendAsync(LocalOculusOutcome outcome,ILocalOculusCatalog catalog,RouteContext context,
@@ -47,40 +57,47 @@ public static class LocalOculusModule
         if(requestOpcode is {} request)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,request,sequence,
                 outcome.Result==LocalOculusStatus.Rejected?LocalOculusPackets.CommandRejected():LocalOculusPackets.CommandAccepted()),token);
-            if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
+        if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
+        {
+            var party=outcome.Party!;
+            // This fixed branch has one actual self member. Identity0/0 is
+            // the same pair used by the current local N2 actor projection.
+            // Raw3 is the native slot-loop bound, not the actual member count.
+            // Title style0 deliberately uses the proven fixed-title branch;
+            // the original requested title remains in the owner state.
+            var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,0,0,party.CharacterId,0,5,0,6,party.Mode,
+                new(0,0,0),new(0,0,party.Mode==2?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
+                new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
+            await Notice(9,LocalOculusPackets.PartySelf(view));
+        }
+        else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed or LocalOculusStatus.TimedOut or LocalOculusStatus.RitualUpdated)
+        {
+            var mode=catalog.Get(outcome.Party!.Mode)??throw new ProtocolException("Oculus mode disappeared after owner publication");
+            bool failed=outcome.Result is LocalOculusStatus.Failed or LocalOculusStatus.TimedOut;
+            await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:failed?5U:2U,
+                failed?2U:0U,outcome.Party.PrayerProgress,checked((byte)mode.SourceCoinLimit),0,0));
+            if(outcome.LobbyPoint is not null)
             {
-                var party=outcome.Party!;
-                // This fixed branch has one actual self member. Identity0/0 is
-                // the same pair used by the current local N2 actor projection.
-                // Raw3 is the native slot-loop bound, not the actual member count.
-                // Title style0 deliberately uses the proven fixed-title branch;
-                // the original requested title remains in the owner state.
-                var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,0,0,party.CharacterId,0,5,0,6,party.Mode,
-                    new(0,0,0),new(0,0,party.Mode==2?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
-                    new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
-                await Notice(9,LocalOculusPackets.PartySelf(view));
+                await Lobby(outcome,context,sequence,token);
             }
-            else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed or LocalOculusStatus.TimedOut or LocalOculusStatus.RitualUpdated)
-            {
-                var mode=catalog.Get(outcome.Party!.Mode)??throw new ProtocolException("Oculus mode disappeared after owner publication");
-                bool failed=outcome.Result is LocalOculusStatus.Failed or LocalOculusStatus.TimedOut;
-                await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:failed?5U:2U,
-                    failed?2U:0U,outcome.Party.PrayerProgress,checked((byte)mode.SourceCoinLimit),0,0));
-                if(outcome.LobbyPoint is {} point)
-                {
-                    // A special channel's lobby is a projection; never replace
-                    // the unrelated saved ordinary town with its coordinates.
-                    var actor=LocalEntryModule.View(outcome.Account.Selected!) with
-                    {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
-                        Direction=point.Direction,AreaState=0};
-                    await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
-                }
-            }
-            await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-            {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
-                Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),outcome.Party?.PrayerProgress,
-                outcome.Counts,ClientUI="NOT_OBSERVED"}));
-            async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
-                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        }
+        else if((outcome.Result is LocalOculusStatus.Retreated or LocalOculusStatus.RetreatReplay)&&outcome.LobbyPoint is not null)
+            await Lobby(outcome,context,sequence,token);
+        await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+        {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
+            Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),outcome.Party?.PrayerProgress,
+            outcome.Counts,ClientUI="NOT_OBSERVED"}));
+        async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
+            PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    }
+
+    private static async ValueTask Lobby(LocalOculusOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
+    {
+        var point=outcome.LobbyPoint??throw new ProtocolException("Oculus return lacks its prepared lobby point");
+        // The channel lobby never replaces the saved ordinary return town.
+        var actor=LocalEntryModule.View(outcome.Account.Selected!) with
+        {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
+        foreach(var (opcode,body) in new (ushort,byte[])[]{(23,LocalEntryPackets.Area(actor)),(24,LocalEntryPackets.Town(actor))})
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
 }

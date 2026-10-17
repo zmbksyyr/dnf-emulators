@@ -53,6 +53,11 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 var response=await context.Session.SubmitAsync(command,token);
+                if(response.Outcome is LocalOculusOutcome oculus&&command is LocalDungeonSettlementExitCommand retreat)
+                {
+                    await LocalOculusModule.SendRetreatAsync(oculus,context,packet.Sequence,retreat.Option,token);
+                    return new("LocalOculus"+oculus.Result,oculus.Reason);
+                }
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
                 string confirmation=command is LocalDungeonBossConfirmationCommand report
                     ?$"; victim={report.Actor}; reportedOwner={report.ReportedOwnerKey}; clearDecision={(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay?"Committed":outcome.Result==LocalDungeonSettlementStatus.PendingConfirmation?"Pending":outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed?"None":"Rejected")}" : "";

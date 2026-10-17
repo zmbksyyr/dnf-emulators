@@ -31,8 +31,9 @@ internal static class LocalDungeonFlow
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
+            case LocalDungeonStatus.EntryResumed:
                 var definition=outcome.Run.Definition!;
-                var room=definition.Start;
+                var room=outcome.Run.Room??definition.Start;
                 var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
                     room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
                     {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};

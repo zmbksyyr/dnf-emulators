@@ -134,4 +134,6 @@ public static class LocalDungeonSettlementPackets
         return w.Bytes();
     }
     public static byte[] Exit(byte action,byte option)=>[1,action,option];
+    // Native ACK72 still reads the selected option after the common error.
+    public static byte[] ExitRejected(byte option,ushort error=0)=>new PacketWriter(4).U8(0).U16(error).U8(option).Bytes();
 }

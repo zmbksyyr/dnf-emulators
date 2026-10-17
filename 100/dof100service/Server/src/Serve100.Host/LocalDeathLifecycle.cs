@@ -41,8 +41,8 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             while(await timer.WaitForNextTickAsync(token))
             {
                 var snapshot=context.Session.Snapshot;
-                var run=snapshot.Get<LocalDungeonState>();
                 var party=snapshot.Get<LocalOculusState>();
+                var run=LocalOculusSceneRules.EffectiveRun(party,snapshot.Get<LocalDungeonState>());
                 bool ritualDue=oculus is not null&&run is {DungeonCleared:false}&&party is
                     {Phase:LocalOculusPhase.Running,Ritual:{} ritual}&&party.PartyId==run.RunId
                     &&LocalOculusRitualRules.Progress(ritual,_time.GetTimestamp())!=party.PrayerProgress;
@@ -68,6 +68,12 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
                         if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} outcome)
                             await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
+                        else if(result.Outcome is LocalOculusOutcome returned)
+                        {
+                            await LocalOculusModule.SendAsync(returned,oculus??throw new ProtocolException("Oculus death clock lacks its prepared catalog"),context,0,null,token);
+                            if(returned.Result==LocalOculusStatus.Rejected)
+                                throw new InvalidOperationException("Oculus death return failed; the clock cannot retry a durable operation indefinitely");
+                        }
                     }
                 }
                 finally{LocalRevivalModule.ProjectionGate.Release();}

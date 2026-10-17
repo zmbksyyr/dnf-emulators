@@ -8,7 +8,7 @@ public static class LocalRevivalModule
     // Serializes native projection with the idle death clock. Business state
     // remains owned by GameSession; this gate owns no character or asset data.
     internal static SemaphoreSlim ProjectionGate { get; }=new(1,1);
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog? quests=null)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null)
     {
         var registered=new HashSet<RouteKey>();
         foreach(var route in inner)yield return route.Key.Transport==TransportKind.Game
@@ -16,7 +16,7 @@ public static class LocalRevivalModule
         foreach(ushort opcode in new ushort[]{40,41,42,132})
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler()));
+            if(registered.Add(key))yield return new(key,new SerializedHandler(new Handler(oculus)));
         }
         // Preserve the full frame in diagnostics. The reference's length check
         // never made these reports an authoritative production reward source.
@@ -60,7 +60,7 @@ public static class LocalRevivalModule
             return result;
         }
     }
-    private sealed class Handler : IFrameHandler
+    private sealed class Handler(ILocalOculusCatalog? oculus) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -73,6 +73,11 @@ public static class LocalRevivalModule
                 command=packet.Opcode==132?new LocalDungeonSelectionReturnCommand():new LocalDungeonReturnCommand();
             }
             var result=await context.Session.SubmitAsync(command,token);
+            if(result.Outcome is LocalOculusOutcome returned)
+            {
+                await LocalOculusModule.SendAsync(returned,oculus??throw new ProtocolException("Oculus return lacks its prepared catalog"),context,packet.Sequence,null,token);
+                return new("LocalOculus"+returned.Result,returned.Reason);
+            }
             var outcome=result.Outcome as LocalRevivalOutcome??throw new ProtocolException("Revival owner returned an unexpected result");
             await SendAsync(outcome,context,packet.Sequence,packet.Opcode,token);
             return new("LocalRevival"+outcome.Result,outcome.Reason);
@@ -98,6 +103,9 @@ public static class LocalRevivalModule
             // Start native teardown; actor/bag/skills restoration belongs to
             // the client's subsequent real town-position confirmation.
             var actor=LocalEntryModule.View(character);
+            if(context.Session.Snapshot.Get<LocalChannelState>() is {Kind:LocalChannelKind.Oculus,Position:{} point})
+                actor=actor with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
+                    Direction=point.Direction,AreaState=0};
             await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
         }
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);

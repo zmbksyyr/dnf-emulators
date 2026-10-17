@@ -16,6 +16,7 @@ public sealed record LocalOculusState(Guid Owner,long Epoch,ushort CharacterId,l
     public long ArmedAtTimestamp { get; init; }
     public LocalOculusRitualState? Ritual { get; init; }
     public byte PrayerProgress { get; init; }
+    public LocalOculusSceneState? Scenes { get; init; }
     public static LocalOculusState Empty { get; }=new(Guid.Empty,0,0,0,Guid.Empty,0,0,
         LocalOculusPhase.None,0,[],0,string.Empty);
     public bool Current(LocalAccountSnapshot account,LocalChannelState? channel)=>Owner==account.OwnerGuid
@@ -29,7 +30,7 @@ public sealed record LocalOculusCreateCommand(ushort Mode,byte TitleStyleRaw,
 public sealed record LocalOculusStartCommand : SessionCommand;
 public sealed record LocalOculusFailCommand : SessionCommand;
 public sealed record LocalOculusClockCommand(Guid RunId) : SessionCommand;
-public enum LocalOculusStatus { Created,CreateReplay,StartArmed,StartReplay,Failed,FailReplay,Rejected,TimedOut,RitualUpdated,ClockIgnored }
+public enum LocalOculusStatus { Created,CreateReplay,StartArmed,StartReplay,Failed,FailReplay,Rejected,TimedOut,RitualUpdated,ClockIgnored,Retreated,RetreatReplay }
 public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSnapshot Account,
     LocalOculusState? Party,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
@@ -38,6 +39,7 @@ public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSna
     public LocalOculusEntryCounts? Counts { get; init; }
     public LocalTownPoint? LobbyPoint { get; init; }
     public LocalTownRecovery? Recovery { get; init; }
+    public bool ClearSceneState { get; init; }
     string IModuleOutcome.Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -46,6 +48,7 @@ public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSna
             if(!Apply||Party is not {} party)return [];
             ImmutableArray<IModuleState> changes=Assets is null?[party]:[Account,Assets,party];
             if(Recovery is {} recovery)changes=changes.Add(recovery);
+            if(ClearSceneState)changes=changes.Add(LocalDungeonSettlementState.Empty).Add(LocalDungeonPendingConfirmationState.Empty);
             return ResetSelector is {} selector?changes.Add(selector):changes;
         }
     }
@@ -55,12 +58,23 @@ public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSna
 /// serial owner. Arming does not consume entry limits or fatigue; those must be
 /// committed together when a dungeon entry is admitted.</summary>
 public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatalog catalog,
-    ICommandExecutor inner,bool enabled,Func<DateTimeOffset>? clock=null,ILocalAssetsStore? assetsStore=null,TimeProvider? timeProvider=null) : ICommandExecutor
+    ICommandExecutor inner,bool enabled,Func<DateTimeOffset>? clock=null,ILocalAssetsStore? assetsStore=null,TimeProvider? timeProvider=null,
+    Func<long>? deathClock=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is LocalOculusClockCommand tick)return await Tick(tick,context,token);
+        if(command is LocalDungeonSettlementExitCommand retreat&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+            &&context.Snapshot.Get<LocalOculusState>()?.Phase!=LocalOculusPhase.Cleared)
+            return await Retreat(retreat,context,token);
+        if(command is LocalDungeonBossConfirmationCommand confirmation&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+            &&context.Snapshot.Get<LocalDungeonState>() is not {Phase:not LocalDungeonPhase.Idle})
+            return await RejectRetiredConfirmation(confirmation,context,token);
+        if(command is LocalDeathExpiryCommand or LocalDungeonReturnCommand
+            &&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+            &&context.Snapshot.Get<LocalOculusState>()?.Phase==LocalOculusPhase.Running)
+            return await DeathRetreat(command,context,token);
         if(command is LocalDungeonDeathCommand&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
             return await Death(command,context,token);
         // A special-channel projection must never open an ordinary selector at
@@ -73,7 +87,7 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             if(state?.Selected is not {} selected||!LocalEntryRules.Owns(state,context.SessionId))throw new LocalEntryLeaseException();
             var durable=await store.ReadLocalEntryAsync(context.SessionId,state.Epoch,token);token.ThrowIfCancellationRequested();
             if(durable.Selected?.Id!=selected.Id||durable.Selected.Revision!=selected.Revision)throw new LocalEntryLeaseException();
-            if(command is LocalDungeonSelectCommand select)return Select(select,context,state);
+            if(command is LocalDungeonSelectCommand select)return await Select(select,context,state,token);
             return await Enter((LocalDungeonEnterCommand)command,context,state,token);
         }
         if(command is not (LocalOculusCreateCommand or LocalOculusStartCommand or LocalOculusFailCommand))
@@ -155,7 +169,7 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
     private async ValueTask<CommandEffect> Tick(LocalOculusClockCommand command,CommandContext context,CancellationToken token)
     {
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
-        var party=context.Snapshot.Get<LocalOculusState>();var run=context.Snapshot.Get<LocalDungeonState>();
+        var party=context.Snapshot.Get<LocalOculusState>();var run=LocalOculusSceneRules.EffectiveRun(party,context.Snapshot.Get<LocalDungeonState>());
         CommandEffect Ignored()=>new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.ClockIgnored,account,party));
         if(!enabled||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true||party.Phase!=LocalOculusPhase.Running
             ||run?.Current(account)!=true||run.RunId!=command.RunId||run.RunId!=party.PartyId||run.DungeonCleared||party.Ritual is null)
@@ -203,13 +217,163 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
         public void Dispose()=>inner.Dispose();
     }
 
+    private async ValueTask<CommandEffect> RejectRetiredConfirmation(LocalDungeonBossConfirmationCommand command,CommandContext context,CancellationToken token)
+    {
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+        var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
+        if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
+        return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Rejected,account,
+            context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty,null,Reason:"The Oculus scene has already been retired")
+            {ConfirmationActor=command.Actor});
+    }
+
+    private async ValueTask<CommandEffect> DeathRetreat(SessionCommand command,CommandContext context,CancellationToken token)
+    {
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;var party=context.Snapshot.Get<LocalOculusState>();
+        CommandEffect Ignored()=>new("LocalRevival",new LocalRevivalOutcome(LocalRevivalStatus.Ignored,account,
+            context.Snapshot.Get<LocalAssetsSnapshot>(),run));
+        CommandEffect Reject(string reason)=>new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Rejected,account,party,Reason:reason));
+        if(command is LocalDeathExpiryCommand expiry&&(expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle
+            ||!LocalRevivalRules.Due(run,(deathClock??Stopwatch.GetTimestamp)(),Stopwatch.Frequency)))return Ignored();
+        if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+        var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
+        if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
+        if(!enabled||assetsStore is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true
+            ||party.Phase!=LocalOculusPhase.Running||account.Selected is not {} character)
+            return Reject("Oculus death return requires its current admitted owner");
+        if(command is LocalDungeonReturnCommand&&party.Scenes?.Parked is not null)
+            return new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.RetreatReplay,account,party)
+                {LobbyPoint=LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode)});
+        var mode=catalog.Get(party.Mode);
+        if(mode is null||mode.SourceHash!=party.SourceHash||!run.Current(account)||run.RunId!=party.PartyId
+            ||run.Phase!=LocalDungeonPhase.Ready||run.Death is null||character.Gameplay.Progression.Hp!=0
+            ||run.DungeonCleared||party.Scenes is not {} scenes)
+            return Reject("Oculus death return has no current committed player death");
+        try
+        {
+            var assets=await assetsStore.ReadAssetsAsync(account,token);
+            var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,run,_time.GetTimestamp(),_time.TimestampFrequency);
+            if(proof.Expired)return await EndRun(context,account,party,token);
+            // Reuse the existing death-return HP/MP policy, but preserve the
+            // admitted Oculus challenge instead of abandoning its run owner.
+            var restored=character with {State=0,Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with
+                {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))}}};
+            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,restored,assets,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,restored,assets);
+                var parked=party with {Scenes=scenes with {Parked=run with {Death=null,LastRevived=false},ResumeSelected=false}};
+                var success=new CommandEffect("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Retreated,write.ProposedAccount,parked,true)
+                    {Assets=write.ProposedAssets,ResetSelector=LocalDungeonState.Empty,ClearSceneState=true,
+                        Recovery=new(account.OwnerGuid,account.Epoch,character.Id,run.RunId),LobbyPoint=LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode)});
+                return new("LocalOculus",Prepared:new EndPrepared(write,success,Reject("Oculus death return commit rolled back")));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(InvalidDataException error){return Reject(error.Message);}
+        catch(LocalEntryPersistenceException){return Reject("Oculus death return preparation rolled back");}
+    }
+
+    private async ValueTask<CommandEffect> Retreat(LocalDungeonSettlementExitCommand command,CommandContext context,CancellationToken token)
+    {
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var party=context.Snapshot.Get<LocalOculusState>();var active=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        CommandEffect Reject(string reason)=>new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Rejected,account,party,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+        var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
+        if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
+        if(!enabled||assetsStore is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true
+            ||party.Phase!=LocalOculusPhase.Running||command.Action!=1||command.Option!=2
+            ||!command.CompleteBody.AsSpan().SequenceEqual(new byte[]{1,2,1})
+            ||account.Selected is not {} character||character.Gameplay.Progression.Hp==0
+            ||!LocalOculusLobbyRules.Eligible(character))return Reject("Oculus retreat requires the current living admitted party and exact native choice");
+        var mode=catalog.Get(party.Mode);var source=LocalOculusSceneRules.EffectiveRun(party,active);
+        if(mode is null||mode.SourceHash!=party.SourceHash||source?.Current(account)!=true||source.RunId!=party.PartyId
+            ||source.Phase!=LocalDungeonPhase.Ready||source.Death is not null||source.InCinematicLayer||source.DungeonCleared
+            ||source.Room is not {} room||!source.InitializedRooms.Contains((room.X,room.Y))
+            ||context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,source)==true)
+            return Reject("Oculus retreat requires its unchanged confirmed running scene");
+        try
+        {
+            var assets=await assetsStore.ReadAssetsAsync(account,token);
+            var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,source,_time.GetTimestamp(),_time.TimestampFrequency);
+            if(proof.Expired)return Reject("The Oculus ritual has expired");
+            if(party.Scenes?.Parked is not null)
+                return new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.RetreatReplay,account,party));
+            var scenes=party.Scenes??LocalOculusSceneRules.Start(source);
+            var parked=party with {Scenes=scenes with {Parked=source,ResumeSelected=false}};
+            return new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Retreated,account,parked,true)
+            {ResetSelector=LocalDungeonState.Empty,Recovery=new(account.OwnerGuid,account.Epoch,character.Id,source.RunId),
+                LobbyPoint=LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode),ClearSceneState=true});
+        }
+        catch(InvalidDataException error){return Reject(error.Message);}
+    }
+
+    private LocalOculusModeDefinition? ResumeMode(CommandContext context,LocalAccountSnapshot account,LocalOculusState party,LocalDungeonState active)
+    {
+        var channel=context.Snapshot.Get<LocalChannelState>();var mode=catalog.Get(party.Mode);
+        if(!enabled||assetsStore is null||active.Phase!=LocalDungeonPhase.Idle||account.Phase!=LocalEntryPhase.TownReady
+            ||party.Current(account,channel)!=true||party.Phase!=LocalOculusPhase.Running||party.Scenes?.Parked is not {} parked
+            ||parked.Current(account)!=true||parked.Death is not null||parked.DungeonCleared
+            ||account.Selected is not {} character||character.Gameplay.Progression.Hp==0||!LocalOculusLobbyRules.Eligible(character)
+            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalFateState>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account)
+            ||mode is null||mode.SourceHash!=party.SourceHash
+            ||!SameArea(channel?.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode))
+            ||party.Members.IsDefaultOrEmpty||party.Members.Length<mode.Rules.MinimumMembers
+            ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id))return null;
+        return mode;
+    }
+
+    private async ValueTask<CommandEffect> SelectResume(LocalDungeonSelectCommand command,CommandContext context,
+        LocalAccountSnapshot account,LocalOculusState party,LocalDungeonState active,CancellationToken token)
+    {
+        CommandEffect Reject(string reason)=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,active,Reason:reason));
+        var mode=ResumeMode(context,account,party,active);
+        if(mode is null||command.Target!=mode.Dungeon.Id)return Reject("Oculus continue selection requires the current parked mode and completed native town barrier");
+        try
+        {
+            var scenes=party.Scenes!;
+            var assets=await assetsStore!.ReadAssetsAsync(account,token);
+            var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,scenes.Parked!,_time.GetTimestamp(),_time.TimestampFrequency);
+            if(proof.Expired)return Reject("The Oculus ritual has expired");
+            return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorAcknowledged,account,active,!scenes.ResumeSelected)
+            {Oculus=party with {Scenes=scenes with {ResumeSelected=true}}});
+        }
+        catch(InvalidDataException error){return Reject(error.Message);}
+    }
+
+    private async ValueTask<CommandEffect> Resume(LocalDungeonEnterCommand command,CommandContext context,
+        LocalAccountSnapshot account,LocalOculusState party,LocalDungeonState active,CancellationToken token)
+    {
+        CommandEffect Reject(string reason)=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,active,Reason:reason));
+        var mode=ResumeMode(context,account,party,active);var scenes=party.Scenes;
+        if(mode is null||scenes is not {ResumeSelected:true}||!command.NormalOptions||command.Difficulty!=4||command.Dungeon!=mode.Dungeon.Id)
+            return Reject("Oculus continue requires its unchanged native selection and options");
+        try
+        {
+            var assets=await assetsStore!.ReadAssetsAsync(account,token);long observed=_time.GetTimestamp();
+            var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,scenes.Parked!,observed,_time.TimestampFrequency);
+            if(proof.Expired)return Reject("The Oculus ritual has expired");
+            var plan=LocalOculusSceneRules.Resume(account,assets,party,mode,scenes.Parked!,
+                context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId));
+            var resumed=party with {Scenes=plan.Scenes,PrayerProgress=LocalOculusRitualRules.Progress(party.Ritual!,observed)};
+            return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.EntryResumed,account,plan.Run,true)
+            {ActorSpace=plan.Actors,Oculus=resumed});
+        }
+        catch(InvalidDataException error){return Reject(error.Message);}
+    }
+
     private async ValueTask<CommandEffect> EndRun(CommandContext context,LocalAccountSnapshot account,LocalOculusState party,CancellationToken token)
     {
-        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        var run=LocalOculusSceneRules.EffectiveRun(party,context.Snapshot.Get<LocalDungeonState>())??LocalDungeonState.Empty;
         CommandEffect Reject(string reason)=>new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Rejected,account,party,Reason:reason));
         var mode=catalog.Get(party.Mode);
         if(assetsStore is null||!enabled||mode is null||mode.SourceHash!=party.SourceHash||!run.Current(account)
-            ||run.RunId!=party.PartyId||run.Definition!=mode.Dungeon||run.DungeonCleared
+            ||run.RunId!=party.PartyId||run.DungeonCleared
             ||party.Phase!=LocalOculusPhase.Running||context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Reject("Oculus ending requires the current unchanged uncleared run");
         try
@@ -226,7 +390,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,restored,plan.Assets);
-                var ended=party with {Phase=LocalOculusPhase.Failed,PrayerProgress=proof.Expired?(byte)100:party.PrayerProgress};
+                var ended=party with {Phase=LocalOculusPhase.Failed,PrayerProgress=proof.Expired?(byte)100:party.PrayerProgress,
+                    Scenes=party.Scenes is {} scenes?scenes with {Parked=null,ResumeSelected=false}:null};
                 var success=new CommandEffect("LocalOculus",new LocalOculusOutcome(proof.Expired?LocalOculusStatus.TimedOut:LocalOculusStatus.Failed,
                     write.ProposedAccount,ended,true){Assets=write.ProposedAssets,ResetSelector=LocalDungeonState.Empty,
                         Counts=plan.Counts,LobbyPoint=LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode),
@@ -253,10 +418,12 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
         =>party?.Current(account,channel)==true&&party.Phase==LocalOculusPhase.Starting
             &&run is {Phase:LocalDungeonPhase.Selecting,Gate:OculusSelectorGate}
             &&run.Current(account)&&run.RunId==party.PartyId;
-    private CommandEffect Select(LocalDungeonSelectCommand command,CommandContext context,LocalAccountSnapshot account)
+    private async ValueTask<CommandEffect> Select(LocalDungeonSelectCommand command,CommandContext context,LocalAccountSnapshot account,CancellationToken token)
     {
         var channel=context.Snapshot.Get<LocalChannelState>();var party=context.Snapshot.Get<LocalOculusState>();
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        if(party?.Phase==LocalOculusPhase.Running&&party.Scenes?.Parked is not null)
+            return await SelectResume(command,context,account,party,run,token);
         CommandEffect Reject()=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
             Reason:"Oculus selector requires its current armed party and exact native mode dungeon"));
         if(!enabled||account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {} character
@@ -285,6 +452,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
     {
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var party=context.Snapshot.Get<LocalOculusState>();var channel=context.Snapshot.Get<LocalChannelState>();
+        if(party?.Phase==LocalOculusPhase.Running&&party.Scenes?.Parked is not null)
+            return await Resume(command,context,account,party,run,token);
         CommandEffect Reject(string reason)=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:reason));
         if(assetsStore is null||!enabled||account.Selected is not {} character||account.Phase!=LocalEntryPhase.TownReady
             ||!LocalOculusLobbyRules.Eligible(character)||character.Gameplay.Progression.Hp==0
@@ -297,7 +466,7 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             return Reject("Oculus admission requires its current qualified selector, prepared mode and native options");
         var mode=catalog.Get(party.Mode);
         if(mode is null||mode.Dungeon.Id!=command.Dungeon||mode.Dungeon.Difficulty!=command.Difficulty
-            ||mode.SourceHash!=party.SourceHash||run.Definition!=mode.Dungeon
+            ||mode.SourceHash!=party.SourceHash
             ||!SameArea(channel.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode))
             ||party.Members.IsDefaultOrEmpty||party.Members.Length<mode.Rules.MinimumMembers
             ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id))
@@ -307,12 +476,13 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
         token.ThrowIfCancellationRequested();
         if(run.Phase==LocalDungeonPhase.Loading&&party.Phase==LocalOculusPhase.Running)
         {
-            try{_=LocalOculusEntryRules.ValidateRun(assets,account,party,mode,run);}
+            try{LocalOculusSceneRules.Validate(account,assets,party,mode,run);}
             catch(InvalidDataException error){return Reject(error.Message);}
             return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.EntryReplay,account,run));
         }
         if(party.Phase!=LocalOculusPhase.Starting||!OwnsSelector(run,account,party,channel))
             return Reject("Oculus party is not awaiting its first committed entry");
+        if(run.Definition!=mode.Dungeon)return Reject("Oculus first admission requires the exact prepared definition");
         try
         {
             // All admitted base modes use the same official entry ledger. A
@@ -333,7 +503,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
-                var running=party with {Phase=LocalOculusPhase.Running,Ritual=LocalOculusRitualRules.Start(mode,started.StartedAtTimestamp,_time.TimestampFrequency)};
+                var running=party with {Phase=LocalOculusPhase.Running,Ritual=LocalOculusRitualRules.Start(mode,started.StartedAtTimestamp,_time.TimestampFrequency),
+                    Scenes=LocalOculusSceneRules.Start(started)};
                 _=LocalOculusEntryRules.ValidateRun(write.ProposedAssets,write.ProposedAccount,running,mode,started);
                 return new("LocalDungeon",Prepared:new EntryPrepared(write,started,running,allocation.Next,plan.Counts,account,run));
             }

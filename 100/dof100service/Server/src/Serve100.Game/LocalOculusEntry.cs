@@ -116,7 +116,7 @@ public static class LocalOculusEntryRules
         long observedTimestamp,long frequency,LocalOculusEntryEndReason reason)
     {
         LocalAssetsRules.Validate(assets,account);
-        var source=ValidateRun(assets,account,party,mode,run);
+        var source=ValidateRun(assets,account,party,mode,LocalOculusSceneRules.Admission(party,run));
         if(reason is not (LocalOculusEntryEndReason.Timeout or LocalOculusEntryEndReason.Forfeit))
             throw new InvalidDataException("Unsupported Oculus entry end reason");
         var ledger=ReadLedger(assets);var saved=ledger.Sources[source.RunId];

@@ -11,6 +11,7 @@ internal static class OculusProtocolTests
         yield return("Oculus C12 rejects truncation, surplus bytes and invalid title lengths",CreateBoundaries);
         yield return("Oculus C1735 and C1736 accept only empty native command bodies",EmptyCommands);
         yield return("Oculus C15 native zero suffix and existing dispatch form reject all other lengths and values",SelectorVector);
+        yield return("Oculus native board retreat shares exact C72 choice and preserves its four-byte rejection suffix",RetreatVector);
         yield return("Oculus N1769 has three exact signed seven-byte groups and qualification",CounterVector);
         yield return("Oculus N1770 has a complete independent 360-byte row-major grid",RoomVector);
         yield return("Oculus N1771 preserves status, ritual, coins and raw result in fifteen bytes",StateVector);
@@ -94,6 +95,17 @@ internal static class OculusProtocolTests
         foreach(byte[] wrong in new byte[][]{Convert.FromHexString("8585D7170100"),Convert.FromHexString("8585D7170001"),
             Convert.FromHexString("00000080"),Convert.FromHexString("FFFFFFFF0000")})
             Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadSelector(wrong));
+        return Task.CompletedTask;
+    }
+
+    private static Task RetreatVector()
+    {
+        var request=LocalDungeonSettlementPackets.ReadExit([1,2,1]);
+        Check.Equal((byte)1,request.Action);Check.Equal((byte)2,request.Option);
+        Check.Bytes([1,2,1],request.CompleteBody.ToArray());
+        Check.Bytes([1,1,2],LocalDungeonSettlementPackets.Exit(1,2));
+        Check.Bytes([0,0,0,2],LocalDungeonSettlementPackets.ExitRejected(2));
+        Check.Bytes([0,0x34,0x12,2],LocalDungeonSettlementPackets.ExitRejected(2,0x1234));
         return Task.CompletedTask;
     }
 

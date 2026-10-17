@@ -121,7 +121,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
-public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged }
+public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
@@ -140,7 +140,8 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
             if(Oculus is not null)changes=changes.Add(Oculus);
             // Starting a new run ends the previous exit/retry qualification in
             // the same publication as the committed entry and actor range.
-            if(Result==LocalDungeonStatus.EntryStarted)changes=changes.Add(LocalDungeonSettlementState.Empty);
+            if(Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed)
+                changes=changes.Add(LocalDungeonSettlementState.Empty).Add(LocalDungeonPendingConfirmationState.Empty);
             return changes;
         }
     }

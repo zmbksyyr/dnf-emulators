@@ -57,19 +57,22 @@ public static class LocalOculusRitualRules
     {
         if(!assets.Current(account)||party.Owner!=account.OwnerGuid||party.Epoch!=account.Epoch
             ||party.CharacterId!=account.Selected?.Id||party.PartyId!=run.RunId||party.Mode!=mode.Mode
-            ||party.SourceHash!=mode.SourceHash||!run.Current(account)||run.Definition!=mode.Dungeon
+            ||party.SourceHash!=mode.SourceHash||!run.Current(account)
             ||run.DungeonCleared||party.Ritual is not {} state||state.StartedAt!=run.StartedAtTimestamp
             ||state.Frequency!=frequency||state.LimitSeconds!=mode.Rules.PlayTimeSeconds)
             throw new InvalidDataException("Oculus ritual proof lacks its current unchanged admitted run");
+        LocalOculusSceneRules.Validate(account,assets,party,mode,run);
         foreach(var reduction in state.Reductions)
         {
             var source=mode.Rules.KillTimeoverBonuses.SingleOrDefault(row=>row.Id==reduction.Monster);
             if(source==default||source.RawValue!=reduction.Percent)
                 throw new InvalidDataException("Oculus ritual reduction differs from the prepared named-monster bonus");
-            var room=Room(run,reduction.Actor,out var monster);
-            if(monster.Code!=reduction.Monster||reduction.DeathKey!=LocalDungeonCombatRules.DeathKey(run,room,reduction.Actor))
+            var sources=LocalOculusSceneRules.Sources(party,run).Where(scene=>scene.DeadActors.Contains(reduction.Actor)).ToArray();
+            if(sources.Length!=1)throw new InvalidDataException("Oculus ritual reduction lacks one retained scene lifetime");
+            var sourceRun=sources[0];var room=Room(sourceRun,reduction.Actor,out var monster);
+            if(monster.Code!=reduction.Monster||reduction.DeathKey!=LocalDungeonCombatRules.DeathKey(sourceRun,room,reduction.Actor))
                 throw new InvalidDataException("Oculus ritual reduction differs from its frozen generated monster");
-            _=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,reduction.Actor);
+            _=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,sourceRun,room,reduction.Actor);
         }
         var proof=new LocalOculusRitualProof(Policy,run.RunId,mode.Mode,mode.Dungeon.Id,mode.SourceHash,
             state.StartedAt,observedTimestamp,frequency,state.LimitSeconds,state.Reductions,Remaining(state,observedTimestamp));
