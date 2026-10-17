@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace Serve100.Protocol;
 
 public static class LocalDungeonSpecialRewardPackets
@@ -7,6 +10,20 @@ public static class LocalDungeonSpecialRewardPackets
     // Selector 272F707..272F758 displays the value directly and marks zero exhausted.
     // This is separate from the class1/1734 equipment acknowledgement.
     public const ushort CountNotification=1734;
+    public const ushort MessageNotification=12;
+    private static readonly Encoding TextEncoding=CreateTextEncoding();
+    private static Encoding CreateTextEncoding()
+    {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
+    // Native12: 0342CCC1 U8, 0342CCE5 U16, 0342CCF6 U8, then two
+    // length-prefixed GBK strings at 0342CD46/0342CD79. Empty sender/extra fields.
+    public static byte[] RemainingMessage(uint dungeon,byte remaining)
+    {
+        string name=dungeon switch {100000002=>"根特皇宫",100000177=>"记忆之地",
+            _=>throw new ProtocolException("Special reward message has no supported dungeon")};
+        if(remaining>32)throw new ProtocolException("Special reward message exceeds its supported count");
+        byte[] text=TextEncoding.GetBytes(name+"地下城奖励还剩"+remaining.ToString(CultureInfo.InvariantCulture)+"次。");
+        return new PacketWriter(267).U8(0).U16(0).U8(0).Block(text).U32(0).Bytes();
+    }
     public static byte[] GhentRemaining(byte remaining)
         =>Remaining([(100000002U,remaining)]);
     public static byte[] Remaining(IReadOnlyList<(uint Dungeon,byte Remaining)> rows)

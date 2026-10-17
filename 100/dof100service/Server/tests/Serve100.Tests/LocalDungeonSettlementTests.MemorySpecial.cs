@@ -105,6 +105,11 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static Task MemorySpecialWire()
     {
+        Check.Bytes(Convert.FromHexString("000000001B000000BCC7D2E4D6AEB5D8B5D8CFC2B3C7BDB1C0F8BBB9CAA332B4CEA1A300000000"),
+            LocalDungeonSpecialRewardPackets.RemainingMessage(MemoryDaily,2));
+        Check.Bytes(Convert.FromHexString("000000001B000000BCC7D2E4D6AEB5D8B5D8CFC2B3C7BDB1C0F8BBB9CAA330B4CEA1A300000000"),
+            LocalDungeonSpecialRewardPackets.RemainingMessage(MemoryDaily,0));
+        Check.Throws<ProtocolException>(()=>LocalDungeonSpecialRewardPackets.RemainingMessage(100000176,2));
         Check.Bytes(Convert.FromHexString("0202E1F50506B1E1F50503"),LocalDungeonSpecialRewardPackets.Remaining([(100000002,6),(MemoryDaily,3)]));
         Check.Bytes(Convert.FromHexString("0202E1F50500B1E1F50502"),LocalDungeonSpecialRewardPackets.Remaining([(100000002,0),(MemoryDaily,2)]));
         Check.Throws<ProtocolException>(()=>LocalDungeonSpecialRewardPackets.Remaining([(MemoryDaily,3),(MemoryDaily,2)]));

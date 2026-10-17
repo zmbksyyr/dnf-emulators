@@ -141,6 +141,11 @@ internal static partial class LocalDungeonSettlementTests
         Check.Bytes([1,2,225,245,5,6],LocalDungeonSpecialRewardPackets.GhentRemaining(6));
         Check.Bytes([1,2,225,245,5,0],LocalDungeonSpecialRewardPackets.GhentRemaining(0));
         Check.Throws<ProtocolException>(()=>LocalDungeonSpecialRewardPackets.GhentRemaining(33));
+        Check.Bytes(Convert.FromHexString("000000001B000000B8F9CCD8BBCAB9ACB5D8CFC2B3C7BDB1C0F8BBB9CAA335B4CEA1A300000000"),
+            LocalDungeonSpecialRewardPackets.RemainingMessage(100000002,5));
+        Check.Bytes(Convert.FromHexString("000000001B000000B8F9CCD8BBCAB9ACB5D8CFC2B3C7BDB1C0F8BBB9CAA330B4CEA1A300000000"),
+            LocalDungeonSpecialRewardPackets.RemainingMessage(100000002,0));
+        Check.Throws<ProtocolException>(()=>LocalDungeonSpecialRewardPackets.RemainingMessage(100000002,33));
         byte[] actual=LocalDungeonSettlementPackets.ClearReward(0,0,0,100,37,50000,
             [new(10313056,22),new(490023243,23)]);
         Check.Equal(285,actual.Length);Check.Equal((byte)3,actual[159]);
@@ -199,6 +204,20 @@ internal static partial class LocalDungeonSettlementTests
             foreach(var row in new[]{(164,37U),(168,material),(172,quantity),(176,golden),(180,goldenQuantity)})
                 Check.Equal(row.Item2,BinaryPrimitives.ReadUInt32LittleEndian(result.AsSpan(row.Item1)));
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
+            // A rolled-back claim must emit only its complete failure. The next
+            // result replay is an ordered barrier proving no count text was queued.
+            Sql(f.Path,"CREATE TRIGGER special_notice_failure BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'notice failure'); END");
+            await LocalEntryTests.Send(client,71,[0,0],seq);
+            byte[] failure=new byte[35];
+            for(int i=0;i<8;i++){failure[3+i*4]=255;failure[4+i*4]=255;}
+            Check.Bytes(failure,(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);seq++;
+            Check.Equal(0L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);
+            Check.True(!owner.Snapshot.Get<LocalDungeonSettlementState>()!.EmptyCardRevealed);
+            Sql(f.Path,"DROP TRIGGER special_notice_failure");
+            await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
+            await LocalEntryTests.ReadExpected(client,0,34,seq);await LocalEntryTests.ReadExpected(client,0,37,seq);
+            Check.Bytes(result,(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body);
+            await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
             for(int attempt=0;attempt<2;attempt++)
             {
                 await LocalEntryTests.Send(client,71,attempt==0?[0,0]:[0],seq);
@@ -211,6 +230,11 @@ internal static partial class LocalDungeonSettlementTests
                 SpecialRow(121,material,quantity).CopyTo(bag,243);SpecialRow(122,golden,goldenQuantity).CopyTo(bag,362);
                 Check.Bytes(bag,(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body);
                 Check.Bytes(memory?Convert.FromHexString("0202E1F50506B1E1F50502"):[1,2,225,245,5,5],(await LocalEntryTests.ReadExpected(client,0,1734,seq)).Body);
+                if(attempt==0)
+                    Check.Bytes(Convert.FromHexString(memory
+                        ?"000000001B000000BCC7D2E4D6AEB5D8B5D8CFC2B3C7BDB1C0F8BBB9CAA332B4CEA1A300000000"
+                        :"000000001B000000B8F9CCD8BBCAB9ACB5D8CFC2B3C7BDB1C0F8BBB9CAA335B4CEA1A300000000"),
+                        (await LocalEntryTests.ReadExpected(client,0,12,seq)).Body);
                 seq++;
                 var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
                 Check.Equal(37L,assets.Gold);Check.Equal((byte)1,LocalDungeonSpecialRewardRules.Used(assets,LocalProgressionRules.DayKey(clock.Now),dungeon));
