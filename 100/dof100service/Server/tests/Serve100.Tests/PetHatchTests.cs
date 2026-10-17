@@ -9,6 +9,9 @@ internal static class PetHatchTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Pet hatch native captured request complete length and explicit resource output qualification",Contract);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
         yield return("Pet hatch actual PVF two purchased eggs resolve their active species",Actual);
     }
     private static Task Contract()
