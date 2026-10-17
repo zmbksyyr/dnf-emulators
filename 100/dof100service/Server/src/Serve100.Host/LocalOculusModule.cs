@@ -1,0 +1,65 @@
+using System.Collections.Immutable;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+/// <summary>Native Oculus party commands. A party is not a committed dungeon
+/// admission, and its start animation never grants entry or reward eligibility.</summary>
+public static class LocalOculusModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,
+        ILocalOculusCatalog catalog)
+    {
+        foreach(var route in inner)yield return route;
+        foreach(ushort opcode in new ushort[]{12,1735,1736})
+            yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(catalog));
+    }
+    private sealed class Handler(ILocalOculusCatalog catalog):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            SessionCommand command;
+            if(packet.Opcode==12)
+            {
+                var create=LocalOculusPackets.ReadCreate(packet.Body);
+                bool supported=create.HeaderRaw==0&&create.DungeonIndex==0&&create.Difficulty==5
+                    &&create.DetailRaw6==0&&create.DetailRaw8==0&&create.SemiRaidType==6
+                    &&create.ModeDerivedRaw==(create.SemiRaidMode==2?1:4);
+                command=new LocalOculusCreateCommand(create.SemiRaidMode,create.TitleStyleRaw,
+                    create.TitleBytes.ToImmutableArray(),create.OptionsRaw,supported);
+            }
+            else if(packet.Opcode==1736){LocalOculusPackets.ReadStart(packet.Body);command=new LocalOculusStartCommand();}
+            else{LocalOculusPackets.ReadFail(packet.Body);command=new LocalOculusFailCommand();}
+            var result=await context.Session.SubmitAsync(command,token);
+            var outcome=result.Outcome as LocalOculusOutcome??throw new ProtocolException("Oculus owner returned an unexpected result");
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+                outcome.Result==LocalOculusStatus.Rejected?LocalOculusPackets.CommandRejected():LocalOculusPackets.CommandAccepted()),token);
+            if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
+            {
+                var party=outcome.Party!;
+                // This fixed branch has one actual self member. Identity0/0 is
+                // the same pair used by the current local N2 actor projection.
+                // Raw3 is the native slot-loop bound, not the actual member count.
+                // Title style0 deliberately uses the proven fixed-title branch;
+                // the original requested title remains in the owner state.
+                var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,0,0,party.CharacterId,0,5,0,6,party.Mode,
+                    new(0,0,0),new(0,0,party.Mode==2?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
+                    new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
+                await Notice(9,LocalOculusPackets.PartySelf(view));
+            }
+            else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed)
+            {
+                var mode=catalog.Get(outcome.Party!.Mode)??throw new ProtocolException("Oculus mode disappeared after owner publication");
+                await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:5U,
+                    outcome.Result==LocalOculusStatus.Failed?2U:0U,0,checked((byte)mode.SourceCoinLimit),0,0));
+            }
+            await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
+                Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
+            return new("LocalOculus"+outcome.Result,outcome.Reason);
+            async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
+                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
+        }
+    }
+}

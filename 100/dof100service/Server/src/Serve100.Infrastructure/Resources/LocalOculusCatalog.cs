@@ -147,7 +147,7 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
             {
                 StartMaps=starts,WarpConditions=warps,ClearMapId=clearMap,ClearMapRawValue=clear[1],
                 SpawnPlanKind=planKind,SpawnPlans=plans,SourceDungeonEntryFatigue=rawFatigue,
-                SourceCoinLimit=Positive(Scalar(dungeonText,"coin limit")),
+                SourceCoinLimit=U8(Positive(Scalar(dungeonText,"coin limit"))),
                 SourcePathgateObjectsRaw=Values(dungeonText,"pathgate object"),SourceHash=hash
             });
         }

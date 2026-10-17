@@ -138,6 +138,8 @@ public static class Program
                 builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>()));
                 builder.Services.AddSingleton(sp=>new LocalOculusCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
+                builder.Services.AddSingleton<ILocalOculusRewardCatalog>(sp=>sp.GetRequiredService<LocalOculusRewardCatalog>());
                 if(gameplay.ClientDelegatedCombatEnabled)
                 {
                     builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ExperienceMultiplier));
@@ -200,7 +202,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalEquipmentCraftCatalog>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentSpecialRewardCatalog>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentPremiumCardRewardCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusCatalog>() : null));
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusRewardCatalog>() : null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -276,6 +279,7 @@ public static class Program
         routes=new LocalQuestQuestionModule(quests).Routes(routes);
         routes=LocalCommunicatorModule.Routes(routes);
         routes=LocalArcadeModule.Routes(routes);
+        routes=LocalOculusModule.Routes(routes,services.GetRequiredService<ILocalOculusCatalog>());
         routes=new LocalQuestTicketModule(quests).Routes(routes);
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));
@@ -289,7 +293,7 @@ public static class Program
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
         var assets=services.GetRequiredService<ILocalAssetsStore>();
-        ICommandExecutor executor=new LocalEntryExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalCharacterTemplates>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalQuestCatalog>());
+        ICommandExecutor executor=new LocalEntryExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalCharacterTemplates>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalQuestCatalog>(),services.GetRequiredService<ILocalOculusCatalog>());
         var quests=services.GetRequiredService<ILocalQuestCatalog>();
         var progression=services.GetRequiredService<ILocalProgressionCatalog>();
         executor=new LocalDungeonExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalTownRoutes>(),services.GetRequiredService<ILocalDungeonCatalog>(),executor,assets,quests,delegatedCombat);
@@ -332,6 +336,7 @@ public static class Program
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
+        executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat);
         return new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor));
     }
 }
@@ -345,7 +350,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalCashAvatarCatalog? cashAvatars=null,LocalAwakeningMaterialDropCatalog? awakeningMaterials=null,
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
     LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
-    LocalGhentPremiumCardRewardCatalog? ghentPremium=null,LocalOculusCatalog? oculus=null) : IHostedService
+    LocalGhentPremiumCardRewardCatalog? ghentPremium=null,LocalOculusCatalog? oculus=null,
+    LocalOculusRewardCatalog? oculusRewards=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -366,7 +372,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int arcadeCount=arcade?.Prepare()??0;
             log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
             if(oculus is not null)
+            {
                 log.LogInformation("LocalOculusResourcesPrepared Modes={Modes} EntryFatigue=SemiRaidResource Lifecycle=PENDING ClientUI=NOT_OBSERVED",oculus.Prepare());
+                if(oculusRewards is not null)
+                    log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
+            }
             int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
                 ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
             if(dungeons is LocalDungeonCatalog coverage)

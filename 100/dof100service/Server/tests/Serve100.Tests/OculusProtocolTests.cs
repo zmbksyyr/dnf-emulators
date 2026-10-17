@@ -65,6 +65,9 @@ internal static class OculusProtocolTests
     private static Task EmptyCommands()
     {
         LocalOculusPackets.ReadStart([]);LocalOculusPackets.ReadFail([]);
+        Check.Bytes([1],LocalOculusPackets.CommandAccepted());
+        Check.Bytes([0,0,0],LocalOculusPackets.CommandRejected());
+        Check.Bytes([0,0xF7,0],LocalOculusPackets.CommandRejected(0xF7));
         foreach(byte[] nonempty in new byte[][]{[0],[0,0],[1,0,0]})
         {
             Check.Throws<ProtocolException>(()=>LocalOculusPackets.ReadStart(nonempty));

@@ -11,6 +11,10 @@ public static class LocalPvfGiftItemTemplates
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
+        // A known card's exact classification/first-trade contract must not be
+        // weakened by the generic intact-gift fallback after a parse refusal.
+        if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
+            return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);

@@ -63,6 +63,12 @@ public static class LocalOculusPackets
     public static void ReadStart(ReadOnlySpan<byte> body)
     {if(!body.IsEmpty)throw new ProtocolException("Oculus1736 has an empty decoded body");}
 
+    // Native class1 registrations03393262/03393279 bind1736/1735.
+    // Their consumers take only the common result/error envelope;1735 also
+    // clears the native send-once lock even when the result is a rejection.
+    public static byte[] CommandAccepted()=>[1];
+    public static byte[] CommandRejected(ushort error=0)=>new PacketWriter(3).U8(0).U16(error).Bytes();
+
     // Native025CADA0 copies all22 bytes. Daily/weekly getters sign-extend
     // the first two groups. Group2's gameplay meaning remains unproved.
     public static byte[] Counters(ReadOnlySpan<sbyte> dailyUsed,ReadOnlySpan<sbyte> weeklyUsed,

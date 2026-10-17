@@ -149,6 +149,10 @@ internal static class Program
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
+                .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))
+                .Concat(Group(nameof(OculusPartyTests),OculusPartyTests.Cases()))
+                .Concat(Group(nameof(OculusRewardResourceTests),OculusRewardResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(OculusRewardResourceTests),OculusRewardResourceTests.FullCases()):[])
                 .Concat(Group(nameof(OculusResourceTests),OculusResourceTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(OculusResourceTests),OculusResourceTests.FullCases()):[]).ToArray();
             var selected=TestSelection.Select(tests,options);

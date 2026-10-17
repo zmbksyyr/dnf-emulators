@@ -114,6 +114,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
         bool craftMaterial=id is 3242 or 10313057;
+        bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
         if(craftMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
             || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(id==3242?"`[free]`":"`[trade]`")
             || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(id==3242?"`stuff etc`":"`mineral stuff`")
@@ -151,7 +152,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
@@ -176,7 +177,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         var qualification=ParseQualification(definition,kind,tokens);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
             {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification};
-        if(!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
+        if(oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
         {
             string trade=CommerceResourceTexts.Section(definition,"trade limit").Trim();
             if(trade.Length!=0)
@@ -188,6 +189,28 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             }
         }
         if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ordinary item template is invalid");return template;
+    }
+    // These nine acquired Oculus cards use the established personal profession
+    // bag and fresh-instance first-trade policy. Card use/upgrading is a separate
+    // owner; this does not turn cards into directly usable enchant beads.
+    internal static bool IsOculusMonsterCard(uint id)=>OculusMonsterCardIndex(id)!=0;
+    private static uint OculusMonsterCardIndex(uint id)=>id switch {10312955=>526,10312957=>527,10312959=>528,
+        10312985=>530,10312987=>529,10312989=>532,10312991=>531,10312993=>533,10312995=>534,_=>0};
+    private static bool OculusMonsterCard(uint id,string definition,uint minimum,ushort jobs)
+    {
+        uint cardIndex=OculusMonsterCardIndex(id);
+        if(cardIndex==0)return false;
+        if(minimum!=1||jobs!=ushort.MaxValue
+            ||new GiftResourceScript(definition).Fields.Any(field=>Regex.IsMatch(field.Name,
+                @"(?i)usable period|trade limit max|spend trade|expiry|expiration|daily delete|weekly delete|monthly delete|create date|seal count|packagable"))
+            ||CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material expert job]` 1"
+            ||CommerceResourceTexts.Section(definition,"sub type").Trim()!="1"
+            ||CommerceResourceTexts.Section(definition,"int data").Trim()!=cardIndex.ToString(CultureInfo.InvariantCulture)
+            ||CommerceResourceTexts.Section(definition,"item category").Trim()!="`monster card`"
+            ||CommerceResourceTexts.Section(definition,"attach type").Trim().Length!=0
+            ||!Regex.IsMatch(CommerceResourceTexts.Section(definition,"trade limit").Trim(),@"^1\s+`\[account\]`$"))
+            throw new InvalidDataException("Oculus card differs from its verified personal-bag and first-trade acquisition shape");
+        return true;
     }
     private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,IReadOnlyList<LocalItemRequirementToken>? tokens)
     {

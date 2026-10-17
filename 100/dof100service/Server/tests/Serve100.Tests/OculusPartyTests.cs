@@ -1,0 +1,405 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class OculusPartyTests
+{
+    private static readonly DateTimeOffset Now=new(2026,10,18,12,0,0,TimeSpan.FromHours(8));
+    private static readonly byte[] NormalCreate=Convert.FromHexString("08000300000041424304000000000500000006000007");
+    private static readonly byte[] GuideCreate=Convert.FromHexString("08000300000041424301000000000500000006020007");
+    // Synthetic independent native70-byte self branch: UID1, party indexes1/2,
+    // N1/N2 identity0/0 and the currently supported fixed localized title style0.
+    private static readonly byte[] NormalParty=Convert.FromHexString("01000F27010000000000000000000004000000000500000006000000000000000000000000000000010001000000000000000000000000000000000000000600000000000000");
+    private static readonly byte[] GuideParty=Convert.FromHexString("01000F27020000000000000000000001000000000500000006020000000000000000000000000000010001000000000000000000000000000000000000000600000000000000");
+    private static readonly byte[] Wait=Convert.FromHexString("5100000002BC020401055100000001000000000000");
+    private static readonly byte[] Recruit=Convert.FromHexString("5100000001DE034801055100000002000000000000");
+
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
+        yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
+        yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
+        yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
+    }
+
+    private static LocalOculusCreateCommand Create(ushort mode=2)
+        =>new(mode,8,[65,66,67],7,true);
+
+    private static async Task OwnerLifecycle()
+    {
+        await using var f=await Fixture.Create();var owner=await f.EnterOwner();
+        string baseline=DatabaseImage(f.Database);var original=f.Account.Selected!;
+        var created=await Party(owner,Create(0),LocalOculusStatus.Created);
+        Check.Equal((ushort)1,created.Party!.PartyIndex);Check.Equal(1,created.Party.Members.Length);
+        Check.Equal(original.Id,created.Party.Members[0]);Check.Equal(LocalOculusPhase.Recruiting,created.Party.Phase);
+        var replay=await Party(owner,Create(0),LocalOculusStatus.CreateReplay);
+        Check.Equal(created.Party.PartyId,replay.Party!.PartyId);
+        await Party(owner,Create(2),LocalOculusStatus.Rejected);
+        await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
+        await Entry(owner,new LocalTownChangeCommand(81,2,700,260,5,81,1),LocalEntryStatus.OculusAreaChanged);
+        await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
+        Check.Equal(1,f.Party.Members.Length);Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);
+        await Entry(owner,new LocalTownChangeCommand(81,1,990,328,5,81,2),LocalEntryStatus.OculusAreaChanged);
+        await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.Failed);
+        await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.FailReplay);
+        var guide=await Party(owner,Create(2),LocalOculusStatus.Created);
+        Check.Equal((ushort)2,guide.Party!.PartyIndex);Check.True(guide.Party.PartyId!=created.Party.PartyId);
+        await Entry(owner,new LocalTownChangeCommand(81,2,700,260,5,81,1),LocalEntryStatus.OculusAreaChanged);
+        var armed=await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.StartArmed);
+        Check.Equal(LocalOculusPhase.Starting,armed.Party!.Phase);Check.True(armed.Party.ArmedAtTimestamp>0);
+        var repeated=await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.StartReplay);
+        Check.Equal(armed.Party.ArmedAtTimestamp,repeated.Party!.ArmedAtTimestamp);
+        Check.Equal(armed.Party.PartyId,repeated.Party.PartyId);
+        await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.Failed);
+        Check.Equal(0L,f.Party.ArmedAtTimestamp);
+        await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
+        await Entry(owner,new LocalTownChangeCommand(81,2,700,260,5,81,2),LocalEntryStatus.InvalidPhase);
+        await Entry(owner,new LocalTownChangeCommand(81,1,990,328,5,81,2),LocalEntryStatus.OculusAreaChanged);
+        Check.Equal(baseline,DatabaseImage(f.Database));
+        Check.Equal(original.Gameplay.Progression,f.Account.Selected!.Gameplay.Progression);
+        Check.Equal((ushort)60,f.Account.Selected.Gameplay.Progression.Fatigue);
+        Check.Equal(original.Revision,f.Account.Selected.Revision);
+        await Entry(owner,new LocalReturnCommand(),LocalEntryStatus.Returned);
+        await Entry(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+        await Entry(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusLoading);
+        await Entry(owner,new LocalTownSyncCommand(),LocalEntryStatus.OculusReady);
+        Check.Equal(2L,owner.Snapshot.Get<LocalChannelState>()!.SelectionGeneration);
+        await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
+        await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.Rejected);
+        var fresh=await Party(owner,Create(6),LocalOculusStatus.Created);
+        Check.Equal((ushort)3,fresh.Party!.PartyIndex);Check.Equal(2L,fresh.Party.SelectionGeneration);
+        Check.True(fresh.Party.PartyId!=guide.Party.PartyId);Check.Equal(baseline,DatabaseImage(f.Database));
+    }
+
+    private static async Task OwnerRefusals()
+    {
+        await using(var f=await Fixture.Create())
+        {
+            var owner=await f.EnterOwner();string baseline=DatabaseImage(f.Database);
+            foreach(var request in new[]{Create(1),Create() with {SupportedOptions=false},Create() with {OptionsRaw=8},
+                Create() with {TitleBytes=default},Create() with {TitleBytes=ImmutableArray.CreateRange(new byte[129])}})
+                await Party(owner,request,LocalOculusStatus.Rejected);
+            // The durable8/2 scene deliberately has a working ordinary gate3.
+            // Oculus projection must intercept both commands before that owner.
+            foreach(var command in new SessionCommand[]{new LocalDungeonSelectCommand(0),new LocalDungeonSelectCommand(3),
+                new LocalDungeonEnterCommand(3,true,0),new LocalDungeonEnterCommand(100000007,true,0){Difficulty=4}})
+            {
+                var rejected=(LocalDungeonOutcome)(await owner.SubmitAsync(command)).Outcome!;
+                Check.Equal(LocalDungeonStatus.Rejected,rejected.Result);
+                Check.Equal(LocalDungeonPhase.Idle,rejected.Run.Phase);Check.True(rejected.Run.Permissions.IsEmpty);
+                Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+                Check.Equal(baseline,DatabaseImage(f.Database));
+            }
+            Check.True(owner.Snapshot.Get<LocalOculusState>() is null);Check.Equal(baseline,DatabaseImage(f.Database));
+        }
+        foreach(var kind in new[]{LocalChannelKind.Town,LocalChannelKind.FreeDuel,LocalChannelKind.RankedDuel})
+        {
+            await using var f=await Fixture.Create();var owner=await f.EnterOwner(kind);
+            string baseline=DatabaseImage(f.Database);
+            await Party(owner,Create(),LocalOculusStatus.Rejected);
+            await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.Rejected);
+            if(kind==LocalChannelKind.Town)
+            {
+                var normal=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonSelectCommand(3))).Outcome!;
+                Check.Equal(LocalDungeonStatus.SelectorOpened,normal.Result);Check.True(normal.Run.Permissions.Contains(3U));
+            }
+            Check.Equal(baseline,DatabaseImage(f.Database));
+        }
+        await using(var f=await Fixture.Create(fatigue:29))
+        {
+            var owner=await f.EnterOwner();string baseline=DatabaseImage(f.Database);
+            await Party(owner,Create(),LocalOculusStatus.Created);
+            await Entry(owner,new LocalTownChangeCommand(81,2,700,260,5,81,1),LocalEntryStatus.OculusAreaChanged);
+            await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
+            Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);Check.Equal(baseline,DatabaseImage(f.Database));
+        }
+    }
+
+    private static async Task NativeTcpLoop()
+    {
+        await using var f=await Fixture.Create(network:true);var socket=await f.Open();
+        // A valid account still in its roster gets a complete business refusal,
+        // including the1735 lock-release ACK, instead of losing the connection.
+        await LocalEntryTests.Send(socket,1735,[],100);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,100)).Body);
+        await LocalEntryTests.Send(socket,12,GuideCreate,101);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,101)).Body);
+        await f.EnterTcp(socket);
+        string baseline=DatabaseImage(f.Database);
+        var unsupported=NormalCreate.ToArray();unsupported[1]=1;
+        await LocalEntryTests.Send(socket,12,unsupported,5);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);await Barrier(socket,6);
+        await LocalEntryTests.Send(socket,1735,[],7);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,7)).Body);await Barrier(socket,8);
+        await LocalEntryTests.Send(socket,12,NormalCreate,10);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);
+        Check.Bytes(NormalParty,(await LocalEntryTests.ReadExpected(socket,0,9,10)).Body);
+        Guid normal=f.Party.PartyId;
+        await LocalEntryTests.Send(socket,12,NormalCreate,11);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,11)).Body);
+        Check.Bytes(NormalParty,(await LocalEntryTests.ReadExpected(socket,0,9,11)).Body);Check.Equal(normal,f.Party.PartyId);
+        await Transfer(socket,Wait,12,2);
+        await LocalEntryTests.Send(socket,1736,[],13);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,13)).Body);
+        await Barrier(socket,14);Check.Equal(1,f.Party.Members.Length);Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);
+        await Transfer(socket,Recruit,15,1);
+        await LocalEntryTests.Send(socket,1735,[],16);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,16)).Body);
+        Check.Bytes(Convert.FromHexString("050000000200000000020000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,16)).Body);
+        await LocalEntryTests.Send(socket,12,GuideCreate,17);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,17)).Body);
+        Check.Bytes(GuideParty,(await LocalEntryTests.ReadExpected(socket,0,9,17)).Body);
+        await Transfer(socket,Wait,18,2);
+        await LocalEntryTests.Send(socket,1736,[],19);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,19)).Body);
+        Check.Bytes(Convert.FromHexString("010000000000000000060000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,19)).Body);
+        long armed=f.Party.ArmedAtTimestamp;Check.True(armed>0);
+        await LocalEntryTests.Send(socket,1736,[],20);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,20)).Body);
+        await Barrier(socket,21);Check.Equal(armed,f.Party.ArmedAtTimestamp);
+        await LocalEntryTests.Send(socket,1735,[],22);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,22)).Body);
+        Check.Bytes(Convert.FromHexString("050000000200000000060000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,22)).Body);
+        await LocalEntryTests.Send(socket,1735,[],23);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,23)).Body);
+        await Barrier(socket,24);
+        await LocalEntryTests.Send(socket,1736,[],25);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,25)).Body);await Barrier(socket,26);
+        await Transfer(socket,Recruit,27,1);Check.Equal(baseline,DatabaseImage(f.Database));
+        // Return/reselect invalidates the old party even for exactly the same UID.
+        await LocalEntryTests.Send(socket,7,[],28);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,7,28)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,2,28);await f.EnterTcp(socket,30);
+        await LocalEntryTests.Send(socket,1736,[],33);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,33)).Body);
+        await LocalEntryTests.Send(socket,1735,[],34);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,34)).Body);await Barrier(socket,35);
+        Check.Equal(2L,f.Owner.Snapshot.Get<LocalChannelState>()!.SelectionGeneration);
+        Check.Equal(baseline,DatabaseImage(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task LeaseLoss()
+    {
+        await using var f=await Fixture.Create(network:true);var socket=await f.Open();await f.EnterTcp(socket);
+        await LocalEntryTests.Send(socket,12,GuideCreate,10);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);
+        // First party has index1; the guide vector below changes just this
+        // independently specified U16 while keeping all other native bytes.
+        var expected=GuideParty.ToArray();expected[4]=1;
+        Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,9,10)).Body);
+        var party=f.Party;Guid replacement=Guid.NewGuid();long epoch;
+        using(var takeover=await f.Store.PrepareLoginAsync(replacement,f.Token))
+        {takeover.Commit();epoch=takeover.Proposed.Epoch;}
+        string afterTakeover=DatabaseImage(f.Database);
+        await LocalEntryTests.Send(socket,1735,[],11);
+        try{Check.Equal(0,await socket.ReceiveAsync(new byte[1],SocketFlags.None,f.Token));}
+        catch(SocketException){Check.True(true);}
+        await Check.Eventually(()=>f.Server!.ActiveConnections==0);
+        Check.Equal(party,f.Owner.Snapshot.Get<LocalOculusState>());Check.Equal(afterTakeover,DatabaseImage(f.Database));
+        var current=await f.Store.ReadLocalEntryAsync(replacement,epoch,f.Token);Check.Equal(replacement,current.OwnerGuid);
+        Check.True(current.Selected is null);Check.True(f.Sink.Count("ConnectionFailure")>=1);
+    }
+
+    private static async Task Barrier(Socket socket,ushort sequence)
+    {
+        // A later serialized reply proves that no extra animation packet was
+        // emitted by the preceding request; no timing-based silence assertion.
+        await LocalEntryTests.Send(socket,63,[],sequence);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,63,sequence)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,53,sequence);
+    }
+    private static async Task Transfer(Socket socket,byte[] body,ushort sequence,byte area)
+    {
+        await LocalEntryTests.Send(socket,36,body,sequence);await LocalEntryTests.ReadExpected(socket,0,23,sequence);
+        var town=await LocalEntryTests.ReadExpected(socket,0,24,sequence);
+        Check.Equal((byte)81,town.Body[0]);Check.Equal(area,town.Body[1]);
+        Check.Equal(area==1?(ushort)990:(ushort)700,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6,2)));
+    }
+    private static async Task<LocalOculusOutcome> Party(GameSession owner,SessionCommand command,LocalOculusStatus expected)
+    {
+        var result=(LocalOculusOutcome)(await owner.SubmitAsync(command)).Outcome!;Check.Equal(expected,result.Result);return result;
+    }
+    private static async Task Entry(GameSession owner,SessionCommand command,LocalEntryStatus expected)
+        =>Check.Equal(expected,((LocalEntryOutcome)(await owner.SubmitAsync(command)).Outcome!).Status);
+
+    private static SqliteConnection Database(string path)
+    {
+        path=Path.GetFullPath(path);
+        if(OperatingSystem.IsWindows()&&!path.StartsWith(@"\\?\",StringComparison.Ordinal))
+            path=path.StartsWith(@"\\",StringComparison.Ordinal)?@"\\?\UNC\"+path[2..]:@"\\?\"+path;
+        var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());db.Open();return db;
+    }
+    private static string DatabaseImage(string path)
+    {
+        using var db=Database(path);var tables=new List<string>();
+        using(var names=db.CreateCommand())
+        {
+            names.CommandText="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+            using var reader=names.ExecuteReader();while(reader.Read())tables.Add(reader.GetString(0));
+        }
+        var result=new List<object>();
+        foreach(string table in tables)
+        {
+            using var command=db.CreateCommand();command.CommandText="SELECT * FROM \""+table.Replace("\"","\"\"",StringComparison.Ordinal)+"\"";
+            using var reader=command.ExecuteReader();var rows=new List<string>();
+            while(reader.Read())rows.Add(JsonSerializer.Serialize(Enumerable.Range(0,reader.FieldCount)
+                .Select(i=>reader.IsDBNull(i)?null:reader.GetValue(i)).ToArray()));
+            rows.Sort(StringComparer.Ordinal);result.Add(new{Table=table,Rows=rows});
+        }
+        return JsonSerializer.Serialize(result);
+    }
+
+    private sealed class Fixture:IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _deadline=new(TimeSpan.FromSeconds(60));
+        private readonly List<Socket> _sockets=[];
+        private readonly List<CancellationTokenRegistration> _registrations=[];
+        private readonly ConcurrentQueue<GameSession> _sessions=new();
+        public required string Database {get;init;}
+        public required SqliteStateStore Store {get;init;}
+        public Catalog Catalog {get;}=new();
+        public MemorySink Sink {get;}=new();
+        public TcpServer? Server {get;private set;}
+        public LocalEntryModule? Module {get;private set;}
+        public CancellationToken Token=>_deadline.Token;
+        public GameSession Owner=>_sessions.Last(owner=>owner.Snapshot.Get<LocalAccountSnapshot>() is not null);
+        public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
+        public static async Task<Fixture> Create(bool network=false,ushort fatigue=60)
+        {
+            string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+            string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
+            LocalAccountSnapshot account;
+            using(var login=await store.PrepareLoginAsync(Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
+            using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default))
+            {list.Commit();account=list.Proposed;}
+            var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with
+            {Gameplay=new([],new(0,321,12,0,fatigue,156,20261018,100,80),
+                LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(12167,1)},true)};
+            using(var create=await store.PrepareCreateAsync(account,"OculusTcp",template,1,default)){create.Commit();account=create.Proposed;}
+            Check.Equal((ushort)1,account.Characters.Single().Id);
+            await store.ReleaseOwnerAsync(account.OwnerGuid,default);
+            // This is a new independent test database, seeded before any live
+            // test owner. No external player database is read or modified.
+            using(var db=OculusPartyTests.Database(path))
+            {
+                using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
+                Check.Equal(1,seed.ExecuteNonQuery());
+            }
+            var f=new Fixture{Database=path,Store=store};
+            if(!network)return f;
+            const string script="[server]\n0\n19 `town` 1 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``\n501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]\n";
+            var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
+            f.Module=new(store,channels.ChannelScript,()=>f.Server!.GamePort,channels,id=>f.Server!.GameChannelPort(id));
+            f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0,[63]=0}},
+                RouteRegistry.Foundation(LocalOculusModule.Routes(f.Module.Routes(),f.Catalog),false),f.Sink,NullLogger.Instance,
+                f.NewOwner,f.Module);
+            try{await f.Server.StartAsync(f.Token);return f;}catch{await f.DisposeAsync();throw;}
+        }
+        private GameSession NewOwner()
+        {
+            var towns=new Towns();
+            ICommandExecutor entry=new LocalEntryExecutor(Store,new LocalEntryTests.SyntheticTemplates(),towns,oculus:Catalog);
+            entry=new LocalDungeonExecutor(Store,towns,new OrdinaryCatalog(),entry);
+            var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Now)));
+            _sessions.Enqueue(owner);return owner;
+        }
+        public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus)
+        {
+            var owner=NewOwner();await Entry(owner,new LocalLoginCommand(kind),LocalEntryStatus.LoggedIn);
+            await Entry(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+            bool duel=kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
+            await Entry(owner,new LocalTownSyncCommand(),duel?LocalEntryStatus.DuelLoading:
+                kind==LocalChannelKind.Oculus?LocalEntryStatus.OculusLoading:LocalEntryStatus.TownLoading);
+            await Entry(owner,new LocalTownSyncCommand(),duel?LocalEntryStatus.DuelReady:
+                kind==LocalChannelKind.Oculus?LocalEntryStatus.OculusReady:LocalEntryStatus.TownReady);return owner;
+        }
+        public async Task<Socket> Open()
+        {
+            var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};_sockets.Add(socket);
+            _registrations.Add(Token.Register(socket.Dispose));
+            await socket.ConnectAsync(IPAddress.Loopback,Server!.GameChannelPort(63),Token);
+            var login=await LocalEntryTests.ReadExpected(socket,1,1,0);Check.Equal(54,login.Body.Length);
+            Check.Equal((byte)63,login.Body[3]);
+            Check.Equal((uint)Server.GameChannelPort(63),BinaryPrimitives.ReadUInt32LittleEndian(login.Body.AsSpan(22,4)));return socket;
+        }
+        public async Task EnterTcp(Socket socket,ushort sequence=1)
+        {
+            await LocalEntryTests.Send(socket,4,[0,0],sequence);var selected=await LocalEntryTests.ReadExpected(socket,1,4,sequence);
+            Check.Equal(234,selected.Body.Length);Check.Equal(81U,BinaryPrimitives.ReadUInt32LittleEndian(selected.Body.AsSpan(206,4)));
+            await LocalEntryTests.ReadExpected(socket,0,1378,sequence);
+            await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
+            foreach(ushort opcode in new ushort[]{376,2,2,124,9,120,22,23,53,24})
+            {
+                var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
+                if(opcode==24){Check.Equal((byte)81,packet.Body[0]);Check.Equal((byte)1,packet.Body[1]);}
+            }
+            await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
+            var ready=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)3,ready.Body[0]);
+        }
+        public async ValueTask DisposeAsync()
+        {
+            _deadline.Cancel();foreach(var socket in _sockets)socket.Dispose();
+            foreach(var registration in _registrations)registration.Dispose();
+            try{if(Server is not null)await Server.DisposeAsync();}
+            finally
+            {
+                foreach(var owner in _sessions){await owner.DisposeAsync();await Store.ReleaseOwnerAsync(owner.Id,default);}
+                Module?.Dispose();_deadline.Dispose();
+            }
+        }
+    }
+
+    private sealed class Towns:ILocalTownRoutes
+    {
+        public bool IsRoom(ushort town,ushort area)=>false;
+        public bool AllowsPosition(ushort town,ushort area,byte level,ushort x,ushort y)
+            =>town==81&&area is 1 or 2&&level==100&&x<=1200&&y<=600;
+        public bool AllowsTransition(LocalTownPoint from,LocalTownPoint to,byte level)=>false;
+        public LocalTownPoint? RoomExit(ushort town,ushort area,byte level)=>null;
+        public int? DungeonGate(ushort town,ushort area)=>town==8&&area==2?3:null;
+    }
+    private sealed class OrdinaryCatalog:ILocalDungeonCatalog
+    {
+        public ImmutableArray<uint> Available(int gate,byte level)=>gate==3&&level==100?[3U]:[];
+        public LocalDungeonDefinition? Get(int gate,uint id,byte level)
+        {
+            if(gate!=3||id!=3||level!=100)return null;
+            var room=new LocalDungeonRoom(0,0,100,[]);
+            return new(3,1,0,0,0,room){Rooms=[room],ResourceHash=new('E',64)};
+        }
+    }
+    private sealed class Catalog:ILocalOculusCatalog
+    {
+        public ImmutableArray<LocalOculusModeDefinition> Modes {get;}
+        public LocalOculusModeDefinition? Get(ushort mode)=>Modes.FirstOrDefault(row=>row.Mode==mode);
+        public Catalog()
+        {
+            var rules=new LocalOculusModeRules
+            {
+                PlayTimeSeconds=1200,NeedFatigue=30,DailyEntryLimit=1,WeeklyEntryLimit=2,WeeklyBossRewardLimit=1,
+                MinimumMembers=4,RecruitingArea=new(81,1,990,328),WaitingArea=new(81,2,700,260),
+                ShopNpcId=900,ShopOpenMonsterId=70,BossMonsterId=50,LuiseMonsterId=51,RoseberyRonMonsterId=52,
+                NayuPassiveObjectId=91,QuestClearCondition=1
+            };
+            var shared=new LocalOculusSharedRules{DisconnectWaitTime=1,DisconnectRetryItemId=2,MovieTime=3,
+                EnterTime=4,EffectPassiveObjectId=5,RepairMachineIndex=6,SourceHash=new('D',64)};
+            var mode=new LocalOculusModeDefinition(0,new(100000007,100,0,0,0,new(0,0,100,[])),rules,shared)
+            {ClearMapId=100,ClearMapRawValue=1,SpawnPlanKind="synthetic",SourceDungeonEntryFatigue=8,
+                SourceCoinLimit=2,SourceHash=new('A',64)};
+            Modes=[mode,mode with {Mode=2,Rules=rules with {MinimumMembers=1},SourceCoinLimit=6,SourceHash=new('B',64)},
+                mode with {Mode=6,Rules=rules with {MinimumMembers=1},SourceHash=new('C',64)}];
+        }
+    }
+}

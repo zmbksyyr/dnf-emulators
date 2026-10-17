@@ -290,7 +290,7 @@ public static class LocalEntryPackets
         if(gamePort is 0 or >ushort.MaxValue)throw new ProtocolException("Invalid local game port");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13 or 63))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(0xde509f65)
             .Block("127.0.0.1"u8).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
