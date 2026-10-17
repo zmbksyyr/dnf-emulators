@@ -17,11 +17,12 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private bool _prepared;
     private LocalPetHatchCatalog? _petHatches;
     public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
-    public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
+    public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId)
+        .Concat(GiftTemplateIds).Concat(GiftSpecialTemplateIds).Concat(existing));
     private LocalAvatarDyeCatalog? _avatarDyes;
     public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
     public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
-    {AvatarDyes.Prepare(roots);items?.RegisterGiftTemplates(AvatarDyes.SourceTemplates);}
+    {AvatarDyes.Prepare(roots.Concat(GiftSpecialTemplateIds));items?.RegisterGiftTemplates(AvatarDyes.SourceTemplates);}
     private ImmutableDictionary<uint,LocalCashPackageOffer> _packages=ImmutableDictionary<uint,LocalCashPackageOffer>.Empty;
     public IReadOnlyDictionary<uint,uint> CashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;

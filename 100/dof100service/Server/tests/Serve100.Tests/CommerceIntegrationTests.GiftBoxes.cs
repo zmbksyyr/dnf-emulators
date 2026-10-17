@@ -19,6 +19,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box source lock expiry level job full bag and consumed-slot capacity guards",GiftBoxGuards);
         yield return("Gift box PVF plain-item expiry is part of the complete119 core",GiftBoxCore);
         yield return("Gift box synthetic PVF keeps required and unknown rewards and rejects malformed source categories",GiftBoxResources);
+        yield return("Gift-only nested pet eggs prepare hatching before ownership without admitting unsupported outputs",GiftOnlyHatchPreparation);
+        yield return("Gift-only avatar rewards prepare dye targets before ownership without scanning unrelated equipment",GiftOnlyDyePreparation);
         yield return("Gift item PVF preserves ordinary templates and rejects malformed absolute expiration",GiftItemResources);
         yield return("Gift box independent native160 request and ordinary result vectors",GiftBoxWire);
         yield return("Gift box real TCP160 ACK before inventory wrong choice full bag and reconnect",GiftBoxTcp);

@@ -25,4 +25,5 @@ public sealed partial class LocalCommerceCatalog
         return count;
     }
     public IEnumerable<uint> GiftTemplateIds=>_giftBoxes?.TemplateIds??[];
+    private IEnumerable<uint> GiftSpecialTemplateIds=>_giftBoxes?.SpecialProducts.Select(product=>product.Template.TemplateId)??[];
 }
