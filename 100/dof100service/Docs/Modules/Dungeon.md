@@ -34,6 +34,12 @@ Boss地面奖励仍走通用掉落目录，尚未接入`PLACE_OF_GENT`专属地�
 
 根特无任务绑定、无电影层的普通房间另接收原生FFFF/N0/原因0的完整74字节死亡报告，按`ClientDelegated / TrustedLocalClientUnattributedDeath/v1`保存无归属移除事实，解决将其误当Boss清场而拒绝的问题。限定当前已加载普通怪物；Boss房、dummy、敌对APC及脚本终点仍沿原资格。移除与清房一次提交，允许正常过门；不给经验、击杀任务进度、任务物品、地面掉落或翻牌击杀权重，冷读和精确重复仍核对完整来源。字节和本地委托信任边界不变，不能据此宣称正常战斗画面或Boss机制已验收。
 
+## 根特Boss阶段的证据边界
+
+当前PVF的根特基础等级为135，地图Boss109009964的相对等级为0；现有生成逻辑按资源投影为135，没有为测试另改等级。原生难度仍由入场信息的difficulty字段传递；`100Lv_Regular_1.tbl`为资源指定的怪物/APC难度表，其数值解释和最终战斗结果不能仅靠文件存在证明。
+
+`AnjeWayne/Action/Proc.act`在HP不高于70%时启动变身：Attack_8召唤109010194，随后Attack_9隐藏原Boss；Etc_0监视召唤物，条件成立后经Etc_1、Etc_2将原Boss的HP置0。直接清怪绕过这一阶段，不能据其通关结果确认正常Boss机制。本地资源已读到这些直接动作与AI，召唤物的网络身份、死亡归属及与当前固定actor列表的兼容仍待实际请求和匹配客户端代码核对；尚未接入未经证实的召唤通知或将原Boss提前判死。
+
 ## 根特惊喜付费牌
 
 [LocalGhentPremiumCardRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentPremiumCardRewardCatalog.cs)读取同一PVF的`dungeonspecialreward.etc`四列表：副本、容器、触发权重、价格。当前根特行是100000002/10313918/500/50000；万分制沿匹配参考服务端对同表的实际0～9999抽签规则，故本分支触发率为5%。这项依据不提供地面智能掉落`creation rate=183`的分母，也不宣称恢复商业原服的随机序列。普通及冒险共享这一资源行，未命中继续沿原普通付费牌规划，不把每张付费牌改成必出引导石。
