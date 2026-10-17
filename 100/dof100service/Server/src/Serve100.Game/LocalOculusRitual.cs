@@ -53,12 +53,13 @@ public static class LocalOculusRitualRules
     }
 
     public static LocalOculusRitualProof Proof(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
-        LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run,long observedTimestamp,long frequency)
+        LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run,long observedTimestamp,long frequency,bool completed=false)
     {
         if(!assets.Current(account)||party.Owner!=account.OwnerGuid||party.Epoch!=account.Epoch
             ||party.CharacterId!=account.Selected?.Id||party.PartyId!=run.RunId||party.Mode!=mode.Mode
             ||party.SourceHash!=mode.SourceHash||!run.Current(account)
-            ||run.DungeonCleared||party.Ritual is not {} state||state.StartedAt!=run.StartedAtTimestamp
+            ||run.DungeonCleared&&!completed||completed&&(!run.DungeonCleared||party.Phase!=LocalOculusPhase.Cleared
+                ||observedTimestamp!=party.ClearedAtTimestamp)||party.Ritual is not {} state||state.StartedAt!=run.StartedAtTimestamp
             ||state.Frequency!=frequency||state.LimitSeconds!=mode.Rules.PlayTimeSeconds)
             throw new InvalidDataException("Oculus ritual proof lacks its current unchanged admitted run");
         LocalOculusSceneRules.Validate(account,assets,party,mode,run);
@@ -92,7 +93,7 @@ public static class LocalOculusRitualRules
         LocalDungeonCombatOutcome outcome,long observedTimestamp,long frequency)
     {
         if(outcome.Result!=LocalDungeonCombatStatus.Accepted||!outcome.Apply||outcome.Assets is null)return null;
-        if(outcome.Run.DungeonCleared)return party with {Phase=LocalOculusPhase.Cleared};
+        if(outcome.Run.DungeonCleared)return party with {Phase=LocalOculusPhase.Cleared,ClearedAtTimestamp=observedTimestamp};
         if(outcome.PassiveObjectCode is not null)return null;
         var room=Room(outcome.Run,outcome.Actor,out var monster);
         var bonus=mode.Rules.KillTimeoverBonuses.SingleOrDefault(row=>row.Id==monster.Code);

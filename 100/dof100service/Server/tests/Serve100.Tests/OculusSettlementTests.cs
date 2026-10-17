@@ -1,0 +1,354 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Net.Sockets;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+using Serve100.Protocol;
+
+namespace Serve100.Tests;
+
+internal static class OculusSettlementTests
+{
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
+        yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
+        yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
+        yield return("Oculus clear result and item claim SQL ABORT deferred COMMIT rollback preserve prior facts and one reserved draw",Rollback);
+        yield return("Oculus uncertain result or reward COMMIT retires its owner and cold-reads only actual committed qualification and grants",UnknownCommit);
+        yield return("Oculus real TCP formal clear N31 result N35 layout and special card project actual items without paid gold",Native);
+    }
+    private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
+    private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};
+    private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
+    private static LocalDungeonSettlementState? State(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonSettlementState>();
+    private static TrackingRewards Configure(OculusPartyTests.Fixture f)
+    {
+        // A one-member normal mode is an explicit synthetic admission vector.
+        // The two-room combat path does not assert native four-floor allocation.
+        f.Catalog.Modes=f.Catalog.Modes.Select(mode=>mode with {Rules=mode.Rules with {MinimumMembers=1}}).ToImmutableArray();
+        string special="[dungeon special reward add]\n"+string.Concat(f.Catalog.Modes.Select(mode=>$"[dungeon]\n{mode.Dungeon.Id} 0 1 1\n"
+            +"100 0 4 1 0 1 101 0 4 1 0 1 102 4 4 100 0 1\n[/dungeon]\n"))
+            +"[/dungeon special reward add]\n[dungeon special reward count share]\n400000389 100000007 100002669 100000007\n[/dungeon special reward count share]\n"
+            +"[double reward dungeon list]\n100000007 400000389 100002669\n[/double reward dungeon list]\n";
+        var rewards=new TrackingRewards(LocalOculusRewardCatalog.Parse(special,f.Catalog.Modes.Select(mode=>mode.Dungeon),Source));
+        f.Rewards=rewards;return rewards;
+    }
+    private static LocalOculusRewardCatalog.Source Source(uint id)=>id switch
+    {
+        100 or 101 or 102=>new(false,$"stackable/settlement-{id}.stk","[stackable type]\n`[booster]` 0\n[booster info]\n[etc]\n1 "
+            +(id==100?"500 1 3":id==101?"501 1 5":"500 1 99")+"\n[/etc]\n[/booster info]\n",Hash),
+        500 or 501=>new(false,$"stackable/material-{id}.stk","[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n`[material]` 0\n",Hash),
+        _=>throw new InvalidDataException("Unexpected synthetic settlement template")
+    };
+    private sealed class TrackingRewards(ILocalOculusRewardCatalog actual):ILocalOculusRewardCatalog
+    {
+        public int Calls;public ImmutableArray<LocalOculusRewardPrepared> Prepared=>actual.Prepared;
+        public LocalOculusRewardPrepared? Get(uint dungeon)=>actual.Get(dungeon);
+        public LocalOculusRewardPlan Plan(LocalDungeonDefinition definition,LocalOculusRewardPoolKey pool,Func<uint,uint> random,DateTimeOffset now)
+        {
+            Calls++;Check.Equal(new LocalOculusRewardPoolKey(0,4),pool);
+            var draws=new Queue<(uint Upper,uint Value)>(new (uint,uint)[]{(2,0),(1,0),(2,1),(1,0)});
+            var plan=actual.Plan(definition,pool,upper=>{Check.True(draws.Count>0);var draw=draws.Dequeue();Check.Equal(draw.Upper,upper);return draw.Value;},now);
+            Check.Equal(0,draws.Count);return plan;
+        }
+    }
+    private static async Task Ready(OculusPartyTests.Fixture f,ushort mode=2)
+    {
+        Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusCreateCommand(mode,8,[65],7,true),f.Token)).Outcome!).Result);
+        await f.Owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token);
+        Check.Equal(LocalOculusStatus.StartArmed,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusStartCommand(),f.Token)).Outcome!).Result);
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonSelectCommand(Dungeon(mode)),f.Token)).Outcome!).Result);
+        Check.Equal(LocalDungeonStatus.EntryStarted,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonEnterCommand(Dungeon(mode),true,0){Difficulty=4},f.Token)).Outcome!).Result);
+        await Load(f);
+    }
+    private static async Task Load(OculusPartyTests.Fixture f)
+        =>Check.Equal(LocalDungeonStatus.Loaded,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonLoadedCommand(),f.Token)).Outcome!).Result);
+    private static ushort Actor(LocalDungeonState run)=>LocalDungeonNavigation.ActorBase(run);
+    private static byte[] DeathBody(ushort actor,ushort owner)
+    {var body=new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);body[30]=1;return body;}
+    private static async Task Kill(OculusPartyTests.Fixture f)
+    {
+        ushort actor=Actor(Run(f));var result=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalDungeonDeathCommand(actor,
+            f.Account.Selected!.Id,DeathBody(actor,f.Account.Selected.Id).ToImmutableArray()),f.Token)).Outcome!;
+        Check.Equal(LocalDungeonCombatStatus.Accepted,result.Result);Check.True(result.Apply);
+    }
+    private static byte[] BossBody(LocalDungeonState run,ushort owner,byte opaque=0)
+    {var body=new byte[39];BinaryPrimitives.WriteUInt16LittleEndian(body,owner);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),Actor(run));body[38]=opaque;return body;}
+    private static LocalDungeonBossConfirmationCommand Boss(OculusPartyTests.Fixture f,byte opaque=0)
+        =>new(Actor(Run(f)),f.Account.Selected!.Id,BossBody(Run(f),f.Account.Selected.Id,opaque).ToImmutableArray());
+    private static byte[] PlayBody(byte opaque=0)
+    {var body=new byte[53];body[10]=23;body[^1]=opaque;return body;}
+    private static LocalDungeonPlayResultCommand Play(byte opaque=0)=>new(23,PlayBody(opaque).ToImmutableArray());
+    private static LocalDungeonFreeCardCommand Free(bool automatic=false)=>new(0,automatic,automatic?[0]:[0,0]);
+    private static async Task<LocalDungeonSettlementOutcome> Send(OculusPartyTests.Fixture f,SessionCommand command)
+        =>(LocalDungeonSettlementOutcome)(await f.Owner.SubmitAsync(command,f.Token)).Outcome!;
+    private static async Task Clear(OculusPartyTests.Fixture f,ushort mode=2)
+    {
+        await Ready(f,mode);await Kill(f);Check.True(!Run(f).DungeonCleared);
+        Check.Equal(LocalDungeonStatus.RoomStarted,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonMoveCommand(1,0),f.Token)).Outcome!).Result);
+        await Load(f);await Kill(f);Check.True(Run(f).DungeonCleared);Check.Equal(LocalOculusPhase.Cleared,f.Party.Phase);
+    }
+    private static async Task<LocalOculusClearRewardPlan> FreezeResult(OculusPartyTests.Fixture f)
+    {
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+        var result=await Send(f,Play());Check.Equal(LocalDungeonSettlementStatus.Completed,result.Result);
+        Check.True(State(f)?.EmptyCardRevealed==false);return result.Receipt!.OculusReward!;
+    }
+    private static async Task Layout(OculusPartyTests.Fixture f)
+    {
+        Check.Equal(LocalDungeonSettlementStatus.Scroll,(await Send(f,new LocalDungeonCardScrollCommand())).Result);
+        Check.Equal(LocalDungeonSettlementStatus.Layout,(await Send(f,new LocalDungeonCardLayoutCommand())).Result);
+    }
+    private static async Task<(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets)> Cold(OculusPartyTests.Fixture f)
+    {
+        var store=new SqliteStateStore(f.Database);var account=await store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,f.Token);
+        return(account,await store.ReadAssetsAsync(account,f.Token));
+    }
+    private sealed record Prior(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets,LocalDungeonState Run,
+        LocalDungeonSettlementState? State,string Database);
+    private static async Task<Prior> Capture(OculusPartyTests.Fixture f)
+        =>new(f.Account,(await Cold(f)).Assets,Run(f),State(f),Image(f.Database));
+    private static async Task Unchanged(OculusPartyTests.Fixture f,Prior prior,bool settlement=true)
+    {
+        Check.True(LocalAssetsRules.SameAccountFacts(prior.Account,f.Account));Check.Equal(prior.Run,Run(f));
+        if(settlement)Check.Equal(prior.State,State(f));
+        Check.Equal(prior.Database,Image(f.Database));var cold=await Cold(f);
+        Check.True(LocalAssetsRules.SameAccountFacts(prior.Account,cold.Account));Check.True(LocalItemRules.SameAssets(prior.Assets,cold.Assets));
+        Check.Equal(prior.Assets.Revision,cold.Assets.Revision);
+    }
+    private static void GrantFacts(LocalAssetsSnapshot assets,LocalDungeonState run,LocalOculusClearRewardPlan plan)
+    {
+        Check.Equal((byte)1,plan.Ordinal);Check.Equal((byte)2,plan.Reward!.RoundCount);
+        Check.True(plan.Reward.Rounds.Select(round=>round.Container).SequenceEqual(new uint[]{100,101}));
+        Check.True(plan.Reward.Items.Select(item=>item.Count).SequenceEqual(new uint[]{3,5}));
+        Check.True(LocalOculusRewardEntitlements.HasClaim(assets,run,plan));
+        var free=assets.Receipts[LocalDungeonSettlementRules.FreeCardKey(run)];var counter=assets.Receipts[LocalOculusRewardEntitlements.Key(plan.Week,1)];
+        Check.True(LocalItemRules.SameReceipt(free with {Key=counter.Key},counter));Check.True(free.Revision>assets.Receipts[LocalDungeonSettlementRules.ResultKey(run)].Revision);
+        Check.Equal(2,free.Grants.Length);Check.True(free.Grants.All(grant=>grant.InstanceId!=Guid.Empty&&grant.Location==0));
+        Check.Equal(3L,free.Grants.Where(grant=>grant.TemplateId==500).Sum(grant=>(long)grant.Granted));
+        Check.Equal(5L,free.Grants.Where(grant=>grant.TemplateId==501).Sum(grant=>(long)grant.Granted));
+        Check.Equal(2,free.Grants.Select(grant=>grant.InstanceId).Distinct().Count());
+        Check.Equal(0L,assets.Gold);Check.Equal(0L,assets.Coin);
+    }
+    private static async Task Success()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        var rewards=Configure(f);await f.EnterOwner();await Clear(f);
+        var cleared=await Capture(f);
+        Check.Equal(LocalRevivalStatus.Ignored,((LocalRevivalOutcome)(await f.Owner.SubmitAsync(new LocalPlayerDeathCommand(0,0,0),f.Token)).Outcome!).Result);
+        await Unchanged(f,cleared);
+        var before=await Capture(f);Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Play())).Result);await Unchanged(f,before);
+        var plan=await FreezeResult(f);Check.Equal(1,rewards.Calls);Check.Equal((byte)0,LocalOculusRewardEntitlements.Used((await Cold(f)).Assets,f.Clock));
+        var frozen=await Capture(f);Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Send(f,Boss(f))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Send(f,Play())).Result);await Unchanged(f,frozen);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Play(1))).Result);await Unchanged(f,frozen);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Free())).Result);await Unchanged(f,frozen);
+        await Layout(f);var layout=await Capture(f);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,new LocalDungeonFreeCardCommand(1))).Result);await Unchanged(f,layout);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);var granted=await Capture(f);
+        GrantFacts(granted.Assets,Run(f),plan);Check.Equal(layout.Assets.Revision+1,granted.Assets.Revision);
+        Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(granted.Assets,f.Clock));Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free(true))).Result);Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Send(f,Play())).Result);
+        await Unchanged(f,granted);Check.Equal(1,rewards.Calls);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,new LocalDungeonPaidCardCommand(0,[1,0]))).Result);
+        await Unchanged(f,granted);Check.True(State(f)!.EmptyCardRevealed&&!State(f)!.PaidCardRevealed);
+        Check.Equal((uint)8,LocalItemRules.All(granted.Assets).Aggregate(0U,(total,item)=>total+item.Count));
+        Check.Equal(LocalDungeonSettlementStatus.Exited,(await Send(f,new LocalDungeonSettlementExitCommand(1,2,[1,2,1]))).Result);
+        Check.Equal(LocalDungeonState.Empty,Run(f));Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()!.Current(f.Account));
+        var returned=await Capture(f);
+        Check.Equal(LocalRevivalStatus.Ignored,((LocalRevivalOutcome)(await f.Owner.SubmitAsync(new LocalPlayerDeathCommand(0,0,0),f.Token)).Outcome!).Result);
+        await Unchanged(f,returned);
+        Check.True(((LocalTownRecoveryOutcome)(await f.Owner.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),f.Token)).Outcome!).Restored);
+        var recruit=(LocalEntryOutcome)(await f.Owner.SubmitAsync(new LocalTownChangeCommand(81,1,990,328,5,81,2),f.Token)).Outcome!;
+        Check.Equal(LocalEntryStatus.OculusAreaChanged,recruit.Status);await Unchanged(f,returned);
+        Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusCreateCommand(6,8,[66],7,true),f.Token)).Outcome!).Result);
+        Check.Equal(returned.Database,Image(f.Database));
+    }
+    private static async Task Reconnect(OculusPartyTests.Fixture f)
+    {var old=f.Owner;await old.DisposeAsync();await f.Store.ReleaseOwnerAsync(old.Id,f.Token);await f.EnterOwner();}
+    private static async Task Periods()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        var rewards=Configure(f);await f.EnterOwner();await Clear(f);var first=await FreezeResult(f);await Layout(f);await Send(f,Free());
+        f.Clock=f.Clock.AddDays(1);await Reconnect(f);await Clear(f,6);var empty=await FreezeResult(f);
+        Check.Equal((byte)0,empty.Ordinal);Check.True(empty.Reward is null);Check.Equal(first.Week,empty.Week);Check.Equal(1,rewards.Calls);
+        await Layout(f);var prior=await Capture(f);f.Clock=new(2026,10,22,6,0,0,TimeSpan.FromHours(8));
+        Check.Equal((byte)0,LocalOculusRewardEntitlements.Used(prior.Assets,f.Clock));
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Unchanged(f,prior,settlement:false);
+        Check.True(State(f)!.EmptyCardRevealed);
+        Check.True(!LocalOculusRewardEntitlements.HasClaim(prior.Assets,Run(f),empty));
+        Check.True(ReferenceEquals(prior.Assets,LocalOculusRewardEntitlements.Claim(f.Account,prior.Assets,Run(f),empty)));
+        await Reconnect(f);await Clear(f,0);var future=await FreezeResult(f);Check.Equal(20261022L,future.Week);Check.Equal((byte)1,future.Ordinal);
+        await Layout(f);f.Clock=f.Clock.AddDays(-7);Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
+        var cold=await Cold(f);GrantFacts(cold.Assets,Run(f),future);Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(cold.Assets,f.Clock));
+        Check.Equal(2,rewards.Calls);Check.Equal(2,cold.Assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
+    }
+    private static async Task Tampering()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        Configure(f);await f.EnterOwner();await Clear(f);var before=await Cold(f);var run=Run(f);
+        string death=LocalDungeonCombatRules.DeathKey(run,run.Room!,Actor(run));
+        SaveReceipts(f.Database,before.Assets.Receipts.Remove(death));string damaged=Image(f.Database);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Boss(f))).Result);Check.Equal(damaged,Image(f.Database));
+        SaveReceipts(f.Database,before.Assets.Receipts);var plan=await FreezeResult(f);await Layout(f);await Send(f,Free());var good=(await Cold(f)).Assets;
+        string free=LocalDungeonSettlementRules.FreeCardKey(run),counter=LocalOculusRewardEntitlements.Key(plan.Week,1),result=LocalDungeonSettlementRules.ResultKey(run),entry=LocalDungeonSettlementRules.EntryKey(run);
+        var receipts=good.Receipts;
+        void Reject(ImmutableDictionary<string,LocalRewardReceipt> changed)=>Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.Used(good with {Receipts=changed},f.Clock));
+        Reject(receipts.Remove(counter));Reject(receipts.Remove(free));Reject(receipts.Remove(result));
+        Reject(receipts.SetItem(result,receipts[result] with {Result="null"}));Reject(receipts.SetItem(result,null!));
+        Reject(receipts.SetItem(free,receipts[free] with {Input=null!}));Reject(receipts.SetItem(counter,receipts[counter] with {Grants=default}));
+        Reject(receipts.SetItem(entry,receipts[entry] with {Revision=receipts[LocalOculusEntryRules.RunKey(run.RunId)].Revision}));
+        var altered=receipts[counter] with {Grants=receipts[counter].Grants.SetItem(0,receipts[counter].Grants[0] with {Granted=999})};
+        Reject(receipts.SetItem(counter,altered).SetItem(free,altered with {Key=free}));
+        altered=receipts[counter] with {Grants=receipts[counter].Grants.SetItem(0,receipts[counter].Grants[0] with {InstanceId=Guid.Empty})};
+        Reject(receipts.SetItem(counter,altered).SetItem(free,altered with {Key=free}));
+        var round=plan.Reward!.Rounds[0];var item=round.Items[0] with {Attributes=null!};
+        Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.Validate(plan with {Reward=plan.Reward with
+            {Rounds=plan.Reward.Rounds.SetItem(0,round with {Items=round.Items.SetItem(0,item)})}}));
+        Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.HasClaim(good,run with {RunId=Guid.NewGuid()},plan));
+        Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.HasClaim(good,run with {Owner=Guid.NewGuid()},plan));
+        var ordinary=run with {RunId=Guid.NewGuid()};string ordinaryResult=LocalDungeonSettlementRules.ResultKey(ordinary);
+        var ordinaryInput=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptInput>(receipts[result].Input)! with {Version=LocalDungeonSettlementRules.Version,RunId=ordinary.RunId,Dungeon=100000002,Oculus=null};
+        var ordinaryCard=new LocalDungeonCardRewardPlan("synthetic-old-gold",Hash,7);
+        var oldResult=new LocalRewardReceipt(ordinaryResult,JsonSerializer.Serialize(ordinaryInput),JsonSerializer.Serialize(new LocalDungeonSettlementReceiptResult(0,23,[0,0,0,0],FreeCardReward:ordinaryCard)),1);
+        var oldFree=LocalDungeonSettlementRules.FreeCardReceipt(ordinary,ordinaryCard) with {Revision=2};
+        var mixed=good with {Receipts=receipts.Add(ordinaryResult,oldResult).Add(oldFree.Key,oldFree)};
+        Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(mixed,f.Clock));
+        using(var takeover=await new SqliteStateStore(f.Database).PrepareLoginAsync(Guid.NewGuid(),f.Token))takeover.Commit();
+        string replaced=Image(f.Database);Check.Equal(LocalDungeonSettlementStatus.LeaseLost,(await Send(f,Free())).Result);Check.Equal(replaced,Image(f.Database));
+    }
+
+    private static SessionCommand Request(OculusPartyTests.Fixture f,string stage)=>stage switch
+    {"entry"=>Boss(f),"result"=>Play(),_=>Free()};
+    private static async Task Rollback()
+    {
+        foreach(string stage in new[]{"entry","result","claim"})foreach(string fault in new[]{"prepare","commit"})
+        {
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+            var rewards=Configure(f);await f.EnterOwner();await Clear(f);
+            if(stage!="entry")Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+            if(stage=="claim"){Check.Equal(LocalDungeonSettlementStatus.Completed,(await Send(f,Play())).Result);await Layout(f);}
+            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_oculus_settlement BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'synthetic settlement rollback'); END");
+            else Sql(f.Database,"CREATE TABLE reward_fault_parent(id INTEGER PRIMARY KEY); CREATE TABLE reward_fault_child(id INTEGER REFERENCES reward_fault_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER reject_oculus_settlement AFTER UPDATE OF gameplay_json ON local_entry_characters BEGIN INSERT INTO reward_fault_child VALUES(999); END;");
+            var prior=await Capture(f);
+            try
+            {
+                Check.Equal(LocalDungeonSettlementStatus.PersistenceFailure,(await Send(f,Request(f,stage))).Result);await Unchanged(f,prior);
+                Check.True(f.Owner.Snapshot.Active);Check.True(f.Owner.UncertainCommit is null);
+                if(stage=="result")
+                {Check.Equal(1,rewards.Calls);Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Send(f,Boss(f))).Result);Check.Equal(1,rewards.Calls);}
+            }
+            finally{Sql(f.Database,"DROP TRIGGER reject_oculus_settlement");}
+            var retried=await Send(f,Request(f,stage));Check.Equal(stage=="entry"?LocalDungeonSettlementStatus.Entered:stage=="result"?LocalDungeonSettlementStatus.Completed:LocalDungeonSettlementStatus.FreeCard,retried.Result);
+            Check.Equal(stage=="entry"?0:1,rewards.Calls);
+            if(stage=="claim")GrantFacts((await Cold(f)).Assets,Run(f),retried.Receipt!.OculusReward!);
+        }
+    }
+    private enum Fault { None,Before,After }
+    private sealed class FaultStore(SqliteStateStore actual):ILocalAssetsStore
+    {
+        public Fault Next;public int Calls,Disposals;public IOException Cause {get;}=new("Synthetic uncertain Oculus reward COMMIT");
+        public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>actual.PrepareAssetsAsync(expected,before,next,token);
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        {var write=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        private sealed class Write(FaultStore owner,IPreparedLocalAssetsWrite actual,Fault fault):IPreparedLocalAssetsWrite
+        {
+            private bool _disposed;public LocalAccountSnapshot ProposedAccount=>actual.ProposedAccount;public LocalAssetsSnapshot ProposedAssets=>actual.ProposedAssets;
+            public void Commit(){owner.Calls++;if(fault==Fault.Before)throw owner.Cause;actual.Commit();if(fault==Fault.After)throw owner.Cause;}
+            public void Dispose(){if(_disposed)return;_disposed=true;owner.Disposals++;actual.Dispose();}
+        }
+    }
+    private static async Task UnknownCommit()
+    {
+        foreach(string stage in new[]{"result","claim"})foreach(var fault in new[]{Fault.Before,Fault.After})
+        {
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+            var rewards=Configure(f);var faults=new FaultStore(f.Store);f.SettlementStore=faults;await f.EnterOwner();await Clear(f);
+            Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+            if(stage=="claim"){await Send(f,Play());await Layout(f);}
+            var prior=await Capture(f);faults.Calls=0;faults.Disposals=0;faults.Next=fault;Exception? observed=null;
+            try{await Send(f,Request(f,stage));}catch(Exception error){observed=error;}
+            Check.True(ReferenceEquals(observed,faults.Cause));await f.Owner.Completion.WaitAsync(f.Token);
+            Check.True(!f.Owner.Snapshot.Active);Check.True(ReferenceEquals(observed,f.Owner.UncertainCommit!.Cause));Check.Equal(1,faults.Calls);Check.Equal(1,faults.Disposals);
+            Check.True(LocalAssetsRules.SameAccountFacts(prior.Account,f.Account));Check.Equal(prior.Run,Run(f));Check.Equal(prior.State,State(f));
+            var cold=await Cold(f);bool committed=fault==Fault.After;Check.Equal(prior.Assets.Revision+(committed?1:0),cold.Assets.Revision);
+            string resultKey=LocalDungeonSettlementRules.ResultKey(prior.Run),freeKey=LocalDungeonSettlementRules.FreeCardKey(prior.Run);
+            Check.Equal(stage=="claim"||committed,cold.Assets.Receipts.ContainsKey(resultKey));Check.Equal(stage=="claim"&&committed,cold.Assets.Receipts.ContainsKey(freeKey));
+            Check.Equal(stage=="claim"&&committed?(byte)1:(byte)0,LocalOculusRewardEntitlements.Used(cold.Assets,f.Clock));
+            if(stage=="claim"&&committed)GrantFacts(cold.Assets,prior.Run,JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(cold.Assets.Receipts[resultKey].Result)!.OculusReward!);
+            else Check.True(LocalItemRules.All(cold.Assets).IsEmpty);
+            if(!committed)Check.Equal(prior.Database,Image(f.Database));Check.Equal(1,rewards.Calls);
+        }
+    }
+    private sealed class Client(Socket socket)
+    {
+        private ushort _sequence=10;
+        public async Task<List<WirePacket>> Request(ushort opcode,byte[] body)
+        {
+            ushort sequence=_sequence;_sequence+=2;await LocalEntryTests.Send(socket,opcode,body,sequence);
+            ushort barrier=checked((ushort)(sequence+1));await LocalEntryTests.Send(socket,63,[],barrier);var frames=new List<WirePacket>();
+            while(true)
+            {
+                var packet=await LocalEntryTests.Read(socket);
+                if(packet.Class==1&&packet.Opcode==63&&packet.Sequence==barrier)
+                {Check.Bytes([1],packet.Body);await LocalEntryTests.ReadExpected(socket,0,53,barrier);return frames;}
+                Check.Equal(sequence,packet.Sequence);frames.Add(packet);Check.True(frames.Count<128);
+            }
+        }
+    }
+    private static WirePacket Only(List<WirePacket> frames,byte kind,ushort opcode)=>frames.Single(frame=>frame.Class==kind&&frame.Opcode==opcode);
+    private static async Task Native()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,delegatedCombat:true,settlementRooms:true);
+        var rewards=Configure(f);var socket=await f.Open();await f.EnterTcp(socket);var client=new Client(socket);
+        await client.Request(12,Convert.FromHexString("08000300000041424301000000000500000006020007"));
+        await client.Request(36,Convert.FromHexString("5100000002BC020401055100000001000000000000"));await client.Request(1736,[]);
+        await client.Request(15,Convert.FromHexString("8585D7170000"));await client.Request(16,Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000"));
+        await client.Request(37,new byte[8]);await client.Request(39,DeathBody(Actor(Run(f)),f.Account.Selected!.Id));
+        var move=new byte[64];move[0]=1;await client.Request(45,move);await client.Request(37,new byte[8]);
+        await client.Request(39,DeathBody(Actor(Run(f)),f.Account.Selected!.Id));Check.True(Run(f).DungeonCleared);
+        var entered=await client.Request(117,BossBody(Run(f),f.Account.Selected!.Id));
+        Check.True(entered.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,1771),(0,115),(0,31)}));Check.Bytes([0],Only(entered,0,31).Body);
+        var result=await client.Request(46,PlayBody());Check.True(result.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,34),(0,37),(0,35),(0,36)}));
+        var reward=Only(result,0,35).Body;Check.Equal(277,reward.Length);Check.Equal((byte)2,reward[159]);
+        Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
+        Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
+        Check.Bytes([1],Only(await client.Request(69,[]),1,69).Body);var layout=Only(await client.Request(70,[]),1,70).Body;Check.Equal(17,layout.Length);
+        var claim=await client.Request(71,[0,0]);Check.True(claim.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,71),(0,14),(0,13)}));
+        Check.Equal((byte)1,claim[0].Body[0]);var bag=Only(claim,0,14).Body;Check.Equal(360,bag.Length);
+        Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(9)));
+        Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(124)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(128)));
+        Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(243)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(247)));
+        var cold=await Cold(f);var plan=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(cold.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(Run(f))].Result)!.OculusReward!;
+        GrantFacts(cold.Assets,Run(f),plan);var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
+        Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+    private static SqliteConnection Open(string path)
+    {
+        path=Path.GetFullPath(path);
+        if(OperatingSystem.IsWindows()&&!path.StartsWith(@"\\?\",StringComparison.Ordinal))path=path.StartsWith(@"\\",StringComparison.Ordinal)?@"\\?\UNC\"+path[2..]:@"\\?\"+path;
+        var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString());db.Open();return db;
+    }
+    private static void Sql(string path,string text)
+    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();}
+    private static void SaveReceipts(string path,ImmutableDictionary<string,LocalRewardReceipt> receipts)
+    {using var db=Open(path);using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$json WHERE id=1";command.Parameters.AddWithValue("$json",JsonSerializer.Serialize(receipts));Check.Equal(1,command.ExecuteNonQuery());}
+    private static string Image(string path)
+    {
+        using var db=Open(path);var tables=new List<string>();
+        using(var command=db.CreateCommand()){command.CommandText="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";using var rows=command.ExecuteReader();while(rows.Read())tables.Add(rows.GetString(0));}
+        var result=new List<object>();foreach(string table in tables)
+        {
+            using var command=db.CreateCommand();command.CommandText="SELECT * FROM \""+table.Replace("\"","\"\"",StringComparison.Ordinal)+"\"";
+            using var reader=command.ExecuteReader();var rows=new List<string>();
+            while(reader.Read())rows.Add(JsonSerializer.Serialize(Enumerable.Range(0,reader.FieldCount).Select(index=>reader.IsDBNull(index)?null:reader.GetValue(index)).ToArray()));
+            rows.Sort(StringComparer.Ordinal);result.Add(new{Table=table,Rows=rows});
+        }
+        return JsonSerializer.Serialize(result);
+    }
+}

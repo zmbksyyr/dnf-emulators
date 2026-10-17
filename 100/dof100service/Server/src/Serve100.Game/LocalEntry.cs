@@ -300,8 +300,12 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             return Result(LocalEntryStatus.Invalid);
                         var party=context.Snapshot.Get<LocalOculusState>();
                         bool currentParty=party?.Current(before,channel)==true;
-                        bool failedExit=currentParty&&party!.Phase==LocalOculusPhase.Failed&&change.Area==1;
-                        if(!failedExit&&(currentParty&&party!.Phase!=LocalOculusPhase.Recruiting
+                        var completed=context.Snapshot.Get<LocalDungeonSettlementState>();
+                        bool endedExit=currentParty&&change.Area==1&&(party!.Phase==LocalOculusPhase.Failed
+                            ||party.Phase==LocalOculusPhase.Cleared&&completed is {ResultSent:true}
+                                &&completed.RunId==party.PartyId&&completed.Exited(before,
+                                    context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty));
+                        if(!endedExit&&(currentParty&&party!.Phase!=LocalOculusPhase.Recruiting
                             ||(oculusOrigin.Area==2||change.Area==2)&&(!currentParty||party!.Phase!=LocalOculusPhase.Recruiting)))
                             return Result(LocalEntryStatus.InvalidPhase);
                         var expectedPoint=change.Area==1?LocalOculusLobbyRules.RecruitPoint(oculus)

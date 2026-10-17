@@ -24,6 +24,11 @@ public static class LocalDungeonSettlementModule
             case LocalDungeonSettlementStatus.PendingConfirmation:
                 await Notice(115,LocalDungeonSettlementPackets.ObjectConfirmed(outcome.ConfirmationActor));break;
             case LocalDungeonSettlementStatus.Entered:
+                if(outcome.Oculus is {} oculus)
+                {
+                    var coins=oculus.Coins??throw new ProtocolException("Oculus completion omitted its committed shared coins");
+                    await Notice(1771,LocalOculusPackets.State(3,1,oculus.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
+                }
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
                 await Notice(31,LocalDungeonSettlementPackets.Entry());break;
             case LocalDungeonSettlementStatus.EntryReplay:
@@ -96,7 +101,9 @@ public static class LocalDungeonSettlementModule
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
                         var totals=receipt.MonsterExperienceTotals;
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
-                            receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()));
+                            receipt.OculusReward?.Reward is {} oculusReward
+                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()
+                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
@@ -106,7 +113,7 @@ public static class LocalDungeonSettlementModule
                         await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
                             ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
                             : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
-                        if(outcome.Receipt?.FreeCardReward is not null)
+                        if(outcome.Receipt?.FreeCardReward is not null||outcome.Receipt?.OculusReward is {Ordinal:>0})
                         {
                             var freeAssets=outcome.Assets??throw new ProtocolException("Free-card reply omitted its committed assets");
                             if(!LocalDungeonSettlementRules.HasFreeCardClaim(freeAssets,outcome.Run,outcome.Receipt))
@@ -115,7 +122,8 @@ public static class LocalDungeonSettlementModule
                             var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
                                 .Select(LocalAssetsModule.ItemView).ToArray();
                             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
-                            if(outcome.Receipt.SpecialReward is not null)await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
+                            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
+                                await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
                             if(outcome.Receipt.SpecialReward is {} special)
                                 await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
                                     $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");

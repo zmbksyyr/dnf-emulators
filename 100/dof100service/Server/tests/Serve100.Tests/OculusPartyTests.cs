@@ -337,6 +337,8 @@ internal static class OculusPartyTests
         public Func<long>? RevivalClock {get;set;}
         public ILocalAssetsStore? AdmissionStore {get;set;}
         public ILocalAssetsStore? RevivalStore {get;set;}
+        public ILocalAssetsStore? SettlementStore {get;set;}
+        public ILocalOculusRewardCatalog? Rewards {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
         public LocalEntryModule? Module {get;private set;}
@@ -345,7 +347,8 @@ internal static class OculusPartyTests
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
-            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null)
+            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null,
+            bool settlementRooms=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -372,7 +375,7 @@ internal static class OculusPartyTests
                 }
             }
             var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null,
-                MonotonicClock=monotonicClock??TimeProvider.System,Catalog=new(sceneRooms),DelegatedCombat=delegatedCombat};
+                MonotonicClock=monotonicClock??TimeProvider.System,Catalog=new(sceneRooms,settlementRooms),DelegatedCombat=delegatedCombat};
             if(!network)return f;
             const string script="[server]\n0\n19 `town` 1 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``\n501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]\n";
             var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
@@ -398,11 +401,13 @@ internal static class OculusPartyTests
                 entry=new LocalDungeonCombatExecutor(Store,new LocalGameplayRulesTests.QuestCatalog(),
                     new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),entry,true);
                 entry=new LocalDungeonPickupExecutor(Store,entry);
-                entry=new LocalDungeonSettlementExecutor(Store,Store,entry);
+                entry=new LocalDungeonSettlementExecutor(Store,SettlementStore??Store,entry,timeProvider:new FixtureClock(this),oculus:Catalog,oculusRewards:Rewards);
             }
             var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Clock,AdmissionStore,MonotonicClock,RevivalClock)));
             _sessions.Enqueue(owner);return owner;
         }
+        private sealed class FixtureClock(Fixture fixture):TimeProvider
+        {public override DateTimeOffset GetUtcNow()=>fixture.Clock;}
         public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus)
         {
             var owner=NewOwner();await Entry(owner,new LocalLoginCommand(kind),LocalEntryStatus.LoggedIn);
@@ -475,7 +480,7 @@ internal static class OculusPartyTests
     {
         public ImmutableArray<LocalOculusModeDefinition> Modes {get;set;}
         public LocalOculusModeDefinition? Get(ushort mode)=>Modes.FirstOrDefault(row=>row.Mode==mode);
-        public Catalog(bool sceneRooms=false)
+        public Catalog(bool sceneRooms=false,bool settlementRooms=false)
         {
             var rules=new LocalOculusModeRules
             {
@@ -502,6 +507,15 @@ internal static class OculusPartyTests
                 mode=mode with {Dungeon=dungeon,Rules=rules,ClearMapId=103,
                     StartMaps=[new(0,0),new(5,0),new(0,3),new(5,3)],
                     WarpConditions=[new(new(0,0),new(5,0)),new(new(5,0),new(0,3)),new(new(0,3),new(5,3))]};
+            }
+            if(settlementRooms)
+            {
+                // Synthetic two-room path for formal deaths and settlement;
+                // this is not a substitute for the actual four-floor allocator.
+                ImmutableArray<LocalDungeonRoom> rooms=[new(0,0,100,[new(71,100,0)],1),new(1,0,103,[new(50,100,3)],4)];
+                dungeon=dungeon with {Start=rooms[0],Rooms=rooms,BossX=1,BossY=0,
+                    DisableExperience=true,DisableDrops=true,DisableClearReward=true,RoomFatigueCost=0};
+                mode=mode with {Dungeon=dungeon,ClearMapId=103,StartMaps=[new(0,0)],WarpConditions=[]};
             }
             Modes=[mode,mode with {Mode=2,Dungeon=dungeon with {Id=400000389,ResourceHash=new('B',64)},Rules=rules with {MinimumMembers=1},SourceCoinLimit=6,SourceHash=new('B',64)},
                 mode with {Mode=6,Dungeon=dungeon with {Id=100002669,ResourceHash=new('C',64)},Rules=rules with {MinimumMembers=1},SourceHash=new('C',64)}];

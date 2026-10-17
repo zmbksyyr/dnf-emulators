@@ -18,6 +18,7 @@ public sealed record LocalOculusState(Guid Owner,long Epoch,ushort CharacterId,l
     public byte PrayerProgress { get; init; }
     public LocalOculusSceneState? Scenes { get; init; }
     public LocalOculusCoinState? Coins { get; init; }
+    public long ClearedAtTimestamp { get; init; }
     public static LocalOculusState Empty { get; }=new(Guid.Empty,0,0,0,Guid.Empty,0,0,
         LocalOculusPhase.None,0,[],0,string.Empty);
     public bool Current(LocalAccountSnapshot account,LocalChannelState? channel)=>Owner==account.OwnerGuid
@@ -68,6 +69,9 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
         if(command is LocalOculusClockCommand tick)return await Tick(tick,context,token);
         if(command is LocalCoinRevivalCommand revive&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
             return await Revive(revive,context,token);
+        if(command is LocalPlayerDeathCommand lateDeath&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+            &&context.Snapshot.Get<LocalOculusState>()?.Phase==LocalOculusPhase.Cleared)
+            return await CompletedPlayerDeath(lateDeath,context,token);
         if(command is LocalDungeonSettlementExitCommand retreat&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
             &&context.Snapshot.Get<LocalOculusState>()?.Phase!=LocalOculusPhase.Cleared)
             return await Retreat(retreat,context,token);
@@ -289,6 +293,30 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             return effect.Prepared is {} prepared?new(effect.Name,Prepared:new RitualPrepared(prepared,projected)):projected;
         }
         catch{effect.Prepared?.Dispose();throw;}
+    }
+
+    private async ValueTask<CommandEffect> CompletedPlayerDeath(LocalPlayerDeathCommand command,CommandContext context,CancellationToken token)
+    {
+        var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
+        var party=context.Snapshot.Get<LocalOculusState>();var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        LocalAssetsSnapshot? assets=null;
+        CommandEffect Result(LocalRevivalStatus status,string reason)=>new("LocalRevival",new LocalRevivalOutcome(status,account,assets,run,Reason:reason));
+        if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
+        var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
+        if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
+        var mode=party is null?null:catalog.Get(party.Mode);
+        if(!enabled||assetsStore is null||mode is null||party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true
+            ||command.RelatedActor!=0&&command.RelatedActor!=account.Selected?.Id)
+            return Result(LocalRevivalStatus.Rejected,"Late Oculus player death lacks its completed owner");
+        try
+        {
+            assets=await assetsStore.ReadAssetsAsync(account,token);
+            if(run.Phase==LocalDungeonPhase.Idle)
+                return Result(LocalRevivalStatus.Ignored,"Late player death cannot replace the returned Oculus completion");
+            _=LocalOculusClearRules.Qualify(account,assets,party,mode,run);
+            return Result(LocalRevivalStatus.Ignored,"Late player death cannot replace a committed Oculus clear");
+        }
+        catch(InvalidDataException error){return Result(LocalRevivalStatus.Rejected,error.Message);}
     }
 
     private async ValueTask<CommandEffect> RejectRetiredConfirmation(LocalDungeonBossConfirmationCommand command,CommandContext context,CancellationToken token)

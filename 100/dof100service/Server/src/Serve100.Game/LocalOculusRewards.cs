@@ -50,7 +50,7 @@ public static class LocalOculusRewardRules
                 ||round.Items.IsDefaultOrEmpty||round.Items.Length>256))
             throw new InvalidDataException("Oculus reward plan lacks its frozen actual resource identity");
         foreach(var item in plan.Items)
-            if(item is null||item.Template is null||!LocalItemRules.ValidTemplate(item.Template)
+            if(item is null||item.Template is null||item.Attributes is null||!LocalItemRules.ValidTemplate(item.Template)
                 ||item.Count is 0 or >1000000||item.Template.FateCollection||item.Template.AccountCommonInventory
                 ||item.Raw119.IsDefault||item.Raw119.Length!=119||item.Detail.IsDefault
                 ||!LocalItemRules.SupportedNew(new(Guid.Empty,item.Template,item.Count,0,item.Template.FirstBagSlot,

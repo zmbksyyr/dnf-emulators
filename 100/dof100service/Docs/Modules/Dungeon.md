@@ -62,7 +62,7 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 ## 洞察之眼资源与接入边界
 
-[LocalOculusCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalOculusCatalog.cs)在监听前只读准备资源raw normal0、guide2及single6模式，各自保留实际副本100000007、400000389、100002669、四个起点、47房间和45条跨层warp声明。raw标签不直接等同国服界面名称：mode6的`200423_TheOculus_Single`实际DGN中文名为“复活圣殿(引导)”，mode2的`Oculus_1p`中文名仅为“复活圣殿”。当前模式最低等级100、原生难度4；装备指南的difficulty5是入口UI分类，不能用作实际入图难度。该准备不自动开放频道或取得组队资格。
+[LocalOculusCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalOculusCatalog.cs)在监听前只读准备资源raw normal0、guide2及single6模式，各自保留实际副本100000007、400000389、100002669、四个起点、47房间和45条跨层warp声明。raw标签不直接等同国服界面名称：按实际索引，mode2读取`GContents/200423_TheOculus_Single/Oculus_single.dgn`，mode6读取`KContents2/TheOculus/Oculus_1p.dgn`，不能凭文件名或界面标签交换模式。当前模式最低等级100、原生难度4；装备指南的difficulty5是入口UI分类，不能用作实际入图难度。该准备不自动开放频道或取得组队资格。
 
 入场规则来自`etc/semiraid/theoculus/theoculus.etc`，需要疲劳30；DGN内的8保留为来源字段，不覆盖专属入场规则。mode0最低4人，mode2及mode6最低1人；每模式资源分别声明每日入场1、每周入场2、每周Boss奖励1和1200秒，不能合并为普通日常翻牌次数。三种实际副本的特殊奖励共享100000007，但入场计数是否共享不能由该别名关系推导。限定检查的semiraid、周常资源及中文UI未找到直接绑定洞察入场权益的重置时刻；其他玩法的重置字段和冒险团离线讨伐文本不能替代。
 
@@ -90,7 +90,11 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 [专属奖励资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalOculusRewardCatalog.cs)保留三个实际副本的全部原始奖池、kind／difficulty／partyKindRaw选择器、权重、容器和完整叶模板；cycleRaw1与limit1保留原值，目录不决定重置或消费时机。普通与单人各10行，引导8行，覆盖21种叶物品，包括4种材料、9张怪物卡和8种设计图。每个原始分支须在抽取前可创建，遇到不支持的模板明确拒绝整个准备，不剔除或重抽。规划保留完整品质、耐久、Raw119与detail，真实UID留给既有共同SQL事务分配；资源准备通过不等于已发奖。
 
-当前`etc/dungeonspecialreward.etc`的`[double reward dungeon list]`包含上述三个实际副本；2021减负公告也描述掉落与结果奖励执行两轮以维持周总量。目录按此名单冻结RoundCount，无名单仍执行一轮；双轮各自独立选原始行、容器内容及装备品质，并保留每轮完整结果。容器内draw-count与每件数量仍按资源执行，不复制第一轮结果或额外把单件数量乘2；特殊次数limit仍为1。后续领取owner须把全部轮次、实际UID和一次扣次共同提交，资源规划本身尚未发奖；Boss地面掉落仍需在死亡owner另行对应，不能由翻牌规划代替。
+当前`etc/dungeonspecialreward.etc`的`[double reward dungeon list]`包含上述三个实际副本；2021减负公告也描述掉落与结果奖励执行两轮以维持周总量。目录按此名单冻结RoundCount，无名单仍执行一轮；双轮各自独立选原始行、容器内容及装备品质，并保留每轮完整结果。容器内draw-count与每件数量仍按资源执行，不复制第一轮结果或额外把单件数量乘2；特殊次数limit仍为1。Boss地面掉落需在死亡owner另行对应，不能由翻牌规划代替。
+
+[通关资格](../../Server/src/Serve100.Game/LocalOculusClear.cs)要求同一保留挑战、正式终点Boss死亡、全部场景永久死亡及累计经验、完成时仪式和复活币来源。通关时间固定后不再推进仪式；迟到角色死亡不覆盖通关。既有C117／C46／C69／C70／C71结算owner承接该资格；普通副本收据仍保留原JSON格式。C46首次冻结完整奖励和周序号，确认回滚后保留同一owner／版本／完整输入的计划，C117精确重放不能清掉待重试计划；未知COMMIT仍停止owner，不猜测回滚。
+
+[周领取资格](../../Server/src/Serve100.Game/LocalOculusRewardEntitlements.cs)采用`OfficialSharedOculusSpecialCnSchedule/v1`，按国服周四06:00与PVF共享100000007别名、limit1、cycleRaw1计算。当前真实本地成员只选kind0／difficulty4普通奖池，PC特权及其他raw分支不自动取得资格。免费C71把所有轮次物品、真实UID、完整免费牌收据与周镜像在既有单个资产事务提交；精确重放只投影当前已提交资产。已领取、已耗尽及历史最高周期均由完整收据核验，系统回拨不重新开放；耗尽时冻结空牌，不写零变化收据，不跨周补奖。以上接线不等于原生卡片UI已闭环：成功动画、卡窗资源guard及实际四层流程仍为NOT_OBSERVED，生产频道继续不发布。
 
 9张Oculus卡片精确核对ID、卡片索引、`material expert job` subtype1、个人专业材料栏233～288及`trade limit 1 [account]`元数据；只准入新取得、未交易实例，不执行卡片附魔或升级。已知卡片拒绝后不能经通用礼盒fallback改成其他类型重新准入。普通DGN的gold-card标志为0，目录不接入普通惊喜付费牌。
 
