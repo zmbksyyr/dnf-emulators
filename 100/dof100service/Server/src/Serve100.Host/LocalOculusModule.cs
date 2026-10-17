@@ -33,7 +33,19 @@ public static class LocalOculusModule
             else{LocalOculusPackets.ReadFail(packet.Body);command=new LocalOculusFailCommand();}
             var result=await context.Session.SubmitAsync(command,token);
             var outcome=result.Outcome as LocalOculusOutcome??throw new ProtocolException("Oculus owner returned an unexpected result");
-            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,
+            await SendAsync(outcome,catalog,context,packet.Sequence,packet.Opcode,token);
+            return new("LocalOculus"+outcome.Result,outcome.Reason);
+        }
+    }
+
+    // The connection clock uses the same projection and existing serialized
+    // send path as a native request, without manufacturing a client ACK.
+    public static async ValueTask SendAsync(LocalOculusOutcome outcome,ILocalOculusCatalog catalog,RouteContext context,
+        ushort sequence,ushort? requestOpcode,CancellationToken token)
+    {
+        if(outcome.Result==LocalOculusStatus.ClockIgnored)return;
+        if(requestOpcode is {} request)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,request,sequence,
                 outcome.Result==LocalOculusStatus.Rejected?LocalOculusPackets.CommandRejected():LocalOculusPackets.CommandAccepted()),token);
             if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
             {
@@ -48,18 +60,27 @@ public static class LocalOculusModule
                     new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
                 await Notice(9,LocalOculusPackets.PartySelf(view));
             }
-            else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed)
+            else if(outcome.Result is LocalOculusStatus.StartArmed or LocalOculusStatus.Failed or LocalOculusStatus.TimedOut or LocalOculusStatus.RitualUpdated)
             {
                 var mode=catalog.Get(outcome.Party!.Mode)??throw new ProtocolException("Oculus mode disappeared after owner publication");
-                await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:5U,
-                    outcome.Result==LocalOculusStatus.Failed?2U:0U,0,checked((byte)mode.SourceCoinLimit),0,0));
+                bool failed=outcome.Result is LocalOculusStatus.Failed or LocalOculusStatus.TimedOut;
+                await Notice(1771,LocalOculusPackets.State(outcome.Result==LocalOculusStatus.StartArmed?1U:failed?5U:2U,
+                    failed?2U:0U,outcome.Party.PrayerProgress,checked((byte)mode.SourceCoinLimit),0,0));
+                if(outcome.LobbyPoint is {} point)
+                {
+                    // A special channel's lobby is a projection; never replace
+                    // the unrelated saved ordinary town with its coordinates.
+                    var actor=LocalEntryModule.View(outcome.Account.Selected!) with
+                    {Town=checked((byte)point.Town),Area=checked((byte)point.Area),X=point.X,Y=point.Y,
+                        Direction=point.Direction,AreaState=0};
+                    await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+                }
             }
             await context.RecordResultAsync("LocalOculus"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Reason,Character=outcome.Account.Selected?.Id,outcome.Party?.PartyId,outcome.Party?.Mode,
-                Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),ClientUI="NOT_OBSERVED"}));
-            return new("LocalOculus"+outcome.Result,outcome.Reason);
+                Members=outcome.Party?.Members.Length,Phase=outcome.Party?.Phase.ToString(),outcome.Party?.PrayerProgress,
+                outcome.Counts,ClientUI="NOT_OBSERVED"}));
             async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
-                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,packet.Sequence,body),token);
-        }
+                PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
 }

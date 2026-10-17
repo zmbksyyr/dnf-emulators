@@ -332,6 +332,7 @@ internal static class OculusPartyTests
         public required SqliteStateStore Store {get;init;}
         public Catalog Catalog {get;}=new();
         public DateTimeOffset Clock {get;set;}=Now;
+        public TimeProvider MonotonicClock {get;set;}=TimeProvider.System;
         public ILocalAssetsStore? AdmissionStore {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
@@ -340,7 +341,8 @@ internal static class OculusPartyTests
         public GameSession Owner=>_sessions.Last(owner=>owner.Snapshot.Get<LocalAccountSnapshot>() is not null);
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
-        public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false)
+        public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
+            TimeProvider? monotonicClock=null,bool ritualClock=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -361,14 +363,17 @@ internal static class OculusPartyTests
                 using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
                 Check.Equal(1,seed.ExecuteNonQuery());
             }
-            var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null};
+            var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null,
+                MonotonicClock=monotonicClock??TimeProvider.System};
             if(!network)return f;
             const string script="[server]\n0\n19 `town` 1 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``\n501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]\n";
             var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
             f.Module=new(store,channels.ChannelScript,()=>f.Server!.GamePort,channels,id=>f.Server!.GameChannelPort(id));
+            var routes=LocalOculusModule.Routes(f.Module.Routes(),f.Catalog);
+            routes=LocalRevivalModule.Routes(routes);
             f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0,[63]=0}},
-                RouteRegistry.Foundation(LocalOculusModule.Routes(f.Module.Routes(),f.Catalog),false),f.Sink,NullLogger.Instance,
-                f.NewOwner,f.Module);
+                RouteRegistry.Foundation(routes,false),f.Sink,NullLogger.Instance,
+                f.NewOwner,ritualClock?new LocalDeathLifecycle(f.Module,f.Catalog,f.MonotonicClock):f.Module);
             try{await f.Server.StartAsync(f.Token);return f;}catch{await f.DisposeAsync();throw;}
         }
         private GameSession NewOwner()
@@ -376,7 +381,8 @@ internal static class OculusPartyTests
             var towns=new Towns();
             ICommandExecutor entry=new LocalEntryExecutor(Store,new LocalEntryTests.SyntheticTemplates(),towns,oculus:Catalog);
             entry=new LocalDungeonExecutor(Store,towns,new OrdinaryCatalog(),entry);
-            var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Clock,AdmissionStore)));
+            entry=new LocalRevivalExecutor(Store,entry);
+            var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Clock,AdmissionStore,MonotonicClock)));
             _sessions.Enqueue(owner);return owner;
         }
         public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus)

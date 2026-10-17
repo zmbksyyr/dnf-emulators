@@ -60,7 +60,8 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
     public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
+    public LocalOculusState? Oculus { get; init; }
+    public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null?[]:Oculus is {} party?[Account,Assets,Run,party]:[Account,Assets,Run];
 }
 public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
 {

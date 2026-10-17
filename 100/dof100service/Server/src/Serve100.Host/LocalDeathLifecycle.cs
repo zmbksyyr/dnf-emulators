@@ -5,8 +5,9 @@ namespace Serve100.Host;
 
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
-public sealed class LocalDeathLifecycle(IConnectionLifecycle inner) : IConnectionLifecycle
+public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null) : IConnectionLifecycle
 {
+    private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
     private readonly Dictionary<Guid,Clock> _clocks=[];
     private readonly object _gate=new();
@@ -32,21 +33,42 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner) : IConnectio
         }
         finally{await inner.ClosedAsync(transport,session);}
     }
-    private static async Task Run(RouteContext context,CancellationToken token)
+    private async Task Run(RouteContext context,CancellationToken token)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         try
         {
             while(await timer.WaitForNextTickAsync(token))
             {
-                var run=context.Session.Snapshot.Get<LocalDungeonState>();
-                if(run?.Death is null)continue;
+                var snapshot=context.Session.Snapshot;
+                var run=snapshot.Get<LocalDungeonState>();
+                var party=snapshot.Get<LocalOculusState>();
+                bool ritualDue=oculus is not null&&run is {DungeonCleared:false}&&party is
+                    {Phase:LocalOculusPhase.Running,Ritual:{} ritual}&&party.PartyId==run.RunId
+                    &&LocalOculusRitualRules.Progress(ritual,_time.GetTimestamp())!=party.PrayerProgress;
+                if(run?.Death is null&&!ritualDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
-                    var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
-                    if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} outcome)
-                        await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
+                    if(ritualDue)
+                    {
+                        var tick=await context.Session.SubmitAsync(new LocalOculusClockCommand(run!.RunId),token);
+                        if(tick.Outcome is LocalOculusOutcome outcome)
+                        {
+                            await LocalOculusModule.SendAsync(outcome,oculus!,context,0,null,token);
+                            if(outcome.Result==LocalOculusStatus.Rejected)
+                                throw new InvalidOperationException("Oculus ritual ending failed; the connection clock cannot retry a durable operation indefinitely");
+                        }
+                    }
+                    // A timed-out ritual may already have torn the dungeon
+                    // down. Read the now-published death owner again.
+                    run=context.Session.Snapshot.Get<LocalDungeonState>();
+                    if(run?.Death is not null)
+                    {
+                        var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
+                        if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} outcome)
+                            await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
+                    }
                 }
                 finally{LocalRevivalModule.ProjectionGate.Release();}
             }

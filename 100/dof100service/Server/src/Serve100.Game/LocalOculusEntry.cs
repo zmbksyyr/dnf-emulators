@@ -1,6 +1,6 @@
-using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
@@ -9,22 +9,38 @@ public readonly record struct LocalOculusEntryCounts(long Day,long Week,byte Dai
 public sealed record LocalOculusEntryReceipt(string Policy,Guid Owner,long Epoch,ushort CharacterId,long SelectionGeneration,
     Guid RunId,ushort Mode,uint Dungeon,string ModeHash,string DungeonHash,byte Maze,uint Seed,ushort ActorFirst,
     byte StartX,byte StartY,uint StartMap,DateTimeOffset EnteredAt,long Day,long Week,
-    byte DailyOrdinal,byte WeeklyOrdinal,byte DailyLimit,byte WeeklyLimit,ushort FatigueCost,ushort FatigueBefore,ushort FatigueAfter);
+    byte DailyOrdinal,byte WeeklyOrdinal,byte DailyLimit,byte WeeklyLimit,ushort FatigueCost,ushort FatigueBefore,ushort FatigueAfter)
+{
+    // Legacy v1 JSON remains byte-for-byte stable. Tickets count attempts and
+    // never decrease when a timeout releases an entry's used allowance.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long DailyTicket {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long WeeklyTicket {get;init;}
+}
 public sealed record LocalOculusEntryPlan(LocalCharacter Character,LocalAssetsSnapshot Assets,LocalOculusEntryReceipt Receipt,
     LocalOculusEntryCounts Counts);
+public enum LocalOculusEntryEndReason { Timeout,Forfeit }
+public sealed record LocalOculusEntryEndReceipt(string Policy,Guid RunId,long EntryRevision,string EntryInput,
+    LocalOculusEntryEndReason Reason,DateTimeOffset EndedAt,long Day,long Week,LocalOculusRitualProof Proof);
+public sealed record LocalOculusEntryEndPlan(LocalAssetsSnapshot Assets,LocalOculusEntryCounts Counts,bool Replay);
 
 /// <summary>Adopted official shared-entry policy with the current PVF limits.
 /// Run/day/week proofs and fatigue are planned for one existing asset transaction.</summary>
 public static class LocalOculusEntryRules
 {
-    public const string Policy="OfficialSharedOculusEntryCnSchedule/v1";
+    public const string Policy="OfficialSharedOculusEntryCnSchedule/v2";
+    private const string LegacyPolicy="OfficialSharedOculusEntryCnSchedule/v1";
     private const string RunPrefix="oculus-entry:run:";
+    private const string EndPrefix="oculus-entry:end:";
     private const string DayPrefix="oculus-entry:day:100000007:";
     private const string WeekPrefix="oculus-entry:week:100000007:";
     private const string Result="admitted";
+    private const string EndResult="ended";
     public static string RunKey(Guid run)=>RunPrefix+run.ToString("N");
-    private static string DayKey(long day,byte ordinal)=>DayPrefix+day.ToString(CultureInfo.InvariantCulture)+":"+ordinal.ToString(CultureInfo.InvariantCulture);
-    private static string WeekKey(long week,byte ordinal)=>WeekPrefix+week.ToString(CultureInfo.InvariantCulture)+":"+ordinal.ToString(CultureInfo.InvariantCulture);
+    public static string EndKey(Guid run)=>EndPrefix+run.ToString("N");
+    private static string DayKey(long day,long ticket)=>DayPrefix+day.ToString(CultureInfo.InvariantCulture)+":"+ticket.ToString(CultureInfo.InvariantCulture);
+    private static string WeekKey(long week,long ticket)=>WeekPrefix+week.ToString(CultureInfo.InvariantCulture)+":"+ticket.ToString(CultureInfo.InvariantCulture);
 
     public static LocalOculusPeriods Periods(DateTimeOffset now)
     {
@@ -37,12 +53,7 @@ public static class LocalOculusEntryRules
     }
 
     public static LocalOculusEntryCounts Read(LocalAssetsSnapshot assets,DateTimeOffset now)
-    {
-        var entries=Entries(assets);var period=Periods(now);
-        long day=Math.Max(period.Day,entries.IsEmpty?0:entries.Max(entry=>entry.Day));
-        long week=Math.Max(period.Week,entries.IsEmpty?0:entries.Max(entry=>entry.Week));
-        return new(day,week,checked((byte)entries.Count(entry=>entry.Day==day)),checked((byte)entries.Count(entry=>entry.Week==week)));
-    }
+        =>ReadLedger(assets).Counts(now);
 
     public static LocalOculusEntryPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run,DateTimeOffset now)
@@ -60,7 +71,7 @@ public static class LocalOculusEntryRules
             ||mode.Rules.NeedFatigue==0||mode.Rules.DailyEntryLimit is <1 or >127||mode.Rules.WeeklyEntryLimit is <1 or >127
             ||assets.Receipts.ContainsKey(RunKey(run.RunId)))
             throw new InvalidDataException("Oculus entry lacks its unchanged armed party, prepared dungeon or fresh run identity");
-        var counts=Read(assets,now);
+        var ledger=ReadLedger(assets);var counts=ledger.Counts(now);
         if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
             throw new InvalidDataException("Oculus shared daily or weekly entry limit is exhausted");
         var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
@@ -73,22 +84,26 @@ public static class LocalOculusEntryRules
             run.Room.X,run.Room.Y,run.Room.MapId,now.ToUniversalTime(),counts.Day,counts.Week,
             checked((byte)(counts.DailyUsed+1)),checked((byte)(counts.WeeklyUsed+1)),
             checked((byte)mode.Rules.DailyEntryLimit),checked((byte)mode.Rules.WeeklyEntryLimit),
-            mode.Rules.NeedFatigue,progression.Fatigue,remaining);
+            mode.Rules.NeedFatigue,progression.Fatigue,remaining)
+        {DailyTicket=NextTicket(ledger.DayTickets,counts.Day),WeeklyTicket=NextTicket(ledger.WeekTickets,counts.Week)};
         string input=JsonSerializer.Serialize(receipt);
         var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(RunKey(run.RunId),input,Result));
-        next=next with {Receipts=next.Receipts.Add(DayKey(receipt.Day,receipt.DailyOrdinal),new(DayKey(receipt.Day,receipt.DailyOrdinal),input,Result))
-            .Add(WeekKey(receipt.Week,receipt.WeeklyOrdinal),new(WeekKey(receipt.Week,receipt.WeeklyOrdinal),input,Result))};
+        next=next with {Receipts=next.Receipts.Add(DayKey(receipt.Day,receipt.DailyTicket),new(DayKey(receipt.Day,receipt.DailyTicket),input,Result))
+            .Add(WeekKey(receipt.Week,receipt.WeeklyTicket),new(WeekKey(receipt.Week,receipt.WeeklyTicket),input,Result))};
         return new(nextCharacter,next,receipt,new(counts.Day,counts.Week,receipt.DailyOrdinal,receipt.WeeklyOrdinal));
     }
 
     public static LocalOculusEntryReceipt ValidateRun(LocalAssetsSnapshot assets,LocalAccountSnapshot account,
         LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run)
     {
-        var source=Entries(assets).SingleOrDefault(entry=>entry.RunId==run.RunId)
-            ??throw new InvalidDataException("Oculus run has no jointly committed entry proof");
+        if(!ReadLedger(assets).Sources.TryGetValue(run.RunId,out var saved))
+            throw new InvalidDataException("Oculus run has no jointly committed entry proof");
+        var source=saved.Entry;
         if(source.Owner!=account.OwnerGuid||source.Epoch!=account.Epoch||source.CharacterId!=account.Selected?.Id
+            ||party.Owner!=source.Owner||party.Epoch!=source.Epoch||party.CharacterId!=source.CharacterId
+            ||run.Owner!=source.Owner||run.Epoch!=source.Epoch||run.CharacterId!=source.CharacterId
             ||source.SelectionGeneration!=party.SelectionGeneration||source.RunId!=party.PartyId||source.Mode!=party.Mode
-            ||source.Dungeon!=mode.Dungeon.Id||source.ModeHash!=party.SourceHash||source.ModeHash!=mode.SourceHash
+            ||source.Mode!=mode.Mode||source.Dungeon!=mode.Dungeon.Id||source.ModeHash!=party.SourceHash||source.ModeHash!=mode.SourceHash
             ||run.Definition!=mode.Dungeon||source.DungeonHash!=run.Definition.ResourceHash||source.Maze!=run.Definition.MazeIndex
             ||source.Seed!=run.Seed||source.ActorFirst!=run.ActorFirst||source.StartX!=run.Definition.Start.X
             ||source.StartY!=run.Definition.Start.Y||source.StartMap!=run.Definition.Start.MapId)
@@ -96,43 +111,133 @@ public static class LocalOculusEntryRules
         return source;
     }
 
-    private static ImmutableArray<LocalOculusEntryReceipt> Entries(LocalAssetsSnapshot assets)
+    public static LocalOculusEntryEndPlan PlanEnd(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalOculusState party,LocalOculusModeDefinition mode,LocalDungeonState run,DateTimeOffset now,
+        long observedTimestamp,long frequency,LocalOculusEntryEndReason reason)
     {
-        var result=ImmutableArray.CreateBuilder<LocalOculusEntryReceipt>();
-        var markers=new HashSet<string>(StringComparer.Ordinal);
-        var days=new Dictionary<long,byte>();var weeks=new Dictionary<long,byte>();
-        long latestDay=0,latestWeek=0,revision=0;
-        foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(RunPrefix,StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
+        LocalAssetsRules.Validate(assets,account);
+        var source=ValidateRun(assets,account,party,mode,run);
+        if(reason is not (LocalOculusEntryEndReason.Timeout or LocalOculusEntryEndReason.Forfeit))
+            throw new InvalidDataException("Unsupported Oculus entry end reason");
+        var ledger=ReadLedger(assets);var saved=ledger.Sources[source.RunId];
+        if(ledger.Ends.TryGetValue(source.RunId,out var prior))
         {
-            LocalOculusEntryReceipt entry;
-            try{entry=JsonSerializer.Deserialize<LocalOculusEntryReceipt>(pair.Value.Input)
-                ??throw new InvalidDataException("Oculus entry receipt is absent");}
-            catch(JsonException error){throw new InvalidDataException("Oculus entry receipt is malformed",error);}
+            if(prior.Reason!=reason||prior.EntryRevision!=saved.Receipt.Revision||prior.EntryInput!=saved.Receipt.Input)
+                throw new InvalidDataException("Oculus entry already ended with a different frozen source or reason");
+            return new(assets,ledger.Counts(now),true);
+        }
+        var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,run,observedTimestamp,frequency);
+        if(reason==LocalOculusEntryEndReason.Timeout&&!proof.Expired)
+            throw new InvalidDataException("Oculus timeout release requires the expired server ritual clock");
+        var counts=ledger.Counts(now);
+        var end=new LocalOculusEntryEndReceipt(Policy,source.RunId,saved.Receipt.Revision,saved.Receipt.Input,
+            reason,now.ToUniversalTime(),counts.Day,counts.Week,proof);
+        var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(EndKey(source.RunId),JsonSerializer.Serialize(end),EndResult));
+        if(reason==LocalOculusEntryEndReason.Timeout)ledger.Release(source);
+        return new(next,ledger.Counts(now),false);
+    }
+
+    private sealed record Source(LocalOculusEntryReceipt Entry,LocalRewardReceipt Receipt);
+    private sealed class Ledger
+    {
+        public Dictionary<Guid,Source> Sources {get;}=[];
+        public Dictionary<Guid,LocalOculusEntryEndReceipt> Ends {get;}=[];
+        public Dictionary<long,long> DayTickets {get;}=[];
+        public Dictionary<long,long> WeekTickets {get;}=[];
+        public Dictionary<long,byte> Days {get;}=[];
+        public Dictionary<long,byte> Weeks {get;}=[];
+        public long LatestDay {get;set;}
+        public long LatestWeek {get;set;}
+        public LocalOculusEntryCounts Counts(DateTimeOffset now)
+        {
+            var observed=Periods(now);long day=Math.Max(LatestDay,observed.Day),week=Math.Max(LatestWeek,observed.Week);
+            return new(day,week,Days.GetValueOrDefault(day),Weeks.GetValueOrDefault(week));
+        }
+        public void Release(LocalOculusEntryReceipt source)
+        {
+            if(Days.GetValueOrDefault(source.Day)==0||Weeks.GetValueOrDefault(source.Week)==0)
+                throw new InvalidDataException("Oculus release has no used allowance in its original periods");
+            Days[source.Day]--;Weeks[source.Week]--;
+        }
+    }
+
+    private static Ledger ReadLedger(LocalAssetsSnapshot assets)
+    {
+        var ledger=new Ledger();
+        var markers=new HashSet<string>(StringComparer.Ordinal);
+        long revision=0;bool version2=false;
+        foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(RunPrefix,StringComparison.Ordinal)
+            ||pair.Key.StartsWith(EndPrefix,StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
+        {
+            var receipt=pair.Value;
+            if(receipt.Key!=pair.Key||receipt.Revision<=revision||receipt.Revision>assets.Revision||!receipt.Grants.IsEmpty)
+                throw new InvalidDataException("Oculus ledger facts lack distinct jointly committed revisions");
+            revision=receipt.Revision;
+            if(pair.Key.StartsWith(EndPrefix,StringComparison.Ordinal))
+            {
+                var end=Parse<LocalOculusEntryEndReceipt>(receipt.Input);
+                var observedEnd=Periods(end.EndedAt);
+                if(end.Policy!=Policy||end.RunId==Guid.Empty||pair.Key!=EndKey(end.RunId)||receipt.Result!=EndResult
+                    ||!ledger.Sources.TryGetValue(end.RunId,out var source)||ledger.Ends.ContainsKey(end.RunId)
+                    ||end.EntryRevision!=source.Receipt.Revision||end.EntryRevision>=receipt.Revision||end.EntryInput!=source.Receipt.Input
+                    ||end.Reason is not (LocalOculusEntryEndReason.Timeout or LocalOculusEntryEndReason.Forfeit)
+                    ||end.EndedAt.Offset!=TimeSpan.Zero||observedEnd.Day<20000101||observedEnd.Week<19991230
+                    ||end.Day!=Math.Max(ledger.LatestDay,observedEnd.Day)||end.Week!=Math.Max(ledger.LatestWeek,observedEnd.Week)
+                    ||end.Proof is null||end.Proof.RunId!=source.Entry.RunId||end.Proof.Mode!=source.Entry.Mode
+                    ||end.Proof.Dungeon!=source.Entry.Dungeon||end.Proof.ResourceHash!=source.Entry.ModeHash
+                    ||JsonSerializer.Serialize(end)!=receipt.Input)
+                    throw new InvalidDataException("Oculus entry end conflicts with its unique earlier admission and observation");
+                LocalOculusRitualRules.ValidateProof(end.Proof);
+                if(end.Reason==LocalOculusEntryEndReason.Timeout)
+                {
+                    if(!end.Proof.Expired)throw new InvalidDataException("Oculus timeout proof has remaining ritual time");
+                    ledger.Release(source.Entry);
+                }
+                ledger.Ends.Add(end.RunId,end);ledger.LatestDay=end.Day;ledger.LatestWeek=end.Week;version2=true;
+                continue;
+            }
+            var entry=Parse<LocalOculusEntryReceipt>(receipt.Input);
             var observed=Periods(entry.EnteredAt);
             uint dungeon=entry.Mode switch {0=>LocalOculusRewardRules.Normal,2=>LocalOculusRewardRules.Guide,6=>LocalOculusRewardRules.Single,_=>0};
-            if(entry.Policy!=Policy||entry.Owner==Guid.Empty||entry.Epoch<=0||entry.CharacterId!=assets.CharacterId
+            bool legacy=entry.Policy==LegacyPolicy;
+            long dayTicket=legacy?entry.DailyOrdinal:entry.DailyTicket,weekTicket=legacy?entry.WeeklyOrdinal:entry.WeeklyTicket;
+            if((!legacy&&entry.Policy!=Policy)||legacy&&(version2||entry.DailyTicket!=0||entry.WeeklyTicket!=0)
+                ||entry.Owner==Guid.Empty||entry.Epoch<=0||entry.CharacterId!=assets.CharacterId
                 ||entry.SelectionGeneration<=0||entry.RunId==Guid.Empty||dungeon==0||entry.Dungeon!=dungeon
                 ||!Hash(entry.ModeHash)||!Hash(entry.DungeonHash)||entry.ActorFirst<402||entry.StartX>=5||entry.StartY>=3||entry.StartMap==0
                 ||entry.EnteredAt.Offset!=TimeSpan.Zero||observed.Day<20000101||observed.Week<19991230
-                ||entry.Day!=Math.Max(latestDay,observed.Day)||entry.Week!=Math.Max(latestWeek,observed.Week)
+                ||entry.Day!=Math.Max(ledger.LatestDay,observed.Day)||entry.Week!=Math.Max(ledger.LatestWeek,observed.Week)
                 ||entry.DailyLimit is <1 or >127||entry.WeeklyLimit is <1 or >127
-                ||entry.DailyOrdinal!=days.GetValueOrDefault(entry.Day)+1||entry.DailyOrdinal>entry.DailyLimit
-                ||entry.WeeklyOrdinal!=weeks.GetValueOrDefault(entry.Week)+1||entry.WeeklyOrdinal>entry.WeeklyLimit
+                ||entry.DailyOrdinal!=ledger.Days.GetValueOrDefault(entry.Day)+1||entry.DailyOrdinal>entry.DailyLimit
+                ||entry.WeeklyOrdinal!=ledger.Weeks.GetValueOrDefault(entry.Week)+1||entry.WeeklyOrdinal>entry.WeeklyLimit
+                ||dayTicket!=NextTicket(ledger.DayTickets,entry.Day)||weekTicket!=NextTicket(ledger.WeekTickets,entry.Week)
                 ||entry.FatigueCost==0||entry.FatigueBefore<entry.FatigueCost||entry.FatigueAfter!=entry.FatigueBefore-entry.FatigueCost
-                ||pair.Key!=RunKey(entry.RunId)||pair.Value.Key!=pair.Key||pair.Value.Result!=Result
-                ||pair.Value.Revision<=revision||pair.Value.Revision>assets.Revision||!pair.Value.Grants.IsEmpty
-                ||JsonSerializer.Serialize(entry)!=pair.Value.Input)
+                ||pair.Key!=RunKey(entry.RunId)||receipt.Result!=Result||ledger.Sources.ContainsKey(entry.RunId)
+                ||JsonSerializer.Serialize(entry)!=receipt.Input)
                 throw new InvalidDataException("Oculus entry receipt conflicts with its frozen source or contiguous limits");
-            foreach(string key in new[]{DayKey(entry.Day,entry.DailyOrdinal),WeekKey(entry.Week,entry.WeeklyOrdinal)})
+            foreach(string key in new[]{DayKey(entry.Day,dayTicket),WeekKey(entry.Week,weekTicket)})
                 if(!markers.Add(key)||!assets.Receipts.TryGetValue(key,out var marker)
-                    ||!LocalItemRules.SameReceipt(pair.Value with {Key=key},marker))
+                    ||!LocalItemRules.SameReceipt(receipt with {Key=key},marker))
                     throw new InvalidDataException("Oculus entry lacks its jointly committed daily and weekly markers");
-            latestDay=entry.Day;latestWeek=entry.Week;revision=pair.Value.Revision;
-            days[entry.Day]=entry.DailyOrdinal;weeks[entry.Week]=entry.WeeklyOrdinal;result.Add(entry);
+            ledger.LatestDay=entry.Day;ledger.LatestWeek=entry.Week;
+            ledger.Days[entry.Day]=entry.DailyOrdinal;ledger.Weeks[entry.Week]=entry.WeeklyOrdinal;
+            ledger.DayTickets[entry.Day]=dayTicket;ledger.WeekTickets[entry.Week]=weekTicket;
+            ledger.Sources.Add(entry.RunId,new(entry,receipt));version2|=!legacy;
         }
         if(assets.Receipts.Keys.Any(key=>(key.StartsWith(DayPrefix,StringComparison.Ordinal)||key.StartsWith(WeekPrefix,StringComparison.Ordinal))&&!markers.Contains(key)))
             throw new InvalidDataException("Oculus entry counter has no complete run source");
-        return result.ToImmutable();
+        return ledger;
+    }
+    private static T Parse<T>(string input) where T:class
+    {
+        try{return JsonSerializer.Deserialize<T>(input)??throw new InvalidDataException("Oculus ledger receipt is absent");}
+        catch(JsonException error){throw new InvalidDataException("Oculus ledger receipt is malformed",error);}
+    }
+    private static long NextTicket(Dictionary<long,long> tickets,long period)
+    {
+        long prior=tickets.GetValueOrDefault(period);
+        if(prior==long.MaxValue)throw new InvalidDataException("Oculus entry ticket space is exhausted");
+        return prior+1;
     }
     private static bool Hash(string value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
 }
