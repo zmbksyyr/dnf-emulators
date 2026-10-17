@@ -26,14 +26,34 @@ public interface ILocalDungeonSpecialRewardCatalog
 public static class LocalDungeonSpecialRewardRules
 {
     public const uint Ghent=100000002;
+    public const uint MineOfAbyss=100000176;
     public const uint MemoryLand=100000177;
+    public const uint CryptOfPain=100000178;
+    public const uint DarkTemple=100000179;
+    public const int MaximumCounterDungeons=5;
     public const string Policy="LocalGhentResourceSpecial/v1";
     public const string MemoryLandPolicy="LocalMemoryLandResourceSpecial/v1";
+    public const string MineOfAbyssPolicy="LocalMineOfAbyssResourceSpecial/v1";
+    public const string CryptOfPainPolicy="LocalCryptOfPainResourceSpecial/v1";
+    public const string DarkTemplePolicy="LocalDarkTempleResourceSpecial/v1";
     public const string FreeVersion="local100-free-special/v1";
-    public static bool Supported(uint dungeon)=>dungeon is Ghent or MemoryLand;
+    public static bool Supported(uint dungeon)=>dungeon is Ghent or MineOfAbyss or MemoryLand or CryptOfPain or DarkTemple or 100000180 or 100000181;
+    // Resource aliases share one entitlement. The frozen plan still retains the
+    // actual dungeon identity, so settlement cannot be replayed in another run.
+    public static uint CounterDungeon(uint dungeon)=>dungeon switch
+    {
+        100000180 or 100000181=>DarkTemple,
+        Ghent or MineOfAbyss or MemoryLand or CryptOfPain or DarkTemple=>dungeon,
+        _=>throw new InvalidDataException("Unsupported daily reward dungeon")
+    };
     public static uint Dungeon(LocalDungeonSpecialRewardPlan plan)=>plan.DungeonId==0?Ghent:plan.DungeonId;
-    public static string PolicyFor(uint dungeon)=>dungeon switch {Ghent=>Policy,MemoryLand=>MemoryLandPolicy,_=>throw new InvalidDataException("Unsupported daily reward dungeon")};
-    public static string Key(long day,byte ordinal,uint dungeon=Ghent)=>$"dungeon-special:{dungeon}:{day}:{ordinal}";
+    public static string PolicyFor(uint dungeon)=>CounterDungeon(dungeon) switch
+    {
+        Ghent=>Policy,MineOfAbyss=>MineOfAbyssPolicy,MemoryLand=>MemoryLandPolicy,
+        CryptOfPain=>CryptOfPainPolicy,DarkTemple=>DarkTemplePolicy,
+        _=>throw new InvalidDataException("Unsupported daily reward dungeon")
+    };
+    public static string Key(long day,byte ordinal,uint dungeon=Ghent)=>$"dungeon-special:{CounterDungeon(dungeon)}:{day}:{ordinal}";
 
     public static void Validate(LocalDungeonSpecialRewardPlan plan)
     {
@@ -75,7 +95,7 @@ public static class LocalDungeonSpecialRewardRules
 
     public static byte Used(LocalAssetsSnapshot assets,long day,uint dungeon=Ghent)
     {
-        if(!Supported(dungeon))throw new InvalidDataException("Unsupported daily reward counter");
+        dungeon=CounterDungeon(dungeon);
         int used=0;bool gap=false;
         for(int ordinal=1;ordinal<=byte.MaxValue;ordinal++)
         {
@@ -88,7 +108,7 @@ public static class LocalDungeonSpecialRewardRules
             catch(JsonException error){throw new InvalidDataException("Special-card counter input is malformed",error);}
             if(input.Version!=FreeVersion||input.CharacterId!=assets.CharacterId||input.RunId==Guid.Empty
                 ||input.Owner==Guid.Empty||input.Epoch<=0||input.Member!=0||input.Reward is null||input.Reward.Gold==0
-                ||input.SpecialReward is not {} plan||Dungeon(plan)!=dungeon||plan.Day!=day||plan.Ordinal!=ordinal
+                ||input.SpecialReward is not {} plan||CounterDungeon(Dungeon(plan))!=dungeon||plan.Day!=day||plan.Ordinal!=ordinal
                 ||counter.Key!=key||counter.Revision<=0||counter.Revision>assets.Revision
                 ||JsonSerializer.Serialize(input)!=counter.Input)
                 throw new InvalidDataException("Special-card daily counter conflicts with its source");

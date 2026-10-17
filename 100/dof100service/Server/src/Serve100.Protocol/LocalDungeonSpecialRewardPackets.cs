@@ -18,7 +18,8 @@ public static class LocalDungeonSpecialRewardPackets
     // length-prefixed GBK strings at 0342CD46/0342CD79. Empty sender/extra fields.
     public static byte[] RemainingMessage(uint dungeon,byte remaining)
     {
-        string name=dungeon switch {100000002=>"根特皇宫",100000177=>"记忆之地",
+        string name=dungeon switch {100000002=>"根特皇宫",100000176=>"无底坑道",100000177=>"记忆之地",100000178=>"痛苦地下室",
+            100000179 or 100000180 or 100000181=>"暗黑神殿",
             _=>throw new ProtocolException("Special reward message has no supported dungeon")};
         if(remaining>32)throw new ProtocolException("Special reward message exceeds its supported count");
         byte[] text=TextEncoding.GetBytes(name+"地下城奖励还剩"+remaining.ToString(CultureInfo.InvariantCulture)+"次。");
@@ -28,8 +29,8 @@ public static class LocalDungeonSpecialRewardPackets
         =>Remaining([(100000002U,remaining)]);
     public static byte[] Remaining(IReadOnlyList<(uint Dungeon,byte Remaining)> rows)
     {
-        if(rows.Count is 0 or >2||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
-            ||rows.Any(row=>row.Dungeon is not (100000002 or 100000177)||row.Remaining>32))
+        if(rows.Count is 0 or >5||rows.Select(row=>row.Dungeon).Distinct().Count()!=rows.Count
+            ||rows.Any(row=>row.Dungeon is not (100000002 or 100000176 or 100000177 or 100000178 or 100000179)||row.Remaining>32))
             throw new ProtocolException("Special reward remaining snapshot exceeds its supported limits");
         var writer=new PacketWriter(1+5*rows.Count).U8((byte)rows.Count);
         foreach(var row in rows)writer.U32(row.Dungeon).U8(row.Remaining);

@@ -43,6 +43,7 @@ internal static partial class GranForestTests
     {
         yield return("Ghent real TCP both difficulties preserve eight-fatigue SQL rollback entry replay room travel and reconnect",GhentEntryLoop);
         yield return("Memory Land real TCP normal1 adventure2 preserve fatigue rollback replay room travel and reconnect",MemoryLandEntryLoop);
+        yield return("Los Chest Farming real TCP Mine Pain and all Dark aliases preserve difficulties rollback fatigue replay rooms and reconnect",LosChestFarmingEntryLoops);
         yield return("Gran synthetic route validates entrance selector and return without granting other regions",RouteRules);
         yield return("Gran native dungeon fields independently consume entry info map actors and display",WireFields);
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);

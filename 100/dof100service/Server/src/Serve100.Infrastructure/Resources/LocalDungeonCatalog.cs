@@ -162,22 +162,22 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(quests is not null)advancement=advancement.AddRange(BuildTournament(worlds,dungeons,maps,monsters)
                 .Select(row=>new AdvancementBranch(row.Gate,row.Quest,row.Dungeon with {Tournament=row.Tournament})));
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
-                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,100000177,123,124}).ToHashSet();
+                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds)
+                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
-            var farming=quests is null?ImmutableArray<FarmingBranch>.Empty:BuildFarming(
-                resources.ReadText(worlds.Entries[183],Budget),resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
-                resources.ReadText(dungeons.Entries[100000002],Budget),
-                map=>maps.Entries.TryGetValue(map,out string? path)?resources.ReadDungeonMapText(path,Budget)
-                    :throw new InvalidDataException("Farming dungeon map index entry is missing"),
-                code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code));
+            var farming=ImmutableArray<FarmingBranch>.Empty;
             if(quests is not null)
-                farming=farming.AddRange(BuildFarming(resources.ReadText(worlds.Entries[184],Budget),
-                    resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
-                    resources.ReadText(dungeons.Entries[100000177],Budget),
-                    map=>maps.Entries.TryGetValue(map,out string? path)?resources.ReadDungeonMapText(path,Budget)
-                        :throw new InvalidDataException("Memory Land map index entry is missing"),
-                    code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code),100000177,184));
+                foreach(uint id in FarmingIds)
+                {
+                    int gate=id==100000002?183:184;
+                    farming=farming.AddRange(BuildFarming(resources.ReadText(worlds.Entries[gate],Budget),
+                        resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
+                        resources.ReadText(dungeons.Entries[id],Budget),
+                        map=>maps.Entries.TryGetValue(map,out string? path)?resources.ReadDungeonMapText(path,Budget)
+                            :throw new InvalidDataException("Farming map index entry is missing"),
+                        code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code),id,gate));
+                }
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming};return _snapshot;
         }
     }

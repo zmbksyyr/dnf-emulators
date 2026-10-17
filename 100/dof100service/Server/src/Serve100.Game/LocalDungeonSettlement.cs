@@ -235,7 +235,7 @@ public static class LocalDungeonSettlementRules
             if(result.PaidCardReward is {} paid)
             {
                 ValidatePaidPlan(paid);
-                if(paid.Surprise&&run.Definition?.Id!=PremiumDungeon(paid))
+                if(paid.Surprise&&(run.Definition is null||LocalDungeonSpecialRewardRules.CounterDungeon(run.Definition.Id)!=PremiumDungeon(paid)))
                     throw new InvalidDataException("Ghent surprise card belongs to a different dungeon");
             }
             if(result.SpecialReward is {} special)
@@ -276,7 +276,10 @@ public static class LocalDungeonSettlementRules
     public static uint PremiumDungeon(LocalDungeonPaidCardRewardPlan reward)=>reward.Policy switch
     {
         "LocalGhentResourcePremium/v1"=>LocalDungeonSpecialRewardRules.Ghent,
+        "LocalMineOfAbyssResourcePremium/v1"=>LocalDungeonSpecialRewardRules.MineOfAbyss,
         "LocalMemoryLandResourcePremium/v1"=>LocalDungeonSpecialRewardRules.MemoryLand,
+        "LocalCryptOfPainResourcePremium/v1"=>LocalDungeonSpecialRewardRules.CryptOfPain,
+        "LocalDarkTempleResourcePremium/v1"=>LocalDungeonSpecialRewardRules.DarkTemple,
         _=>0
     };
     public static void ValidatePaidPlan(LocalDungeonPaidCardRewardPlan reward)
@@ -476,7 +479,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     if(result.PaidCardReward is {} paidPlan)
                     {
                         LocalDungeonSettlementRules.ValidatePaidPlan(paidPlan);
-                        if(paidPlan.Surprise&&run.Definition.Id!=LocalDungeonSettlementRules.PremiumDungeon(paidPlan))
+                        if(paidPlan.Surprise&&LocalDungeonSpecialRewardRules.CounterDungeon(run.Definition.Id)!=LocalDungeonSettlementRules.PremiumDungeon(paidPlan))
                             throw new InvalidDataException("Surprise-card planning belongs to a different dungeon");
                     }
                     if(result.SpecialReward is {} specialPlan)LocalDungeonSpecialRewardRules.Validate(specialPlan);

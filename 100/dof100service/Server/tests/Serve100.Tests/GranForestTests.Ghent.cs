@@ -17,6 +17,12 @@ internal static partial class GranForestTests
     }
     private static Task GhentEntryLoop()=>FarmingEntryLoop(100000002,183,12121,96,[0,1]);
     private static Task MemoryLandEntryLoop()=>FarmingEntryLoop(100000177,184,12143,98,[1,2]);
+    private static async Task LosChestFarmingEntryLoops()
+    {
+        await FarmingEntryLoop(100000176,184,12143,98,[1,2]);
+        foreach(uint dungeon in new uint[]{100000178,100000179,100000180,100000181})
+            await FarmingEntryLoop(dungeon,184,12143,100,[2,3]);
+    }
     private static async Task FarmingEntryLoop(uint dungeonId,int gate,ushort requiredQuest,byte minimumLevel,byte[] difficulties)
     {
         const string world="[dungeon]\n100000002 [is clear quest] 12121\n[/dungeon]\n";
@@ -24,18 +30,20 @@ internal static partial class GranForestTests
             +"[dungeon info]\n[dungeon index]\n100000002\n[difficulty]\n1\n[necessary questindex]\n12121\n[fatigue]\n8\n[/dungeon info]\n";
         const string dungeon="[minimum required level]\n96\n[basis level]\n135\n[difficulty level]\n1 1 0 0 0\n[use fatigue only start dungeon]\n8\n[/use fatigue only start dungeon]\n"
             +"[maze info]\n[size]\n2 1\n[greed]\n`BBEE`\n[map specification]\n`map` 0 0 100 `boss` 1 0 101\n[/map specification]\n[start map]\n0 0\n[/start map]\n[boss map]\n1 0\n[/boss map]\n";
+        ushort guideQuest=dungeonId is >=100000178 and <=100000181?(ushort)12185:requiredQuest;
+        uint guideId=LocalDungeonSpecialRewardRules.CounterDungeon(dungeonId);
         string actualWorld=world.Replace("100000002",dungeonId.ToString(),StringComparison.Ordinal).Replace("12121",requiredQuest.ToString(),StringComparison.Ordinal);
         string actualGuide=guide.Replace("[difficulty]\n1","[difficulty]\n"+difficulties[1],StringComparison.Ordinal)
             .Replace("[difficulty]\n0","[difficulty]\n"+difficulties[0],StringComparison.Ordinal)
-            .Replace("100000002",dungeonId.ToString(),StringComparison.Ordinal).Replace("12121",requiredQuest.ToString(),StringComparison.Ordinal);
+            .Replace("100000002",guideId.ToString(),StringComparison.Ordinal).Replace("12121",guideQuest.ToString(),StringComparison.Ordinal);
         string actualDungeon=dungeon.Replace("\n96\n","\n"+minimumLevel+"\n",StringComparison.Ordinal);
-        if(dungeonId==100000177)actualDungeon=actualDungeon.Replace("1 1 0 0 0","0 1 1 0 0",StringComparison.Ordinal);
+        actualDungeon=actualDungeon.Replace("1 1 0 0 0",string.Join(" ",Enumerable.Range(0,5).Select(i=>difficulties.Contains((byte)i)?1:0)),StringComparison.Ordinal);
         var catalog=LocalDungeonCatalog.ParseFarmingResources(actualWorld,actualGuide,actualDungeon,id=>id==100?"":"[monster]\n51 1 0 100 200 0 1 1 `[fixed]` `[boss]`\n[/monster]\n",_=>true,dungeonId,gate);
         foreach(byte difficulty in difficulties)
         {
             RollbackAssetsStore? faults=null;
             await using var f=await Fixture.Create(new GhentTowns(gate),catalog,assetsFactory:s=>faults=new(s));
-            var seeded=await SeedSky(f.Store,LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(requiredQuest,1)});
+            var seeded=await SeedSky(f.Store,LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.SetItem(requiredQuest,1).SetItem(guideQuest,1)});
             var assets=await f.Store.ReadAssetsAsync(seeded,default);
             using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,seeded.Selected! with {Level=100},assets,default))
             {write.Commit();seeded=write.ProposedAccount;}

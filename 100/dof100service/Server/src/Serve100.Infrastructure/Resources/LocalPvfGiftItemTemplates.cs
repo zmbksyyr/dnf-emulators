@@ -83,13 +83,17 @@ public static class LocalPvfGiftItemTemplates
             string type=stackableType;
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
-            if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
+            if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
+                // Matching Client100 ordinary-item acquisition maps recipe to kind2,
+                // the same main-bag65..120 storage owner as waste. This grants the
+                // intact recipe; it does not execute its crafting/use effects.
+                "recipe" when match.Groups[2].Value=="1"=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
                     or "usable cera package" or "cera package" or "cera booster" or "booster random"
                     or "enchant waste" or "auto enchant"=>"waste",

@@ -296,12 +296,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     {
         var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
             .Select(monster=>monster.Level).Distinct().Order().ToImmutableArray();
-        // Ghent and Memory Land place level135 actors. The resource window is35 down /
+        // Prepared farming dungeons place level135 actors. The resource window is35 down /
         // 3 up and therefore includes grade100 equipment; do not clamp actors
         // to the player's cap or invent a different equipment pool.
         if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level!=135))
             throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
-        if(definitions.Any(d=>d.Id is not (100000002 or 100000177)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
+        if(definitions.Any(d=>!LocalDungeonSpecialRewardRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
             throw new InvalidDataException("Level135 ground rewards require a prepared farming dungeon");
         return levels;
     }

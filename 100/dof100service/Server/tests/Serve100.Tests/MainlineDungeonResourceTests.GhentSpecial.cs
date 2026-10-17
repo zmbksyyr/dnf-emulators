@@ -96,7 +96,7 @@ internal static partial class MainlineDungeonResourceTests
                 Policy=LocalDungeonSpecialRewardRules.Policy,special.Hash,ClientUI="NOT_OBSERVED"});
         }
         var premium=new LocalGhentPremiumCardRewardCatalog(resources,items,new GhentPremiumFallback());
-        Check.Equal(2,premium.Prepare(definitions));Check.Equal(500U,premium.Chance);Check.Equal(50000U,premium.Cost);
+        Check.Equal(11,premium.Prepare(definitions));Check.Equal(500U,premium.Chance);Check.Equal(50000U,premium.Cost);
         Check.True(premium.Weights.SequenceEqual(new[]{(2U,60000U),(3U,35000U),(4U,5000U)}));
         foreach(byte difficulty in new byte[]{0,1})
         {
@@ -112,9 +112,13 @@ internal static partial class MainlineDungeonResourceTests
             }
             Check.True(found);
         }
+        OtherFarmingSpecialSource(dungeons,special,premium);
         MemorySpecialSource(dungeons,special,premium);
         var actualGold=new LocalDungeonCardRewardCatalog(resources);actualGold.Prepare();
         await LocalDungeonSettlementTests.MemoryResourceSettlement(dungeons,special,premium,actualGold);
+        foreach(uint dungeon in new uint[]{100000176,100000178,100000179})
+            await LocalDungeonSettlementTests.MemoryResourceSettlement(dungeons,special,premium,actualGold,dungeon,
+                dungeon==100000176?new byte[]{1,2}:new byte[]{2,3});
         evidence.Add(new{PremiumChance=premium.Chance,PremiumCost=premium.Cost,PremiumWeights=premium.Weights,PremiumHash=premium.Hash,
             ProbabilityEvidence="Matching reference's four-column premium table uses ticket0..9999; not ground creation-rate semantics",ClientUI="NOT_OBSERVED"});
         File.WriteAllText(Path.Combine(Program.Work,"ghent-special-resource-evidence.json"),JsonSerializer.Serialize(evidence,new JsonSerializerOptions{WriteIndented=true}));

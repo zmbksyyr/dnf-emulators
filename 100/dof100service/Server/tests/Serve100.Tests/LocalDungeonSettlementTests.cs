@@ -18,6 +18,7 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var row in FarmingCountCases())yield return row;
         yield return("Memory Land premium crystal actual SQL split merge rollback unknown COMMIT and cold replay preserve one payment",MemoryPremiumAtomic);
         yield return("Memory Land premium real TCP native301 crystal quantity price and replay preserve one reward",MemoryPremiumTcp);
         yield return("Memory Land special card three daily grants isolated counters cold replay and exact06 reset",MemorySpecialDaily);

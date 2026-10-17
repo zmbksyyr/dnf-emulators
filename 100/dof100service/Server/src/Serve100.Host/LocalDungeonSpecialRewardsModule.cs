@@ -59,7 +59,8 @@ public static class LocalDungeonSpecialRewardsModule
         foreach(var row in count.Rows)
             await context.RecordResultAsync("LocalDungeonSpecialRewardCount",
                 $"Dungeon={row.Dungeon}; Day={count.Day}; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");
-        if(announcement!=0&&count.Rows.SingleOrDefault(row=>row.Dungeon==announcement) is {} current)
+        if(announcement!=0&&LocalDungeonSpecialRewardRules.Supported(announcement)
+            &&count.Rows.SingleOrDefault(row=>row.Dungeon==LocalDungeonSpecialRewardRules.CounterDungeon(announcement)) is {} current)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                 LocalDungeonSpecialRewardPackets.MessageNotification,sequence,
                 LocalDungeonSpecialRewardPackets.RemainingMessage(current.Dungeon,current.Remaining)),token);

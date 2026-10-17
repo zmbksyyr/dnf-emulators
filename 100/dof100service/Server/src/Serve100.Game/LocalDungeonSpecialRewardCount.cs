@@ -28,8 +28,9 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
             ||account.Selected is not {Gameplay.Initialized:true})throw new LocalEntryLeaseException();
         var limits=catalog.DailyLimits;
         if(limits.IsEmpty)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
-        if(limits.Length>2||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
-            ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)||row.Limit is 0 or >32))
+        if(limits.Length>LocalDungeonSpecialRewardRules.MaximumCounterDungeons||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
+            ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)
+                ||LocalDungeonSpecialRewardRules.CounterDungeon(row.Dungeon)!=row.Dungeon||row.Limit is 0 or >32))
             throw new InvalidDataException("Special count lacks its bounded prepared dungeon limits");
         var assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
         LocalAssetsRules.Validate(assets,account);
