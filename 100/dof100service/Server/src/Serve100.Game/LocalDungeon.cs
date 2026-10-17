@@ -127,6 +127,8 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
 {
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
+    public LocalOculusState? Oculus { get; init; }
+    public LocalOculusEntryCounts? OculusEntryCounts { get; init; }
     public string Status => Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -135,6 +137,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
             if(!Apply)return [];
             ImmutableArray<IModuleState> changes=Assets is null?[Run]:[Account,Assets,Run];
             if(ActorSpace is not null)changes=changes.Add(ActorSpace);
+            if(Oculus is not null)changes=changes.Add(Oculus);
             // Starting a new run ends the previous exit/retry qualification in
             // the same publication as the committed entry and actor range.
             if(Result==LocalDungeonStatus.EntryStarted)changes=changes.Add(LocalDungeonSettlementState.Empty);

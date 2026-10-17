@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Security.Cryptography;
 
 namespace Serve100.Game;
 
@@ -39,7 +40,7 @@ public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSna
 /// serial owner. Arming does not consume entry limits or fatigue; those must be
 /// committed together when a dungeon entry is admitted.</summary>
 public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatalog catalog,
-    ICommandExecutor inner,bool enabled,Func<DateTimeOffset>? clock=null) : ICommandExecutor
+    ICommandExecutor inner,bool enabled,Func<DateTimeOffset>? clock=null,ILocalAssetsStore? assetsStore=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -54,9 +55,7 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             var durable=await store.ReadLocalEntryAsync(context.SessionId,state.Epoch,token);token.ThrowIfCancellationRequested();
             if(durable.Selected?.Id!=selected.Id||durable.Selected.Revision!=selected.Revision)throw new LocalEntryLeaseException();
             if(command is LocalDungeonSelectCommand select)return Select(select,context,state);
-            return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,state,
-                context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty,
-                Reason:"Oculus requires its dedicated committed dungeon admission"));
+            return await Enter((LocalDungeonEnterCommand)command,context,state,token);
         }
         if(command is not (LocalOculusCreateCommand or LocalOculusStartCommand or LocalOculusFailCommand))
             return await inner.ExecuteAsync(command,context,token);
@@ -144,6 +143,9 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             Reason:"Oculus selector requires its current armed party and exact native mode dungeon"));
         if(!enabled||account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {} character
             ||!LocalOculusLobbyRules.Eligible(character)||character.Gameplay.Progression.Hp==0
+            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalFateState>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account)
             ||party?.Current(account,channel)!=true||party.Phase!=LocalOculusPhase.Starting
             ||!SameArea(channel!.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode)))return Reject();
         var mode=catalog.Get(party.Mode);
@@ -158,5 +160,82 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
         var grant=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,
             OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId};
         return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorAcknowledged,account,grant,true));
+    }
+
+    private async ValueTask<CommandEffect> Enter(LocalDungeonEnterCommand command,CommandContext context,
+        LocalAccountSnapshot account,CancellationToken token)
+    {
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        var party=context.Snapshot.Get<LocalOculusState>();var channel=context.Snapshot.Get<LocalChannelState>();
+        CommandEffect Reject(string reason)=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,Reason:reason));
+        if(assetsStore is null||!enabled||account.Selected is not {} character||account.Phase!=LocalEntryPhase.TownReady
+            ||!LocalOculusLobbyRules.Eligible(character)||character.Gameplay.Progression.Hp==0
+            ||channel is not {Kind:LocalChannelKind.Oculus,Ready:true,Position:{}}
+            ||party?.Current(account,channel)!=true||!run.Current(account)||run.Gate!=OculusSelectorGate
+            ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalFateState>()?.Current(account)==true
+            ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account)
+            ||!command.NormalOptions||command.Difficulty!=4||!run.Permissions.AsSpan().SequenceEqual(new[]{command.Dungeon}))
+            return Reject("Oculus admission requires its current qualified selector, prepared mode and native options");
+        var mode=catalog.Get(party.Mode);
+        if(mode is null||mode.Dungeon.Id!=command.Dungeon||mode.Dungeon.Difficulty!=command.Difficulty
+            ||mode.SourceHash!=party.SourceHash||run.Definition!=mode.Dungeon
+            ||!SameArea(channel.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode))
+            ||party.Members.IsDefaultOrEmpty||party.Members.Length<mode.Rules.MinimumMembers
+            ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id))
+            return Reject("Oculus prepared resource, real party members or waiting area changed after selection");
+        var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
+        if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
+        token.ThrowIfCancellationRequested();
+        if(run.Phase==LocalDungeonPhase.Loading&&party.Phase==LocalOculusPhase.Running)
+        {
+            try{_=LocalOculusEntryRules.ValidateRun(assets,account,party,mode,run);}
+            catch(InvalidDataException error){return Reject(error.Message);}
+            return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.EntryReplay,account,run));
+        }
+        if(party.Phase!=LocalOculusPhase.Starting||!OwnsSelector(run,account,party,channel))
+            return Reject("Oculus party is not awaiting its first committed entry");
+        try
+        {
+            // All admitted base modes use the same official entry ledger. A
+            // changed shared limit must be coherent before any quota is spent.
+            if(catalog.Modes.Length!=3||!catalog.Modes.Select(candidate=>candidate.Mode).Order().SequenceEqual(new ushort[]{0,2,6})
+                ||catalog.Modes.Any(candidate=>candidate.Dungeon.Id!=(candidate.Mode switch {0=>LocalOculusRewardRules.Normal,
+                    2=>LocalOculusRewardRules.Guide,6=>LocalOculusRewardRules.Single,_=>0})
+                ||candidate.Rules.DailyEntryLimit!=mode.Rules.DailyEntryLimit
+                ||candidate.Rules.WeeklyEntryLimit!=mode.Rules.WeeklyEntryLimit))
+                return Reject("Oculus shared modes have inconsistent prepared entry limits");
+            var allocation=(context.Snapshot.Get<LocalDungeonActorSpace>()??new(context.SessionId)).Reserve(context.SessionId,mode.Dungeon);
+            uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
+            var started=run with {Phase=LocalDungeonPhase.Loading,Seed=seed,ActorFirst=allocation.First,
+                RewardLevel=character.Level,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=mode.Dungeon.Start,
+                Visited=ImmutableHashSet.Create((mode.Dungeon.Start.X,mode.Dungeon.Start.Y))};
+            var plan=LocalOculusEntryRules.Plan(account,assets,party,mode,started,(clock??(()=>DateTimeOffset.UtcNow))());
+            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
+            try
+            {
+                LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
+                var running=party with {Phase=LocalOculusPhase.Running};
+                _=LocalOculusEntryRules.ValidateRun(write.ProposedAssets,write.ProposedAccount,running,mode,started);
+                return new("LocalDungeon",Prepared:new EntryPrepared(write,started,running,allocation.Next,plan.Counts,account,run));
+            }
+            catch{write.Dispose();throw;}
+        }
+        catch(InvalidDataException error){return Reject(error.Message);}
+        catch(LocalEntryPersistenceException){return Reject("Oculus entry preparation rolled back");}
+    }
+
+    private sealed class EntryPrepared(IPreparedLocalAssetsWrite write,LocalDungeonState run,LocalOculusState party,
+        LocalDungeonActorSpace actors,LocalOculusEntryCounts counts,LocalAccountSnapshot before,LocalDungeonState oldRun) : IPreparedCommandEffect
+    {
+        public CommandEffect Success { get; }=new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.EntryStarted,write.ProposedAccount,run,true)
+            {Assets=write.ProposedAssets,ActorSpace=actors,Oculus=party,OculusEntryCounts=counts});
+        public CommandEffect? Commit()
+        {
+            try{write.Commit();return null;}
+            catch(LocalEntryPersistenceException){write.Dispose();return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,before,oldRun,
+                Reason:"Oculus entry commit rolled back"));}
+        }
+        public void Dispose()=>write.Dispose();
     }
 }

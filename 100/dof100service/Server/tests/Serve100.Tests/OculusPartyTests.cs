@@ -32,6 +32,7 @@ internal static class OculusPartyTests
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
         yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
+        yield return("Oculus real TCP native C15 C16 commits one admission and replays only its entry ACK",NativeEntryTcp);
     }
 
     private static LocalOculusCreateCommand Create(ushort mode=2)
@@ -210,6 +211,46 @@ internal static class OculusPartyTests
         Check.Equal(baseline,DatabaseImage(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
     }
 
+    private static async Task NativeEntryTcp()
+    {
+        await using var f=await Fixture.Create(network:true,admission:true);var socket=await f.Open();await f.EnterTcp(socket);
+        await LocalEntryTests.Send(socket,12,GuideCreate,10);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);
+        var first=GuideParty.ToArray();first[4]=1;
+        Check.Bytes(first,(await LocalEntryTests.ReadExpected(socket,0,9,10)).Body);
+        await Transfer(socket,Wait,11,2);
+        await LocalEntryTests.Send(socket,1736,[],12);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,12)).Body);
+        Check.Bytes(Convert.FromHexString("010000000000000000060000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,12)).Body);
+        await LocalEntryTests.Send(socket,15,Convert.FromHexString("8585D7170000"),13);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,13)).Body);
+        // Independent native25B C16, including its final zero extension.
+        byte[] enter=Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000");
+        var before=f.Account.Selected!;
+        await LocalEntryTests.Send(socket,16,enter,14);
+        await LocalEntryTests.ReadExpected(socket,0,9,14);
+        Check.Bytes([1,3,1,0],(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
+        foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,9,120})
+        {
+            var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,14);
+            if(opcode==28)Check.Equal((byte)4,packet.Body[4]);
+        }
+        Check.Equal(before.Revision+1,f.Account.Selected!.Revision);Check.Equal((ushort)30,f.Account.Selected.Gameplay.Progression.Fatigue);
+        Check.Equal(LocalOculusPhase.Running,f.Party.Phase);
+        var run=f.Owner.Snapshot.Get<LocalDungeonState>()!;Check.Equal(f.Party.PartyId,run.RunId);
+        var actors=f.Owner.Snapshot.Get<LocalDungeonActorSpace>();var account=f.Account;
+        string committed=DatabaseImage(f.Database);
+        await LocalEntryTests.Send(socket,16,enter,15);
+        Check.Bytes([1,3,1,0],(await LocalEntryTests.ReadExpected(socket,1,16,15)).Body);await Barrier(socket,16);
+        Check.Equal(account,f.Account);Check.Equal(run,f.Owner.Snapshot.Get<LocalDungeonState>());
+        Check.Equal(actors,f.Owner.Snapshot.Get<LocalDungeonActorSpace>());Check.Equal(committed,DatabaseImage(f.Database));
+        // A fresh store checks the jointly persisted facts without a session cache.
+        var cold=new SqliteStateStore(f.Database);var saved=await cold.ReadLocalEntryAsync(f.Owner.Id,f.Account.Epoch,f.Token);
+        var assets=await cold.ReadAssetsAsync(saved,f.Token);var counts=LocalOculusEntryRules.Read(assets,f.Clock);
+        Check.Equal((byte)1,counts.DailyUsed);Check.Equal((byte)1,counts.WeeklyUsed);Check.Equal(3,assets.Receipts.Count);
+        Check.Equal((ushort)30,saved.Selected!.Gameplay.Progression.Fatigue);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+
     private static async Task LeaseLoss()
     {
         await using var f=await Fixture.Create(network:true);var socket=await f.Open();await f.EnterTcp(socket);
@@ -281,7 +322,7 @@ internal static class OculusPartyTests
         return JsonSerializer.Serialize(result);
     }
 
-    private sealed class Fixture:IAsyncDisposable
+    internal sealed class Fixture:IAsyncDisposable
     {
         private readonly CancellationTokenSource _deadline=new(TimeSpan.FromSeconds(60));
         private readonly List<Socket> _sockets=[];
@@ -290,6 +331,8 @@ internal static class OculusPartyTests
         public required string Database {get;init;}
         public required SqliteStateStore Store {get;init;}
         public Catalog Catalog {get;}=new();
+        public DateTimeOffset Clock {get;set;}=Now;
+        public ILocalAssetsStore? AdmissionStore {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
         public LocalEntryModule? Module {get;private set;}
@@ -297,7 +340,7 @@ internal static class OculusPartyTests
         public GameSession Owner=>_sessions.Last(owner=>owner.Snapshot.Get<LocalAccountSnapshot>() is not null);
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
-        public static async Task<Fixture> Create(bool network=false,ushort fatigue=60)
+        public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -318,7 +361,7 @@ internal static class OculusPartyTests
                 using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
                 Check.Equal(1,seed.ExecuteNonQuery());
             }
-            var f=new Fixture{Database=path,Store=store};
+            var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null};
             if(!network)return f;
             const string script="[server]\n0\n19 `town` 1 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``\n501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]\n";
             var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
@@ -333,7 +376,7 @@ internal static class OculusPartyTests
             var towns=new Towns();
             ICommandExecutor entry=new LocalEntryExecutor(Store,new LocalEntryTests.SyntheticTemplates(),towns,oculus:Catalog);
             entry=new LocalDungeonExecutor(Store,towns,new OrdinaryCatalog(),entry);
-            var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Now)));
+            var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Clock,AdmissionStore)));
             _sessions.Enqueue(owner);return owner;
         }
         public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus)
@@ -401,7 +444,7 @@ internal static class OculusPartyTests
             return new(3,1,0,0,0,room){Rooms=[room],ResourceHash=new('E',64)};
         }
     }
-    private sealed class Catalog:ILocalOculusCatalog
+    internal sealed class Catalog:ILocalOculusCatalog
     {
         public ImmutableArray<LocalOculusModeDefinition> Modes {get;}
         public LocalOculusModeDefinition? Get(ushort mode)=>Modes.FirstOrDefault(row=>row.Mode==mode);

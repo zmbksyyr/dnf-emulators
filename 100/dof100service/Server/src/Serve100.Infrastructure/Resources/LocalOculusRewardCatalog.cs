@@ -83,6 +83,11 @@ public sealed class LocalOculusRewardCatalog : ILocalOculusRewardCatalog
             throw new InvalidDataException("Oculus three modes lack their resource-declared canonical reward counter");
         var rewardSections=LocalGameplayResourceText.Section(special,"dungeon special reward add");
         var blocks=LocalGameplayResourceText.Blocks(rewardSections,"dungeon");
+        var doubledSections=LocalGameplayResourceText.Blocks(special,"double reward dungeon list").ToArray();
+        if(doubledSections.Length>1)throw new InvalidDataException("Oculus double-round list is repeated");
+        int[] doubled=doubledSections.Length==0?[]:Numbers(doubledSections[0]);
+        if(doubled.Length>1024||doubled.Any(id=>id<=0)||doubled.Distinct().Count()!=doubled.Length)
+            throw new InvalidDataException("Oculus double-round list contains invalid or repeated identities");
         var result=ImmutableDictionary.CreateBuilder<uint,LocalOculusRewardPrepared>();
         foreach(uint id in definitions.Select(def=>def.Id).Distinct().Order())
         {
@@ -178,7 +183,7 @@ public sealed class LocalOculusRewardCatalog : ILocalOculusRewardCatalog
             }
             var admitted=definitions.Where(def=>def.Id==id).OrderBy(def=>def.MazeIndex).ToImmutableArray();
             sources.AddRange(admitted.Select(def=>def.ResourceHash));
-            result.Add(id,new(id,LocalOculusRewardRules.CounterDungeon(id),1,1,Hash(sources),admitted,rows.ToImmutable(),
+            result.Add(id,new(id,LocalOculusRewardRules.CounterDungeon(id),1,1,doubled.Contains(checked((int)id))?(byte)2:(byte)1,Hash(sources),admitted,rows.ToImmutable(),
                 containers.ToImmutable(),templates.ToImmutable()));
         }
         return result.ToImmutable();
@@ -200,17 +205,22 @@ public sealed class LocalOculusRewardCatalog : ILocalOculusRewardCatalog
         {
             uint value=random(upper);return value<upper?value:throw new InvalidDataException("Oculus reward random source returned an out-of-range value");
         }
-        var selected=Choose(choices,row=>row.Weight,Next);
-        var rewards=ImmutableArray.CreateBuilder<LocalOculusRewardItem>();
-        foreach(var group in source.Containers[selected.Container].Groups)
-            for(int draw=0;draw<group.DrawCount;draw++)
-            {
-                var choice=Choose(group.Choices,row=>row.Weight,Next);var template=source.Templates[choice.TemplateId];
-                var grant=LocalGiftBoxRules.Grant(template,choice.Count,now,template.Kind==LocalItemKind.Stackable?null:1+Next(999999998));
-                rewards.Add(new(template,choice.Count,grant.Attributes,grant.Raw119,grant.Detail.IsDefault?[]:grant.Detail));
-            }
+        var rounds=ImmutableArray.CreateBuilder<LocalOculusRewardRound>(source.RoundCount);
+        for(int round=0;round<source.RoundCount;round++)
+        {
+            var selected=Choose(choices,row=>row.Weight,Next);
+            var rewards=ImmutableArray.CreateBuilder<LocalOculusRewardItem>();
+            foreach(var group in source.Containers[selected.Container].Groups)
+                for(int draw=0;draw<group.DrawCount;draw++)
+                {
+                    var choice=Choose(group.Choices,row=>row.Weight,Next);var template=source.Templates[choice.TemplateId];
+                    var grant=LocalGiftBoxRules.Grant(template,choice.Count,now,template.Kind==LocalItemKind.Stackable?null:1+Next(999999998));
+                    rewards.Add(new(template,choice.Count,grant.Attributes,grant.Raw119,grant.Detail.IsDefault?[]:grant.Detail));
+                }
+            rounds.Add(new(selected.Index,selected.Container,rewards.ToImmutable()));
+        }
         var plan=new LocalOculusRewardPlan(LocalOculusRewardRules.Policy,source.ResourceHash,source.DungeonId,source.CounterDungeonId,
-            source.Limit,source.CycleRaw,pool,selected.Index,selected.Container,rewards.ToImmutable());
+            source.Limit,source.CycleRaw,pool,source.RoundCount,rounds.MoveToImmutable());
         LocalOculusRewardRules.Validate(plan);return plan;
     }
     private static T Choose<T>(ImmutableArray<T> choices,Func<T,uint> weight,Func<uint,uint> next)
