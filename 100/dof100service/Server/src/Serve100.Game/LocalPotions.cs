@@ -9,6 +9,11 @@ public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint Durati
     public bool NativeFloatPercent {get;init;}
     public bool NativeWideMaximum {get;init;}
 }
+// Native0522C1D0 values. Only the nine single-status self-cure branches
+// verified against ordinary waste0 resources are admitted here.
+public enum LocalPotionNativeAbnormalStatus : byte
+{Freeze=1,Poison=2,Stun=3,Blind=5,Stone=7,Sleep=8,Burn=9,Bleeding=11,Confuse=15}
+public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
     ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
 {
@@ -17,6 +22,7 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     // in local delegated combat. This is a qualified native effect, not a saved
     // server status list or a promise that every abnormal state can be removed.
     public uint? NativeAnyStatusRecoveryLevel {get;init;}
+    public LocalPotionSpecificStatusRecovery? NativeSelfStatusRecovery {get;init;}
 }
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
@@ -55,8 +61,13 @@ public static class LocalPotionRules
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||definition.Hp is null&&definition.Mp is null&&definition.NativeAnyStatusRecoveryLevel is null
+            ||definition.Hp is null&&definition.Mp is null&&definition.NativeAnyStatusRecoveryLevel is null&&definition.NativeSelfStatusRecovery is null
             ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
+            ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
+            ||definition.NativeSelfStatusRecovery is {} cure&&(cure.MaximumLevel>int.MaxValue||cure.Status is not
+                (LocalPotionNativeAbnormalStatus.Freeze or LocalPotionNativeAbnormalStatus.Poison or LocalPotionNativeAbnormalStatus.Stun
+                    or LocalPotionNativeAbnormalStatus.Blind or LocalPotionNativeAbnormalStatus.Stone or LocalPotionNativeAbnormalStatus.Sleep
+                    or LocalPotionNativeAbnormalStatus.Burn or LocalPotionNativeAbnormalStatus.Bleeding or LocalPotionNativeAbnormalStatus.Confuse))
             ||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
             ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
             ||character.Job>15||character.Level<definition.MinimumLevel||character.Level>definition.MaximumLevel
