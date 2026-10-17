@@ -15,6 +15,7 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             // Prepare both catalogs before entering the owner or SQLite writer.
             commerce?.PrepareGiftBoxes([id],items);
             avatars?.PrepareGiftBoxes(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
+            commerce?.PrepareDyes(commerce.GiftTemplateIds.Append(id),items);
             items.Prepare([id]);
             if(items.Get(id) is null)commerce?.PrepareGmSpecialItem(id);
             carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));

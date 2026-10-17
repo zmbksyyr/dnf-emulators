@@ -20,7 +20,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Cash avatar observed140743 selection and independent native permanent ability core",CashAvatarVectors);
         yield return("Cash avatar PVF catalog all parts prices ability cases and invalid selections",CashAvatarCatalogSelections);
         yield return("Cash avatar real TCP category ACK complete mixed cart replay reconnect and cold UID detail",CashAvatarTcp);
-        yield return("Cash avatar real TCP selection model funds and full210 bag rejection preserve complete assets",CashAvatarRejectedTcp);
+        yield return("Cash avatar real TCP selection model funds and full120 bag rejection preserve complete assets",CashAvatarRejectedTcp);
         yield return("Cash avatar real SQLite mixed-cart second insert abort rolls back wallet profile and ordinary rows",CashAvatarRollbackTcp);
     }
     internal static IEnumerable<(string,Func<Task>)> FullAvatarCases()
@@ -199,7 +199,7 @@ internal static partial class CommerceIntegrationTests
         foreach(var row in state.Items)
         {
             Check.Equal(CashAvatarTemplate,row.Template.TemplateId);Check.Equal(LocalSpecialItemKind.Avatar,row.Template.Kind);
-            Check.Equal((byte)1,row.Location);Check.True(row.Slot<210);Check.Equal(CashAvatarHash,row.Template.ResourceHash);
+            Check.Equal((byte)1,row.Location);Check.True(row.Slot<120+state.AvatarExpansion);Check.Equal(CashAvatarHash,row.Template.ResourceHash);
             Check.True(row.InstanceId!=Guid.Empty && identities.Add(row.InstanceId));
             var detail=row.Avatar??throw new InvalidDataException("Purchased avatar lacks its detail owner");
             Check.True(detail.DetailId!=Guid.Empty && identities.Add(detail.DetailId));
@@ -310,11 +310,11 @@ internal static partial class CommerceIntegrationTests
                 await CashCartBarrier(socket,++sequence);Check.Equal(facts,CashCartFacts(path));Check.Equal(0,fixture.Account.Selected!.Gameplay.SpecialAssets.Items.Length);sequence++;
             }
         }
-        string full=Path.Combine(Program.Work,"cash-avatar-full");await SeedCashAvatar(full,10000,210);string fullPath=Path.Combine(full,"commerce.db");
+        string full=Path.Combine(Program.Work,"cash-avatar-full");await SeedCashAvatar(full,10000,120);string fullPath=Path.Combine(full,"commerce.db");
         await using var capacity=await Fixture.Create(full,commerce:new CartCatalog(),avatars:new KnownAvatarCatalog());
         using var fullSocket=await capacity.Open();await Enter(fullSocket);string fullFacts=CashCartFacts(fullPath);
         await Send(fullSocket,64,CashAvatarMixedBody(),680);Check.Bytes(CashCartFailure(99,4),(await Expected(fullSocket,1,64,680)).Body);
-        await CashCartBarrier(fullSocket,681);Check.Equal(fullFacts,CashCartFacts(fullPath));AssertCashAvatars(capacity.Account.Selected!.Gameplay.SpecialAssets,210);
+        await CashCartBarrier(fullSocket,681);Check.Equal(fullFacts,CashCartFacts(fullPath));AssertCashAvatars(capacity.Account.Selected!.Gameplay.SpecialAssets,120);
         Check.Equal(0,LocalItemRules.All(await capacity.Store.ReadAssetsAsync(capacity.Account,default)).Length);
     }
     private static async Task CashAvatarRollbackTcp()

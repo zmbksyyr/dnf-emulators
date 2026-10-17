@@ -33,7 +33,10 @@ public sealed record LocalSpecialAsset(Guid InstanceId,LocalSpecialTemplate Temp
 public sealed record LocalSpecialAssetGrant(LocalSpecialTemplate Template,LocalItemAttributes Attributes,
     ImmutableArray<byte> Core153,LocalAvatarDetail? Avatar=null,LocalPetDetail? Pet=null,LocalPetArtifactDetail? Artifact=null);
 public sealed record LocalSpecialAssetsState(ImmutableArray<LocalSpecialAsset> Items,bool TownDisplay=false)
-{ public static LocalSpecialAssetsState Empty {get;}=new([]); }
+{
+    public ushort AvatarExpansion {get;init;}
+    public static LocalSpecialAssetsState Empty {get;}=new([]);
+}
 public sealed partial record LocalGameplayProfile
 {
     public LocalSpecialAssetsState SpecialAssets {get;init;}=LocalSpecialAssetsState.Empty;
@@ -47,9 +50,13 @@ public sealed partial record LocalGameplayProfile
 
 public static class LocalSpecialAssetsRules
 {
-    public static (byte List,ushort First,ushort Last) Bag(LocalSpecialItemKind kind)=>kind switch
-    {LocalSpecialItemKind.Avatar=>(1,0,209),LocalSpecialItemKind.Pet=>(7,100,139),LocalSpecialItemKind.PetArtifact=>(7,140,188),
-        _=>throw new InvalidDataException("Unknown special asset kind")};
+    public static (byte List,ushort First,ushort Last) Bag(LocalSpecialItemKind kind,ushort expansion=0)
+    {
+        if(expansion>360 || expansion%8!=0)throw new InvalidDataException("Avatar expansion is outside its native stages");
+        return kind switch
+        {LocalSpecialItemKind.Avatar=>(1,0,checked((ushort)(119+expansion))),LocalSpecialItemKind.Pet=>(7,0,159),LocalSpecialItemKind.PetArtifact=>(7,160,215),
+            _=>throw new InvalidDataException("Unknown special asset kind")};
+    }
     public static Guid DetailIdentity(LocalSpecialAsset row)=>row.Avatar?.DetailId??row.Pet?.DetailId??row.Artifact?.DetailId??Guid.Empty;
     public static bool ValidTemplate(LocalSpecialTemplate t)=>t.TemplateId is >0 and <uint.MaxValue && t.MinimumLevel>0 && t.UsableJobs>0
         && (t.ResourceExpiration is null or >0 and <=int.MaxValue) && t.RelativeLifetimeSeconds<=int.MaxValue
@@ -65,12 +72,13 @@ public static class LocalSpecialAssetsRules
             LocalSpecialItemKind.PetArtifact=>t.WornSlot is >=27 and <=29 && t.MaximumDurability>0,_=>false};
     public static void Validate(LocalSpecialAssetsState state,bool pending=false)
     {
-        if(state.Items.IsDefault || state.Items.Length>315 || state.Items.Select(r=>(r.Location,r.Slot)).Distinct().Count()!=state.Items.Length)
+        if(state.AvatarExpansion>360 || state.AvatarExpansion%8!=0 || state.Items.IsDefault || state.Items.Length>712
+            || state.Items.Select(r=>(r.Location,r.Slot)).Distinct().Count()!=state.Items.Length)
             throw new InvalidDataException("Special asset containers or slots are invalid");
         var identities=new HashSet<Guid>();var serials=new HashSet<uint>();
         foreach(var row in state.Items)
         {
-            var bag=Bag(row.Template.Kind);bool creating=pending && row.InstanceId==Guid.Empty;
+            var bag=Bag(row.Template.Kind,state.AvatarExpansion);bool creating=pending && row.InstanceId==Guid.Empty;
             if(!ValidTemplate(row.Template) || (!creating && (!identities.Add(row.InstanceId) || row.InstanceId==Guid.Empty))
                 || row.Core153.IsDefault || row.Core153.Length!=153
                 || (row.Template.Kind==LocalSpecialItemKind.Avatar?row.Attributes.Durability>254:row.Attributes.Durability>row.Template.MaximumDurability)
@@ -104,7 +112,7 @@ public static class LocalSpecialAssetsRules
         && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes && LocalItemRules.Bytes(a.Core153,b.Core153)
         && (a.Avatar is null && b.Avatar is null || a.Avatar is {} x && b.Avatar is {} y && x.DetailId==y.DetailId && x.Option==y.Option
             && LocalItemRules.Bytes(x.Sockets,y.Sockets) && LocalItemRules.Bytes(x.Colors,y.Colors)) && a.Pet==b.Pet && a.Artifact==b.Artifact;
-    public static bool SameState(LocalSpecialAssetsState a,LocalSpecialAssetsState b)=>a.TownDisplay==b.TownDisplay && a.Items.Length==b.Items.Length
+    public static bool SameState(LocalSpecialAssetsState a,LocalSpecialAssetsState b)=>a.TownDisplay==b.TownDisplay && a.AvatarExpansion==b.AvatarExpansion && a.Items.Length==b.Items.Length
         && a.Items.All(x=>b.Items.Any(y=>Same(x,y)));
     // New detail follows the source mailbox baseline; only explicit frozen gift lifetimes extend its time fields.
     private static bool SocketType(ushort type)=>type is 1 or 2 or 4 or 8 or 16 or 0xFFEF;
@@ -113,7 +121,7 @@ public static class LocalSpecialAssetsRules
             && BinaryPrimitives.ReadInt32LittleEndian(row.Core153.AsSpan(56,4))==row.Attributes.ExpiresAt
         : row.Attributes.ExpiresAt==row.Template.ResourceExpiration
             && BinaryPrimitives.ReadInt32LittleEndian(row.Core153.AsSpan(56,4))==(row.Attributes.ExpiresAt??0);
-    private static bool NewBaseline(LocalSpecialAsset row)=>row.Location==Bag(row.Template.Kind).List
+    private static bool NewBaseline(LocalSpecialAsset row,ushort expansion)=>row.Location==Bag(row.Template.Kind,expansion).List
         && !row.Attributes.Locked && NewExpiry(row) && row.Attributes.Reinforcement==0 && row.Attributes.Forge==0
         && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0 && row.Attributes.Enchantment==0
         && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && row.Core153[13]==row.Attributes.Binding
@@ -131,7 +139,7 @@ public static class LocalSpecialAssetsRules
                 throw new InvalidDataException("Special move must preserve complete instance, core and detail identity");
         }
         foreach(var row in next.SpecialAssets.Items.Where(x=>before.SpecialAssets.Items.All(b=>b.InstanceId!=x.InstanceId)))
-            if(row.InstanceId!=Guid.Empty || !NewBaseline(row))throw new InvalidDataException("Special creation must use complete pending ordinary details");
+            if(row.InstanceId!=Guid.Empty || !NewBaseline(row,next.SpecialAssets.AvatarExpansion))throw new InvalidDataException("Special creation must use complete pending ordinary details");
     }
     public static ImmutableArray<byte> InitialAvatarSockets(LocalSpecialTemplate template)
     {
@@ -148,7 +156,8 @@ public static class LocalSpecialAssetsRules
     public static bool MatchesSpecialMaterialization(LocalGameplayProfile planned,LocalGameplayProfile actual)
     {
         try{Validate(actual.SpecialAssets);}catch(InvalidDataException){return false;}
-        if(planned.SpecialAssets.TownDisplay!=actual.SpecialAssets.TownDisplay || planned.SpecialAssets.Items.Length!=actual.SpecialAssets.Items.Length)return false;
+        if(planned.SpecialAssets.TownDisplay!=actual.SpecialAssets.TownDisplay || planned.SpecialAssets.AvatarExpansion!=actual.SpecialAssets.AvatarExpansion
+            || planned.SpecialAssets.Items.Length!=actual.SpecialAssets.Items.Length)return false;
         foreach(var row in planned.SpecialAssets.Items)
         {
             var real=actual.SpecialAssets.Items.SingleOrDefault(x=>x.Location==row.Location && x.Slot==row.Slot);if(real is null)return false;
@@ -164,7 +173,7 @@ public static class LocalSpecialAssetsRules
         if(grants.IsDefault || grants.Length is <1 or >255)throw new InvalidDataException("Special grant batch is invalid");
         var rows=before.SpecialAssets.Items.ToList();foreach(var grant in grants)
         {
-            var bag=Bag(grant.Template.Kind);int slot=Enumerable.Range(bag.First,bag.Last-bag.First+1).FirstOrDefault(n=>rows.All(x=>x.Location!=bag.List || x.Slot!=n),-1);
+            var bag=Bag(grant.Template.Kind,before.SpecialAssets.AvatarExpansion);int slot=Enumerable.Range(bag.First,bag.Last-bag.First+1).FirstOrDefault(n=>rows.All(x=>x.Location!=bag.List || x.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException("Special destination category is full");
             rows.Add(new(Guid.Empty,grant.Template,bag.List,(ushort)slot,grant.Attributes,grant.Core153,grant.Avatar,grant.Pet,grant.Artifact));
         }

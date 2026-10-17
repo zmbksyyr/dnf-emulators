@@ -34,7 +34,27 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
         else if(label=="creature"){kind=LocalSpecialItemKind.Pet;slot=26;}
         else{kind=LocalSpecialItemKind.PetArtifact;slot=label switch{"artifact red"=>27,"artifact blue"=>28,"artifact green"=>29,_=>throw new InvalidDataException("Unknown special detail owner")};}
         uint Read(string section,uint fallback,uint maximum)
-        {string raw=CommerceResourceTexts.Section(definition,section).Trim();return raw.Length==0?fallback:uint.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out uint result)&&result>0&&result<=maximum?result:throw new InvalidDataException("Special template integer is invalid");}
+        {
+            if(section=="minimum level")
+            {
+                // Native052CDED9..052CDF86 assigns this protected scalar for each occurrence.
+                // Accept identical declarations; conflicting or malformed requirements stay rejected.
+                var fields=new GiftResourceScript(definition).Fields.Where(f=>f.Name==section).ToArray();
+                if(fields.Length==0)return fallback;
+                uint? value=null;
+                foreach(var field in fields)
+                {
+                    if(!uint.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint next)
+                        || next==0 || next>maximum || value is uint previous && previous!=next)
+                        throw new InvalidDataException("Special minimum level is invalid or conflicting");
+                    value=next;
+                }
+                return value!.Value;
+            }
+            string raw=CommerceResourceTexts.Section(definition,section).Trim();
+            return raw.Length==0?fallback:uint.TryParse(raw,NumberStyles.None,CultureInfo.InvariantCulture,out uint result)&&result>0&&result<=maximum
+                ?result:throw new InvalidDataException("Special template integer is invalid");
+        }
         // The ordinary source move supports a complete instance regardless of missing creation options; exact subtype owns its slot.
         ushort jobs=ushort.MaxValue;string usable=CommerceResourceTexts.Section(definition,"usable job");
         if(usable.Trim().Length>0)
@@ -68,8 +88,7 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
             daily=true;
         }
         if(script.Fields.Any(f=>f.Name=="weekly delete item"))
-            weekly=script.Section("weekly delete item") switch
-            {"0"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift special weekly deletion day requires its verified calendar mapping")};
+            weekly=LocalPvfDeletionCalendar.Weekly(script.Section("weekly delete item"));
         if(script.Fields.Any(f=>f.Name=="monthly delete item"))throw new InvalidDataException("Gift special monthly deletion calendar is unverified");
         string plain=definition;
         foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date" or "daily delete item" or "weekly delete item").OrderByDescending(f=>f.Start))

@@ -22,7 +22,9 @@ public static class LocalSpecialAssetsModule
         var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
         var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
         return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,state.TownDisplay),
-            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
+            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            NameTag=LocalCashNameTagRules.Project(c.Gameplay,DateTimeOffset.UtcNow) is {} tag
+                ?new LocalNameTagView(tag.TemplateId,checked((uint)tag.ExpiresAt)):null};
     }
     public static LocalEquipmentView EquipmentView(LocalSpecialAsset row)
     {
@@ -40,7 +42,7 @@ public static class LocalSpecialAssetsModule
     public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c)
     {
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);var rows=state.Items;
-        return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray())),
+        return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray(),state.AvatarExpansion)),
             (13,LocalSpecialAssetsPackets.PetBag(rows.Where(r=>r.Location==7).Select(ItemView).ToArray())),
             (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay)).ToArray())),
             (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),

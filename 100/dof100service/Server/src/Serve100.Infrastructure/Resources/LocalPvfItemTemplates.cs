@@ -95,7 +95,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         definition=definition.Replace("\r","");
         if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0
-                ||CommerceResourceTexts.Section(definition,"active status recovery").Length!=0)
+                ||CommerceResourceTexts.Section(definition,"active status recovery").Length!=0
+                ||CommerceResourceTexts.Section(definition,"stat change").Length!=0)
             &&Regex.IsMatch(definition,@"(?im)^\[(daily delete item|weekly delete item|usable period|expiration date)\][ \t]*$"))
             throw new InvalidDataException("Recovery item requires complete lifetime acquisition metadata");
         if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))

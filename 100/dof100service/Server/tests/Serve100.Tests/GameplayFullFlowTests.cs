@@ -732,7 +732,7 @@ internal static partial class GameplayFullFlowTests
         foreach(ushort op in new ushort[]{53,13})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         var completeActor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,1);
         if(item!=null)Check.Equal(RewardItem,completeActor.Wear[14]);
-        foreach(ushort op in new ushort[]{13,13,105,14,14,97})await LocalEntryTests.ReadExpected(socket,0,op,seq);
+        foreach(ushort op in new ushort[]{13,13,105,14,14,14,97})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         AssertSkills((await LocalEntryTests.ReadExpected(socket,0,19,seq)).Body,sp??(item is null?(byte)13:(byte)23),tp);
         await QuestProjection(socket,seq,active,remaining,cleared);await LocalEntryTests.ReadExpected(socket,0,120,seq);
         Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);Check.Equal((byte)0,f.Character.State);

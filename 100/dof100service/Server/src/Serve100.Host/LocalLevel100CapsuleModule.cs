@@ -36,7 +36,7 @@ public sealed class LocalLevel100CapsuleModule(ILocalQuestCatalog quests)
                 bodies.Add((0,19,LocalSkillsModule.SkillsBody(character),false));
                 foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests).OrderBy(p=>p.Opcode==356?0:1))
                     bodies.Add((0,projection.Opcode,projection.Body,projection.Opcode==356));
-                foreach(var projection in LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits))
+                foreach(var projection in LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies))
                     bodies.Add((0,projection.Opcode,projection.Body,false));
             }
             // ACK193 debits the old source locally. Freeze all committed views

@@ -54,7 +54,7 @@ public static class LocalPvfCashDisguiseCatalog
         return offers.ToImmutable();
     }
 
-    private static ImmutableArray<LocalCashBonus> ReadBonuses(string script,uint commodity,uint count)
+    internal static ImmutableArray<LocalCashBonus> ReadBonuses(string script,uint commodity,uint count)
     {
         string block=CommerceResourceTexts.Block(script,"one plus one bonus item info ipg");
         var matches=Regex.Matches(block,@"(?ims)^\[bonus item\][ \t]*\n(.*?)^\[/bonus item\][ \t]*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));

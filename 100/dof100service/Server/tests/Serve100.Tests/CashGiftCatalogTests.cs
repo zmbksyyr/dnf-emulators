@@ -66,7 +66,8 @@ internal static class CashGiftCatalogTests
         // This is a parsed class, so another SKU with the same native shape is independently qualified.
         var renamed=Catalog(rows:Rows.Replace("700101","700103"),policies:Policies.Replace("700101","700103"));
         Check.Equal(Box,renamed.ResolveCash(Character,700103).TemplateId);
-        foreach(var altered in new[]{Rows.Replace("7 `one` 0 0","7 `one` 1 0"),Rows.Replace("7 `one` 0 0","7 `one` 0 1"),
+        Check.Equal(Box,Catalog(rows:Rows.Replace("7 `one` 0 0","7 `one` 1 0")).ResolveCash(Character,Sku).TemplateId);
+        foreach(var altered in new[]{Rows.Replace("7 `one` 0 0","7 `one` 99 0"),Rows.Replace("7 `one` 0 0","7 `one` 0 1"),
             Rows.Replace("1 0 0 7","1 1 0 7"),Rows.Replace("1 0 0 7","1 0 1 7"),Rows.Replace("1 0 0 7","1 0 0 0")})
             Check.Throws<InvalidDataException>(()=>Catalog(rows:altered).ResolveCash(Character,Sku));
         foreach(string altered in new[]{Policies.Replace("940 700101 101 2 1","940 700101 102 2 1"),
@@ -78,9 +79,10 @@ internal static class CashGiftCatalogTests
             Check.Throws<InvalidDataException>(()=>Catalog(suffix:suffix).ResolveCash(Character,Sku));
         Check.Throws<InvalidDataException>(()=>Catalog(bonus:"\n700101 14 1\n").ResolveCash(Character,Sku));
         Check.Throws<InvalidDataException>(()=>Catalog(coupon:"[coupon]\n1 2 700101\n[/coupon]\n").ResolveCash(Character,Sku));
-        Check.Throws<InvalidDataException>(()=>Catalog(boxDefinition:Definition(Box).Replace("810011","999999")).ResolveCash(Character,Sku));
         var incomplete=Catalog(boxDefinition:Definition(Box).Replace("810011","999999"));
-        Check.True(!incomplete.TemplateIds.Contains(Box)&&!incomplete.TemplateIds.Contains(999999u));
+        Check.Equal(Box,incomplete.ResolveCash(Character,Sku).TemplateId);
+        Check.True(incomplete.TemplateIds.Contains(Box)&&!incomplete.TemplateIds.Contains(999999u));
+        Check.True(incomplete.FindGiftBox(Box)!.RandomPools.SelectMany(p=>p.Entries).Any(r=>r.Reward.UnavailableReason is not null));
         Check.Throws<InvalidDataException>(()=>Catalog(rows:Rows+"\n700101 810001 1 0 0 7 `duplicate` 0 0"));
         Check.Throws<InvalidDataException>(()=>Catalog(rows:Rows+"\ntruncated"));
         return Task.CompletedTask;
@@ -92,7 +94,7 @@ internal static class CashGiftCatalogTests
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var offer=catalog.ResolveCash(Character,105700);Check.Equal(490705653u,offer.TemplateId);
         Check.Equal(388u,offer.Cera);Check.Equal(140u,offer.AccountRestriction);Check.Equal(1u,offer.AccountLimit);
-        foreach(uint sku in new uint[]{105948,105949,105950})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,sku));
+        foreach(uint sku in new uint[]{105697,105698,105948,105949,105950})Check.True(catalog.ResolveCash(Character,sku).AccountRestriction!=0);
         var items=new LocalPvfItemTemplates(provider);items.Prepare(catalog.TemplateIds);
         catalog.PrepareGiftBoxes(catalog.TemplateIds,items);
         Check.Equal(1296000u,items.Get(490705653)!.RelativeLifetimeSeconds);

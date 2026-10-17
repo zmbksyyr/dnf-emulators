@@ -5,8 +5,12 @@ namespace Serve100.Game;
 public static partial class LocalAssetsRules
 {
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
-        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null)
+        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null)
     {
+        if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
+            freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
+            freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
         var previous=account.Selected!;
         LocalSkillBuilds.Validate(character.Gameplay);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
@@ -17,6 +21,10 @@ public static partial class LocalAssetsRules
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);
         LocalFateRules.ValidateCollectionTransition(account,before,character,next);
         LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
+        LocalCashCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAccountCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAvatarCapacityRules.ValidateTransition(account,before,character,next);
+        LocalCashNameTagRules.ValidateTransition(account,before,character,next);
         if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
             || character.State!=previous.State && character.State!=0
             || character.Level==0 || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1)
@@ -35,7 +43,7 @@ public static partial class LocalAssetsRules
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
-            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null)
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
             if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536

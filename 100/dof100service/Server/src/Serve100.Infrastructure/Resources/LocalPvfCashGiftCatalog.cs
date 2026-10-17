@@ -32,7 +32,7 @@ internal static class LocalPvfCashGiftCatalog
             if(commodity is 0 or uint.MaxValue || !seen.Add(commodity))
                 throw new InvalidDataException("Cash gift commodity identity is invalid or duplicated");
             if(id is 0 or uint.MaxValue || count is 0 or >ushort.MaxValue || price is 0 or >int.MaxValue
-                || Number(4)!=0 || Number(5)!=0 || Number(7)!=0 || Number(8)!=0
+                || Number(4)!=0 || Number(5)!=0 || Number(7)>1 || Number(8)!=0
                 || points.Contains(id) || bonuses.Contains(commodity)
                 || Enumerable.Range(0,discounts.Length/2).Any(i=>discounts[i*2]==commodity)
                 || Enumerable.Range(0,coupons.Length/3).Any(i=>coupons[i*3+2]==commodity))continue;
@@ -54,19 +54,9 @@ internal static class LocalPvfCashGiftCatalog
 
     private static bool Complete(LocalGiftBoxDefinition gift)
     {
-        // A reward container is acquired intact; its own use effect is a separate transaction.
-        if(gift.Template is not {Kind:LocalItemKind.Stackable,PvfGiftItem:true,CashPackage:false}
-            || !LocalItemRules.ValidTemplate(gift.Template)
-            || !gift.Materials.IsEmpty || gift.Usage is not null
-            || gift.Categories.Any(c=>c.UnavailableReason is not null)
-            || gift.RandomPools.Any(p=>p.UnavailableReason is not null))return false;
-        var rewards=gift.Categories.SelectMany(c=>c.Rewards)
-            .Concat(gift.RandomPools.SelectMany(p=>p.Entries.Select(e=>e.Reward))).ToArray();
-        if(rewards.Length==0)return false;
-        // This initial class covers ordinary intact rewards. Special containers and wallet prizes
-        // retain their independent acquisition qualification instead of becoming generic bag rows.
-        return rewards.All(reward=>reward.UnavailableReason is null && reward.Count>0 && reward.SpecialProduct is null
-            && reward.Wallet is null && reward.Template is {} template && LocalItemRules.ValidTemplate(template)
-            && (template.Kind==LocalItemKind.Stackable || reward.Count<=56));
+        // Checkout grants the intact source. Opening remains a separate transaction with
+        // all reward/material/use qualifications, including unavailable nested rewards.
+        return gift.Template is {Kind:LocalItemKind.Stackable,PvfGiftItem:true,CashPackage:false}
+            && LocalItemRules.ValidTemplate(gift.Template);
     }
 }

@@ -432,7 +432,8 @@ internal static class DatabaseMigrationTests
         Check.Equal(weapons,Values(path,"SELECT * FROM local_equipped_weapons"));Check.Bytes(raw,Raw(path));
         Check.Equal(2L,Number(path,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('saved_weapon_template_lookup','saved_weapon_update_rule')"));
         Check.Equal(1L,Number(path,"SELECT COUNT(*) FROM saved_weapon_projection"));
-        Check.Equal(0L,Number(path,"SELECT gold+coin FROM local_entry_characters"));Check.Equal("[\"{}\"]",Values(path,"SELECT gameplay_json FROM local_entry_characters"));
+        Check.Equal(0L,Number(path,"SELECT gold+coin FROM local_entry_characters"));
+        Check.Equal(JsonSerializer.Serialize(new[]{"{\"SpecialAssets\":{\"Items\":[],\"TownDisplay\":false,\"AvatarExpansion\":96}}"}),Values(path,"SELECT gameplay_json FROM local_entry_characters"));
         Check.Equal(0L,Number(path,"SELECT asset_revision+cargo_capacity FROM local_entry_accounts"));
         var account=await new SqliteStateStore(path).ReadLocalEntryAsync(Owner,7,default);
         Check.True(!account.Selected!.Gameplay.Initialized);Check.Equal((byte)3,account.Selected.Level);
@@ -512,7 +513,17 @@ internal static class DatabaseMigrationTests
         }
         Check.Equal(8L,ModuleVersion(path,"local-entry"));
         string[] tables=["local_entry_accounts","local_entry_characters","local_weapon_assets","local_item_assets","local_asset_sequences","local_shared_material_assets"];
-        var facts=tables.ToDictionary(table=>table,table=>table=="local_weapon_assets"?WeaponAssetValues(path):Values(path,"SELECT "+(table=="local_entry_accounts"?"account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity":"*")+" FROM "+table));
+        // Compare every historical column; later additive migrations may append new facts.
+        var columns=new Dictionary<string,string>();
+        using(var db=Open(path))foreach(string table in tables)
+        {
+            using var command=db.CreateCommand();command.CommandText="PRAGMA table_info("+table+")";
+            using var rows=command.ExecuteReader();var names=new List<string>();
+            while(rows.Read())names.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
+            columns[table]=string.Join(',',names);
+        }
+        var facts=tables.ToDictionary(table=>table,table=>Values(path,"SELECT "+columns[table]+" FROM "+table));
+        Check.Equal("[\"{}\"]",Values(path,"SELECT gameplay_json FROM local_entry_characters"));
         string original=Image(path);var published=steps[8];
         steps[8]=published with {Apply=async(db,tx,token)=>
         {
@@ -528,7 +539,12 @@ internal static class DatabaseMigrationTests
 
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));
-        foreach(string table in tables)Check.Equal(facts[table],table=="local_weapon_assets"?WeaponAssetValues(path):Values(path,"SELECT "+(table=="local_entry_accounts"?"account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity":"*")+" FROM "+table));
+        Check.Equal(JsonSerializer.Serialize(new[]{"{\"Items\":[],\"TownDisplay\":false,\"AvatarExpansion\":96}"}),Values(path,"SELECT json_extract(gameplay_json,'$.SpecialAssets') FROM local_entry_characters"));
+        foreach(string table in tables)
+        {
+            string projection=table=="local_entry_characters"?columns[table].Replace("\"gameplay_json\"","json_remove(gameplay_json,'$.SpecialAssets')",StringComparison.Ordinal):columns[table];
+            Check.Equal(facts[table],Values(path,"SELECT "+projection+" FROM "+table));
+        }
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_cash_purchases"));
         var account=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(account,default);
         Check.Equal(0,assets.CashPurchases.Count);Check.Equal(123456L,assets.Gold);Check.Equal(78L,assets.Coin);

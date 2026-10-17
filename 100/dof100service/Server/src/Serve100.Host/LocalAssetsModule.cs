@@ -96,11 +96,12 @@ public static class LocalAssetsModule
         :row.Raw119.ToArray();
     // Construct every body before the first send; recovery callers may encode these into one prepared batch.
     public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? cashLimits=null,
-        LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null)
+        LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null,IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? cashPolicies=null,
+        IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? characterPolicies=null)
     {
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
-        if(assets.CashPurchases.Count!=0 || characterLimits?.Count>0)
-            packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits)));
+        if(assets.CashPurchases.Count!=0 || characterLimits?.Count>0 || cashPolicies?.Count>0)
+            packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));
         // Ordinary modules do not acquire an empty event container projection.
@@ -113,7 +114,7 @@ public static class LocalAssetsModule
         LocalAssetsSnapshot assets,CancellationToken token)
     {
         LocalAssetsRules.Validate(assets,account);
-        var packets=GameplayPackets(assets,context.CashPurchaseLimits,account.Selected,context.CharacterCashPurchaseLimits);
+        var packets=GameplayPackets(assets,context.CashPurchaseLimits,account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies);
         foreach(var packet in packets)await Notice(context,sequence,packet.Opcode,packet.Body,token);
     }
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)

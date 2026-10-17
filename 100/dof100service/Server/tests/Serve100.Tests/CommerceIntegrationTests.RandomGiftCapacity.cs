@@ -29,10 +29,10 @@ internal static partial class CommerceIntegrationTests
         var product=new LocalGiftSpecialProduct(pet,ImmutableDictionary<byte,ushort>.Empty,0,0,0);
         var definition=RandomGift(new LocalGiftBoxRandomPool(1,[new(1,GiftCoins(1)),new(1,new(700007,1,null){SpecialProduct=product})]));
         var pending=LocalSpecialAssetsRules.PlanGrant(account.Selected!.Gameplay,
-            Enumerable.Repeat(LocalGiftSpecialRewards.Pet(pet,GiftNow),40).ToImmutableArray());uint serial=0;
+            Enumerable.Repeat(LocalGiftSpecialRewards.Pet(pet,GiftNow),160).ToImmutableArray());uint serial=0;
         var character=account.Selected with {Gameplay=pending.MaterializeSpecialAssets(Guid.NewGuid,()=>++serial)};
         var full=account with {Selected=character,Characters=[character]};
-        RejectRandomBeforeDraw(full,before,definition);Check.Equal(40,full.Selected!.Gameplay.SpecialAssets.Items.Length);
+        RejectRandomBeforeDraw(full,before,definition);Check.Equal(160,full.Selected!.Gameplay.SpecialAssets.Items.Length);
         Check.Equal(0L,before.Coin);Check.Equal(GiftBoxId,before.Items.Single().Template.TemplateId);
         var ordinary=RandomGift(new LocalGiftBoxRandomPool(1,[new(1,RandomReward(1))])) with
             {Usage=new(){AccumulatedRewards=[new(1,[GiftCoins(2)])]}};

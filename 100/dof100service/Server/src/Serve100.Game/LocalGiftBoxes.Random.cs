@@ -34,7 +34,7 @@ public static partial class LocalGiftBoxRules
                     || reward.Wallet is {} wallet && !ValidWalletReward(reward,wallet)
                     || reward.SpecialProduct is {} special && (!LocalSpecialAssetsRules.ValidTemplate(special.Template)
                         || special.Template.TemplateId!=reward.TemplateId || special.ResourcePeriod!=0 && special.Template.RelativeLifetimeSeconds==0
-                        || !RandomSpecialCount(reward,special) || !RandomSpecialAbility(reward,special))
+                        || !RandomSpecialCount(reward,special,character.Gameplay.SpecialAssets.AvatarExpansion) || !RandomSpecialAbility(reward,special))
                     || reward.Template?.ResourceExpiration is {} end && end<=now.ToUnixTimeSeconds()
                     || reward.SpecialProduct?.Template.ResourceExpiration is {} specialEnd && specialEnd<=now.ToUnixTimeSeconds())
                     throw new InvalidDataException(reward.UnavailableReason??"Gift random pool contains an unavailable complete reward");
@@ -76,9 +76,9 @@ public static partial class LocalGiftBoxRules
         byte ability=reward.FixedAbility??(product.Abilities.Count==1?product.Abilities.Keys.Single():(byte)255);
         return ability!=255 && product.Abilities.TryGetValue(ability,out ushort jobs) && (jobs&product.Template.UsableJobs)!=0;
     }
-    private static bool RandomSpecialCount(LocalGiftBoxReward reward,LocalGiftSpecialProduct product)
+    private static bool RandomSpecialCount(LocalGiftBoxReward reward,LocalGiftSpecialProduct product,ushort expansion)
     {
-        var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind);
+        var bag=LocalSpecialAssetsRules.Bag(product.Template.Kind,expansion);
         return reward.Count<=bag.Last-bag.First+1;
     }
 

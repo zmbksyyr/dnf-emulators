@@ -26,7 +26,7 @@ internal static class LocalGmSpecialExecution
             ||!LocalSpecialAssetsRules.ValidTemplate(template)||product.ResourcePeriod!=0
             ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null)
             throw new InvalidDataException("GM special grants require a fully prepared permanent product");
-        var bag=LocalSpecialAssetsRules.Bag(template.Kind);
+        var bag=LocalSpecialAssetsRules.Bag(template.Kind,character.Gameplay.SpecialAssets.AvatarExpansion);
         if(request.Count==0||request.Count>bag.Last-bag.First+1)
             throw new InvalidDataException("GM special count exceeds its complete category capacity");
         byte ability=0;

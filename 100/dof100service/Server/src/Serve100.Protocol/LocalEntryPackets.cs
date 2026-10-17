@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace Serve100.Protocol;
 
@@ -43,10 +43,12 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public LocalCreatureView? Pet { get; init; }
+    public LocalNameTagView? NameTag { get; init; }
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public byte EquipmentSlotMask { get; init; }
 }
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
+public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
 
 public sealed record LocalWeaponView(uint TemplateId,uint QualitySeed,ushort Durability);
 
@@ -221,6 +223,8 @@ public static class LocalEntryPackets
             || character.Stats.Length!=StatsBytes || character.FatigueUsed>character.FatigueLimit)
             throw new ProtocolException("Invalid local character wire projection");
         _=NameBytes(character.Name);
+        if(character.NameTag is {} nameTag && (nameTag.TemplateId is 0 or uint.MaxValue || nameTag.ExpiresAt is 0 or >int.MaxValue))
+            throw new ProtocolException("Name tag requires its native template and absolute deadline");
         if(character.Weapon is {} weapon && (weapon.TemplateId is 0 or uint.MaxValue
             || weapon.QualitySeed is 0 or >=999_999_999))throw new ProtocolException("Invalid plain weapon projection");
         if(character.Worn is null || character.Worn.Count>32 || character.Worn.Select(row=>row.Slot).Distinct().Count()!=character.Worn.Count)
@@ -353,7 +357,8 @@ public static class LocalEntryPackets
             if(Equipment(character).SingleOrDefault(row=>row.Slot==slot) is {} row)writer.Raw(LocalEquipmentPackets.Summary(row));
             else writer.U8(slot).U32(uint.MaxValue).U32(0).U8(0).U32(0).U32(0).U8(0);
         }
-        writer.U32(0).Raw(new byte[4]).U32(uint.MaxValue).U32(uint.MaxValue).U8(0).U32(0).U8(0);
+        writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0)
+            .U32(uint.MaxValue).U32(uint.MaxValue).U8(0).U32(0).U8(0);
         // Pinned100 3749D90 consumes the optional town pet template, bounded name and actual alive flag.
         var pet=character.Pet;writer.U32(pet is {TownDisplay:true}?pet.TemplateId:0)
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
@@ -368,7 +373,8 @@ public static class LocalEntryPackets
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[]);
         // Binding retains the existing actor; full creates the saved weapon.
-        writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255);
+        // Native0374B1C0 is the slot30 NameTag endpoint, not a pet template/serial pair.
+        writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(255);
         // Both native actor trees describe the same complete learned set; shortcut slots are in the separate noti19 protobuf.
         for(int tree=0;tree<2;tree++)
         {writer.U8((byte)character.Skills.Count);foreach(var skill in character.Skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
@@ -379,7 +385,7 @@ public static class LocalEntryPackets
         Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(0).U8(0).Raw(new byte[8])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,Equipment(character));
-        return writer.U32(character.Pet?.TemplateId??0).U32(character.Pet?.NativeSerial??0).U8(255).Raw(new byte[2]).U8(character.Pet?.Level??0)
+        return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(255).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)
             .U8(0).U32(0).U8(0).U8(0).Bytes();
     }
