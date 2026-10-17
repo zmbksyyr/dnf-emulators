@@ -102,10 +102,23 @@ public static class LocalItemRules
     // only Unknown -> verified empty; preserve every other frozen template field.
     // This neither rewrites saved facts nor authorizes an unknown weapon.
     public static bool SameBoxSourceTemplate(LocalItemTemplate saved,LocalItemTemplate prepared)
-        =>saved==prepared || saved.Kind==LocalItemKind.Stackable && prepared.Kind==LocalItemKind.Stackable
-            && LocalWeaponQualification.Unknown.Equals(saved.WeaponQualification)
-            && LocalWeaponQualification.None.Equals(prepared.WeaponQualification)
-            && saved with {WeaponQualification=prepared.WeaponQualification}==prepared;
+    {
+        if(saved==prepared)return true;
+        if(saved.Kind!=LocalItemKind.Stackable||prepared.Kind!=LocalItemKind.Stackable)return false;
+        // Legacy parsing mapped resource weekday0 to Thursday. Only compare a
+        // normalized copy of the same resource; the saved core/deadline stays intact.
+        if(SameAcquisitionWeekday(saved,prepared))saved=saved with {WeeklyDeletionDay=prepared.WeeklyDeletionDay};
+        if(LocalWeaponQualification.Unknown.Equals(saved.WeaponQualification)
+            && LocalWeaponQualification.None.Equals(prepared.WeaponQualification))
+            saved=saved with {WeaponQualification=prepared.WeaponQualification};
+        return saved==prepared;
+    }
+    public static bool SameAcquisitionWeekday(LocalItemTemplate saved,LocalItemTemplate prepared)
+        =>saved.WeeklyDeletionDay==prepared.WeeklyDeletionDay
+            ||saved.WeeklyDeletionDay==4&&prepared.WeeklyDeletionDay==0
+                &&saved.PvfGiftItem&&prepared.PvfGiftItem&&saved.Kind==LocalItemKind.Stackable&&prepared.Kind==LocalItemKind.Stackable
+                &&saved.TemplateId==prepared.TemplateId&&saved.ResourceHash==prepared.ResourceHash
+                &&saved.ResourceHash is {Length:64};
     public static bool Same(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId && a.Template==b.Template
         && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);

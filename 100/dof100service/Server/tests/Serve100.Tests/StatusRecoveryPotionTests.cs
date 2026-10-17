@@ -203,7 +203,7 @@ internal static class StatusRecoveryPotionTests
             Check.True(!template.PvfGiftItem&&template.ResourceExpiration is null&&template.RelativeLifetimeSeconds==0
                 &&!template.DailyDeletion&&template.WeeklyDeletionDay is null);
         }
-        foreach(uint id in new uint[]{2660672,1005,1008,1009,1010,1050,1051,1052,1053,1054,1089,1094,1137,1239,1240,1241,
+        foreach(uint id in new uint[]{1005,1008,1009,1010,1050,1051,1052,1053,1054,1089,1094,1137,1239,1240,1241,
             7963,2749641,10095688,10095689,10095690,490700370,490016721,490018316,490020759})
         {
             string path=index.Entries[id],text=provider.ReadText(path,1024*1024),hash=provider.Probe(path).Sha256;

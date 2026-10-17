@@ -46,9 +46,10 @@ internal static class PotionTests
         var mixed=new Catalog().GetPotion(13)!;Check.True(mixed.Hp!.Percent);Check.Equal(12.5m,mixed.Hp.Amount);Check.True(mixed.CooldownGroup is null);
         var frozen=new LocalPvfPotionCatalog();Check.True(frozen.Prepare(Template(10),Text()));Check.Equal(hp,frozen.GetPotion(10)!);
         Check.True(!frozen.Prepare(Template(20),Text()+"[stat change]\n`%` 10 `attack`\n[/stat change]\n"));Check.True(frozen.GetPotion(20) is null);
+        Check.Equal(1u,LocalPvfPotionCatalog.Parse(Template(10),Text()+"[cool time]\n1\n").CooldownMilliseconds);
         foreach(string invalid in new[]{Text().Replace("180 1000","-1 1000"),Text().Replace("180 1000","0 1000"),
             Text().Replace("180 1000","180 -1"),Text().Replace("myself","party"),Text().Replace("`+` 180","`%` 101"),
-            Text()+"[cool time]\n1\n",Text()+"[action type]\n`[level up]`\n[/action type]\n",
+            Text()+"[action type]\n`[level up]`\n[/action type]\n",
             Text()+"[hp recovery]\n`+` 1 0 `myself`\n",Text().Replace("10000\n","-1\n"),
             Text().Replace("[cooltime group]\n0","[cooltime group]\n"),Text().Replace("[minimum level]\n1","[minimum level]\n0"),
             Text().Replace("[hp recovery]\n`+` 180 1000 `myself`\n","")})
@@ -208,6 +209,8 @@ internal static class PotionTests
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>actual.PrepareAssetsAsync(expected,before,next,token);
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
         {var write=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarDyeAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         private sealed class Write(FaultStore owner,IPreparedLocalAssetsWrite actual,Fault fault):IPreparedLocalAssetsWrite
         {
             private bool _disposed;public LocalAccountSnapshot ProposedAccount=>actual.ProposedAccount;public LocalAssetsSnapshot ProposedAssets=>actual.ProposedAssets;

@@ -40,6 +40,8 @@ internal static class Program
                 .Concat(Group(nameof(BuiltInPotionTests),BuiltInPotionTests.Cases()))
                 .Concat(Group(nameof(StatusRecoveryPotionTests),StatusRecoveryPotionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(StatusRecoveryPotionTests),StatusRecoveryPotionTests.FullCases()):[])
+                .Concat(Group(nameof(NativeStatPotionTests),NativeStatPotionTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(NativeStatPotionTests),NativeStatPotionTests.FullCases()):[])
                 .Concat(Group(nameof(FatigueItemTests),FatigueItemTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(FatigueItemTests),FatigueItemTests.FullCases()):[])
                 .Concat(Group(nameof(FatigueItemProtocolTests),FatigueItemProtocolTests.Cases()))
