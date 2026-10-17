@@ -55,6 +55,8 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated avatar dye transactions");

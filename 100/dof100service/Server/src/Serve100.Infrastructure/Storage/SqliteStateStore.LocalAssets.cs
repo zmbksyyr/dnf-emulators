@@ -101,6 +101,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             || !LocalItemRules.SameQuantities(before,next))throw new InvalidDataException("Inventory move must conserve every frozen asset quantity and container capacity");
         return PrepareGameplayChangeAsync(expected,before,expected.Selected! with {Weapon=next.Equipped},next,token);
     }
+    public async ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,before,null,token,hatch:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,dye:plan);
@@ -120,15 +122,17 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
-        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null)
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(next.Owner!=before.Owner||next.Epoch!=before.Epoch||next.CharacterId!=before.CharacterId||nextCharacter.Id!=before.CharacterId)
             throw new InvalidDataException("Gameplay plan changes the owner identity");
         if(communicator is not null)LocalCommunicatorRules.ValidatePlan(expected,before,communicator);
         if(dye is not null)LocalAvatarDyeRules.ValidatePlan(expected,before,dye);
+        if(hatch is not null)LocalPetHatchRules.ValidatePlan(expected,before,hatch);
         var verifiedCharacter=communicator is null?nextCharacter:LocalCommunicatorRules.RestoreOrigin(nextCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(hatch is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,next,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
@@ -151,6 +155,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(playerMail is not null)RevalidatePlayerMail(current,actual,playerMail);
             if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
             if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
+            if(hatch is not null)LocalPetHatchRules.ValidatePlan(current,actual,hatch);
             if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(current,actual,nextCharacter,next,freePurchase,freeCatalog!,freeTemplates!);
             if(unchanged)
             {token.ThrowIfCancellationRequested();return new AssetsWrite(db,transaction,expected,before);}

@@ -44,6 +44,12 @@ S2C/class1/op507成功恰8B：`01 / slot U16 / list U8 / action U32`；失败采
 
 商城整单64的已接入类型、装扮属性Core11、完整外箱期限Core56、宠物栏13/详情105与账号限购851统一见[商城购买合同](Modules/Commerce.md)。851为完整替换快照，不可把单条增量伪装为全表；购买与开箱是独立事务；固定金秋佳期礼盒510开箱见同一合同，其他礼包使用或宠物孵化不由购买成功推导。
 
+C64券购买仍为`payment U8 / gift U8 / count U8 / hasCoupon U8`后接每行15B：`avatar U8 / ability U8 / model U8 / commodity U32 / detailCount0 U8 / detailCount1 U8 / couponTemplate U32 / couponSlot U16`。当前payment/gift及两组detailCount均0，hasCoupon必须等于全单是否存在用券行；券槽只接受实际普通消耗栏槽位，FFFF不能作为来源。AF044映像RVA04CFB9D2→02BD0750→02BD0950生成hasCoupon，02BD0510替换目的SKU，04CFBBB5→03B20610查真实来源槽；035210B0按库存数量和可用购物行生成逐单位选券项。ACK64/0339BFC0不承担扣券，提交后沿已有ACK、钱包53及完整库存13投影。kind45券来源经039E8050进入03B038E0普通构造，无新增detail。完整REA切片、原字节和合成19B向量保存在外部研究目录；未观察原服成功抓包及本机客户端UI。
+
+C64首字节0同时适用于普通CERA及普通金币报价；1由商城`mileage`页4生成，不是金币枚举。RVA02BF4F30→02BDF5CB→04CFB8C9确认页模式，04CED39C与03A6E390读取row+34金币费用；每行费用从已冻结服务端报价取得，不信任客户端另报金额。金币购买仍使用普通24B ACK64，随后钱包53和完整背包13，实际金币由背包头投影；这是本服已验证包序，非原服抓包声明。
+
+851也包括账号月period102及角色永久period0：月截止取北京时间下月1日06:00；永久行使用客户端识别的0x7FFF53F0无重置标记，已购剩余0。账号周period101为周一06:00；旧周四桶的有限兼容与角色永久拥有检查见商城合同。日/周/月/永久均按同一次权威快照完整输出，不能把永久额度计算成次日恢复。
+
 851沿用`count U32 / (restriction U32, nextReset U32, remaining U32) × count`，现在同时合并已批准的账号周限制及当前角色日限制141/142/226。原生02BED22C识别period1，02BED23B按scope选同版dstr986A（当前角色今天）/9868（每个帐号今天）；scope0必须取当前角色保存计数，不读账号周表。首次入城即使该角色无购买记录也发送完整额度，避免沿用上一角色的零额度；购买、恢复及完整资产刷新都使用同一合并投影。普通C64请求与成功/失败回执格式不变，flag1=1只绘制`cs_eventtag_cn.img`，不添加请求字段。
 
 每个协议用例记录transport、方向、class/opcode、字段偏移/宽度、长度和条件尾、回复及通知顺序，并链接实际Protocol实现。
@@ -84,7 +90,9 @@ attach已证原生枚举为：0=默认/`[free]`，1=`[trade]`，2=`[trade delete
 
 同账号玩家邮件接入94/315/324，邮箱管理95/96/97/99/134保持完整63bit身份；字段、原生发送/消费地址、分页、独立153字节预览和依据限制统一见 [Mailbox](Modules/Mailbox.md)。96未加载数量与324回应沿用来源服务端合同，不能称为当前客户端抓包观察。完整NOTI13头U16为扩展格数，原生3401D83读取后右移3得到阶段，再交398E960/398DE40更新库存；发送实际0/8/16/24，不能一直写0。商城三阶段扩容仍使用64/53/13，通用实物扩容券的422路径没有因此接入。
 
-普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。宠物槽26使用专用尾字段，装扮还需socket/color条件块，由特殊资产模块维护。
+普通装备协议使用[资产说明](Modules/Assets.md)中的已证实原生槽。NOTI13/14由配套启动器在34022A7/3418486读取完整119字节核心；普通穿戴通知14包含14个槽及FFFFFFFF清空行。Actor Mode1/3的33EDC30装备创建行是独立条件语法：[LocalEquipmentPackets](../Server/src/Serve100.Protocol/LocalEquipmentPackets.cs)逐字段构造记录向量、DWORD向量、索引列及有界晚段blob，空普通行56字节，非空行可变长度；禁止截取库存核心替代。源Serve100 fd59e68的NativeEquipmentSlots100/NativeEquipmentFields100核证原生槽和读取器；本仓库[EquipmentAssetsTests](../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)使用独立98字节条件向量和槽9借用摘要向量，属于合成协议验证，客户端UI为NOT_OBSERVED。原先混用宠物模板/serial的八字节Actor专尾已按匹配消费者更正为名称装饰模板/期限，详情见下段；宠物105和城镇宠物显示保持独立，装扮仍有socket/color条件块。完整Mode1/Mode3另包含slot26宠物创建行：PVF type26在放大字段后、记录向量前读取额外I32剩余秒数（033EDEBF），永久为-1，空条件行60字节；N13/14宠物核心0x16读取相同剩余秒数（038F3340），编号仍位于核心offset6/Actor行offset5。N14无法初始化空穿戴槽（034185BF），必须先由Actor创建。详见[特殊资产](Modules/SpecialAssets.md#宠物穿戴创建与刷新)。
+
+N2 Mode0十四摘要行后，以及Mode1/3装备绑定后的专尾，均为`U32名称装饰模板 + U32绝对到期秒`。AF044映像RVA0374B1C0/0374B208读取Raw8，0374B2CC比较期限，0374B42D创建装备type30；038F0AA7写CreateData+88，与038EEE4E从Core56读取的期限同址。零模板清除slot30显示；不能发宠物serial，也不能将其塞入十四个普通摘要行。NameTag单品C64为0/FF/FF，ACK仍用普通category=-1。N13角色金库list2和账号金库list12头U16为实际容量；装扮list1头U16为extra，每档8、容量120+extra。购买/重连投影及迁移边界见[特殊资产](Modules/SpecialAssets.md#装扮栏扩容与名称装饰卡)和[商城](Modules/Commerce.md#角色金库商城扩容)。
 
 ## 普通物品使用20的拒绝回复
 
@@ -163,3 +171,18 @@ M孔原生token0xD34在05324350跳表到05324910，再经05324917到05324B85返�
 ### 礼盒装备升级字段依据
 
 同哈希分析输入 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`、基址0x140000000：PVF类别parser RVA `052EED50`读取booster equipment upgrade，`052EF1AE..052EF1CF`写奖励row+0x10；预览 `038B17A1..038B1803`把该字节写临时核心+8。完整核心读取 `038EEC02..038EEC09`将wire+0x0A送入 `038F5850`，后者以低五位写临时核心+8、右移5写另一字段。公共实例初始化 `030DED3F..030DED4D`经 `038F41A0`读临时核心+8到instance+0x5F8。上述链确认普通装备升级使用既有Raw119[10]低五位，本次不改160响应形状；结果等级由后续完整库存投影恢复。REA/Ghidra因既存Node/JDK环境缺口未运行；本次为匹配原始PE字节的有界Capstone分析，不宣称获得Ghidra结果或客户端UI通过。原始切片与地址映射保存在仓库外研究目录。
+
+
+## 装扮染色490
+
+匹配客户端EXE SHA256 `AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`，ImageBase `0x140000000`。发送函数RVA`03883060`从来源染色剂与目标装扮实例取得各自容器索引，经`03883130/03883152/03883162`写C2S class1/op490，包体仅U16普通来源槽、U16装扮槽，共4B。来源槽的实际开放状态由Game冻结资产核对，协议层不把普通消耗品基础区间错误用作快捷栏限制。
+
+`00031260`注册ACK490到`03880F80`。公共读取先给success U8，失败0没有额外错误码尾；成功读取U16装扮槽、U32长度、4B颜色RawBlock，共11B。`04FB40B0`校验并读取RawBlock，`03AE8440`完整写目标颜色并刷新；必须在替换装扮背包之前执行。独立向量：来源65/目标0请求`41000000`；颜色7成功`0100000400000007000000`；失败`00`。
+
+成功后发送ACK490、N13普通背包、N13装扮背包。即时重放使用失败envelope及完整权威背包，不重复成功回调或业务消耗。所有body在首帧发送前构造，发送失败不回滚已提交事实。REA6.5.0/Ghidra12.1.4函数切片的伪代码已与同哈希原字节和完整调用方核对，切片是分析容器，不能代替客户端运行验收。颜色定义与业务范围见[特殊资产](Modules/SpecialAssets.md#装扮染色)。
+
+## 宠物孵化102
+
+AF044客户端base140000000，UI确认04AA3D70通过03A6EAD0和03B20AD0取得真实list/slot，04AA3E19调03B2B410；该入口跳保护包装，未宣称解出其完整代码。实测C102为`07 64 00`、`07 65 00`，解析为U8 list/U16 slot且必须正好3B。ACK消费者033AF680先无条件清list7 pending，成功仅U8=1，没有模板或数量尾；失败为公共U8=0/U16 error。当前拒绝用error0，04D6C980对其返回无额外对话框；详细原因写业务日志，不冒充某个已确认错误提示码。
+
+孵化成功提交后发送ACK102、N13/list7完整核心、N105完整宠物详情；重复请求发失败ACK并恢复同一权威快照，不重放成功UI回调。N13使用原槽和serial更新资源模板，完整事务与资源条件见[特殊资产](Modules/SpecialAssets.md#宠物蛋孵化102)。UI效果为NOT_OBSERVED。

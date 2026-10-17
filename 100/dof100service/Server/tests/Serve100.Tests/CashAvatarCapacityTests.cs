@@ -183,4 +183,3 @@ internal static partial class CommerceIntegrationTests
         await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);return avatar.Body;
     }
 }
-

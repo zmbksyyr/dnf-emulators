@@ -73,6 +73,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(CashAvatarCapacityTests),CashAvatarCapacityTests.FullCases()):[])
                 .Concat(Group(nameof(AvatarCapacityMigrationTests),AvatarCapacityMigrationTests.Cases()))
                 .Concat(Group(nameof(PetBagTests),PetBagTests.Cases()))
+                .Concat(Group(nameof(PetHatchTests),PetHatchTests.Cases()))
                 .Concat(Group(nameof(CashNameTagTests),CashNameTagTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(CashNameTagTests),CashNameTagTests.FullCases()):[])
                 .Concat(Group(nameof(CashNameTagIntegrationTests),CashNameTagIntegrationTests.Cases()))

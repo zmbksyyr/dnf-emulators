@@ -15,6 +15,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    private LocalPetHatchCatalog? _petHatches;
+    public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
+    public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
     private LocalAvatarDyeCatalog? _avatarDyes;
     public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
     public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
