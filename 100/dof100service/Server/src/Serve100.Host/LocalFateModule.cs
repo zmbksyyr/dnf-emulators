@@ -90,8 +90,15 @@ public static class LocalFateModule
                 {
                 var effect=await context.Session.SubmitAsync(new LocalTownChangeCommand(target.Town,target.Area,target.X,target.Y,
                     target.Direction,request.PreviousTown,request.PreviousArea){TargetNpcId=request.DestinationNpc,NativeNpc=true},token);
-                if(effect.Outcome is not LocalEntryOutcome outcome || outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
-                    throw new ProtocolException("NPC activity town transition was not authorized");
+                if(effect.Outcome is not LocalEntryOutcome outcome)
+                    throw new ProtocolException("NPC activity town transition returned an unexpected result");
+                if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
+                {
+                    await Send(context,packet.Sequence,1,36,LocalEntryPackets.TownChangeRejected(target.Town,target.Area),token);
+                    return new("LocalFateTownRejected",outcome.Status.ToString());
+                }
+                if(outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
+                    throw new ProtocolException("NPC activity town transition failed: "+outcome.Status);
                 var actor=LocalEntryModule.View(outcome.State.Selected!);
                 var frames=new[]{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,36,packet.Sequence,LocalEntryPackets.Ack()),
                     PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor))};

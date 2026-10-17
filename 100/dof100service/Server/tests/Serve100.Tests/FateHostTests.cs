@@ -25,6 +25,7 @@ internal static class FateHostTests
         yield return("Fate real TCP event bootstrap NPC entry layered map collection five-phase mail and NPC0 return",Flow);
         yield return("Fate real TCP native NPC entry refuses missing8884 and ordinary aux cannot reward outside an activity",EntryQuestGate);
         yield return("Fate real TCP Obes return sentinel21 and24 persists the frozen Seria point and exact replay",NpcSentinelReturn);
+        yield return("Fate real TCP Obes explicit return21 and24 validates position preserves refusals replay and reconnect",NpcExplicitReturn);
         yield return("Fate real TCP committed result ACK send failure preserves exact mail UIDs and daily claims after reconnect",SendFailure);
         yield return("Fate real TCP native9/reference16 empty consumption retains business-refused connections without asset changes",EmptyConsumption);
         yield return("Fate real TCP native faction12 returns scoped acknowledgements and retains the connection and durable facts",Faction);
@@ -105,6 +106,54 @@ internal static class FateHostTests
     private static byte[] NpcTown(LocalTownPoint target,LocalTownPoint source,uint npc)=>new PacketWriter(24)
         .U32(target.Town).U8((byte)target.Area).U16(target.X).U16(target.Y).U8(target.Direction)
         .U32(source.Town).U16(source.Area).U32(npc).U8(0).Raw(new byte[3]).Bytes();
+    private static async Task NpcExplicitReturn()
+    {
+        // Independently transcribed live body: camp135/0 -> Seria38/1 at492/258.
+        byte[] native=Convert.FromHexString("2600000001EC010201058700000000000000000000");
+        foreach(int width in new[]{21,24})
+        {
+            var definition=FateRulesTests.Definition();await using var fixture=await Network.Create(definition);
+            var target=new LocalTownPoint(38,1,492,258,5);
+            using(var socket=await fixture.Open())
+            {
+                await fixture.EnterTown(socket,10);await fixture.Camp(socket,20);
+                var before=fixture.Character;string gameplay=JsonSerializer.Serialize(before.Gameplay);
+                var assets=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+                ushort seq=30;
+                foreach(var invalid in new[]{target with {Town=39},target with {Area=0},target with {X=32768},
+                    target with {Y=32768},target with {Direction=4}})
+                {
+                    byte[] rejected=NpcTown(invalid,definition.Town.Camp,0);
+                    await LocalEntryTests.Send(socket,36,width==21?rejected[..21]:rejected,seq);
+                    var reply=await LocalEntryTests.ReadExpected(socket,1,36,seq++);
+                    Check.Equal(8,reply.Body.Length);Check.Bytes([0,0,0],reply.Body[..3]);
+                    Check.Equal((uint)invalid.Town,BinaryPrimitives.ReadUInt32LittleEndian(reply.Body.AsSpan(3)));
+                    Check.Equal((byte)invalid.Area,reply.Body[7]);Check.Equal(before,fixture.Character);
+                }
+                byte[] wrongOrigin=NpcTown(target,definition.Town.Camp with {Area=1},0);
+                await LocalEntryTests.Send(socket,36,width==21?wrongOrigin[..21]:wrongOrigin,seq);
+                Check.Bytes(Convert.FromHexString("0000002600000001"),(await LocalEntryTests.ReadExpected(socket,1,36,seq++)).Body);
+                Check.Equal(before,fixture.Character);
+                byte[] body=width==21?native:[..native,0,0,0];
+                await LocalEntryTests.Send(socket,36,body,seq);
+                Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,36,seq)).Body);
+                await LocalEntryTests.ReadExpected(socket,0,24,seq++);
+                Check.Equal(target,LocalTownRules.Point(fixture.Character));Check.Equal(before.Revision+1,fixture.Character.Revision);
+                Check.Equal(gameplay,JsonSerializer.Serialize(fixture.Character.Gameplay));
+                var after=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+                Check.True(LocalItemRules.SameAssets(assets,after));
+                var durable=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
+                Check.Equal(target,LocalTownRules.Point(durable.Characters.Single()));
+                long revision=fixture.Character.Revision;
+                await LocalEntryTests.Send(socket,36,body,seq);
+                Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,36,seq)).Body);
+                await LocalEntryTests.ReadExpected(socket,0,24,seq);Check.Equal(revision,fixture.Character.Revision);
+                Check.True(fixture.Owner.Snapshot.Active);Check.Equal(0,fixture.Sink.Memory.Count("RejectedProtocol"));
+            }
+            using var replacement=await fixture.Open();await fixture.EnterTown(replacement,60);
+            Check.Equal(target,LocalTownRules.Point(fixture.Character));
+        }
+    }
     private static async Task NpcSentinelReturn()
     {
         // Independent literal from the observed NPC return request, not built
@@ -146,7 +195,8 @@ internal static class FateHostTests
         {
             await outside.EnterTown(socket,10);var before=outside.Character;
             await LocalEntryTests.Send(socket,36,native,30);
-            await Check.Eventually(()=>outside.Sink.Memory.Count("RejectedProtocol")==1);
+            Check.Bytes(Convert.FromHexString("0000002600000001"),(await LocalEntryTests.ReadExpected(socket,1,36,30)).Body);
+            Check.True(outside.Owner.Snapshot.Active);
             Check.Equal(before,outside.Character);
         }
         using var replacement=await outside.Open();await outside.EnterTown(replacement,40);
@@ -256,17 +306,15 @@ internal static class FateHostTests
         {
             await fixture.EnterTown(socket,10);var before=JsonSerializer.Serialize(fixture.Character.Gameplay);
             await LocalEntryTests.Send(socket,36,NpcTown(definition.Town.Camp,definition.Town.Seria,definition.Town.CampNpc),20);
-            await fixture.Owner.Completion.WaitAsync(TimeSpan.FromSeconds(10));
-            await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
-            await Check.Eventually(()=>fixture.Sink.Memory.Traces.Any(trace=>trace.Outcome=="RejectedProtocol" && trace.Opcode==36 && trace.Payload?.Sequence==20));
+            Check.Bytes(Convert.FromHexString("0000008700000000"),(await LocalEntryTests.ReadExpected(socket,1,36,20)).Body);
+            Check.True(fixture.Owner.Snapshot.Active);
             Check.Equal((ushort)38,fixture.Character.Town);Check.Equal((ushort)1,fixture.Character.Area);
             Check.Equal(before,JsonSerializer.Serialize(fixture.Character.Gameplay));Check.Equal(0,fixture.Character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)8884));
-            Check.True(!fixture.Sink.Memory.Traces.Any(trace=>trace.Outcome=="Sent" && trace.Opcode==36));
         }
         // Persist only the synthetic introduction completion in the isolated fixture.
         Sql(fixture.Database,"UPDATE local_entry_characters SET gameplay_json=json_set(gameplay_json,'$.Quests.Cleared.\"8884\"',1);");
         using var replacement=await fixture.Open();await fixture.EnterTown(replacement,30);await fixture.Camp(replacement,40);
-        Check.Equal((ushort)135,fixture.Character.Town);Check.Equal(1,fixture.Sink.Memory.Count("RejectedProtocol"));
+        Check.Equal((ushort)135,fixture.Character.Town);Check.Equal(0,fixture.Sink.Memory.Count("RejectedProtocol"));
         Check.Equal(0,fixture.Sink.Memory.Count("DispatchFailed"));
         // Existing ordinary46 routing remains active outside a Fate run and
         // cannot acquire event completion or ordinary settlement rewards.
