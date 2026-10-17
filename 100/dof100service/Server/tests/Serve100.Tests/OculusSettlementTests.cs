@@ -19,7 +19,7 @@ internal static class OculusSettlementTests
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
         yield return("Oculus clear result and item claim SQL ABORT deferred COMMIT rollback preserve prior facts and one reserved draw",Rollback);
         yield return("Oculus uncertain result or reward COMMIT retires its owner and cold-reads only actual committed qualification and grants",UnknownCommit);
-        yield return("Oculus real TCP formal clear N31 result N35 layout and special card project actual items without paid gold",Native);
+        yield return("Oculus real TCP result-board0 manual special card skips ordinary layout and projects actual items without paid gold",Native);
     }
     private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
     private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};
@@ -146,11 +146,13 @@ internal static class OculusSettlementTests
         var frozen=await Capture(f);Check.Equal(LocalDungeonSettlementStatus.EntryReplay,(await Send(f,Boss(f))).Result);
         Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Send(f,Play())).Result);await Unchanged(f,frozen);
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Play(1))).Result);await Unchanged(f,frozen);
-        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Free())).Result);await Unchanged(f,frozen);
-        await Layout(f);var layout=await Capture(f);
-        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,new LocalDungeonFreeCardCommand(1))).Result);await Unchanged(f,layout);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,Free(true))).Result);await Unchanged(f,frozen);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,new LocalDungeonFreeCardCommand(0,false,[0,1]))).Result);await Unchanged(f,frozen);
+        var beforeClaim=await Capture(f);
+        Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Send(f,new LocalDungeonFreeCardCommand(1))).Result);await Unchanged(f,beforeClaim);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);var granted=await Capture(f);
-        GrantFacts(granted.Assets,Run(f),plan);Check.Equal(layout.Assets.Revision+1,granted.Assets.Revision);
+        Check.True(!State(f)!.LayoutSent); // Native Oculus manual path skips C70.
+        GrantFacts(granted.Assets,Run(f),plan);Check.Equal(beforeClaim.Assets.Revision+1,granted.Assets.Revision);
         Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(granted.Assets,f.Clock));Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free(true))).Result);Check.Equal(LocalDungeonSettlementStatus.ResultReplay,(await Send(f,Play())).Result);
         await Unchanged(f,granted);Check.Equal(1,rewards.Calls);
@@ -176,7 +178,7 @@ internal static class OculusSettlementTests
         var rewards=Configure(f);await f.EnterOwner();await Clear(f);var first=await FreezeResult(f);await Layout(f);await Send(f,Free());
         f.Clock=f.Clock.AddDays(1);await Reconnect(f);await Clear(f,6);var empty=await FreezeResult(f);
         Check.Equal((byte)0,empty.Ordinal);Check.True(empty.Reward is null);Check.Equal(first.Week,empty.Week);Check.Equal(1,rewards.Calls);
-        await Layout(f);var prior=await Capture(f);f.Clock=new(2026,10,22,6,0,0,TimeSpan.FromHours(8));
+        var prior=await Capture(f);f.Clock=new(2026,10,22,6,0,0,TimeSpan.FromHours(8));
         Check.Equal((byte)0,LocalOculusRewardEntitlements.Used(prior.Assets,f.Clock));
         Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Unchanged(f,prior,settlement:false);
         Check.True(State(f)!.EmptyCardRevealed);
@@ -318,7 +320,9 @@ internal static class OculusSettlementTests
         var reward=Only(result,0,35).Body;Check.Equal(277,reward.Length);Check.Equal((byte)2,reward[159]);
         Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
         Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
-        Check.Bytes([1],Only(await client.Request(69,[]),1,69).Body);var layout=Only(await client.Request(70,[]),1,70).Body;Check.Equal(17,layout.Length);
+        // The native [result board]0 state10 free-card input has no C70 guard.
+        // Send the actual manual body immediately after N35; do not synthesize
+        // the ordinary scroll/layout sequence to make this test pass.
         var claim=await client.Request(71,[0,0]);Check.True(claim.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,71),(0,14),(0,13)}));
         Check.Equal((byte)1,claim[0].Body[0]);var bag=Only(claim,0,14).Body;Check.Equal(360,bag.Length);
         Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(9)));
@@ -327,6 +331,14 @@ internal static class OculusSettlementTests
         var cold=await Cold(f);var plan=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(cold.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(Run(f))].Result)!.OculusReward!;
         GrantFacts(cold.Assets,Run(f),plan);var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
         Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        Check.True(!State(f)!.LayoutSent);
+        Check.Bytes([1,2,1],Only(await client.Request(72,[2,1,1]),1,72).Body);await Unchanged(f,prior);
+        var exit=await client.Request(72,[1,1,1]);
+        Check.True(exit.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,72),(0,23),(0,24)}));
+        Check.Bytes([1,1,1],exit[0].Body);Check.Equal(LocalDungeonState.Empty,Run(f));
+        Check.Equal((byte?)1,State(f)!.ExitOption);Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
+        var returned=await Capture(f);Check.Equal(0,(await client.Request(72,[1,3,1])).Count);await Unchanged(f,returned);
+        GrantFacts((await Cold(f)).Assets,prior.Run,plan);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
     }
     private static SqliteConnection Open(string path)
     {

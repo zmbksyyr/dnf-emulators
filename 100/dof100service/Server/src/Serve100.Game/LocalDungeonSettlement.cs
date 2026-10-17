@@ -636,7 +636,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementState state,
         LocalDungeonSettlementReceiptResult result,CancellationToken token)
     {
-        if(command.Member!=0 || !state.LayoutSent && !LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))
+        // Oculus [result board]0 opens the dedicated state9/10 card input.
+        // Its manual local-member C71 is sent without a C70/ACK70 guard. The
+        // permanent result and retained committed clear remain authoritative.
+        bool oculusManual=result.OculusReward is not null&&state.ResultSent&&!command.Automatic
+            &&command.CompleteBody.AsSpan().SequenceEqual(new byte[]{0,0});
+        if(command.Member!=0 || !oculusManual&&!state.LayoutSent && !LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))
             throw new InvalidDataException("Free card requires the current local member and native layout confirmation");
         if(!command.CompleteBody.IsDefault && !(command.Automatic
             ? command.CompleteBody.Length==1 && command.CompleteBody[0]==0
@@ -733,13 +738,14 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         }
         if(old?.Current(account,run)!=true || !old.ResultSent || old.ExitOption is not null)
             return Reject("No current committed settlement result to exit");
-        if(command.Option==1 && !old.LayoutSent)return Reject("Select-other exit before native card layout");
         if(command.Option==0 && account.Selected.Gameplay.Progression.Fatigue==0)return Reject("No fatigue available for a retry");
         var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         if(durable.Selected?.Id!=account.Selected.Id || durable.Selected.Revision!=account.Selected.Revision)throw new LocalEntryLeaseException();
         var before=await assetsStore.ReadAssetsAsync(account,token);
         var proof=LocalDungeonSettlementRules.ReadEntry(account,before,run,OculusScope(context,account,before,run));
         LocalDungeonSettlementRules.ReadResult(before,run,proof);
+        if(command.Option==1&&!old.LayoutSent&&proof.Oculus is null)
+            return Reject("Select-other exit before native card layout");
         var state=old with {ExitOption=command.Option,ExitBody=body,ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         // Reuse the actual return transaction and town recovery barrier. No
         // reward or second transaction is introduced by the option handshake.
