@@ -10,6 +10,7 @@ internal static class OculusProtocolTests
         yield return("Oculus C12 preserves the complete native 19+N body and opaque title bytes",CreateVector);
         yield return("Oculus C12 rejects truncation, surplus bytes and invalid title lengths",CreateBoundaries);
         yield return("Oculus C1735 and C1736 accept only empty native command bodies",EmptyCommands);
+        yield return("Oculus C15 native zero suffix and existing dispatch form reject all other lengths and values",SelectorVector);
         yield return("Oculus N1769 has three exact signed seven-byte groups and qualification",CounterVector);
         yield return("Oculus N1770 has a complete independent 360-byte row-major grid",RoomVector);
         yield return("Oculus N1771 preserves status, ritual, coins and raw result in fifteen bytes",StateVector);
@@ -78,6 +79,22 @@ internal static class OculusProtocolTests
         Check.Equal((ushort)1736,LocalOculusPackets.StartOpcode);Check.Equal((ushort)1769,LocalOculusPackets.CountersOpcode);
         Check.Equal((ushort)1770,LocalOculusPackets.RoomsOpcode);Check.Equal((ushort)1771,LocalOculusPackets.StateOpcode);
         Check.Equal((ushort)9,LocalOculusPackets.PartyOpcode);return Task.CompletedTask;
+    }
+
+    private static Task SelectorVector()
+    {
+        // Independent literal guide dungeon400000389, native U32/zeroU16.
+        byte[] native=Convert.FromHexString("8585D7170000");
+        Check.Equal(400000389U,LocalDungeonPackets.ReadSelector(native));
+        Check.Equal(400000389U,LocalDungeonPackets.ReadSelector(native[..4]));
+        Check.Equal(0U,LocalDungeonPackets.ReadSelector(new byte[4]));
+        Check.Equal((uint)int.MaxValue,LocalDungeonPackets.ReadSelector(Convert.FromHexString("FFFFFF7F0000")));
+        for(int length=0;length<=8;length++)
+            if(length is not (4 or 6))Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadSelector(new byte[length]));
+        foreach(byte[] wrong in new byte[][]{Convert.FromHexString("8585D7170100"),Convert.FromHexString("8585D7170001"),
+            Convert.FromHexString("00000080"),Convert.FromHexString("FFFFFFFF0000")})
+            Check.Throws<ProtocolException>(()=>LocalDungeonPackets.ReadSelector(wrong));
+        return Task.CompletedTask;
     }
 
     private static Task CounterVector()

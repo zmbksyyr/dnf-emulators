@@ -62,8 +62,20 @@ internal static class OculusPartyTests
         var repeated=await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.StartReplay);
         Check.Equal(armed.Party.ArmedAtTimestamp,repeated.Party!.ArmedAtTimestamp);
         Check.Equal(armed.Party.PartyId,repeated.Party.PartyId);
+        var wrong=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonSelectCommand(100000007))).Outcome!;
+        Check.Equal(LocalDungeonStatus.Rejected,wrong.Result);
+        var selected=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonSelectCommand(400000389))).Outcome!;
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,selected.Result);
+        Check.Equal(LocalDungeonPhase.Selecting,selected.Run.Phase);Check.Equal(armed.Party.PartyId,selected.Run.RunId);
+        Check.True(selected.Run.Permissions.SequenceEqual(new uint[]{400000389}));
+        var selectedAgain=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonSelectCommand(400000389))).Outcome!;
+        Check.Equal(LocalDungeonStatus.SelectorAcknowledged,selectedAgain.Result);Check.True(!selectedAgain.Apply);
+        await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.StartReplay);
+        var deferred=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonEnterCommand(400000389,true,0){Difficulty=4})).Outcome!;
+        Check.Equal(LocalDungeonStatus.Rejected,deferred.Result);Check.Equal(baseline,DatabaseImage(f.Database));
         await Party(owner,new LocalOculusFailCommand(),LocalOculusStatus.Failed);
         Check.Equal(0L,f.Party.ArmedAtTimestamp);
+        Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await Party(owner,new LocalOculusStartCommand(),LocalOculusStatus.Rejected);
         await Entry(owner,new LocalTownChangeCommand(81,2,700,260,5,81,2),LocalEntryStatus.InvalidPhase);
         await Entry(owner,new LocalTownChangeCommand(81,1,990,328,5,81,2),LocalEntryStatus.OculusAreaChanged);
@@ -169,9 +181,18 @@ internal static class OculusPartyTests
         await LocalEntryTests.Send(socket,1736,[],20);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,20)).Body);
         await Barrier(socket,21);Check.Equal(armed,f.Party.ArmedAtTimestamp);
+        // Native025CEBB0 emitsC15 thenC16 from its already prepared selector.
+        // ACK15 must not appendN27 and reset that preparation.
+        await LocalEntryTests.Send(socket,15,Convert.FromHexString("8585D7170000"),120);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,120)).Body);
+        await Barrier(socket,121);
+        Check.Equal(LocalDungeonPhase.Selecting,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+        await LocalEntryTests.Send(socket,1736,[],122);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,122)).Body);await Barrier(socket,123);
         await LocalEntryTests.Send(socket,1735,[],22);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,22)).Body);
         Check.Bytes(Convert.FromHexString("050000000200000000060000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,22)).Body);
+        Check.Equal(LocalDungeonPhase.Idle,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,1735,[],23);
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,23)).Body);
         await Barrier(socket,24);
@@ -395,11 +416,13 @@ internal static class OculusPartyTests
             };
             var shared=new LocalOculusSharedRules{DisconnectWaitTime=1,DisconnectRetryItemId=2,MovieTime=3,
                 EnterTime=4,EffectPassiveObjectId=5,RepairMachineIndex=6,SourceHash=new('D',64)};
-            var mode=new LocalOculusModeDefinition(0,new(100000007,100,0,0,0,new(0,0,100,[])),rules,shared)
+            var dungeon=new LocalDungeonDefinition(100000007,100,0,0,0,new(0,0,100,[]))
+                {Difficulty=4,ResourceHash=new('A',64),UsesOrdinaryRewards=false};
+            var mode=new LocalOculusModeDefinition(0,dungeon,rules,shared)
             {ClearMapId=100,ClearMapRawValue=1,SpawnPlanKind="synthetic",SourceDungeonEntryFatigue=8,
                 SourceCoinLimit=2,SourceHash=new('A',64)};
-            Modes=[mode,mode with {Mode=2,Rules=rules with {MinimumMembers=1},SourceCoinLimit=6,SourceHash=new('B',64)},
-                mode with {Mode=6,Rules=rules with {MinimumMembers=1},SourceHash=new('C',64)}];
+            Modes=[mode,mode with {Mode=2,Dungeon=dungeon with {Id=400000389,ResourceHash=new('B',64)},Rules=rules with {MinimumMembers=1},SourceCoinLimit=6,SourceHash=new('B',64)},
+                mode with {Mode=6,Dungeon=dungeon with {Id=100002669,ResourceHash=new('C',64)},Rules=rules with {MinimumMembers=1},SourceHash=new('C',64)}];
         }
     }
 }

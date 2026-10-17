@@ -29,8 +29,10 @@ public enum LocalOculusStatus { Created,CreateReplay,StartArmed,StartReplay,Fail
 public sealed record LocalOculusOutcome(LocalOculusStatus Result,LocalAccountSnapshot Account,
     LocalOculusState? Party,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
+    public LocalDungeonState? ResetSelector { get; init; }
     string IModuleOutcome.Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Party is {} party?[party]:[];
+    public ImmutableArray<IModuleState> StateChanges=>!Apply||Party is not {} party?[]:
+        ResetSelector is {} selector?[party,selector]:[party];
 }
 
 /// <summary>Native party creation and the pre-entry animation under the existing
@@ -42,8 +44,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         // A special-channel projection must never open an ordinary selector at
-        // the character's unrelated saved town. Native admission has its own
-        // owner and durable entitlement contract, which is not armed by C1736.
+        // the character's unrelated saved town. Native C15 acknowledges the
+        // already prepared client selection; C16 owns the eventual durable entry.
         if(command is LocalDungeonSelectCommand or LocalDungeonEnterCommand
             &&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
         {
@@ -51,6 +53,7 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             if(state?.Selected is not {} selected||!LocalEntryRules.Owns(state,context.SessionId))throw new LocalEntryLeaseException();
             var durable=await store.ReadLocalEntryAsync(context.SessionId,state.Epoch,token);token.ThrowIfCancellationRequested();
             if(durable.Selected?.Id!=selected.Id||durable.Selected.Revision!=selected.Revision)throw new LocalEntryLeaseException();
+            if(command is LocalDungeonSelectCommand select)return Select(select,context,state);
             return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,state,
                 context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty,
                 Reason:"Oculus requires its dedicated committed dungeon admission"));
@@ -59,8 +62,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var channel=context.Snapshot.Get<LocalChannelState>();var party=context.Snapshot.Get<LocalOculusState>();
-        CommandEffect Result(LocalOculusStatus result,LocalOculusState? next=null,bool apply=false,string? reason=null)
-            =>new("LocalOculus",new LocalOculusOutcome(result,account,next??party,apply,reason));
+        CommandEffect Result(LocalOculusStatus result,LocalOculusState? next=null,bool apply=false,string? reason=null,LocalDungeonState? reset=null)
+            =>new("LocalOculus",new LocalOculusOutcome(result,account,next??party,apply,reason){ResetSelector=reset});
         CommandEffect Reject(string reason)=>Result(LocalOculusStatus.Rejected,reason:reason);
         if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         var current=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
@@ -72,7 +75,8 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
             ||channel is not {Kind:LocalChannelKind.Oculus,Ready:true,Position:{}}
             ||!LocalOculusLobbyRules.Eligible(character)||character.Gameplay.Progression.Hp==0
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
-            ||context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle)
+            ||context.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle} active
+                &&!OwnsSelector(active,account,party,channel)
             ||context.Snapshot.Get<LocalFateState>()?.Current(account)==true
             ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account))
             return Reject("Oculus party requires the qualified current character in its ready channel lobby");
@@ -120,10 +124,39 @@ public sealed class LocalOculusExecutor(ILocalEntryStore store,ILocalOculusCatal
                 if(party!.Phase==LocalOculusPhase.Failed)return Result(LocalOculusStatus.FailReplay);
                 if(party.Phase is not (LocalOculusPhase.Recruiting or LocalOculusPhase.Starting))
                     return Reject("An admitted Oculus run must be ended by its dungeon owner");
-                return Result(LocalOculusStatus.Failed,party with {Phase=LocalOculusPhase.Failed,ArmedAtTimestamp=0},true);
+                return Result(LocalOculusStatus.Failed,party with {Phase=LocalOculusPhase.Failed,ArmedAtTimestamp=0},true,
+                    reset:OwnsSelector(context.Snapshot.Get<LocalDungeonState>(),account,party,channel)?LocalDungeonState.Empty:null);
             default:throw new InvalidOperationException("Unregistered Oculus party command");
         }
     }
     private static bool SameArea(LocalTownPoint? actual,LocalTownPoint? expected)=>actual is {} a&&expected is {} b
         &&a.Town==b.Town&&a.Area==b.Area;
+    private const int OculusSelectorGate=-63; // Internal owner tag; never a native gate/port.
+    private static bool OwnsSelector(LocalDungeonState? run,LocalAccountSnapshot account,LocalOculusState? party,LocalChannelState? channel)
+        =>party?.Current(account,channel)==true&&party.Phase==LocalOculusPhase.Starting
+            &&run is {Phase:LocalDungeonPhase.Selecting,Gate:OculusSelectorGate}
+            &&run.Current(account)&&run.RunId==party.PartyId;
+    private CommandEffect Select(LocalDungeonSelectCommand command,CommandContext context,LocalAccountSnapshot account)
+    {
+        var channel=context.Snapshot.Get<LocalChannelState>();var party=context.Snapshot.Get<LocalOculusState>();
+        var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
+        CommandEffect Reject()=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,run,
+            Reason:"Oculus selector requires its current armed party and exact native mode dungeon"));
+        if(!enabled||account.Phase!=LocalEntryPhase.TownReady||account.Selected is not {} character
+            ||!LocalOculusLobbyRules.Eligible(character)||character.Gameplay.Progression.Hp==0
+            ||party?.Current(account,channel)!=true||party.Phase!=LocalOculusPhase.Starting
+            ||!SameArea(channel!.Position,LocalOculusLobbyRules.WaitingPoint(catalog,party.Mode)))return Reject();
+        var mode=catalog.Get(party.Mode);
+        if(mode is null||mode.SourceHash!=party.SourceHash||command.Target!=mode.Dungeon.Id
+            ||party.Members.IsDefaultOrEmpty||party.Members.Length<mode.Rules.MinimumMembers
+            ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id))return Reject();
+        if(run.Phase!=LocalDungeonPhase.Idle)
+            return OwnsSelector(run,account,party,channel)&&run.Permissions.AsSpan().SequenceEqual(new[]{command.Target})
+                ?new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorAcknowledged,account,run)):Reject();
+        // The native025CEBB0 has already prepared its common selection object
+        // and sendsC16 immediately. N27 here would reset that prepared scene.
+        var grant=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,
+            OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId};
+        return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorAcknowledged,account,grant,true));
+    }
 }

@@ -25,7 +25,15 @@ public sealed record LocalDungeonDeathReport(uint ActorKey,ushort ReportedOwnerK
 public static class LocalDungeonPackets
 {
     public static uint ReadSelector(ReadOnlySpan<byte> body)
-    {var r=new PacketReader(body);uint target=r.U32();r.End();if(target>int.MaxValue)throw new ProtocolException("Selector target exceeds native signed width");return target;}
+    {
+        // Retain the established four-byte dispatch form. Native Oculus
+        //025CEBB0 additionally writes a zero U16; the launcher only shortens
+        //C16, so that exact six-byte request reaches this common reader.
+        if(body.Length is not (4 or 6))throw new ProtocolException("Selector request must contain four or six bytes");
+        var r=new PacketReader(body);uint target=r.U32();
+        if(body.Length==6&&r.U16()!=0)throw new ProtocolException("Native selector suffix must be zero");
+        r.End();if(target>int.MaxValue)throw new ProtocolException("Selector target exceeds native signed width");return target;
+    }
     public static bool NormalOptions(EnterDungeonRequest request)=>request.Dungeon<=int.MaxValue
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
