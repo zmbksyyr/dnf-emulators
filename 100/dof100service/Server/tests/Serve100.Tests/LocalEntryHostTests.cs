@@ -157,7 +157,7 @@ internal static partial class LocalEntryHostTests
                 Check.Equal(6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="TownSynchronizationConfirmed"));
                 Check.Equal(6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="TownProjectionSent"));
                 var indexNotifications=records.Where(d=>d.RootElement.GetProperty("Outcome").GetString()=="Sent"
-                    && d.RootElement.GetProperty("Opcode").GetInt32()==376).ToArray();
+                    && d.RootElement.GetProperty("Opcode").GetInt32()==376 && d.RootElement.GetProperty("Length").GetInt32()==19).ToArray();
                 Check.Equal(6,indexNotifications.Length);
                 foreach(var notification in indexNotifications)
                 {
@@ -678,6 +678,9 @@ internal static partial class LocalEntryHostTests
         using var clearInput=new MemoryStream(cleared.Body);using var clearZlib=new ZLibStream(clearInput,CompressionMode.Decompress);
         byte[] clearPlain=new byte[30004];clearZlib.ReadExactly(clearPlain);Check.Equal(-1,clearZlib.ReadByte());
         var clearedReader=new InitialCursor(clearPlain);clearedReader.Dword(30000);clearedReader.Zero(30000);clearedReader.End();
+        var locks=await LocalEntryTests.ReadExpected(socket,0,376,sequence);
+        Check.Equal(516,locks.Body.Length);Check.Equal(512U,BinaryPrimitives.ReadUInt32LittleEndian(locks.Body));
+        Check.True(locks.Body.AsSpan(4).ToArray().Select((b,i)=>b==(i is 186 or 187?(byte)0:(byte)255)).All(value=>value));
         var skills=await LocalEntryTests.ReadExpected(socket,0,19,sequence);AssertInitialSkills(skills.Body,initial);
         Check.Bytes([0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1141,sequence)).Body);
         var fateCollection=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([44,0,0],fateCollection.Body);
@@ -691,7 +694,7 @@ internal static partial class LocalEntryHostTests
         }
         Check.Bytes(emptyFateState,fateState.Body);
         return new{Entry=entry,Sequence=sequence,InitialOrder=new[]{"108event","ACK120","376","Mode0","Mode1","124","9","120","22","23","53","24",
-                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","19skills","1141replacement","13collection44","13common45","2055fate"},
+                "13bag","14ordinaryworn","53assetswallet","13cargo2","13avatar","13pet","105creatures","14artifacts","14avatarworn","97mail","99alarm","561active","21available","356cleared","376locks","19skills","1141replacement","13collection44","13common45","2055fate"},
             AckRawHex=Convert.ToHexString(ack.Raw),IndexRawHex=Convert.ToHexString(index.Raw),
             Mode0RawHex=Convert.ToHexString(mode0.Raw),Mode1RawHex=Convert.ToHexString(mode1.Raw),
             SceneCompleteRawHex=Convert.ToHexString(completed.Raw),ActorDisplayRawHex=Convert.ToHexString(display.Raw),

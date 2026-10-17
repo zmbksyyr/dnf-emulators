@@ -170,6 +170,12 @@ jmp original
 action_table:
 cmp word ptr [r8+1],376
 jne story_digest
+# Only the legacy three-byte scene index uses native362. The native
+# skill command configuration also uses376, with a 516-byte body.
+cmp r9d,19
+jne original
+cmp dword ptr [r8+3],19
+jne original
 mov word ptr [r8+1],362
 jmp original
 story_digest:

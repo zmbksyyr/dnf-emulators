@@ -13,6 +13,17 @@ public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level);
 public sealed record LocalSkillResetDto(byte Tree,byte Action);
 public static class LocalSkillsPackets
 {
+    public static byte[] ReadCommandLocks(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=516 || BinaryPrimitives.ReadUInt32LittleEndian(body)!=512)
+            throw new ProtocolException("Native skill command lock configuration requires a 512-byte length-prefixed block");
+        return body[4..].ToArray();
+    }
+    public static byte[] CommandLocks(ReadOnlySpan<byte> configuration)
+    {
+        if(configuration.Length!=512)throw new ProtocolException("Invalid skill command lock projection");
+        return new PacketWriter(516).U32(512).Raw(configuration).Bytes();
+    }
     public static LocalSkillResetDto ReadReset(ReadOnlySpan<byte> body)
     {
         if(body.Length!=2)throw new ProtocolException("Native skill reset body must contain two bytes");

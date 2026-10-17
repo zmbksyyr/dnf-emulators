@@ -25,6 +25,8 @@ internal static partial class LocalGameplayRulesTests
         yield return("Gameplay awakening three stages SQLite rollback grants discount cascade replay and reconnect",AwakeningTransaction);
         yield return("Gameplay learned active skill slots move through display trees without changing levels or SP",SkillSlots);
         yield return("Gameplay learned skill slot SQLite disposal SQL rollback and replacement owner restore one set",SkillSlotTransaction);
+        yield return("Gameplay skill command lock preserves ranks slots resets and independent duel builds",SkillCommandLockRules);
+        yield return("Gameplay skill command lock SQLite rollback repeat unlock cold restore and stale owner",SkillCommandLockTransaction);
         yield return("Gameplay accumulated EXP awards per-level SP and fatigue UTC8 six oclock boundary",Progression);
         yield return("Gameplay experience event validates rates and preserves zero final rounding and native caps",ExperienceEvent);
         yield return("Gameplay independent skill and quest native wire boundaries and clearflag compression",Wire);

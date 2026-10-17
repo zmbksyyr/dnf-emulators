@@ -12,7 +12,7 @@ public static class LauncherCompatibility
         ushort mapped=packet.Class switch
         {
             1 when opcode==692=>684,
-            0=>opcode switch {356=>342,358=>344,359=>345,376=>362,1378=>1370,_=>opcode},
+            0=>opcode switch {356=>342,358=>344,359=>345,376 when packet.Raw.Length==19 && body.Length==3=>362,1378=>1370,_=>opcode},
             _=>opcode
         };
         if(mapped!=opcode)changes.Add($"Opcode:{opcode}->{mapped}");

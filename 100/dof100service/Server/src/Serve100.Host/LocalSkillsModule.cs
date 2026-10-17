@@ -14,6 +14,20 @@ public static class LocalSkillsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,439),new CommandLocksHandler());
+    }
+    private sealed class CommandLocksHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var configuration=LocalSkillsPackets.ReadCommandLocks(packet.Body).ToImmutableArray();
+            var result=await context.Session.SubmitAsync(new LocalSkillCommandLockCommand(configuration),token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill command lock executor returned an unexpected result");
+            await context.RecordResultAsync("LocalSkillCommandLocks"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            return new("LocalSkillCommandLocks"+outcome.Result,outcome.Reason);
+        }
     }
     private sealed class InitializationHandler(IFrameHandler entry) : IFrameHandler
     {
@@ -30,9 +44,18 @@ public static class LocalSkillsModule
             }
             var result=await entry.HandleAsync(packet,context,token);
             if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
+            {
+                var displayed=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
+                var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,packet.Sequence,LocalSkillsPackets.CommandLocks(configuration)),token);
                 await ProjectAsync(context,packet.Sequence,character,token);
+            }
             return result;
         }
+    }
+    private static byte[] EmptyCommandLocks()
+    {
+        var configuration=Enumerable.Repeat((byte)255,512).ToArray();configuration[186]=configuration[187]=0;return configuration;
     }
     private sealed class SkillHandler(ILocalQuestCatalog? quests) : IFrameHandler
     {

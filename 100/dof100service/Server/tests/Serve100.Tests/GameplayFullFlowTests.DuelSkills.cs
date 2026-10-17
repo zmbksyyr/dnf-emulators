@@ -40,7 +40,7 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.Send(duel,120,[],4);await LocalEntryTests.ReadExpected(duel,1,120,4);
             var initial=await Until(duel,4,41);
             duelActor=initial.Single(p=>p.Opcode==2 && p.Body[0]==1).Body;
-            foreach(ushort op in new ushort[]{561,21,356,19})
+            foreach(ushort op in new ushort[]{561,21,356,376,19})
             {
                 var packet=await LocalEntryTests.ReadExpected(duel,0,op,op==356?(ushort)0:(ushort)4);
                 if(op==19)Check.Bytes(learnedSnapshot!,packet.Body);
@@ -123,7 +123,7 @@ internal static partial class GameplayFullFlowTests
             sequence++;await LocalEntryTests.Send(socket,120,[],sequence);await LocalEntryTests.ReadExpected(socket,1,120,sequence);
             var packets=await Until(socket,sequence,41);
             Check.Bytes(duelActor!,packets.Single(p=>p.Opcode==2 && p.Body[0]==1).Body);
-            foreach(ushort op in new ushort[]{561,21,356,19})
+            foreach(ushort op in new ushort[]{561,21,356,376,19})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,op,op==356?(ushort)0:sequence);
                 if(op==19)Check.Bytes(expected,packet.Body);
