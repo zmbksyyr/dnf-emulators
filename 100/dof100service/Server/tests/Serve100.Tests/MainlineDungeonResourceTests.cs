@@ -43,6 +43,7 @@ internal static partial class MainlineDungeonResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
+        yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
@@ -188,6 +189,7 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(drops.PreparedLevels.Contains(100));
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         GhentActual(resources,catalog,drops,paid);
+        MemoryLandActual(resources,catalog,drops,paid);
         File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
         {
             Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,
