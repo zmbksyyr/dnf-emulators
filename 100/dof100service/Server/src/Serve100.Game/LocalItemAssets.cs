@@ -122,9 +122,9 @@ public static class LocalItemRules
     public static bool Same(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId && a.Template==b.Template
         && a.Count==b.Count && a.Location==b.Location && a.Slot==b.Slot && a.Attributes==b.Attributes
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
-    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template
-        && a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
-        && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b):Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail));
+    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
+        && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b)
+            :a.Template==b.Template && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail));
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
     {
@@ -290,7 +290,7 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
-                int slot=shared?sharedSlot:Enumerable.Range(first,last-first+1)
+                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):Enumerable.Range(first,last-first+1)
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

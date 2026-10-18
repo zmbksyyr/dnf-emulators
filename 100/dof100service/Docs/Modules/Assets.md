@@ -47,6 +47,8 @@ NOTI13本已允许3～8号物品行，成功仍先发完整ACK19，再发已提�
 
 晶体与灵魂使用`local_shared_material_assets`按账号/固定槽保存完整UID、模板、数量、属性、119字节核心和detail，同一账号选任意角色都并入同一资产快照。固定映射为3033/3034/3035/3036/3037/3262→363～368、10100115/10100116/10099773/10099774/10099775/10158124→369～374；不是95客户端的354～365槽，也不受list12容量或60级门槛限制。十二模板只按已匹配PVF分类准备，新授予及普通邮件领取直接合入固定槽，不占个人背包格和个人负重；有界数量仍按冻结模板检查，溢出整笔拒绝，不饱和截断。任务和商店材料支付沿同一list0资产来源足额扣除，费用、产物、永久奖励receipt与账号revision同事务。完整UID只属一个位置，没有额外复制一份角色余额。
 
+共享堆叠兼容旧非武器模板的`WeaponQualification.Unknown`与当前解析出的`None`，仅允许该元数据差异，其余冻结模板字段、资源hash、完整属性、核心尾和detail仍须一致。比较不重写旧模板，合并保留原目标UID及完整核心；新奖励的数量与任务完成receipt一起提交。固定槽已占用且不能继续合并时，规划直接报目标栏位不足，不产生同格重复计划；任务领奖沿34错误4显示空间不足。`SharedMaterialSourcesTests`用任务3181的3037×30奖励验证旧633单位合并为663、原UID/模板保留及冷读取后永久重放，`SharedMaterialRulesTests`覆盖十二槽、真实模板差异与溢出整笔拒绝。玩家存档不需离线改写，游戏内领取及材料显示仍待用户验收。
+
 选角首次TownLoading投影前执行显式`LocalSharedMaterialImportCommand`，将当前角色原背包/个人仓库及已开账号仓库中的十二类普通兼容实例归并到固定槽；单源保留UID，多源全合并时保存每个完整来源及目标UID到`Gameplay.SharedMaterialImports`，退休来源进入全局身份索引。导入、来源移除、账号版本与角色历史同事务，失败整体回滚；二次无来源导入只读。锁、期限、特殊属性、未知核心/detail、不兼容模板或无法容纳的旧实例保留原位置，不删数据或重算模板；其他角色的旧物品在该角色首次正常选入时迁入，之后全账号读取共享结果。schema升级只创建空表，不在启动DDL中聚合或删除旧UID、邮件和奖励receipt。
 
 获取途径共用上述分流：GM物品命令、任务固定奖励、NPC/商城合法购买和分解产物走`PlanChange`；系统邮件及玩家邮件领取走`PlanMailTransfer`，同样使用固定槽并保留完整附件UID转移事实。GM永久重放接受本版固定槽与历史普通包格，核对原UID、模板及数量，不再次发放。生产怪物地面掉落及付费翻牌当前只生成已支持普通装备，材料产出池尚未接入；不能把共同发放能力声称为这些产出玩法已经开放，也不绕过锁、期限、资源资格或数量上限。
@@ -111,7 +113,7 @@ Cargo13使用来源已证实的list2 `U16(8)/count U16/rows/U8(0)`，list12 `U16
 
 ## 验证边界
 
-已知验证缺口：`SharedMaterialStorageTests.Upgrade`仍断言升级后版本为8，而当前初始化会连续升级到13；需要单独整理该迁移级别测试。固定共享材料格已满时，`PlanGrant`仍可能返回同格重复条目的无效计划，后续写入校验会拒绝，但规划阶段的拒绝测试尚未通过。这两项不能登记为自动验证通过。
+已知验证缺口：`SharedMaterialStorageTests.Upgrade`仍断言升级后版本为8，而当前初始化会连续升级到13；需要单独整理该迁移级别测试，不能登记为自动验证通过。
 
 [AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP普通装备穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
 
