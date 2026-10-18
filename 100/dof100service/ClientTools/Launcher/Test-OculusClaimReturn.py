@@ -25,6 +25,9 @@ class OculusClaimReturnTests(unittest.TestCase):
             uc.mem_write(VTABLE+0x10,struct.pack('<QQ',show,enable))
             # The failed version's selector is already visible at the first
             # native layout position. The actual town control starts hidden.
+            picker=BUTTON+0x900
+            uc.mem_write(CARD+0x1398,struct.pack('<Q',picker));uc.mem_write(picker,struct.pack('<Q',VTABLE))
+            uc.mem_write(picker+0x88,b'\x01\x01')
             for index in range(4):
                 pointer=BUTTON+0x200*index;uc.mem_write(CARD+0x1208+16*index,struct.pack('<Q',pointer));uc.mem_write(pointer,struct.pack('<Q',VTABLE))
                 uc.mem_write(pointer+0x88,bytes([index==1,1]));uc.mem_write(pointer+0x8C,struct.pack('<ii',540,76))
@@ -33,7 +36,8 @@ class OculusClaimReturnTests(unittest.TestCase):
                 if address not in (original,show,enable,place):return
                 pointer=uc.reg_read(UC_X86_REG_RCX)
                 if address==original:return
-                self.assertIn(pointer,[BUTTON+0x200*i for i in range(4)])
+                self.assertIn(pointer,[BUTTON+0x200*i for i in range(4)]+[picker])
+                if pointer==picker:self.assertNotEqual(address,place)
                 if address==place:uc.mem_write(pointer+0x8C,struct.pack('<ii',uc.reg_read(UC_X86_REG_RDX),uc.reg_read(UC_X86_REG_R8)))
                 else:uc.mem_write(pointer+(0x88 if address==show else 0x89),bytes([uc.reg_read(UC_X86_REG_RDX)]))
                 calls.append(address)
@@ -43,6 +47,7 @@ class OculusClaimReturnTests(unittest.TestCase):
                 self.assertEqual([bytes(uc.mem_read(BUTTON+0x200*i+0x88,2)) for i in range(4)],[b'\x01\x00',b'\x00\x01',b'\x01\x01',b'\x00\x01'])
                 self.assertEqual(struct.unpack('<ii',bytes(uc.mem_read(BUTTON+0x8C,8))),(540,76))
                 self.assertEqual(struct.unpack('<ii',bytes(uc.mem_read(BUTTON+0x400+0x8C,8))),(540,106))
+                self.assertEqual(bytes(uc.mem_read(picker+0x88,2)),b'\x00\x00')
                 if cycle==1:self.assertEqual(calls,[])
     def test_site_retains_event_cookie_and_leaves_ack71_native(self):
         text=(ROOT/'SceneCompatSites.cs').read_text(encoding='utf-8-sig')
@@ -69,6 +74,8 @@ class OculusClaimReturnTests(unittest.TestCase):
         uc.mem_write(base+0xA236BF0,struct.pack('<Q',0 if active=='null' else ACTIVE));uc.mem_write(ACTIVE,struct.pack('<Q',base+(0x7A3C458 if active=='oculus' else 0x7A3C628)))
         uc.mem_write(manager+0x3B0,struct.pack('<II',mode,state));before=bytes(uc.mem_read(manager,0x3B8))
         uc.mem_write(CARD+0xC,struct.pack('<I',phase));uc.mem_write(CARD+0x1228,struct.pack('<Q',BUTTON if button else 0))
+        picker=BUTTON+0x400
+        uc.mem_write(CARD+0x1398,struct.pack('<Q',picker));uc.mem_write(picker,struct.pack('<Q',VTABLE))
         assignments=[-1]*8
         if slot>=0:assignments[slot]=owner
         owners=struct.pack('<8i',*assignments);uc.mem_write(CARD+0xF70,owners)
@@ -86,21 +93,26 @@ class OculusClaimReturnTests(unittest.TestCase):
                 self.assertEqual((uc.reg_read(UC_X86_REG_RDX),uc.reg_read(UC_X86_REG_R8)),(540,106))
                 calls.append('position');uc.mem_write(BUTTON+0x8C,struct.pack('<ii',540,106));uc.reg_write(UC_X86_REG_RAX,0xDEAD);uc.reg_write(UC_X86_REG_XMM0,0xDEAD)
             else:
-                self.assertEqual(uc.reg_read(UC_X86_REG_RCX),BUTTON);self.assertEqual(uc.reg_read(UC_X86_REG_RDX),1)
-                calls.append('visible' if address==show else 'enabled');uc.mem_write(BUTTON+(0x88 if address==show else 0x89),b'\x01');uc.reg_write(UC_X86_REG_RAX,0xDEAD);uc.reg_write(UC_X86_REG_XMM0,0xDEAD)
+                pointer=uc.reg_read(UC_X86_REG_RCX);self.assertIn(pointer,(BUTTON,picker))
+                self.assertEqual(uc.reg_read(UC_X86_REG_RDX),0 if pointer==picker else 1)
+                calls.append(('picker-' if pointer==picker else '')+('visible' if address==show else 'enabled'))
+                uc.mem_write(pointer+(0x88 if address==show else 0x89),b'\x00' if pointer==picker else b'\x01');uc.reg_write(UC_X86_REG_RAX,0xDEAD);uc.reg_write(UC_X86_REG_XMM0,0xDEAD)
         uc.hook_add(UC_HOOK_CODE,call);uc.hook_add(UC_HOOK_MEM_READ,lambda _u,_a,address,size,_v,_d:reads.append((address,size)))
         allowed=active=='oculus' and state==3 and mode in (2,6) and phase==10 and slot>=0 and owner==0 and button
         for cycle in range(3):
-            if cycle<2:uc.mem_write(BUTTON+0x88,bytes([visible,enabled]))
+            if cycle<2:
+                uc.mem_write(BUTTON+0x88,bytes([visible,enabled]));uc.mem_write(picker+0x88,b'\x01\x01')
             calls.clear();uc.mem_write(sp,struct.pack('<Q',DONE));uc.reg_write(UC_X86_REG_RSP,sp);uc.reg_write(UC_X86_REG_RCX,cookie);uc.emu_start(CODE,DONE,count=1500)
             expected=['cookie']
             if allowed and cycle<2:
                 if not visible:expected.append('visible')
                 if not enabled:expected.append('enabled')
             if allowed and cycle==0 and position!=(540,106):expected.append('position')
+            if allowed and cycle<2:expected.extend(['picker-visible','picker-enabled'])
             self.assertEqual(calls,expected);self.assertEqual(uc.reg_read(UC_X86_REG_RAX),0x12345678);self.assertEqual(uc.reg_read(UC_X86_REG_XMM0),original_xmm);self.assertEqual(uc.reg_read(UC_X86_REG_RSP),sp+8)
             for i,reg in enumerate(NONVOLATILE):self.assertEqual(uc.reg_read(reg),CARD if reg==UC_X86_REG_R14 else 0xABC00000+i)
             if allowed:self.assertEqual(bytes(uc.mem_read(BUTTON+0x88,2)),b'\x01\x01')
+            self.assertEqual(bytes(uc.mem_read(picker+0x88,2)),b'\x00\x00' if allowed else b'\x01\x01')
             self.assertEqual(struct.unpack('<ii',bytes(uc.mem_read(BUTTON+0x8C,8))),(540,106) if allowed and position!=(540,106) else position)
         self.assertEqual(bytes(uc.mem_read(CARD+0xF70,32)),owners);self.assertEqual(bytes(uc.mem_read(manager,0x3B8)),before)
         self.assertFalse(any(address<WIRE+33 and address+size>WIRE for address,size in reads));self.assertEqual(bytes(uc.mem_read(WIRE,33)),b'\xA5'*33)

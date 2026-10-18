@@ -335,6 +335,25 @@ claim_return_next:
 inc dword ptr [rsp+0x40]
 cmp dword ptr [rsp+0x40],4
 jl claim_return_control
+mov rcx,[r14+0x1228]
+test rcx,rcx
+jz claim_return_done
+mov rcx,[r14+0x1398]
+test rcx,rcx
+jz claim_return_done
+mov [rsp+0x28],rcx
+cmp byte ptr [rcx+0x88],0
+je claim_return_picker_hidden
+xor edx,edx
+mov rax,[rcx]
+call qword ptr [rax+0x10]
+claim_return_picker_hidden:
+mov rcx,[rsp+0x28]
+cmp byte ptr [rcx+0x89],0
+je claim_return_done
+xor edx,edx
+mov rax,[rcx]
+call qword ptr [rax+0x18]
 claim_return_done:
 movdqu xmm0,[rsp+0x30]
 mov rax,[rsp+0x20]
