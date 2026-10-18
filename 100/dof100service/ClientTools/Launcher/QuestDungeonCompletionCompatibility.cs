@@ -11,11 +11,12 @@ internal static class QuestDungeonCompletionCompatibility
 {
     internal const int Site = 0x3177CC4;
     internal const string Original = "E807428D00";
-    internal static readonly (int Rva, string Original, string Code)[] Entries =
+    internal static readonly (int Rva, string Original, string Code, byte Branch)[] Entries =
     [
-        (Site, Original, QuestDungeonCompletionStub.Code),
-        (0x3027723, "E8A847A200", QuestDungeonCompletionStub.DialogCode),
-        (0x30279AD, "E81E45A200", QuestDungeonCompletionStub.ManualCode)
+        (Site, Original, QuestDungeonCompletionStub.Code, 0xE8),
+        (0x3027723, "E8A847A200", QuestDungeonCompletionStub.DialogCode, 0xE8),
+        (0x30279AD, "E81E45A200", QuestDungeonCompletionStub.ManualCode, 0xE8),
+        (0x33AC1FC, "664183F8087521", QuestDungeonCompletionStub.FeedbackCode, 0xE9)
     ];
     internal static readonly (int Rva, string Bytes)[] Signatures =
     [
@@ -30,6 +31,8 @@ internal static class QuestDungeonCompletionCompatibility
         (0x30279AD, "E81E45A20083F8030F8582000000"),
         (0x3027A08, "4C8BC5BAF0020000"), // native completion dialog2F0
         (0x3027BE0, "BB619C00008BCBE8F40F3502"),
+        (0x33AC1FC, "664183F8087521B9B3AD0000E8D3C9FC01"), // ACK34 silent tail and error8 text
+        (0x33AC20D, "BA030500004C8BC04533C9488B0DC9ADE806E8ACDD5C01"), // native modal503
         (0x3A4BED0, "40534883EC20488BD9488B0D10AD7E064885C9741E"),
         (0x597F266, "41C7878004000003000000"), // clear-map kind 3
         (0x597F1C6, "41C7878004000006000000"), // hunt-enemy kind 6
@@ -54,7 +57,8 @@ internal static class QuestDungeonCompletionCompatibility
         bool Inside(long value) =>
             (value >= imageBase + 0x3177BD0 && value < imageBase + 0x3177DCE) ||
             (value >= imageBase + 0x30276F0 && value < imageBase + 0x302796D) ||
-            (value >= imageBase + 0x3027970 && value < imageBase + 0x3027CCF);
+            (value >= imageBase + 0x3027970 && value < imageBase + 0x3027CCF) ||
+            (value >= imageBase + 0x33AA100 && value < imageBase + 0x33AC27F);
         if (Inside(ip)) return true;
         for (int offset = 0; offset + 8 <= stack.Length; offset += 8)
             if (Inside(BinaryPrimitives.ReadInt64LittleEndian(stack[offset..]))) return true;
@@ -71,10 +75,12 @@ internal static class QuestDungeonCompletionCompatibility
             for (int index = 0; index < Entries.Length; index++)
             {
                 long site = imageBase + Entries[index].Rva;
-                byte[] patch = [0xE8, .. BitConverter.GetBytes(checked((int)(block + index * 0x200 - site - 5)))];
+                byte[] patch = Enumerable.Repeat((byte)0x90,Entries[index].Original.Length/2).ToArray();
+                patch[0]=Entries[index].Branch;
+                BitConverter.GetBytes(checked((int)(block + index * 0x200 - site - 5))).CopyTo(patch,1);
                 attempted = index + 1;
                 write(site, patch);
-                if (read(site, 5)?.AsSpan().SequenceEqual(patch) != true)
+                if (read(site, patch.Length)?.AsSpan().SequenceEqual(patch) != true)
                     throw new IOException("副本任务领取入口复验失败。");
             }
         }
@@ -88,7 +94,7 @@ internal static class QuestDungeonCompletionCompatibility
                     long site = imageBase + Entries[index].Rva;
                     byte[] original = Convert.FromHexString(Entries[index].Original);
                     write(site, original);
-                    if (read(site, 5)?.AsSpan().SequenceEqual(original) != true)
+                    if (read(site, original.Length)?.AsSpan().SequenceEqual(original) != true)
                         throw new IOException("副本任务领取入口回滚复验失败。");
                 }
                 catch (Exception rollbackFailure) { rollbackVerified = false; failures.Add(rollbackFailure); }
@@ -147,7 +153,7 @@ internal static partial class Program
                 throw;
             }
             installed = target.QuestDungeonCompletion = true;
-            Log("QUEST_DUNGEON_COMPLETION_ENTRY: sites=3; completed clear-map/hunt-enemy objectives open native completion window; native checks and C34 validation retained");
+            Log("QUEST_DUNGEON_COMPLETION_ENTRY: sites=3; feedback=ACK34/7,32513; native checks and C34 validation retained");
         }
         finally
         {

@@ -27,6 +27,8 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);
         yield return("Real TCP quest reward capacity returns native visible error in town and dungeon without mutation",CapacityFeedbackTcp);
+        yield return("Quest3212 spice acquisition validates resource and commits one reward with rollback and replay",SpiceReward);
+        yield return("Real TCP unsupported quest reward returns explicit local feedback without mutation",UnsupportedRewardTcp);
         yield return("Quest dungeon committed claim with lost COMMIT result retires owner and restores receipt once",UnknownCommit);
         yield return("Ordered dungeon children confirm permanent passive death and accept late clear objectives across runs",OrderedChildren);
         yield return("Native last-child parent claim commits both flags receipts reward and growth atomically",ParentTransaction);
@@ -235,7 +237,9 @@ internal static partial class QuestDungeonCompletionTests
         Check.Equal(committed.Assets!.Items.Single().InstanceId,replayed.Assets!.Items.Single().InstanceId);
         Check.Equal(2,replayed.Assets!.Receipts.Count);
     }
-    private static async Task CapacityFeedbackTcp()
+    private static Task CapacityFeedbackTcp()=>RewardFeedbackTcp(false);
+    private static Task UnsupportedRewardTcp()=>RewardFeedbackTcp(true);
+    private static async Task RewardFeedbackTcp(bool unsupported)
     {
         foreach(bool town in new[]{false,true})
         {
@@ -245,6 +249,7 @@ internal static partial class QuestDungeonCompletionTests
             var full=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Reward,1,new(0,0)));
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,full,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            if(unsupported)f.Items=_=>null;
             var before=f.Account;var assets=f.Assets;
             await owner.SubmitAsync(new ObserveFrameCommand("SyntheticOrderedDungeonBootstrap"));
             using var entry=new LocalEntryModule(f.Store,[],()=>0);
@@ -257,7 +262,7 @@ internal static partial class QuestDungeonCompletionTests
             foreach(ushort sequence in new ushort[]{91,92})
             {
                 await LocalEntryTests.Send(client,34,Convert.FromHexString("2200490CFFFF0100FFFF"),sequence);
-                Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(client,1,34,sequence)).Body);
+                Check.Bytes(unsupported?[0,1,127]:[0,4,0],(await LocalEntryTests.ReadExpected(client,1,34,sequence)).Body);
             }
             // A different refusal must not be reported as inventory capacity; any stray success projection also fails this read.
             await LocalEntryTests.Send(client,34,Convert.FromHexString("22000F27FFFF0100FFFF"),93);
@@ -539,7 +544,7 @@ internal static partial class QuestDungeonCompletionTests
             var combat=new LocalDungeonCombatExecutor(Fixture.Store,Fixture.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
                 new Experience(),new FoundationExecutor(),true);
             return new LocalQuestsExecutor(Fixture.Store,Fixture.Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),
-                id=>id==123?Reward:null,combat).ExecuteAsync(command,context,token);
+                Fixture.Items,combat).ExecuteAsync(command,context,token);
         }
     }
     private static Task OrderedTcp()=>OrderedTcp(false);
@@ -667,10 +672,11 @@ internal static partial class QuestDungeonCompletionTests
         public required LocalAccountSnapshot Account {get;set;}
         public required LocalAssetsSnapshot Assets {get;set;}
         public required LocalDungeonState Run {get;set;}
+        public Func<uint,LocalItemTemplate?> Items {get;set;}=id=>id==123?Reward:null;
         public ILocalQuestCatalog Catalog {get;set;}=new LocalGameplayRulesTests.QuestCatalog(Objective,LocalQuestCatalog.Parse(3150,LocalGameplayRulesTests.MeetNpc));
         public LocalQuestsExecutor Executor(LocalQuestDefinition? objective=null)=>new(Store,
             objective is null?Catalog:new LocalGameplayRulesTests.QuestCatalog(objective),new LocalGameplayRulesTests.ProgressionCatalog(),
-            id=>id==123?Reward:null,new FoundationExecutor());
+            Items,new FoundationExecutor());
         public CommandContext Context(LocalAccountSnapshot? account=null,LocalDungeonState? run=null,LocalTownRecovery? recovery=null,Guid? session=null)
         {
             account??=Account;run??=Run;

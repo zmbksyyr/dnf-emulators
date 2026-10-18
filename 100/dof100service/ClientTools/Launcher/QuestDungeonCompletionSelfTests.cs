@@ -41,7 +41,7 @@ internal static class QuestDungeonCompletionSelfTests
             Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3A4BED0, stack), "callee returning into completion defers installation");
             BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3177DCE);
             Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3177DCE, stack), "completed frame permits installation");
-            foreach (var (start, end) in new[] { (0x30276F0, 0x302796D), (0x3027970, 0x3027CCF) })
+            foreach (var (start, end) in new[] { (0x30276F0, 0x302796D), (0x3027970, 0x3027CCF), (0x33AA100, 0x33AC27F) })
             {
                 Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + start, []), "dialog entry defers installation");
                 Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + end - 1, []), "dialog last instruction defers installation");
@@ -50,6 +50,7 @@ internal static class QuestDungeonCompletionSelfTests
                 Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + end, []), "dialog end permits installation");
             }
             Install(Check);
+            Feedback(Check);
             foreach (var (name, code, probe, site) in new[] {
                 ("story", QuestDungeonCompletionStub.Code, QuestDungeonCompletionStub.Probe, QuestDungeonCompletionStub.ProbeSiteOffset),
                 ("dialog", QuestDungeonCompletionStub.DialogCode, QuestDungeonCompletionStub.DialogProbe, QuestDungeonCompletionStub.DialogProbeSiteOffset),
@@ -87,6 +88,8 @@ internal static class QuestDungeonCompletionSelfTests
             {
                 byte[] bytes = memory[image + entries[index].Rva];
                 check(failAt >= 0 ? bytes.SequenceEqual(Convert.FromHexString(entries[index].Original)) :
+                    bytes[0]==(index==entries.Length-1?0xE9:0xE8) &&
+                    (bytes.Length==5 || bytes.AsSpan(5).SequenceEqual(new byte[]{0x90,0x90})) &&
                     image + entries[index].Rva + 5 + BitConverter.ToInt32(bytes, 1) == block + index * 0x200,
                     "entry restored or targets its own register profile");
             }
@@ -99,8 +102,8 @@ internal static class QuestDungeonCompletionSelfTests
             {
                 QuestDungeonCompletionCompatibility.ApplyCalls(image, block, (site, bytes) => {
                     memory[site] = bytes.ToArray();
-                    if (++writes == 3) throw new IOException("last entry write failed");
-                    if (writes == 4)
+                    if (++writes == entries.Length) throw new IOException("last entry write failed");
+                    if (writes == entries.Length+1)
                     {
                         memory[site][1] ^= 1;
                         if (!readback) throw new IOException("rollback write failed");
@@ -108,8 +111,48 @@ internal static class QuestDungeonCompletionSelfTests
                 }, (site, size) => memory[site], out restored);
             }
             catch (AggregateException) { failed = true; }
-            check(failed && !restored && writes == 6, "unverified rollback blocks resume and still restores other entries");
+            check(failed && !restored && writes == entries.Length*2, "unverified rollback blocks resume and still restores other entries");
         }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate int FeedbackProbe(IntPtr state, ushort error);
+    static void Feedback(Action<bool,string> check)
+    {
+        IntPtr memory=Native.VirtualAllocEx(new(-1),IntPtr.Zero,4096,0x3000,4),state=Marshal.AllocHGlobal(16);
+        if(memory==IntPtr.Zero)throw new Win32Exception();
+        try
+        {
+            byte[] code=Convert.FromHexString(QuestDungeonCompletionStub.FeedbackCode);
+            byte[] placeholder=BitConverter.GetBytes(0x1111111111111111L);
+            long image=memory.ToInt64()+0x800-0x33AC203;
+            for(int offset=0;offset+8<=code.Length;offset++)
+                if(code.AsSpan(offset,8).SequenceEqual(placeholder))BitConverter.GetBytes(image).CopyTo(code,offset);
+            byte[] probe=Convert.FromHexString(QuestDungeonCompletionStub.FeedbackProbe);
+            Marshal.Copy(probe,0,memory,probe.Length);Marshal.Copy(code,0,memory+0x200,code.Length);
+            // Destination adapters capture the actual branch, R8 text and EDX UI.
+            foreach(var (offset,result) in new[]{(0x800,8),(0x812,1),(0x821,0)})
+            {
+                byte[] target=[0x4C,0x89,0x01,0x89,0x51,0x08,0xB8,(byte)result,0,0,0,0xC3];
+                Marshal.Copy(target,0,memory+offset,target.Length);
+            }
+            if(!Native.VirtualProtectEx(new(-1),memory,4096,0x20,out _) ||
+                !Native.FlushInstructionCache(new(-1),memory,4096))throw new Win32Exception();
+            var run=Marshal.GetDelegateForFunctionPointer<FeedbackProbe>(memory);
+            foreach(ushort error in new ushort[]{0,1,4,7,8,19,22,105,209,210,0x7F01,ushort.MaxValue})
+            {
+                int branch=run(state,error);
+                check(branch==(error is 7 or 0x7F01?1:error==8?8:0),"ACK34 native or local failure branch "+error);
+                if(branch==1)
+                {
+                    check(Marshal.ReadInt32(state,8)==0x503,"failure uses native modal503");
+                    check(Marshal.PtrToStringUni(Marshal.ReadIntPtr(state))==(error==0x7F01
+                        ?"任务奖励配置异常，暂时无法领取。":"任务领取失败，请确认任务条件和当前状态后重试。"),"complete Chinese failure text");
+                }
+                else check(Marshal.ReadInt64(state)==error,"native error input retained");
+            }
+        }
+        finally{Marshal.FreeHGlobal(state);Native.VirtualFreeEx(new(-1),memory,0,0x8000);}
     }
 
     static void Execute(Action<bool, string> check, string codeHex, string probeHex, int site)

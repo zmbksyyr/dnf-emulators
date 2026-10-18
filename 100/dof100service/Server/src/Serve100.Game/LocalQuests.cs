@@ -74,6 +74,9 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
 
 public static class LocalQuestsRules
 {
+    public const string UnsupportedRewardReason="Quest reward item is unsupported or not prepared";
+    // Local launcher extension; native ACK34 still uses its 0 + U16 failure body.
+    public const ushort UnsupportedRewardError=0x7F01;
     public static uint GoldReward(LocalCharacter character,LocalAssetsSnapshot assets,uint requested)
     {
         long limit=assets.CarryLimits is {} carry?LocalGoldExpansionRules.CarryLimit(character,carry.Policy):uint.MaxValue;
@@ -855,7 +858,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
                     foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
                     {
-                        var template=items(reward.Template)??throw new InvalidDataException("Quest reward item is unsupported or not prepared");
+                        var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
                         grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
@@ -941,6 +944,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         // Keep other validation failures distinct; error codes are opcode-specific.
         catch(InvalidDataException ex) when(command is LocalQuestCompleteCommand && ex.Message==LocalAssetMutations.DestinationFullReason)
         {return Result(LocalGameplayStatus.Rejected,ex.Message,4);}
+        catch(InvalidDataException ex) when(command is LocalQuestCompleteCommand && ex.Message==LocalQuestsRules.UnsupportedRewardReason)
+        {return Result(LocalGameplayStatus.Rejected,ex.Message,LocalQuestsRules.UnsupportedRewardError);}
         catch(InvalidDataException ex){return Result(LocalGameplayStatus.Rejected,ex.Message);}
         catch(OverflowException){return Result(LocalGameplayStatus.Rejected,"Quest value exceeds native limits");}
     }
