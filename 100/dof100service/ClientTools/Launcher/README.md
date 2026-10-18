@@ -30,7 +30,7 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 洞察N1770的完整快照不能编码原生起点1／终点3。`OculusRoomDefaults`在025CAD76保留原始栈cookie检查，仅当活动场景的虚表为07A3C458、挑战为Running且mode2／6时，随后调用原生025CF950(DL0)重建默认标记。初始加载、城镇、其他模式和已结束状态保留原路径；其他具名／楼梯／救援格沿同一快照保留。该配套显示策略不改入场、击杀或商店权限。`python ClientTools/Launcher/Test-OculusRoomDefaults.py`验证生成机器码的门槛、ASLR绑定、调用顺序、栈和无额外网络读取；完整原生地图重建及游戏内像素另行验收。
 
-`OculusClaimReturn`保留ACK71的0337D3A4原始免费牌归属处理；仅当成员槽0确实分配给自己、活动场景为洞察、mode2／6已通关且卡窗仍在state10时，显示并启用既有option1返回按钮。它复用原生点击及确认请求，不自动回城或发奖；服务器仍独立核对当前结算和返回资格。`python ClientTools/Launcher/Test-OculusClaimReturn.py`执行生成代码，验证这些条件、原调用及返回值、按钮调用、栈和无额外网络读取；实际按钮与回城需游戏内验收。
+`OculusClaimReturn`在共同卡窗事件末尾04D3302A保留原始栈cookie检查，再根据已收到的免费牌归属检查出口。仅当活动场景为洞察、mode2／6已通关、卡窗state10且八个视觉牌位之一已分配给本地成员0时，恢复既有option1按钮的隐藏／禁用位；已正常显示的控件不重复调用。免费牌会映射到玩家实际点击的视觉位置，不能只检查第0张。它复用原生点击及确认请求，不自动回城或发奖；服务器继续独立复验资格。原ACK71消费者保持原样。`python ClientTools/Launcher/Test-OculusClaimReturn.py`验证已观测的视觉牌位1、后续隐藏、重复事件、拒绝条件、原cookie调用、RAX／XMM0、非易失寄存器、栈与无额外网络读取；完整窗口及实际回城仍需游戏内验收。
 
 本地客户端的进程启动过滤器覆盖 `TPHelper.exe`、`TP3Helper.exe` 和 `TPHelper.Installer.exe`，同时检查程序路径和命令行，忽略大小写。安装器名称按路径或参数边界匹配，带 `.bak` 等后缀的其他文件不拦截。过滤器仅安装到本次启动器所属的客户端进程，不修改磁盘上的 TP 文件、系统服务或其他目录的程序；已由其他进程启动的 TP 不会因此自动退出。
 

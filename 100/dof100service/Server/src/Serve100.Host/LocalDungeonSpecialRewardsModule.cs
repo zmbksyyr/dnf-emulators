@@ -23,7 +23,8 @@ public static class LocalDungeonSpecialRewardsModule
             if(before&&Current(context))await ProjectAsync(context,packet.Sequence,token);
             var result=await inner.HandleAsync(packet,context,token);
             if(!before&&Current(context)&&result.Outcome is "LocalEntrySelected" or "LocalEntryTownLoading"
-                or "LocalEntryTownReady" or "LocalDungeonLoaded" or "LocalDungeonSettlementFreeCard"
+                or "LocalEntryTownReady" or "LocalEntryOculusLoading" or "LocalEntryOculusReady"
+                or "LocalDungeonLoaded" or "LocalDungeonSettlementFreeCard"
                 or "LocalRevivalReturned" or "LocalDungeonSettlementExited" or "LocalDungeonSettlementExitReplay")
             {
                 uint announcement=0;
@@ -47,18 +48,22 @@ public static class LocalDungeonSpecialRewardsModule
         return account is {Selected.Gameplay.Initialized:true}&&LocalEntryRules.Owns(account,context.Session.Id)
             &&context.Session.Snapshot.Get<LocalChannelState>()?.Kind is not (LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel);
     }
-    private static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0)
+    internal static async ValueTask ProjectAsync(RouteContext context,ushort sequence,CancellationToken token,uint announcement=0)
     {
         var effect=await context.Session.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),token);
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
-        if(count.Rows.IsEmpty)return;
+        var rows=count.Rows.AddRange(count.OculusRows);
+        if(rows.IsEmpty)return;
         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
             LocalDungeonSpecialRewardPackets.CountNotification,sequence,
-            LocalDungeonSpecialRewardPackets.Remaining(count.Rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
+            LocalDungeonSpecialRewardPackets.Remaining(rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
         foreach(var row in count.Rows)
             await context.RecordResultAsync("LocalDungeonSpecialRewardCount",
                 $"Dungeon={row.Dungeon}; Day={count.Day}; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");
+        foreach(var row in count.OculusRows)
+            await context.RecordResultAsync("LocalOculusSpecialRewardCount",
+                $"Dungeon={row.Dungeon}; Period=Weekly; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");
         if(announcement!=0&&LocalDungeonSpecialRewardRules.Supported(announcement)
             &&count.Rows.SingleOrDefault(row=>row.Dungeon==LocalDungeonSpecialRewardRules.CounterDungeon(announcement)) is {} current)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,

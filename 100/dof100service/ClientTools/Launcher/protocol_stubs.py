@@ -253,23 +253,17 @@ mov rax,[rsp+0x20]
 add rsp,0x28
 ret
 ''')
-# ACK71 has already assigned the free card to the real member. Restore the
-# existing option1 control for a completed solo Oculus scene; keep its native
-# click/confirmation sender and all server-side exit/reward qualification.
+# Run after the common card-window event has finished its native UI policy.
+# ACK71 ownership is retained in F70, remapped to the clicked visual slot.
+# Restore only the existing solo Oculus exit, with no packet or reward work.
 items['OculusClaimReturn']=asm('''
-sub rsp,0x48
-mov [rsp+0x20],rcx
-mov [rsp+0x28],edx
-mov [rsp+0x2c],r8d
+sub rsp,0x58
 mov rax,0x1111111111111111
 call rax
-mov [rsp+0x30],rax
-cmp dword ptr [rsp+0x28],0
-jne claim_return_done
-cmp dword ptr [rsp+0x2c],0
-jne claim_return_done
+mov [rsp+0x20],rax
+movdqu [rsp+0x30],xmm0
 mov r11,0x1111111111111111
-sub r11,0x4d47790
+sub r11,0x62eb1a0
 mov rax,[r11+0xa236bf0]
 test rax,rax
 jz claim_return_done
@@ -285,23 +279,38 @@ je claim_return_ready
 cmp eax,6
 jne claim_return_done
 claim_return_ready:
-mov rcx,[rsp+0x20]
-cmp dword ptr [rcx+0xc],10
+cmp dword ptr [r14+0xc],10
 jne claim_return_done
-mov rcx,[rcx+0x1218]
+lea rcx,[r14+0xf70]
+mov r8d,8
+claim_return_owner:
+cmp dword ptr [rcx],0
+je claim_return_owned
+add rcx,4
+dec r8d
+jnz claim_return_owner
+jmp claim_return_done
+claim_return_owned:
+mov rcx,[r14+0x1218]
 test rcx,rcx
 jz claim_return_done
-mov [rsp+0x38],rcx
+mov [rsp+0x28],rcx
+cmp byte ptr [rcx+0x88],0
+jne claim_return_enabled
 mov rax,[rcx]
 mov edx,1
 call qword ptr [rax+0x10]
-mov rcx,[rsp+0x38]
+claim_return_enabled:
+mov rcx,[rsp+0x28]
+cmp byte ptr [rcx+0x89],0
+jne claim_return_done
 mov rax,[rcx]
 mov edx,1
 call qword ptr [rax+0x18]
 claim_return_done:
-mov rax,[rsp+0x30]
-add rsp,0x48
+movdqu xmm0,[rsp+0x30]
+mov rax,[rsp+0x20]
+add rsp,0x58
 ret
 ''')
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
@@ -360,7 +369,7 @@ compat=[
  (0x37523A3,'Absent32',0x5078CA0),(0x3752407,'Absent32',0x5078CA0), # mode3 additions, like mode1
  (0x33FB3EB,'Experience32',0x4FB40F0), # op37 cumulative EXP widened to u64 in modern reader
  (0x25CAD76,'OculusRoomDefaults',0x62EB1A0), # N1770 complete snapshot: retain cookie check and repair loaded solo defaults
- (0x337D3A4,'OculusClaimReturn',0x4D47790), # ACK71 real self free-card assignment: restore the native solo Oculus exit control
+ (0x4D3302A,'OculusClaimReturn',0x62EB1A0), # card event tail: retain cookie check, then restore a claimed solo Oculus exit
 ]
 
 def write_scene_sites(path):

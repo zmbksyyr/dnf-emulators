@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
@@ -14,12 +15,53 @@ internal static class OculusSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
         yield return("Oculus clear result and item claim SQL ABORT deferred COMMIT rollback preserve prior facts and one reserved draw",Rollback);
         yield return("Oculus uncertain result or reward COMMIT retires its owner and cold-reads only actual committed qualification and grants",UnknownCommit);
         yield return("Oculus real TCP result-board0 manual special card skips ordinary layout and projects actual items without paid gold",Native);
+    }
+
+    private sealed class DisplayClock(OculusPartyTests.Fixture fixture):TimeProvider
+    {public override DateTimeOffset GetUtcNow()=>fixture.Clock;}
+    private sealed class DisplayDaily:ILocalDungeonSpecialRewardCatalog
+    {
+        public byte GhentDailyLimit=>6;
+        public ImmutableArray<LocalDungeonSpecialRewardLimit> DailyLimits=>
+            [new(100000002,6),new(100000176,3),new(100000177,3),new(100000178,2),new(100000179,2)];
+        public LocalDungeonSpecialRewardPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,DateTimeOffset now)
+            =>throw new InvalidOperationException("Count display must not plan a reward");
+    }
+    private static async Task WeeklyCountDisplay()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        Configure(f);f.Clock=new(2026,10,18,0,0,0,TimeSpan.Zero);
+        f.WrapGameplay=inner=>new LocalDungeonSpecialRewardCountExecutor(f.Store,new DisplayDaily(),inner,
+            new DisplayClock(f),oculusRewards:f.Rewards);
+        await f.EnterOwner();
+        async Task Verify(byte remaining)
+        {
+            string before=Image(f.Database);long revision=f.Account.Selected!.Revision;
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(f.Owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+                (_,_)=>ValueTask.CompletedTask);
+            await LocalDungeonSpecialRewardsModule.ProjectAsync(context,77,f.Token);
+            Check.Equal(1,frames.Count);Check.Equal((ushort)1734,frames[0].Opcode);
+            byte[] body=frames[0].Body;Check.Equal(41,body.Length);Check.Equal((byte)8,body[0]);
+            var actual=Enumerable.Range(0,8).ToDictionary(i=>BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1+i*5)),i=>body[5+i*5]);
+            Check.Equal((byte)6,actual[100000002]);Check.Equal((byte)3,actual[100000176]);Check.Equal((byte)3,actual[100000177]);
+            Check.Equal((byte)2,actual[100000178]);Check.Equal((byte)2,actual[100000179]);
+            foreach(uint id in new uint[]{100000007,400000389,100002669})Check.Equal(remaining,actual[id]);
+            Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(before,Image(f.Database));
+        }
+        await Verify(1);await Clear(f);await FreezeResult(f);await Layout(f);await Verify(1);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0);
+        f.Clock=f.Clock.AddDays(1);await Verify(0); // A daily boundary does not reset a weekly card.
+        f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(1);
+        f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0);
     }
     private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
     private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};
