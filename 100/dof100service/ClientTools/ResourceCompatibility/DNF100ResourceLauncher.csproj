@@ -18,6 +18,7 @@
   <ItemGroup>
     <Compile Include="../Launcher/ResourcePathOwnership.cs" Link="ResourcePathOwnership.cs" />
     <Compile Include="../Launcher/LauncherStartupReadiness.cs" Link="LauncherStartupReadiness.cs" />
+    <Compile Include="../Launcher/SceneCompatLayout.cs" Link="SceneCompatLayout.cs" />
   </ItemGroup>
   <Target Name="GenerateLauncherPin" BeforeTargets="CoreCompile">
     <Error Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(DelegateLauncherSHA256)', '^[A-Fa-f0-9]{64}$')) != 'True'" Text="DelegateLauncherSHA256 must contain exactly 64 hexadecimal characters." />

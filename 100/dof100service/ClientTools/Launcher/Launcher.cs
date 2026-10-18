@@ -46,6 +46,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-client-scope")return ClientLaunchScopeSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-helper-filter")return HelperFilterSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
   try{
@@ -319,12 +320,13 @@ internal static partial class Program
  static void PatchSceneCompat(Target target){
   Suspend(target);var changed=new List<(long At,byte[] Old)>();
   try{
+   SceneCompatLayout.Validate(SceneCompatSites.Values);
    foreach(var site in SceneCompatSites.Values)if(Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(Convert.FromHexString(site.Expected))!=true)throw new Exception("场景协议入口版本不匹配。");
    long block=0;
    for(long at=target.Base+0x1A000000;at<target.Base+0x70000000;at+=0x10000){block=VirtualAllocEx(target.Handle,(IntPtr)at,0x10000,0x3000,0x04).ToInt64();if(block!=0)break;}
    if(block==0)throw new Win32Exception();
-   const int sceneSlotBytes=0x200;
-   var payload=new byte[0x10000];int offset=0;
+   const int sceneSlotBytes=SceneCompatLayout.SlotBytes;
+   var payload=new byte[SceneCompatLayout.AllocationBytes];int offset=0;
    foreach(var site in SceneCompatSites.Values){
     var code=Bind(Bind(Bind(Convert.FromHexString(site.Stub),0x1111111111111111,target.Base+site.Target),0x2222222222222222,target.Base+0xA5FE7B4),0x3333333333333333,target.Base+0xA5FE7C0);
     if(code.Length>sceneSlotBytes||offset+code.Length>payload.Length)throw new Exception("场景兼容代码大小超限。");

@@ -28,6 +28,8 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 ## 启动边界
 
+场景槽宽和经验兼容锚点共同读取`SceneCompatLayout`：每槽512B、64KiB分配，ActorRaw8位于+8000，Experience32位于+8600。启动器在写入前核对实际生成表的索引和容量，资源工具仍检查原始调用尾、完整stub、目标函数及RX分配归属。`DNF100Launcher.exe --self-test-scene-layout`直接验证实际生成表与拒绝条件；资源自检另覆盖旧256B位置混用的拒绝，不能通过放宽签名校验适配错误位置。
+
 已领取的洞察出口若仍处于默认坐标(0,0)，`OculusClaimReturn`还会调用原生0507EB10，把该唯一可见出口放到原布局首个可见按钮的位置(540,76)。其转换与布局通知仍由原生控件执行，已有非零坐标不覆盖。该补偿依据实际“可见但未定位”的只读样本及04D32810原生排列代码，不把可见标记当作像素验收；实际显示和点击回城仍需验收。
 
 `OculusRescueCell`补齐[具名死亡地图刷新](../../Docs/Protocols/Oculus.md)后的当前房间救援显示。025CAD46先原样执行五参数格状态写入，再仅对活动Running的mode2／6、内部状态8且坐标等于当前房间的格调用原生025D4020；原生函数保留同模板NPC去重。包装不创建服务端交易资格，不调用整段场景加载／清理回调。`python ClientTools/Launcher/Test-OculusRescueCell.py`验证生成代码的原参数、第五栈参数、返回值、ASLR、完整60格重复通知、拒绝条件和Win64 ABI；NPC与菜单仍需游戏内验收。场景兼容代码每槽512B，总区64KiB，超出任一边界仍拒绝安装。

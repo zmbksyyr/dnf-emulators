@@ -14,13 +14,13 @@ internal static class ExperienceSelfTests
             foreach (var reader in NativeReaders) Bytes[Image + reader.Rva] = (byte[])reader.Bytes.Clone();
             for (int i = 0; i < Anchors.Length; i++)
             {
-                var anchor = Anchors[i]; long stub = i == 0 ? ActorAnchor : Scene + 0x4000;
+                var anchor = Anchors[i]; long stub = i == 0 ? ActorAnchor : Scene + SceneCompatLayout.ActorRaw8Offset;
                 Bytes[Image + anchor.Call] = Window(anchor.Signature, Image + anchor.Call, stub);
                 Bytes[stub] = BoundStub(anchor.Stub, Image, ReaderRaw);
             }
             Bytes[ActorStub] = BoundStub(Experience32Stub, Image, Reader32);
-            Bytes[Scene + 0x4300] = BoundStub(Experience32Stub, Image, Reader32);
-            for (int i = 0; i < Sites.Length; i++) Bytes[Image + Sites[i].Call] = Window(Sites[i].Signature, Image + Sites[i].Call, i == 0 ? ActorStub : Scene + 0x4300);
+            Bytes[Scene + SceneCompatLayout.Experience32Offset] = BoundStub(Experience32Stub, Image, Reader32);
+            for (int i = 0; i < Sites.Length; i++) Bytes[Image + Sites[i].Call] = Window(Sites[i].Signature, Image + Sites[i].Call, i == 0 ? ActorStub : Scene + SceneCompatLayout.Experience32Offset);
             foreach (long address in Bytes.Keys.Where(address => address < Image + 0x10000000))
             {
                 long page = address & ~0xFFFL;
@@ -165,8 +165,16 @@ internal static class ExperienceSelfTests
         refuses(() => CallTarget(Image, [0xE9, 0, 0, 0, 0]), "EXP 非call opcode拒绝");
         refuses(() => ExperienceCompatibility.Capture(Image + 1, (_, _) => null, (_, _) => null), "EXP 未对齐映像基址拒绝");
         var fixture = new Memory(); Snapshot snapshot = fixture.Capture() ?? throw new Exception("EXP fixture failed");
-        check(!snapshot.Native && snapshot.SceneAllocation == Scene && snapshot.GameAnchor == ActorAnchor && snapshot.Entries.Select(entry => entry.Stub).SequenceEqual(new[] { ActorStub, Scene + 0x4300 }), "EXP call、actor anchor、Scene index67完整绑定");
+        check(!snapshot.Native && snapshot.SceneAllocation == Scene && snapshot.GameAnchor == ActorAnchor && snapshot.Entries.Select(entry => entry.Stub).SequenceEqual(new[] { ActorStub, Scene + SceneCompatLayout.Experience32Offset }), "EXP call、actor anchor、Scene共享布局完整绑定");
         check(Same(snapshot, fixture.Capture()!), "EXP 暂停前后相同快照匹配");
+        var legacy=new Memory();
+        legacy.Bytes[Image+Anchors[1].Call]=Window(Anchors[1].Signature,Image+Anchors[1].Call,Scene+0x4000);
+        legacy.Bytes[Scene+0x4000]=BoundStub(Anchors[1].Stub,Image,ReaderRaw);
+        refuses(()=>legacy.Capture(),"EXP 拒绝256B旧槽锚点与512B新场景混用");
+        var legacyExperience=new Memory();
+        legacyExperience.Bytes[Image+Sites[1].Call]=Window(Sites[1].Signature,Image+Sites[1].Call,Scene+0x4300);
+        legacyExperience.Bytes[Scene+0x4300]=BoundStub(Experience32Stub,Image,Reader32);
+        refuses(()=>legacyExperience.Capture(),"EXP 拒绝旧经验槽目标，保留原生或新槽完整绑定");
         foreach (string fault in new[] { "short", "split", "allocation", "base", "type", "protection" })
         {
             var memory = new Memory();
@@ -196,7 +204,7 @@ internal static class ExperienceSelfTests
                 case "stub-target": memory.Bytes[ActorStub][9] ^= 1; break;
                 case "stub-short": memory.Bytes[ActorStub] = memory.Bytes[ActorStub][..18]; break;
                 case "scene-call": memory.Bytes[Image + Sites[1].Call] = Window(Sites[1].Signature, Image + Sites[1].Call, Scene + 0x4200); break;
-                case "scene-stub": memory.Bytes[Scene + 0x4300][9] ^= 1; break;
+                case "scene-stub": memory.Bytes[Scene + SceneCompatLayout.Experience32Offset][9] ^= 1; break;
                 case "call-protection": { long key = (Image + Sites[0].Call) & ~0xFFFL; memory.Pages[key] = memory.Pages[key] with { Protection = 0x04 }; break; }
                 case "call-guard": { long key = (Image + Sites[0].Call) & ~0xFFFL; memory.Pages[key] = memory.Pages[key] with { Protection = 0x120 }; break; }
                 case "stub-protection": memory.Pages[ActorStub] = memory.Pages[ActorStub] with { Protection = 0x20 }; break;
