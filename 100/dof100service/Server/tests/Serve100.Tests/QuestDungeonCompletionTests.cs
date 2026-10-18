@@ -26,6 +26,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Quest dungeon completion enforces loaded living current owner and saved objective evidence",Eligibility);
         yield return("Quest completed dungeon callback is read-only and settlement permits exact permanent claim replay",ClaimAndReplay);
         yield return("Quest dungeon claim disposal SQL rollback capacity and reconnect preserve one complete reward",TransactionFailures);
+        yield return("Real TCP quest reward capacity returns native visible error in town and dungeon without mutation",CapacityFeedbackTcp);
         yield return("Quest dungeon committed claim with lost COMMIT result retires owner and restores receipt once",UnknownCommit);
         yield return("Ordered dungeon children confirm permanent passive death and accept late clear objectives across runs",OrderedChildren);
         yield return("Native last-child parent claim commits both flags receipts reward and growth atomically",ParentTransaction);
@@ -215,7 +216,8 @@ internal static partial class QuestDungeonCompletionTests
         var full=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Reward,1,new(0,0)));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,full,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
-        Rejected(await f.Execute(new LocalQuestCompleteCommand(3145)));Check.True(!f.Assets.Receipts.ContainsKey("quest:3145"));
+        var capacity=await f.Execute(new LocalQuestCompleteCommand(3145));Rejected(capacity);Check.Equal((ushort)4,Outcome(capacity).Error);
+        Check.True(!f.Assets.Receipts.ContainsKey("quest:3145"));
         var occupied=f.Assets.Items.Single();var emptied=LocalAssetsRules.Consume(f.Account,f.Assets,new LocalAssetDebit(occupied.InstanceId,1,occupied));
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,emptied,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
@@ -232,6 +234,42 @@ internal static partial class QuestDungeonCompletionTests
         Check.Equal(275UL,selected.Gameplay.Progression.Experience);
         Check.Equal(committed.Assets!.Items.Single().InstanceId,replayed.Assets!.Items.Single().InstanceId);
         Check.Equal(2,replayed.Assets!.Receipts.Count);
+    }
+    private static async Task CapacityFeedbackTcp()
+    {
+        foreach(bool town in new[]{false,true})
+        {
+            var executor=new TcpExecutor();await using var owner=new GameSession(8,executor);
+            var f=await Fixture.Create(town?"capacity-town":"capacity-dungeon",owner.Id);executor.Fixture=f;await f.Kill();
+            if(town)f.Run=LocalDungeonState.Empty;
+            var full=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Reward,1,new(0,0)));
+            using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,full,default))
+            {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+            var before=f.Account;var assets=f.Assets;
+            await owner.SubmitAsync(new ObserveFrameCommand("SyntheticOrderedDungeonBootstrap"));
+            using var entry=new LocalEntryModule(f.Store,[],()=>0);
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=8,SendQueueCapacity=8,SessionQueueCapacity=8},
+                new RouteRegistry(new LocalQuestsModule(f.Catalog,LocalAssetsModule.ProjectGameplayAsync).Routes(entry.Routes())),
+                new MemorySink(),NullLogger.Instance,()=>owner);
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));await server.StartAsync(deadline.Token);
+            using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            await client.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            foreach(ushort sequence in new ushort[]{91,92})
+            {
+                await LocalEntryTests.Send(client,34,Convert.FromHexString("2200490CFFFF0100FFFF"),sequence);
+                Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(client,1,34,sequence)).Body);
+            }
+            // A different refusal must not be reported as inventory capacity; any stray success projection also fails this read.
+            await LocalEntryTests.Send(client,34,Convert.FromHexString("22000F27FFFF0100FFFF"),93);
+            Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(client,1,34,93)).Body);
+            Check.Equal(before.Selected!.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+            Check.True(LocalItemRules.SameAssets(assets,owner.Snapshot.Get<LocalAssetsSnapshot>()!));
+            await server.StopAsync();await f.Reload();
+            Check.Equal(before.Selected.Revision,f.Account.Selected!.Revision);
+            Check.Equal(0U,f.Account.Selected.Gameplay.Quests.Active[3145].Remaining[0]);
+            Check.True(!f.Account.Selected.Gameplay.Quests.Cleared.ContainsKey(3145));
+            Check.True(LocalItemRules.SameAssets(assets,f.Assets));Check.True(!f.Assets.Receipts.ContainsKey("quest:3145"));
+        }
     }
     private static async Task UnknownCommit()
     {

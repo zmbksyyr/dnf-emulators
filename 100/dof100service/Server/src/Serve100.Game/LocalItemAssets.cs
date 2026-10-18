@@ -209,6 +209,7 @@ public static class LocalItemRules
 
 public static class LocalAssetMutations
 {
+    internal const string DestinationFullReason="Asset destination category is full";
     public static (LocalAssetsSnapshot Assets,ImmutableArray<LocalMailTransferTarget> Targets) PlanMailTransfer(
         LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalItemAsset source)
     {
@@ -233,7 +234,7 @@ public static class LocalAssetMutations
         {
             int slot=Enumerable.Range(shared?sharedSlot:source.Template.FirstBagSlot,shared?1:LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
                 .FirstOrDefault(n=>rows.All(a=>a.Location!=0 || a.Slot!=n),-1);
-            if(slot<0)throw new InvalidDataException("Asset destination category is full");
+            if(slot<0)throw new InvalidDataException(DestinationFullReason);
             rows.Add(source with {Location=0,Slot=checked((ushort)slot),Count=left});
             targets.Add(new(source.InstanceId,checked((ushort)slot),left));
         }
@@ -291,7 +292,7 @@ public static class LocalAssetMutations
             {
                 int slot=shared?sharedSlot:Enumerable.Range(first,last-first+1)
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
-                if(slot<0)throw new InvalidDataException("Asset destination category is full");
+                if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);
                 if(grant.PreserveIdentity!=Guid.Empty && (left!=grant.Count || take!=grant.Count || items.Any(x=>x.InstanceId==grant.PreserveIdentity)))
                     throw new InvalidDataException("Identity-preserving transfer must retain one complete instance");

@@ -721,7 +721,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         if(command is not (LocalQuestAcceptCommand or LocalQuestAbandonCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand))return await inner.ExecuteAsync(command,context,token);
         ushort id=command switch {LocalQuestAcceptCommand c=>c.Id,LocalQuestAbandonCommand c=>c.Id,LocalQuestTriggerCommand c=>c.Id,LocalQuestCompleteCommand c=>c.Id,_=>0};
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);var old=context.Snapshot.Get<LocalAssetsSnapshot>();
-        CommandEffect Result(LocalGameplayStatus status,string? reason=null)=>new("LocalQuests",new LocalGameplayOutcome(status,account,old,QuestId:id,Reason:reason));
+        CommandEffect Result(LocalGameplayStatus status,string? reason=null,ushort error=7)=>new("LocalQuests",new LocalGameplayOutcome(status,account,old,QuestId:id,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGameplayStatus.LeaseLost);
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         if(run is {Phase:not LocalDungeonPhase.Idle}&&!run.Current(account))
@@ -937,6 +937,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         }
         catch(LocalEntryLeaseException){return Result(LocalGameplayStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Result(LocalGameplayStatus.PersistenceFailure,ex.Phase);}
+        // Native ACK34 error4 selects dstr791: insufficient inventory space for rewards.
+        // Keep other validation failures distinct; error codes are opcode-specific.
+        catch(InvalidDataException ex) when(command is LocalQuestCompleteCommand && ex.Message==LocalAssetMutations.DestinationFullReason)
+        {return Result(LocalGameplayStatus.Rejected,ex.Message,4);}
         catch(InvalidDataException ex){return Result(LocalGameplayStatus.Rejected,ex.Message);}
         catch(OverflowException){return Result(LocalGameplayStatus.Rejected,"Quest value exceeds native limits");}
     }
