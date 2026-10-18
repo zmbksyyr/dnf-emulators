@@ -115,9 +115,11 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged }
+public enum LocalDungeonRejection { None, FatigueUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
+    public LocalDungeonRejection Rejection { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public string Status => Result.ToString();
@@ -217,8 +219,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         token.ThrowIfCancellationRequested();
         if(durable.Selected?.Id != character.Id || durable.Selected.Revision != character.Revision)
             throw new LocalEntryLeaseException();
-        CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null)
-            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace});
+        CommandEffect Result(LocalDungeonStatus status, LocalDungeonState state, bool apply=false, string? reason=null,LocalDungeonActorSpace? actorSpace=null,
+            LocalDungeonRejection rejection=LocalDungeonRejection.None)
+            => new("LocalDungeon",new LocalDungeonOutcome(status,account,state,apply,reason){ActorSpace=actorSpace,Rejection=rejection});
         if(dungeonCommand&&context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Result(LocalDungeonStatus.Rejected,run,reason:"The run is already in settlement");
         if(loading && command is LocalTownSyncCommand)return Result(LocalDungeonStatus.Sync,run);
@@ -294,7 +297,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     if(!character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0)return Result(LocalDungeonStatus.Rejected,run,reason:"Player profile is unavailable or dead");
                     LocalProgressionState progress;
-                    try{progress=definition.Tournament is null?LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,true):character.Gameplay.Progression;}
+                    try
+                    {
+                        progress=character.Gameplay.Progression;
+                        if(definition.Tournament is null)
+                        {
+                            var now=DateTimeOffset.UtcNow;
+                            progress=LocalProgressionRules.RefreshFatigue(progress,now);
+                            if(progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
+                                reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
+                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true);
+                        }
+                    }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);

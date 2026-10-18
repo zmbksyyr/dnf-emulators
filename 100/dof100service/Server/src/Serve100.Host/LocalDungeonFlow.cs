@@ -10,12 +10,13 @@ internal static class LocalDungeonFlow
         var selected=outcome.Account.Selected ?? throw new ProtocolException("Dungeon result has no character");
         var actor=LocalEntryModule.View(selected);
         await context.RecordResultAsync("LocalDungeon"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-        {outcome.Reason,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
+        {outcome.Reason,outcome.Rejection,outcome.Run.Phase,outcome.Run.Gate,Character=selected.Id,Dungeon=outcome.Run.Definition?.Id,
             Map=outcome.Run.Scene?.MapId,outcome.Run.InCinematicLayer,outcome.Run.TransitionMode,
             Monsters=(outcome.Run.Room??outcome.Run.Definition?.Start)?.Monsters.Length,UI="NOT_OBSERVED"}));
         if(outcome.Result==LocalDungeonStatus.Rejected)
         {
-            if(packet.Opcode==16)await Reply(16,LocalDungeonPackets.EntryRejected());
+            if(packet.Opcode==16)await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
+                ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
             else throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
