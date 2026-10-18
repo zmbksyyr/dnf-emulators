@@ -31,7 +31,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             try
             {
                 var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
-                next[id]=!equipment&&LocalPvfPotionCatalog.IsOculusRecovery(id)
+                next[id]=!equipment&&LocalPvfPotionCatalog.IsOculusPotion(id)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}

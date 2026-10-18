@@ -27,6 +27,8 @@ public static class LocalPvfGiftItemTemplates
             var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
             if(!calendar)
             {
+                if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))
+                    throw new InvalidDataException("Native Oculus stat potion requires its complete calendar contract");
                 if(sealedItem)existing=existing with {PvfGiftItem=true,InitialSealed=true};
                 if(!LocalItemRules.ValidTemplate(existing))throw new InvalidDataException("Gift sealed item requires a complete equipment template");
                 return existing;
@@ -88,6 +90,7 @@ public static class LocalPvfGiftItemTemplates
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
+                && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
@@ -116,6 +119,7 @@ public static class LocalPvfGiftItemTemplates
         result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
             DailyDeletion=daily,WeeklyDeletionDay=weekly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");
+        if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))_ = LocalPvfPotionCatalog.Parse(result,definition);
         return result;
     }
 

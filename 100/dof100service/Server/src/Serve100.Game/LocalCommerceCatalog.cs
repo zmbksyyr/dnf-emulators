@@ -17,6 +17,7 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    LocalDungeonRepairSource? DungeonRepairSource=>null;
     void RequireRepair(LocalCharacter character,uint npc)=>throw new InvalidDataException("NPC equipment repair is unavailable");
     LocalEquipmentRepairDefinition? FindRepair(uint template)=>null;
     LocalGiftBoxDefinition? FindGiftBox(uint template)=>null;

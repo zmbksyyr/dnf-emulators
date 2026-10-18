@@ -14,6 +14,7 @@ internal static class OculusCommerceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Oculus rescued merchant guide and single purchases freeze full expiry fee and UID with SQL rollback replay and cold read",Purchases);
+        yield return("Oculus rescued merchant purchases all six stat products with the exact wallet UID and weekly deletion deadline",StatPurchases);
         yield return("Oculus merchant formal rescue scene lifetime and native quadrant gates run before cached purchase replay",Permissions);
         yield return("Oculus merchant retained rescue survives one formal retreat continuation but not another admission or ended ritual",RetainedRescue);
         yield return("Oculus real TCP rejects unrescued buying then projects the committed Nayu recovery core and wallet without disconnect",NativePurchase);
@@ -24,14 +25,16 @@ internal static class OculusCommerceTests
     private static uint Npc(ushort mode)=>mode==2?400001123U:100000277U;
     private static uint Shop(ushort mode)=>mode==2?400000105U:100000075U;
     private static LocalNpcBuyCommand Buy(ushort mode,ushort sequence=801,uint count=2)=>new(sequence,Item(mode),count,Npc(mode),Shop(mode));
-    private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
+    internal static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
     private sealed class Items:ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>id is 10312870 or 490015880
             ?new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,new('A',64))
-                {PvfGiftItem=true,WeeklyDeletionDay=4}:null;
+                {PvfGiftItem=true,WeeklyDeletionDay=4}
+            :PotionTests.OculusStatCases.Any(row=>row.Id==id)
+                ?LocalPvfGiftItemTemplates.Parse(id,false,PotionTests.OculusStatText(id),PotionTests.Hash):null;
     }
-    private sealed class Clock:TimeProvider
+    internal sealed class Clock:TimeProvider
     {
         public long Timestamp {get;set;}=1000;
         public override long TimestampFrequency=>1000;
@@ -48,10 +51,23 @@ internal static class OculusCommerceTests
         public uint SalePrice(uint template)=>0;
         public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>throw new InvalidDataException("No disassembly fixture");
     }
-    private sealed record Fixture(OculusPartyTests.Fixture Inner,Clock Clock,Func<LocalCommerceExecutor> Executor):IAsyncDisposable
+    internal sealed record Fixture(OculusPartyTests.Fixture Inner,Clock Clock,Func<LocalCommerceExecutor> Executor):IAsyncDisposable
     {public LocalCommerceExecutor Commerce=>Executor();public ValueTask DisposeAsync()=>Inner.DisposeAsync();}
 
-    private static async Task<Fixture> Create(ushort mode=2,bool network=false)
+    internal sealed class RepairOffers(ILocalCommerceCatalog inner):ILocalCommerceCatalog
+    {
+        public void RequireDungeonShop(LocalCharacter c,LocalDungeonDefinition d,LocalDungeonRoom r,uint npc,uint shop)=>inner.RequireDungeonShop(c,d,r,npc,shop);
+        public LocalNpcOffer ResolveDungeonNpc(LocalCharacter c,LocalDungeonDefinition d,LocalDungeonRoom r,uint npc,uint shop,uint item)=>inner.ResolveDungeonNpc(c,d,r,npc,shop,item);
+        public LocalEquipmentRepairDefinition? FindRepair(uint id)=>new EquipmentRepairTests.Catalog().FindRepair(id);
+        public void RequireRepair(LocalCharacter c,uint context)=>throw new InvalidDataException("No ordinary town repair in the Oculus fixture");
+        public LocalNpcOffer ResolveNpc(LocalCharacter c,uint npc,uint shop,uint item)=>inner.ResolveNpc(c,npc,shop,item);
+        public LocalCashOffer ResolveCash(LocalCharacter c,uint item)=>inner.ResolveCash(c,item);
+        public uint SalePrice(uint item)=>inner.SalePrice(item);
+        public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint item,Random? random=null)=>inner.DisassemblyRewards(item,random);
+        public void RequireNpc(LocalCharacter c,uint npc)=>inner.RequireNpc(c,npc);
+    }
+
+    internal static async Task<Fixture> Create(ushort mode=2,bool network=false,bool damagedEquipment=false)
     {
         var clock=new Clock();
         var f=await OculusPartyTests.Fixture.Create(network:network,admission:true,sceneRooms:true,delegatedCombat:true,
@@ -70,7 +86,18 @@ internal static class OculusCommerceTests
             }).ToImmutableArray();
             LocalCommerceExecutor? commerce=null;
             var resources=OculusCommerceResourceTests.Fixture();resources.Prepare();
-            f.WrapGameplay=inner=>commerce=new(f.Store,resources,new Items(),inner,clock:()=>f.Clock,oculus:f.Catalog,timeProvider:clock);
+            ILocalCommerceCatalog offers=damagedEquipment?new RepairOffers(resources):resources;
+            f.WrapGameplay=inner=>commerce=new(f.Store,offers,new Items(),inner,clock:()=>f.Clock,oculus:f.Catalog,timeProvider:clock);
+            if(damagedEquipment)
+            {
+                var seedOwner=await f.EnterOwner();var account=f.Account;await seedOwner.DisposeAsync();
+                // The independent fixture owner is stopped before seeding with
+                // the production asset factory, then a fresh owner cold-loads.
+                var before=await f.Store.ReadAssetsAsync(account,f.Token);
+                var next=LocalAssetMutations.PlanChange(account,before,[],[new(EquipmentRepairTests.Template(20),1,new(123,10))],new());
+                using(var write=await f.Store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,f.Token))write.Commit();
+                await f.Store.ReleaseOwnerAsync(seedOwner.Id,f.Token);
+            }
             if(!network){await f.EnterOwner();await Ready(f,mode);}
             return new(f,clock,()=>commerce!);
         }
@@ -86,7 +113,7 @@ internal static class OculusCommerceTests
         Check.Equal(LocalDungeonStatus.EntryStarted,((LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonEnterCommand(dungeon,true,0){Difficulty=4},f.Token)).Outcome!).Result);
         Check.Equal(LocalDungeonStatus.Loaded,((LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonLoadedCommand(),f.Token)).Outcome!).Result);
     }
-    private static async Task KillRescue(OculusPartyTests.Fixture f)
+    internal static async Task KillRescue(OculusPartyTests.Fixture f)
     {
         var run=Run(f);var body=RescueDeath(run,f.Account.Selected!.Id);
         uint actor=BinaryPrimitives.ReadUInt32LittleEndian(body);
@@ -94,7 +121,7 @@ internal static class OculusCommerceTests
         Check.Equal(LocalDungeonCombatStatus.Accepted,result.Result);Check.True(result.Apply);
         Check.True(!result.Run.DungeonCleared&&!result.Run.ClearedRooms.Contains((0,0)));
     }
-    private static byte[] RescueDeath(LocalDungeonState run,ushort character)
+    internal static byte[] RescueDeath(LocalDungeonState run,ushort character)
     {
         int index=Enumerable.Range(0,run.Room!.Monsters.Length).Single(index=>run.Room.Monsters[index].Code==70);
         ushort actor=checked((ushort)(LocalDungeonNavigation.ActorBase(run)+index));byte[] body=new byte[88];
@@ -131,6 +158,28 @@ internal static class OculusCommerceTests
             // Independent cold store sees the original UID, fee and expiry.
             var cold=new Serve100.Infrastructure.Storage.SqliteStateStore(f.Database);
             Same(bought.Assets,await cold.ReadAssetsAsync(f.Account,f.Token));
+        }
+    }
+
+    private static async Task StatPurchases()
+    {
+        foreach(ushort mode in new ushort[]{2,6})
+        {
+            await using var fixture=await Create(mode);var f=fixture.Inner;await KillRescue(f);
+            ushort sequence=850;
+            foreach(var product in PotionTests.OculusStatCases.Where(row=>(row.Id>=400000000)==(mode==2)))
+            {
+                var before=await Assets(f);var request=Buy(mode,sequence++,1) with {Template=product.Id};
+                var result=await Execute(f,request);Check.Equal(LocalCommerceStatus.Bought,result.Result);
+                var after=result.Assets!;Check.Equal(before.Gold-5000,after.Gold);
+                var item=after.Items.Single(row=>row.Template.TemplateId==product.Id);
+                Check.Equal(1U,item.Count);Check.True(item.InstanceId!=Guid.Empty);Check.Equal(5U,item.Template.StackLimit);
+                Check.Equal(product.Minimum,item.Template.MinimumLevel);Check.Equal((byte)4,item.Template.WeeklyDeletionDay!.Value);
+                Check.Equal(Boundary.ToUnixTimeSeconds(),item.Attributes.ExpiresAt!.Value);
+                Check.Equal(Boundary.ToUnixTimeSeconds(),(long)BinaryPrimitives.ReadInt32LittleEndian(item.Raw119.AsSpan(56,4)));
+                Check.Equal(LocalCommerceStatus.Replayed,(await Execute(f,request)).Result);Same(after,await Assets(f));
+                var cold=new Serve100.Infrastructure.Storage.SqliteStateStore(f.Database);Same(after,await cold.ReadAssetsAsync(f.Account,f.Token));
+            }
         }
     }
 

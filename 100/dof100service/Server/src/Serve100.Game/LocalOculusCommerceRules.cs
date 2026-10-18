@@ -10,6 +10,11 @@ public static class LocalOculusCommerceRules
     public static LocalDungeonRoom RequireRoom(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalChannelState? channel,LocalOculusState? party,LocalDungeonState? run,LocalTownRecovery? recovery,
         ILocalOculusCatalog catalog,long timestamp,long frequency)
+        =>RequireRoom(account,assets,channel,party,run,recovery,catalog,timestamp,frequency,out _);
+
+    internal static LocalDungeonRoom RequireRoom(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalChannelState? channel,LocalOculusState? party,LocalDungeonState? run,LocalTownRecovery? recovery,
+        ILocalOculusCatalog catalog,long timestamp,long frequency,out LocalDungeonRepairSource repairSource)
     {
         if(account.Phase!=LocalEntryPhase.TownReady||party?.Current(account,channel)!=true||party.Phase!=LocalOculusPhase.Running||party.Scenes is null
             ||party.Scenes.Parked is not null||party.Scenes.ResumeSelected||run?.Current(account)!=true
@@ -33,7 +38,7 @@ public static class LocalOculusCommerceRules
             .Where(value=>value.Monsters.Any(monster=>monster.Code==rescue)).ToArray();
         if(declared.Length!=1||declared[0].Monsters.Count(monster=>monster.Code==rescue)!=1)
             throw new InvalidDataException("Oculus merchant rescue requires one unambiguous original monster source");
-        LocalDungeonRoom? rescued=null;
+        LocalDungeonRoom? rescued=null;string? rescueKey=null;
         foreach(var source in LocalOculusSceneRules.Sources(party,run))
             foreach(var sourceRoom in LocalDungeonNavigation.OrderedRooms(source.Definition!))
                 for(int index=0;index<sourceRoom.Monsters.Length;index++)
@@ -43,7 +48,7 @@ public static class LocalOculusCommerceRules
                         if(!source.DeadActors.Contains(actor))continue;
                         _=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,source,sourceRoom,actor);
                         if(rescued is not null)throw new InvalidDataException("Oculus merchant rescue has repeated named deaths");
-                        rescued=sourceRoom;
+                        rescued=sourceRoom;rescueKey=LocalDungeonCombatRules.DeathKey(source,sourceRoom,actor);
                     }
         if(rescued is null)throw new InvalidDataException("Oculus merchant has not been formally rescued in this challenge");
         // Native K flag1 admits another quadrant, or UI8 at the rescue cell.
@@ -51,6 +56,8 @@ public static class LocalOculusCommerceRules
         if(new LocalOculusGridPosition(rescued.X,rescued.Y).Floor==new LocalOculusGridPosition(room.X,room.Y).Floor
             &&(rescued.X!=room.X||rescued.Y!=room.Y))
             throw new InvalidDataException("Oculus merchant is absent from another room in its rescue quadrant");
+        repairSource=new(run.RunId,run.Definition!.Id,mode.Mode,mode.SourceHash,run.Definition.ResourceHash,
+            party.Scenes.Generation,room.X,room.Y,mode.Rules.ShopNpcId,rescueKey!);
         return room;
     }
 }

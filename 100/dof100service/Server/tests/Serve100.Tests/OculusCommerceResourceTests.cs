@@ -15,18 +15,20 @@ internal static class OculusCommerceResourceTests
          (100002669,100000277,100000075,10312870)];
     private static readonly uint[] NormalProducts=[10312869,10312870,10313330,10313331,10313949,10313638];
     private static readonly uint[] GuideProducts=[490015879,490015880,490015881,490015882,490015883];
+    private static uint[] Supported(bool guide)=>guide?[490015880,490015881,490015882,490015883]:[10312870,10313330,10313331,10313949];
     private static LocalCharacter Character=>TownRouteCatalogTests.Character(100) with {Town=38,Area=0};
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Oculus commerce synthetic exact actual dungeon NPC shop edges expose only the two recovery products",Products);
+        yield return("Oculus commerce synthetic exact actual dungeon NPC shop edges expose only two recovery and six native stat products",Products);
         yield return("Oculus commerce wrong actual mode NPC shop and undeclared room cannot use static NPC placement",BindingsAndRooms);
         yield return("Oculus commerce exact item role dungeon click flag shop owner type and closed product grammar fail closed",ResourceFields);
         yield return("Oculus commerce PVF gold prices stay authoritative and unsupported prices products and material costs remain closed",Prices);
         yield return("Oculus commerce missing optional resources preserve old synthetic town catalogs and the independent other merchant",MissingResources);
+        yield return("Oculus commerce native stat offers require their complete exact resource effect and keep other products available",StatProducts);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Oculus PVF binds both Nayu shops to three actual modes and only the supported recovery offers",ActualResources);}
+    {yield return("Actual Oculus PVF binds both Nayu shops to three actual modes and exactly eight supported potion offers",ActualResources);}
 
     private static Task Products()
     {
@@ -35,19 +37,21 @@ internal static class OculusCommerceResourceTests
         {
             var dungeon=Dungeon(binding.Dungeon);var room=dungeon.Start;
             Check.True(room.NpcTemplates.IsEmpty);
+            uint[] supported=Supported(binding.Npc==400001123);
+            foreach(uint id in supported)
             for(byte job=0;job<16;job++)
             {
-                var offer=catalog.ResolveDungeonNpc(Character with {Job=job},dungeon,room,binding.Npc,binding.Shop,binding.Recovery);
-                Check.Equal(binding.Recovery,offer.TemplateId);Check.Equal(5000U,offer.UnitPrice);
+                var offer=catalog.ResolveDungeonNpc(Character with {Job=job},dungeon,room,binding.Npc,binding.Shop,id);
+                Check.Equal(id,offer.TemplateId);Check.Equal(5000U,offer.UnitPrice);
                 Check.True(!offer.Equipment&&offer.Materials.IsEmpty);
             }
-            foreach(uint id in NormalProducts.Concat(GuideProducts).Where(id=>id!=binding.Recovery))
+            foreach(uint id in NormalProducts.Concat(GuideProducts).Except(supported))
                 Check.Throws<InvalidDataException>(()=>catalog.ResolveDungeonNpc(Character,dungeon,room,binding.Npc,binding.Shop,id));
             Check.Throws<InvalidDataException>(()=>catalog.RequireNpc(Character,binding.Npc));
             Check.Throws<InvalidDataException>(()=>catalog.RequireSale(Character,binding.Npc,binding.Shop));
         }
-        Check.True(catalog.TemplateIds.Contains(10312870U)&&catalog.TemplateIds.Contains(490015880U));
-        Check.True(!NormalProducts.Concat(GuideProducts).Except(new uint[]{10312870,490015880}).Any(id=>catalog.TemplateIds.Contains(id)));
+        Check.True(Supported(false).Concat(Supported(true)).All(id=>catalog.TemplateIds.Contains(id)));
+        Check.True(!NormalProducts.Concat(GuideProducts).Except(Supported(false).Concat(Supported(true))).Any(id=>catalog.TemplateIds.Contains(id)));
         // Existing town commerce still follows its original role and job list.
         Check.Equal(5U,catalog.ResolveNpc(Character,1,2,10).UnitPrice);
         return Task.CompletedTask;
@@ -181,20 +185,54 @@ internal static class OculusCommerceResourceTests
         using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         var modes=new LocalOculusCatalog(resources);Check.Equal(3,modes.Prepare());
         var catalog=new LocalCommerceCatalog(resources);catalog.Prepare();
-        var items=new LocalPvfItemTemplates(resources);items.Prepare([10312870U,490015880U]);
+        var items=new LocalPvfItemTemplates(resources);items.Prepare(Supported(false).Concat(Supported(true)));
         foreach(var (mode,binding) in new[]{((ushort)0,Bindings[0]),((ushort)2,Bindings[1]),((ushort)6,Bindings[2])})
         {
             var definition=modes.Get(mode)!;Check.Equal(binding.Dungeon,definition.Dungeon.Id);Check.Equal(binding.Npc,definition.Rules.ShopNpcId);
             var room=definition.Dungeon.Start;
-            var offer=catalog.ResolveDungeonNpc(Character,definition.Dungeon,room,binding.Npc,binding.Shop,binding.Recovery);
-            Check.Equal(5000U,offer.UnitPrice);Check.True(!offer.Equipment&&offer.Materials.IsEmpty);
-            var template=items.Get(binding.Recovery)!;Check.True(template.PvfGiftItem);Check.Equal(5U,template.StackLimit);
-            Check.Equal((byte)4,template.WeeklyDeletionDay!.Value);
-            Check.True(items.GetPotion(binding.Recovery)!.Dungeons.Contains(binding.Dungeon));
-            foreach(uint id in (mode==2?GuideProducts:NormalProducts).Where(id=>id!=binding.Recovery))
+            foreach(uint id in Supported(mode==2))
+            {
+                var offer=catalog.ResolveDungeonNpc(Character,definition.Dungeon,room,binding.Npc,binding.Shop,id);
+                Check.Equal(5000U,offer.UnitPrice);Check.True(!offer.Equipment&&offer.Materials.IsEmpty);
+                var template=items.Get(id)!;Check.True(template.PvfGiftItem);Check.Equal(5U,template.StackLimit);
+                Check.Equal((byte)4,template.WeeklyDeletionDay!.Value);
+                Check.True(items.GetPotion(id)!.Dungeons.Contains(binding.Dungeon));
+            }
+            foreach(uint id in NormalProducts.Concat(GuideProducts).Except(Supported(mode==2)))
                 Check.Throws<InvalidDataException>(()=>catalog.ResolveDungeonNpc(Character,definition.Dungeon,room,binding.Npc,binding.Shop,id));
             Check.Throws<InvalidDataException>(()=>catalog.RequireDungeonShop(Character,definition.Dungeon,room,
                 mode==2?100000277U:400001123U,mode==2?100000075U:400000105U));
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task StatProducts()
+    {
+        foreach(var row in PotionTests.OculusStatCases)
+        {
+            bool guide=row.Id>=400000000;var binding=Bindings[guide?1:0];var dungeon=Dungeon(binding.Dungeon);string item=ItemPath(row.Id);
+            var priced=Fixture((texts,_)=>texts[item]=texts[item].Replace("[price]\n5000","[price]\n6200",StringComparison.Ordinal));
+            Check.Equal(6200U,priced.ResolveDungeonNpc(Character,dungeon,dungeon.Start,binding.Npc,binding.Shop,row.Id).UnitPrice);
+            foreach(var change in new Action<Dictionary<string,string>,Dictionary<string,IReadOnlyDictionary<long,string>>>[]
+            {
+                (texts,_)=>texts[item]=texts[item].Replace("`+`","`%`",StringComparison.Ordinal),
+                (texts,_)=>texts[item]=texts[item].Replace("[/stat change]\n","",StringComparison.Ordinal),
+                (texts,_)=>texts[item]=texts[item].Replace(" `myself`"," `party`",StringComparison.Ordinal),
+                (texts,_)=>texts[item]=texts[item].Replace("[weekly delete item]\n4","[weekly delete item]\n6",StringComparison.Ordinal),
+                (texts,_)=>texts[item]=row.Id==490015883?texts[item]+"[impossible contents]\n`ban redeemitem`\n[/impossible contents]\n"
+                    :texts[item].Replace("[impossible contents]\n`ban redeemitem`\n[/impossible contents]\n","",StringComparison.Ordinal),
+                (texts,_)=>texts[item]+="[purchase limit]\n1\n",(texts,_)=>texts[item]+="[price]\n5000\n",
+                (texts,_)=>texts[item]=texts[item].Replace("[price]\n5000","[price]\n0",StringComparison.Ordinal),
+                (_,indices)=>((Dictionary<long,string>)indices["equipment"])[row.Id]=item,
+                (texts,_)=>texts.Remove(item),(_,indices)=>((Dictionary<long,string>)indices["stackable"]).Remove(row.Id)
+            })
+            {
+                var catalog=Fixture(change);catalog.RequireDungeonShop(Character,dungeon,dungeon.Start,binding.Npc,binding.Shop);
+                Check.Throws<InvalidDataException>(()=>catalog.ResolveDungeonNpc(Character,dungeon,dungeon.Start,binding.Npc,binding.Shop,row.Id));
+                Check.True(!catalog.TemplateIds.Contains(row.Id));
+                foreach(uint other in Supported(guide).Where(id=>id!=row.Id))
+                    Check.Equal(5000U,catalog.ResolveDungeonNpc(Character,dungeon,dungeon.Start,binding.Npc,binding.Shop,other).UnitPrice);
+            }
         }
         return Task.CompletedTask;
     }
@@ -226,7 +264,8 @@ internal static class OculusCommerceResourceTests
                 }
                 texts[ItemPath(binding.Recovery)]+="[attach type]\n`[account]`\n[stack limit]\n5\n[weekly delete item]\n4\n"
                     +"[hp recovery]\n`%` 30 500 `myself`\n[mp recovery]\n`%` 30 500 `myself`\n";
-                texts[ItemPath(guide?490015881U:10313330U)]+="[purchase limit]\n1\n";
+                foreach(var row in PotionTests.OculusStatCases.Where(row=>(row.Id>=400000000)==guide))
+                    texts[ItemPath(row.Id)]=PotionTests.OculusStatText(row.Id);
             }
             change?.Invoke(texts,indices);
         });

@@ -73,21 +73,28 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         try
         {
             var dungeonRoom=town||oculusScene?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && ((!oculusScene&&dungeonRoom is null) || commerce is not (LocalNpcBuyCommand or LocalSellCommand)))
+            if(!town && ((!oculusScene&&dungeonRoom is null)
+                ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
-            if(commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+            if(!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
             if(commerce is LocalEquipmentRepairCommand repairInput)
-            {LocalEquipmentRepairRules.RequireRequest(repairInput);catalog.RequireRepair(account.Selected!,repairInput.Npc);}
+            {LocalEquipmentRepairRules.RequireRequest(repairInput);if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);}
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
+            ILocalCommerceCatalog repairCatalog=catalog;
             if(oculusScene)
+            {
                 dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
                     context.Snapshot.Get<LocalOculusState>(),run,recovery,
                     oculus??throw new InvalidDataException("Oculus merchant scene rules are unavailable"),_time.GetTimestamp(),_time.TimestampFrequency);
+                if(commerce is LocalEquipmentRepairCommand)
+                    repairCatalog=new LocalOculusRepairCatalog(catalog,account,before,context.Snapshot.Get<LocalChannelState>(),
+                        context.Snapshot.Get<LocalOculusState>(),run,recovery,oculus,_time);
+            }
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
-            if(dungeonRoom is not null)
+            if(dungeonRoom is not null&&commerce is not LocalEquipmentRepairCommand)
             {
                 var (npc,shop)=commerce switch
                 {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
@@ -131,7 +138,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalInventoryDiscardCommand discard:
                     next=LocalInventoryDiscardRules.Plan(account,before,discard,templates);status=LocalCommerceStatus.InventoryDiscarded;break;
                 case LocalEquipmentRepairCommand repair:
-                    next=LocalEquipmentRepairRules.Plan(account,before,repair,catalog);status=LocalCommerceStatus.EquipmentRepaired;break;
+                    next=LocalEquipmentRepairRules.Plan(account,before,repair,repairCatalog);status=LocalCommerceStatus.EquipmentRepaired;break;
                 case LocalGoldExpansionCommand expansion:
                     if(before.Gold<LocalGoldExpansionRules.Cost)
                         return Failure(LocalCommerceStatus.Rejected,"Insufficient gold for gold expansion",1);
@@ -216,9 +223,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
                         npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
                     }
-                    else if(offer.TemplateId is 10312870 or 490015880)
+                    else if(offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949
+                        or 490015880 or 490015881 or 490015882 or 490015883)
                     {
-                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId==10312870;
+                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949;
                         if(dungeonRoom is null||buy.Template!=offer.TemplateId||offer.Equipment
                             ||buy.Npc!=(normal?100000277u:400001123u)||buy.Shop!=(normal?100000075u:400000105u)
                             ||(normal?run!.Definition!.Id is not (100000007 or 100002669):run!.Definition!.Id!=400000389)
@@ -346,7 +354,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
             var write=commerce is LocalEquipmentRepairCommand
-                ?await store.PrepareEquipmentRepairAsync(account,before,next,catalog,token)
+                ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits));}catch{write.Dispose();throw;}

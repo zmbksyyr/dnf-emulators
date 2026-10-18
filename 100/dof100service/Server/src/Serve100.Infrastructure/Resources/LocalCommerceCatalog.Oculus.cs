@@ -11,10 +11,10 @@ public sealed partial class LocalCommerceCatalog
 
     private void PrepareOculusMerchants(HashSet<uint> supported)
     {
-        Prepare(100000277,100000075,10312870,[100000007,100002669]);
-        Prepare(400001123,400000105,490015880,[400000389]);
+        Prepare(100000277,100000075,[10312870,10313330,10313331,10313949],[100000007,100002669]);
+        Prepare(400001123,400000105,[490015880,490015881,490015882,490015883],[400000389]);
 
-        void Prepare(uint npc,uint shop,uint recovery,uint[] dungeons)
+        void Prepare(uint npc,uint shop,uint[] supportedProducts,uint[] dungeons)
         {
             string? npcPath=_resources.OptionalIndex("npc").GetValueOrDefault((long)npc);
             string? shopPath=_resources.OptionalIndex("itemshop").GetValueOrDefault((long)shop);
@@ -41,17 +41,26 @@ public sealed partial class LocalCommerceCatalog
                     ||new[]{2,4,5}.Any(index=>fields[index].Value.Length!=0)
                     ||fields.Count==7&&!fields[6].Name.Equals("message",StringComparison.OrdinalIgnoreCase))return;
                 // Validate every job's closed shop grammar before publishing any
-                // edge. Unsupported buffs and daily-limited powder stay absent.
+                // edge. Attack enhancement and daily-limited powder stay absent.
                 var products=Enumerable.Range(0,16).Select(job=>LocalPvfNpcShopCatalog.ParseProducts(shopText,job)).ToArray();
                 foreach(uint dungeon in dungeons)_oculusDungeonShops.Add((dungeon,npc,shop));
-                string? itemPath=_resources.OptionalIndex("stackable").GetValueOrDefault((long)recovery);
-                if(itemPath is null||_resources.OptionalIndex("equipment").ContainsKey(recovery))return;
-                string? definition=_resources.OptionalText(itemPath);
-                if(definition is null)return;
-                var offer=LocalPvfNpcShopCatalog.DungeonOffer(recovery,definition,false);
-                for(byte job=0;job<16;job++)
-                    if(products[job].Contains(recovery))
-                    {_dungeonNpc[(npc,shop,job,recovery)]=offer;supported.Add(recovery);}
+                foreach(uint item in supportedProducts)
+                {
+                    string? itemPath=_resources.OptionalIndex("stackable").GetValueOrDefault((long)item);
+                    if(itemPath is null||_resources.OptionalIndex("equipment").ContainsKey(item))continue;
+                    string? definition=_resources.OptionalText(itemPath);
+                    if(definition is null)continue;
+                    try
+                    {
+                        if(LocalPvfPotionCatalog.IsOculusStat(item))
+                            _=LocalPvfGiftItemTemplates.Parse(item,false,definition,_resources.Hash(itemPath));
+                        var offer=LocalPvfNpcShopCatalog.DungeonOffer(item,definition,false);
+                        for(byte job=0;job<16;job++)
+                            if(products[job].Contains(item))
+                            {_dungeonNpc[(npc,shop,job,item)]=offer;supported.Add(item);}
+                    }
+                    catch(InvalidDataException){/* One unavailable product does not hide the other matched offers. */}
+                }
             }
             catch(InvalidDataException){/* Unmatched fields/products remain unavailable. */}
         }
