@@ -72,6 +72,7 @@ public static class LocalOculusEntryRules
             ||assets.Receipts.ContainsKey(RunKey(run.RunId)))
             throw new InvalidDataException("Oculus entry lacks its unchanged armed party, prepared dungeon or fresh run identity");
         var ledger=ReadLedger(assets);var counts=ledger.Counts(now);
+        LocalOculusGuideBindingRules.EnsureCanEnter(assets,party.Mode,counts.Week);
         if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
             throw new InvalidDataException("Oculus shared daily or weekly entry limit is exhausted");
         var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
@@ -88,7 +89,8 @@ public static class LocalOculusEntryRules
         {DailyTicket=NextTicket(ledger.DayTickets,counts.Day),WeeklyTicket=NextTicket(ledger.WeekTickets,counts.Week)};
         string input=JsonSerializer.Serialize(receipt);
         var next=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new(RunKey(run.RunId),input,Result));
-        next=next with {Receipts=next.Receipts.Add(DayKey(receipt.Day,receipt.DailyTicket),new(DayKey(receipt.Day,receipt.DailyTicket),input,Result))
+        next=next with {OculusGuideBindings=LocalOculusGuideBindingRules.Plan(assets,receipt),
+            Receipts=next.Receipts.Add(DayKey(receipt.Day,receipt.DailyTicket),new(DayKey(receipt.Day,receipt.DailyTicket),input,Result))
             .Add(WeekKey(receipt.Week,receipt.WeeklyTicket),new(WeekKey(receipt.Week,receipt.WeeklyTicket),input,Result))};
         return new(nextCharacter,next,receipt,new(counts.Day,counts.Week,receipt.DailyOrdinal,receipt.WeeklyOrdinal));
     }

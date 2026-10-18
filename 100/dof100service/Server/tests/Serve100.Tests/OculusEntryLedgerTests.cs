@@ -58,6 +58,25 @@ internal static class OculusEntryLedgerTests
             write.Commit();Account=write.ProposedAccount;Assets=write.ProposedAssets;
         }
         public Task Save(LocalOculusEntryEndPlan plan)=>Save(Account.Selected!,plan.Assets);
+        public async Task SeedHistorical(LocalCharacter character,LocalAssetsSnapshot next,LocalOculusEntryReceipt entry)
+        {
+            // Historical-owner admissions are storage fixtures, not legal new
+            // gameplay writes. Preserve their literal JSON and seed the account
+            // binding that the v14 migration would backfill.
+            long revision=checked(Assets.Revision+1);
+            var receipts=next.Receipts.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Revision=revision});
+            using(var db=OculusPartyTests.Database(Inner.Database))using(var command=db.CreateCommand())
+            {
+                command.CommandText="UPDATE local_entry_characters SET revision=$revision,receipts_json=$receipts,gameplay_json=$profile WHERE id=$id;"
+                    +"UPDATE local_entry_accounts SET oculus_guide_bindings_json=$bindings WHERE account='local';";
+                command.Parameters.AddWithValue("$revision",revision);command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));
+                command.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(character.Gameplay));command.Parameters.AddWithValue("$id",character.Id);
+                command.Parameters.AddWithValue("$bindings",JsonSerializer.Serialize(new[]{new LocalOculusGuideBinding(entry.Week,entry.CharacterId,JsonSerializer.Serialize(entry),true)}));
+                command.ExecuteNonQuery();
+            }
+            Account=await Inner.Store.ReadLocalEntryAsync(Account.OwnerGuid,Account.Epoch,Inner.Token);
+            Assets=await Inner.Store.ReadAssetsAsync(Account,Inner.Token);
+        }
         public async Task Cold()
         {
             var store=new SqliteStateStore(Inner.Database);
@@ -166,7 +185,9 @@ internal static class OculusEntryLedgerTests
         seed=seed with {Receipts=seed.Receipts.Add("oculus-entry:day:100000007:20261018:1",run with {Key="oculus-entry:day:100000007:20261018:1"})
             .Add("oculus-entry:week:100000007:20261015:1",run with {Key="oculus-entry:week:100000007:20261015:1"})};
         var character=f.Account.Selected!;
-        await f.Save(character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with {Fatigue=126}}},seed);
+        character=character with {Gameplay=character.Gameplay with {Progression=character.Gameplay.Progression with {Fatigue=126}}};
+        await Check.ThrowsAsync<InvalidDataException>(()=>f.Save(character,seed));
+        await f.SeedHistorical(character,seed,legacy);
         var golden=f.Assets.Receipts[run.Key];Counts(f.Assets,At(18),20261018,20261015,1,1);
         var blocked=f.Fresh();Check.Throws<InvalidDataException>(()=>LocalOculusEntryRules.Plan(f.Account,f.Assets,blocked.Party,blocked.Mode,blocked.Run,At(18)));
         var attempt=await f.Admit(At(19),6);Check.Equal(1L,attempt.Receipt.DailyTicket);Check.Equal(2L,attempt.Receipt.WeeklyTicket);

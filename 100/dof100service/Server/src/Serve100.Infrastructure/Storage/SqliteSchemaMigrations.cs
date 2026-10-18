@@ -137,7 +137,8 @@ internal static partial class SqliteSchemaMigrations
                     WHERE instance_id=OLD.instance_id AND location=3 AND slot=12;
                 END;
                 """),
-             Sql(13, "保存命运兑换永久回执", FateExchangeSql)])
+             Sql(13, "保存命运兑换永久回执", FateExchangeSql),
+             new(14, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

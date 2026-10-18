@@ -294,7 +294,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
-    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null) : ICommandExecutor
+    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -433,7 +433,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             {
                 bossDrop=LocalOculusBossDropRules.Plan(account,assets,context.Snapshot.Get<LocalChannelState>(),
                     context.Snapshot.Get<LocalOculusState>(),oculus,run,room,actor,monster,
-                    questItems??(_=>null),_time.GetUtcNow(),dropHash,rewards.Length,oculusRandom);
+                    questItems??(_=>null),_time.GetUtcNow(),dropHash,rewards.Length,oculusRandom,oculusEquipment);
             }
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
             if(bossDrop is not null){rewards=rewards.AddRange(bossDrop.Rewards);dropHash=bossDrop.Hash;}

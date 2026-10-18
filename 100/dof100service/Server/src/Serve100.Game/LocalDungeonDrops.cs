@@ -6,6 +6,8 @@ namespace Serve100.Game;
 
 public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Template=null,uint QualitySeed=0,ushort Durability=0)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalMythologyState? Mythology {get;init;}
     // Zero retains the original one-item receipt grammar. Explicit counts are
     // currently limited to the qualified Oculus material policy below.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -71,7 +73,7 @@ public static class LocalDungeonDropRules
                 throw new InvalidDataException("Awakening seal ground row must contain one ordinary material");
             return;
         }
-        if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)
+        if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)||!LocalMythologyRules.Valid(template,reward.Mythology)
             || template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
             || reward.Durability>template.MaximumDurability
             || reward.QualitySeed is 0 or >=999999999)
@@ -194,7 +196,8 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
-                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability))]:[];
+                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability){Mythology=drop.Reward.Mythology},
+                    LocalMythologyRules.Raw(drop.Reward.Mythology))]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));

@@ -140,6 +140,9 @@ public static class Program
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton<ILocalOculusRewardCatalog>(sp=>sp.GetRequiredService<LocalOculusRewardCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalOculusBossEquipmentCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                    sp.GetRequiredService<LocalPvfItemTemplates>(),gameplay.OculusEpicChancePerMillion,gameplay.OculusMythicChancePerMillion));
+                builder.Services.AddSingleton<ILocalOculusBossEquipmentCatalog>(sp=>sp.GetRequiredService<LocalOculusBossEquipmentCatalog>());
                 if(gameplay.ClientDelegatedCombatEnabled)
                 {
                     builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ExperienceMultiplier));
@@ -203,7 +206,8 @@ public static class Program
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentSpecialRewardCatalog>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalGhentPremiumCardRewardCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusRewardCatalog>() : null));
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusRewardCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusBossEquipmentCatalog>() : null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -301,7 +305,8 @@ public static class Program
         {
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
-                services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>());
+                services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
+                oculusEquipment:services.GetRequiredService<ILocalOculusBossEquipmentCatalog>());
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor);
@@ -353,7 +358,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
     LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
     LocalGhentPremiumCardRewardCatalog? ghentPremium=null,LocalOculusCatalog? oculus=null,
-    LocalOculusRewardCatalog? oculusRewards=null) : IHostedService
+    LocalOculusRewardCatalog? oculusRewards=null,LocalOculusBossEquipmentCatalog? oculusEquipment=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -383,6 +388,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 LocalDungeonDropRules.ValidateReward(new(0,bossMaterial){StackCount=23});
                 log.LogInformation("LocalOculusBossMaterialPrepared Template={Template} Rounds=2 WeeklyLimit=1 Policy={Policy} ClientUI=NOT_OBSERVED",
                     bossMaterial.TemplateId,LocalOculusBossDropRules.Policy);
+                if(oculusEquipment is not null)
+                    log.LogInformation("LocalOculusBossEquipmentPrepared Templates={Count} Policy={Policy} CatalogHash={Hash} ClientUI=NOT_OBSERVED",
+                        oculusEquipment.Prepare(),LocalOculusBossEquipmentRules.Policy,oculusEquipment.Hash);
                 if(oculusRewards is not null)
                     log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
             }

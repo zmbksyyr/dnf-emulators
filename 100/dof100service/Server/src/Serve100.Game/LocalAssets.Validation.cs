@@ -166,9 +166,10 @@ public static partial class LocalAssetsRules
             || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
+            || !LocalOculusGuideBindingRules.Same(actual,planned)
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove)return false;
         bool shared=before.Cera!=planned.Cera || before.AccountCargoCapacity!=planned.AccountCargoCapacity
-            || !LocalItemRules.SameCashPurchases(before,planned)
+            || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
         var grants=LocalAssetMutations.Granted(before,actual);

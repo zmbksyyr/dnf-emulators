@@ -373,6 +373,7 @@ internal static partial class OculusPartyTests
         public ILocalOculusRewardCatalog? Rewards {get;set;}
         public Func<uint,LocalItemTemplate?>? BossDropItems {get;set;}
         public Func<uint,uint>? BossDropRandom {get;set;}
+        public ILocalOculusBossEquipmentCatalog? BossEquipment {get;set;}
         public Func<ICommandExecutor,ICommandExecutor>? WrapGameplay {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
@@ -450,7 +451,7 @@ internal static partial class OculusPartyTests
                 entry=new LocalDungeonCombatExecutor(Store,new LocalGameplayRulesTests.QuestCatalog(),
                     new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),entry,true,
                     questItems:BossDropItems,oculus:BossDropItems is null?null:Catalog,
-                    timeProvider:new FixtureClock(this),oculusRandom:BossDropRandom);
+                    timeProvider:new FixtureClock(this),oculusRandom:BossDropRandom,oculusEquipment:BossEquipment);
                 entry=new LocalDungeonPickupExecutor(Store,entry);
                 entry=new LocalDungeonSettlementExecutor(Store,SettlementStore??Store,entry,timeProvider:new FixtureClock(this),oculus:Catalog,oculusRewards:Rewards);
             }
@@ -468,10 +469,10 @@ internal static partial class OculusPartyTests
         }
         private sealed class FixtureClock(Fixture fixture):TimeProvider
         {public override DateTimeOffset GetUtcNow()=>fixture.Clock;}
-        public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus)
+        public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus,byte slot=0)
         {
             var owner=NewOwner();await Entry(owner,new LocalLoginCommand(kind),LocalEntryStatus.LoggedIn);
-            await Entry(owner,new LocalSelectCommand(0),LocalEntryStatus.Selected);
+            await Entry(owner,new LocalSelectCommand(slot),LocalEntryStatus.Selected);
             bool duel=kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
             await Entry(owner,new LocalTownSyncCommand(),duel?LocalEntryStatus.DuelLoading:
                 kind==LocalChannelKind.Oculus?LocalEntryStatus.OculusLoading:LocalEntryStatus.TownLoading);

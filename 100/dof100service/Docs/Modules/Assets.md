@@ -4,6 +4,10 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
+## 神话装备变体
+
+洞察Boss获取的100级神话另保存EQU有序词条的实际变体键，来源见[洞察奖励](Dungeon.md#洞察之眼资源与接入边界)。模板冻结词条来源hash及3／4个有效位置，typed实例保存完整五字节，Raw119的114～118与之严格一致；未知、丢失或冲突状态拒绝创建／读取，不丢弃词条冒充普通装备。新UID仍在原拾取事务内分配，移动、保存及重连保留完整状态。旧模板没有新字段时不重新解释或重算旧资产；本次只生成本版PVF声明的词条，不接入词条重洗功能。实际客户端显示仍待用户验收。
+
 ## 消耗品快捷栏
 
 list0的3～8是六个原生消耗品快捷格，与65～120消耗品背包共用真实物品实例。此前只按模板背包起止格检查位置，导致客户端将65号以后的物品交换到空快捷格时被误报为容量不足。当前对已支持的普通消耗品开放这六格，沿原op19、单owner及prepared资产事务执行整堆移动、交换、拆分和合并；保留数量、UID、属性、核心与detail，不建立快捷栏副本或复制道具。锁定、到期、材料/装备/任务、特殊盒与期限物品，以及有独立使用合同的无限通讯器不因本规则获得快捷格资格。

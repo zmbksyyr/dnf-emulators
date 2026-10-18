@@ -23,6 +23,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Coin { get; init; }
     public long Cera { get; init; }
     public long AccountRevision { get; init; }
+    public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
@@ -83,6 +84,7 @@ public static partial class LocalAssetsRules
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
+        LocalOculusGuideBindingRules.Validate(assets.OculusGuideBindings);
         if(assets.PendingExchange is not null || !LocalFateExchangeRules.Same(assets.Exchange,account.Exchange))
             throw new InvalidDataException("Assets and account exchange facts disagree");
         if(!assets.Current(account) || assets.Weapons.IsDefault || assets.Weapons.Length>721)

@@ -14,18 +14,22 @@ public sealed record LocalOculusBossDropProof(string Policy,long Week,DateTimeOf
     // Keep the original two-stack receipt JSON unchanged when read back.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public byte WeeklyOrdinal {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte WeeklyLimit {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalOculusBossEquipmentPlan? Equipment {get;init;}
 }
 public sealed record LocalOculusBossDropPlan(LocalOculusBossDropProof Proof,
     ImmutableArray<LocalDungeonDropReward> Rewards,string Hash);
 
-/// <summary>User-directed per-entry ground reward, with uniform quantity draws.
+/// <summary>PVF weekly Boss allowance and double rewards, with uniform quantity draws.
 /// The Boss allowance is distinct from the PVF free-card claim.</summary>
 public static class LocalOculusBossDropRules
 {
     public const uint TimeGuideStone=10312874;
-    public const string Policy="OculusBossTimeGuide/user-per-entry-uniform23-28;weekly-two;ground-max-five;stable-sha256-rejection/v2";
+    public const string Policy="OculusBossTimeGuide/PVF-weekly-limit;two-rounds;ground-max-five;stable-sha256-rejection/v3";
     private const string LegacyPolicy="OculusBossTimeGuide/CN20210914;user-authorized-uniform23-28;two-rounds;stable-sha256-rejection/v1";
-    private const byte WeeklyLimit=2;
+    private const string PreviousPolicy="OculusBossTimeGuide/user-per-entry-uniform23-28;weekly-two;ground-max-five;stable-sha256-rejection/v2";
     private const string Prefix="oculus-boss-reward:week:100000007:";
     public static string Key(long week)=>Prefix+week.ToString(CultureInfo.InvariantCulture);
     public static string Key(long week,byte ordinal)=>Key(week)+":"+ordinal.ToString(CultureInfo.InvariantCulture);
@@ -33,7 +37,7 @@ public static class LocalOculusBossDropRules
 
     // The larger range remains readable only for the historical v1 policy;
     // current death proofs require the exact <=5 split of one total quantity.
-    public static bool IsReward(LocalDungeonDropReward reward)=>reward is {Gold:0,QualitySeed:0,Durability:0,StackCount:>=1 and <=5 or >=23 and <=28}
+    public static bool IsReward(LocalDungeonDropReward reward)=>reward is {Gold:0,QualitySeed:0,Durability:0,Mythology:null,StackCount:>=1 and <=5 or >=23 and <=28}
         &&reward.Template is {TemplateId:TimeGuideStone,Kind:LocalItemKind.Stackable,FirstBagSlot:121,LastBagSlot:176,
             MinimumLevel:1,UsableJobs:ushort.MaxValue,CashPackage:false,CashPackageReward:false,PvfGiftItem:false,
             AccountCommonInventory:false,FateCollection:false,ResourceExpiration:null,StackLimit:>=28} template
@@ -42,7 +46,7 @@ public static class LocalOculusBossDropRules
     public static LocalOculusBossDropPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
         LocalChannelState? channel,LocalOculusState? party,ILocalOculusCatalog catalog,LocalDungeonState run,
         LocalDungeonRoom room,ushort actor,LocalDungeonMonster monster,Func<uint,LocalItemTemplate?> items,
-        DateTimeOffset now,string baseHash,int firstDrop,Func<uint,uint>? random=null)
+        DateTimeOffset now,string baseHash,int firstDrop,Func<uint,uint>? random=null,ILocalOculusBossEquipmentCatalog? equipment=null)
     {
         // Other named encounters and unrelated dungeons never inherit this
         // dedicated final-Boss policy. Mode0 still needs its real entry party.
@@ -55,7 +59,7 @@ public static class LocalOculusBossDropRules
         if(monster.Code!=mode.Rules.BossMonsterId)return null;
         if(monster is not {Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:null}
             ||room.MapId!=mode.ClearMapId||room.X!=run.Definition.BossX||room.Y!=run.Definition.BossY
-            ||mode.SourceHash!=party.SourceHash)
+            ||mode.Rules.WeeklyBossRewardLimit is <1 or >127||mode.SourceHash!=party.SourceHash)
             throw new InvalidDataException("Oculus Boss reward differs from its prepared final encounter");
         int spawn=actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
         if(run.Phase!=LocalDungeonPhase.Ready||run.DungeonCleared||run.Room!=room||!run.InitializedRooms.Contains((room.X,room.Y))
@@ -72,19 +76,22 @@ public static class LocalOculusBossDropRules
         // crosses Thursday's reset. A new week is acquired by a new entry.
         long week=admitted.Week;
         byte used=ledger.Used.GetValueOrDefault(week);
-        if(used>=WeeklyLimit||ledger.Runs.Contains(run.RunId))return null;
+        if(used>=mode.Rules.WeeklyBossRewardLimit||ledger.Runs.Contains(run.RunId))return null;
         var template=items(TimeGuideStone)??throw new InvalidDataException("Time Guide Stone template is not prepared");
         uint Draw(int round)
         {
             if(random is null)return StableCount(run.RunId,actor,admitted.ModeHash,template.ResourceHash,round);
             uint value=random(6);return value<6?23+value:throw new InvalidDataException("Oculus quantity draw exceeds its exclusive bound");
         }
-        ImmutableArray<uint> rounds=[Draw(0)];
-        var rewards=Split(rounds[0]).Select(count=>new LocalDungeonDropReward(0,template){StackCount=count}).ToImmutableArray();
+        ImmutableArray<uint> rounds=[Draw(0),Draw(1)];
+        var rewards=rounds.SelectMany(count=>Split(count)).Select(count=>new LocalDungeonDropReward(0,template){StackCount=count}).ToImmutableArray();
         if(rewards.Any(reward=>!IsReward(reward)))throw new InvalidDataException("Oculus Boss material template or stack is unsupported");
+        var gear=equipment?.Plan(run.RunId,actor);
+        if(gear is not null){LocalOculusBossEquipmentRules.Validate(gear);if(gear.Reward is {} reward)rewards=rewards.Add(reward);}
         var proof=new LocalOculusBossDropProof(Policy,week,now.ToUniversalTime(),entry.Input,monster.Code,baseHash,firstDrop,rounds)
-            {WeeklyOrdinal=checked((byte)(used+1))};
-        return new(proof,rewards,Hash(Policy,baseHash,admitted.ModeHash,template.ResourceHash));
+            {WeeklyOrdinal=checked((byte)(used+1)),WeeklyLimit=checked((byte)mode.Rules.WeeklyBossRewardLimit),Equipment=gear};
+        string hash=Hash(Policy,baseHash,admitted.ModeHash,template.ResourceHash);
+        return new(proof,rewards,gear is null?hash:LocalAwakeningMaterialDropRules.CombineHash(hash,gear.Hash));
     }
 
     // Add a mirror of the complete death receipt to the same prepared asset
@@ -97,6 +104,8 @@ public static class LocalOculusBossDropRules
     {
         if(result.OculusBossPolicy is not {} proof)
         {
+            if(LocalOculusRewardRules.Supported(run.Definition!.Id)&&!result.Drops.IsEmpty)
+                throw new InvalidDataException("Oculus ground reward lacks its dedicated Boss qualification");
             if(result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
                 throw new InvalidDataException("Time Guide Stone ground reward lacks its Boss qualification");
             return result;
@@ -120,7 +129,6 @@ public static class LocalOculusBossDropRules
     private static Ledger ReadLedger(LocalAssetsSnapshot assets)
     {
         var ledger=new Ledger();var markers=new HashSet<string>(StringComparer.Ordinal);long revision=0,latest=0;
-        bool version2=false;
         foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
             &&pair.Value.Result.Contains("\"OculusBossPolicy\"",StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
         {
@@ -132,18 +140,17 @@ public static class LocalOculusBossDropRules
             string counter=Key(proof);
             byte used=ledger.Used.GetValueOrDefault(proof.Week);
             bool legacy=proof.Policy==LegacyPolicy;
+            byte limit=legacy?(byte)1:proof.Policy==PreviousPolicy?(byte)2:proof.WeeklyLimit;
             if(pair.Key!=deathKey||death.Key!=pair.Key||death.Revision<=revision||death.Revision>assets.Revision
                 ||!assets.Receipts.TryGetValue(counter,out var marker)||!SameReceipt(marker,death)||marker.Key!=counter
                 ||!markers.Add(counter)||!ledger.Runs.Add(input.RunId)
-                ||legacy&&(version2||used!=0||proof.WeeklyOrdinal!=0)
-                ||!legacy&&(proof.Policy!=Policy||used>=WeeklyLimit||proof.WeeklyOrdinal!=used+1)
+                ||legacy&&(used!=0||proof.WeeklyOrdinal!=0||proof.WeeklyLimit!=0)
+                ||!legacy&&(proof.Policy is not (Policy or PreviousPolicy)||limit is <1 or >127||used>=limit||proof.WeeklyOrdinal!=used+1)
                 ||JsonSerializer.Serialize(input)!=death.Input||JsonSerializer.Serialize(result)!=death.Result)
                 throw new InvalidDataException("Oculus Boss weekly marker differs from its unique complete committed death");
             ValidateProof(assets,input,result,death,latest);
-            // A legacy death already paid both weekly quantities. Preserve it
-            // and its pickups without allowing another payment in that week.
-            ledger.Used[proof.Week]=legacy?WeeklyLimit:proof.WeeklyOrdinal;
-            latest=Math.Max(latest,proof.Week);revision=death.Revision;version2|=!legacy;
+            ledger.Used[proof.Week]=legacy?(byte)1:proof.WeeklyOrdinal;
+            latest=Math.Max(latest,proof.Week);revision=death.Revision;
         }
         if(assets.Receipts.Keys.Any(key=>key.StartsWith(Prefix,StringComparison.Ordinal)&&!markers.Contains(key)))
             throw new InvalidDataException("Oculus Boss allowance has an orphan or unsupported weekly marker");
@@ -155,7 +162,7 @@ public static class LocalOculusBossDropRules
     {
         var proof=result.OculusBossPolicy??throw new InvalidDataException("Oculus Boss proof is absent");
         bool legacy=proof.Policy==LegacyPolicy;
-        int rounds=legacy?2:1;
+        int rounds=proof.Policy==PreviousPolicy?1:2;
         _=LocalOculusEntryRules.Periods(proof.ObservedAt);
         var entry=Parse<LocalOculusEntryReceipt>(proof.EntryInput);
         bool source=input.Source==LocalDungeonCombatRules.Source&&input.Version==LocalDungeonCombatRules.Version
@@ -169,7 +176,10 @@ public static class LocalOculusBossDropRules
             ||input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0)
             ||BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..])!=input.Character)
             throw new InvalidDataException("Oculus Boss death report changed its complete attributed source");
-        if(proof.Policy is not (Policy or LegacyPolicy)||!source||input.CleanupBossActor!=0||input.CompanionActor!=0||input.ScriptTerminal is not null
+        if(proof.Policy is not (Policy or LegacyPolicy or PreviousPolicy)
+            ||proof.Policy==PreviousPolicy&&proof.WeeklyLimit!=0
+            ||proof.Policy==Policy&&proof.WeeklyLimit is <1 or >127
+            ||!source||input.CleanupBossActor!=0||input.CompanionActor!=0||input.ScriptTerminal is not null
             ||input.Type!=3||input.Dummy||input.AiScriptIndex is not null||!input.BlocksRoom||input.Code!=proof.BossMonster
             ||input.Code==0||result.Actor!=input.Actor||input.Actor is <402 or ushort.MaxValue
             ||entry.Mode is not (0 or 2 or 6)||entry.Dungeon!=input.Dungeon||entry.RunId!=input.RunId
@@ -185,8 +195,14 @@ public static class LocalOculusBossDropRules
             ||(legacy?proof.Week!=Math.Max(latest,Math.Max(entry.Week,LocalOculusEntryRules.Periods(proof.ObservedAt).Week)):proof.Week!=entry.Week)
             ||result.Drops.IsDefault||result.Drops.Take(proof.FirstDrop).Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
             throw new InvalidDataException("Oculus Boss reward differs from its frozen admission, source or quantity policy");
-        var quantities=legacy?proof.Rounds:Split(proof.Rounds[0]);
-        if(result.Drops.Length!=proof.FirstDrop+quantities.Length)
+        var quantities=legacy?proof.Rounds:proof.Rounds.SelectMany(count=>Split(count)).ToImmutableArray();
+        var gear=proof.Equipment;
+        if(gear is not null)
+        {
+            if(proof.Policy!=Policy)throw new InvalidDataException("Historical Boss policy cannot carry a new equipment draw");
+            LocalOculusBossEquipmentRules.Validate(gear);
+        }
+        if(result.Drops.Length!=proof.FirstDrop+quantities.Length+(gear?.Reward is null?0:1))
             throw new InvalidDataException("Oculus Boss ground rows differ from the complete frozen quantity split");
         for(int i=0;i<quantities.Length;i++)
         {
@@ -197,8 +213,19 @@ public static class LocalOculusBossDropRules
                 ||drop.DeathKey!=death.Key||drop.SceneSlot is 0 or ushort.MaxValue)
                 throw new InvalidDataException("Oculus Boss round differs from its frozen ground material and quantity");
         }
-        if(result.Drops.Skip(proof.FirstDrop).Any(drop=>drop.Reward.Template!=result.Drops[^1].Reward.Template)
-            ||Hash(proof.Policy,proof.BaseHash,entry.ModeHash,result.Drops[^1].Reward.Template!.ResourceHash)!=result.DropRuleHash)
+        var material=result.Drops[proof.FirstDrop].Reward.Template!;
+        string hash=Hash(proof.Policy,proof.BaseHash,entry.ModeHash,material.ResourceHash);
+        if(gear is not null)hash=LocalAwakeningMaterialDropRules.CombineHash(hash,gear.Hash);
+        if(gear?.Reward is {} equipmentReward)
+        {
+            int index=proof.FirstDrop+quantities.Length;var drop=result.Drops[index];
+            if(drop.Reward!=equipmentReward||drop.ObjectKey!=LocalDungeonDropRules.ObjectKey(input.Actor,index)
+                ||drop.MonsterActor!=input.Actor||drop.OwnerActorKey!=input.Character||drop.RoomX!=input.RoomX||drop.RoomY!=input.RoomY
+                ||drop.DeathKey!=death.Key||drop.SceneSlot is 0 or ushort.MaxValue)
+                throw new InvalidDataException("Boss equipment differs from its frozen committed selection");
+        }
+        if(result.Drops.Skip(proof.FirstDrop).Take(quantities.Length).Any(drop=>drop.Reward.Template!=material)
+            ||hash!=result.DropRuleHash)
             throw new InvalidDataException("Oculus Boss reward changed its prepared material or rule provenance");
     }
 

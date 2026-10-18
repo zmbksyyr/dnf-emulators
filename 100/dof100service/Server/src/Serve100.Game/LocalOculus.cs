@@ -177,6 +177,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                     var assets=await entryAssets.ReadAssetsAsync(account,token);
                     LocalAssetsRules.Validate(assets,account);
                     var counts=LocalOculusEntryRules.Read(assets,now);
+                    LocalOculusGuideBindingRules.EnsureCanEnter(assets,party.Mode,counts.Week);
                     if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
                         return Reject("Oculus shared daily or weekly entry limit is exhausted");
                 }

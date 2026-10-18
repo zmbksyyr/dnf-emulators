@@ -13,13 +13,13 @@ internal static class OculusBossDropTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Oculus guide Boss freezes one max-five split per entry and two weekly pickups preserve identities and cold-read totals",()=>DropsAndPickup(2));
+        yield return("Oculus guide Boss freezes two PVF rounds split to max-five piles with one weekly allowance and cold-read totals",()=>DropsAndPickup(2));
         yield return("Oculus single authorized GM Boss shares ground qualification with late native death and pickup",()=>DropsAndPickup(6,true));
         yield return("Oculus Boss weekly allowance is shared across modes survives relog rejects orphan facts and renews Thursday",Quota);
         yield return("Oculus Boss death SQL rollback keeps the same stable draw and leaves weekly qualification unconsumed",Rollback);
         yield return("Oculus legacy two-stack death remains readable and exhausts its already-paid week",Legacy);
         yield return("Oculus Boss reward belongs to its admission week across reset and rejects changed character proof",EntryWeek);
-        yield return("Oculus real TCP max-five ground rows publish one total and every actual pickup row",Native);
+        yield return("Oculus real TCP max-five ground rows publish both PVF totals and every actual pickup row",Native);
     }
     private static LocalItemTemplate Template=>new(10312874,LocalItemKind.Stackable,121,176,ushort.MaxValue,28,0,1,ushort.MaxValue,new('D',64));
     private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
@@ -32,27 +32,28 @@ internal static class OculusBossDropTests
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);body[30]=1;
         return new(actor,f.Account.Selected.Id,body.ToImmutableArray());
     }
-    private static async Task<LocalDungeonCombatOutcome> Kill(OculusPartyTests.Fixture f)
+    internal static async Task<LocalDungeonCombatOutcome> Kill(OculusPartyTests.Fixture f)
         =>(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(Death(f),f.Token)).Outcome!;
-    private static async Task FinalRoom(OculusPartyTests.Fixture f,ushort mode)
+    internal static async Task FinalRoom(OculusPartyTests.Fixture f,ushort mode)
     {
         uint dungeon=f.Catalog.Get(mode)!.Dungeon.Id;
         Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusCreateCommand(mode,8,[65],7,true),f.Token)).Outcome!).Result);
         await f.Owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token);
         Check.Equal(LocalOculusStatus.StartArmed,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusStartCommand(),f.Token)).Outcome!).Result);
         await f.Owner.SubmitAsync(new LocalDungeonSelectCommand(dungeon),f.Token);
-        Check.Equal(LocalDungeonStatus.EntryStarted,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonEnterCommand(dungeon,true,0){Difficulty=4},f.Token)).Outcome!).Result);
+        var entered=(LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonEnterCommand(dungeon,true,0){Difficulty=4},f.Token)).Outcome!;
+        Check.True(entered.Result==LocalDungeonStatus.EntryStarted,entered.Reason??entered.Result.ToString());
         await f.Owner.SubmitAsync(new LocalDungeonLoadedCommand(),f.Token);
         var normal=await Kill(f);Check.Equal(LocalDungeonCombatStatus.Accepted,normal.Result);Check.True(normal.Drops.IsEmpty);
         Check.Equal(LocalDungeonStatus.RoomStarted,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonMoveCommand(1,0),f.Token)).Outcome!).Result);
         await f.Owner.SubmitAsync(new LocalDungeonLoadedCommand(),f.Token);
     }
-    private static async Task<LocalDungeonPickupOutcome> Pickup(OculusPartyTests.Fixture f,uint key)
+    internal static async Task<LocalDungeonPickupOutcome> Pickup(OculusPartyTests.Fixture f,uint key)
     {
         var body=new byte[20];BinaryPrimitives.WriteUInt32LittleEndian(body,key);
         return (LocalDungeonPickupOutcome)(await f.Owner.SubmitAsync(new LocalDungeonPickupCommand(key,body.ToImmutableArray()),f.Token)).Outcome!;
     }
-    private static void Configure(OculusPartyTests.Fixture f)
+    internal static void Configure(OculusPartyTests.Fixture f)
     {
         f.BossDropItems=id=>id==10312874?Template:null;
         OculusSettlementTests.BindSoloRewards(f);
@@ -88,24 +89,21 @@ internal static class OculusBossDropTests
             death=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalGmKillActorCommand(plan.KillRunId,plan.KillActors[0]),f.Token)).Outcome!;
         }
         else death=await Kill(f);
-        Check.Equal(LocalDungeonCombatStatus.Accepted,death.Result);Check.Equal(1,draws);Check.True(death.Run.DungeonCleared);
-        Check.True(death.Drops.Select(drop=>drop.Reward.StackCount).SequenceEqual(new uint[]{5,5,5,5,3}));Check.Equal(0U,Count(Assets(f)));
+        Check.Equal(LocalDungeonCombatStatus.Accepted,death.Result);Check.Equal(2,draws);Check.True(death.Run.DungeonCleared);
+        Check.True(death.Drops.Select(drop=>drop.Reward.StackCount).SequenceEqual(new uint[]{5,5,5,5,3,5,5,5,5,5,3}));Check.Equal(0U,Count(Assets(f)));
         var saved=await Cold(f);long week=LocalOculusEntryRules.Periods(f.Clock).Week;
         Check.True(saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(week,1)));
         Check.Equal((byte)0,LocalOculusRewardEntitlements.Used(saved,f.Clock));
         var permanent=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,saved,Run(f),Run(f).Room!,death.Actor);
-        Check.Equal(1,permanent.OculusBossPolicy!.Rounds.Length);
+        Check.Equal(2,permanent.OculusBossPolicy!.Rounds.Length);
+        Check.Equal((byte)1,permanent.OculusBossPolicy.WeeklyLimit);
         Check.Equal((byte)1,permanent.OculusBossPolicy.WeeklyOrdinal);
         var replay=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(command,f.Token)).Outcome!;
-        Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);Check.Equal(1,draws);
+        Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);Check.Equal(2,draws);
         var first=await Pickup(f,death.Drops[0].ObjectKey);Check.Equal(LocalDungeonPickupStatus.Accepted,first.Result);
         var uid=first.Granted!.InstanceId;Check.Equal(5U,Count(await Cold(f)));
         foreach(var drop in death.Drops.Skip(1))Check.Equal(LocalDungeonPickupStatus.Accepted,(await Pickup(f,drop.ObjectKey)).Result);
-        Check.Equal(23U,Count(await Cold(f)));
-        f.Clock=f.Clock.AddDays(1);await Relog(f);await FinalRoom(f,mode);
-        death=await Kill(f);Check.True(death.Drops.Select(drop=>drop.Reward.StackCount).SequenceEqual(new uint[]{5,5,5,5,5,3}));Check.Equal(2,draws);
-        var second=await Pickup(f,death.Drops[0].ObjectKey);Check.Equal(LocalDungeonPickupStatus.Accepted,second.Result);
-        foreach(var drop in death.Drops.Skip(1))Check.Equal(LocalDungeonPickupStatus.Accepted,(await Pickup(f,drop.ObjectKey)).Result);
+        Check.Equal(51U,Count(await Cold(f)));
         saved=await Cold(f);Check.Equal(51U,Count(saved));
         var items=LocalItemRules.All(saved).Where(row=>row.Template.TemplateId==10312874).OrderBy(row=>row.Slot).ToArray();
         Check.Equal(2,items.Length);Check.Equal(uid,items[0].InstanceId);Check.Equal(28U,items[0].Count);Check.Equal(23U,items[1].Count);
@@ -115,6 +113,9 @@ internal static class OculusBossDropTests
         Check.Equal(LocalDungeonPickupStatus.Replay,(await Pickup(f,death.Drops[0].ObjectKey)).Result);
         Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(51U,Count(await Cold(f)));Check.Equal(2,draws);
         Check.True(Run(f).GroundDrops.IsEmpty);
+        f.Clock=f.Clock.AddDays(1);await Relog(f);await FinalRoom(f,mode);
+        var spent=await Kill(f);Check.True(spent.Drops.IsEmpty);Check.Equal(2,draws);
+        Check.Equal(51U,Count(await Cold(f)));
     }
 
     private static async Task Quota()
@@ -122,16 +123,15 @@ internal static class OculusBossDropTests
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
         Configure(f);int draws=0;f.BossDropRandom=upper=>{Check.Equal(6U,upper);draws++;return 0;};
         f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await f.EnterOwner();await FinalRoom(f,2);
-        var first=await Kill(f);Check.Equal(5,first.Drops.Length);Check.Equal(1,draws);
+        var first=await Kill(f);Check.Equal(10,first.Drops.Length);Check.Equal(2,draws);
         string firstDeath=first.Drops[0].DeathKey,marker=LocalOculusBossDropRules.Key(20261015,1);
         f.Clock=f.Clock.AddDays(1);await Relog(f);await FinalRoom(f,6);var before=Assets(f);
         foreach(var changed in new[]{before with {Receipts=before.Receipts.Remove(marker)},before with {Receipts=before.Receipts.Remove(firstDeath)},
             before with {Receipts=before.Receipts.SetItem(marker,before.Receipts[marker] with {Result="{}"})}})
             Check.Throws<InvalidDataException>(()=>Plan(f,changed));
-        Check.Throws<InvalidDataException>(()=>Plan(f,items:_=>null));
-        Check.Throws<InvalidDataException>(()=>Plan(f,random:_=>6));
-        var second=await Kill(f);Check.Equal(LocalDungeonCombatStatus.Accepted,second.Result);Check.Equal(5,second.Drops.Length);Check.Equal(2,draws);
-        var saved=await Cold(f);Check.True(saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261015,2)));
+        Check.True(Plan(f,items:_=>null) is null);
+        var second=await Kill(f);Check.Equal(LocalDungeonCombatStatus.Accepted,second.Result);Check.True(second.Drops.IsEmpty);Check.Equal(2,draws);
+        var saved=await Cold(f);Check.True(!saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261015,2)));
         Check.Equal((byte)2,LocalOculusEntryRules.Read(saved,f.Clock).WeeklyUsed);
         Check.Equal((byte)0,LocalOculusRewardEntitlements.Used(saved,f.Clock));
         f.Clock=f.Clock.AddDays(1);await Relog(f);
@@ -140,7 +140,9 @@ internal static class OculusBossDropTests
         Check.Equal(LocalOculusStatus.Rejected,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusStartCommand(),f.Token)).Outcome!).Result);
         Check.Equal(2,draws);Check.Equal(saved.Receipts.Count,(await Cold(f)).Receipts.Count);
         f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Relog(f);await FinalRoom(f,2);
-        var next=await Kill(f);Check.Equal(5,next.Drops.Length);Check.Equal(3,draws);
+        Check.Throws<InvalidDataException>(()=>Plan(f,items:_=>null));
+        Check.Throws<InvalidDataException>(()=>Plan(f,random:_=>6));
+        var next=await Kill(f);Check.Equal(10,next.Drops.Length);Check.Equal(4,draws);
         saved=await Cold(f);Check.True(saved.Receipts.ContainsKey(marker));Check.True(saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261022,1)));
         Check.Throws<InvalidDataException>(()=>Plan(f));
     }
@@ -149,12 +151,12 @@ internal static class OculusBossDropTests
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
         Configure(f);f.Clock=new(2026,10,21,21,59,0,TimeSpan.Zero);await f.EnterOwner();await FinalRoom(f,2);
-        f.Clock=f.Clock.AddMinutes(2);var death=await Kill(f);Check.True(death.Drops.Length is 5 or 6);
+        f.Clock=f.Clock.AddMinutes(2);var death=await Kill(f);Check.True(death.Drops.Length is >=10 and <=12);
         var saved=await Cold(f);Check.True(saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261015,1)));
         Check.True(!saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261022,1)));
         var run=Run(f);
         Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(f.Account,saved with {CharacterId=2},run,run.Room!,death.Actor));
-        await Relog(f);await FinalRoom(f,6);Check.True((await Kill(f)).Drops.Length is 5 or 6);
+        await Relog(f);await FinalRoom(f,6);Check.True((await Kill(f)).Drops.Length is >=10 and <=12);
         saved=await Cold(f);Check.True(saved.Receipts.ContainsKey(LocalOculusBossDropRules.Key(20261022,1)));
         f.Clock=f.Clock.AddDays(-2);await Relog(f);
         Check.Equal((byte)1,LocalOculusEntryRules.Read(await Cold(f),f.Clock).WeeklyUsed);
@@ -169,7 +171,7 @@ internal static class OculusBossDropTests
         Configure(f);await f.EnterOwner();await FinalRoom(f,2);var death=await Kill(f);
         var saved=await Cold(f);string deathKey=death.Drops[0].DeathKey;
         var original=saved.Receipts[deathKey];var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(original.Result)!;
-        var proof=result.OculusBossPolicy! with {Policy=policy,WeeklyOrdinal=0,Rounds=[23,28]};
+        var proof=result.OculusBossPolicy! with {Policy=policy,WeeklyOrdinal=0,WeeklyLimit=0,Rounds=[23,28]};
         var entry=JsonSerializer.Deserialize<LocalOculusEntryReceipt>(proof.EntryInput)!;
         var first=result.Drops[0] with {Reward=result.Drops[0].Reward with {StackCount=23}};
         var second=first with {ObjectKey=LocalDungeonDropRules.ObjectKey(death.Actor,1),SceneSlot=checked((ushort)(first.SceneSlot+1)),Reward=first.Reward with {StackCount=28}};
@@ -185,8 +187,7 @@ internal static class OculusBossDropTests
         Check.Equal(legacy.Result,JsonSerializer.Serialize(recovered));Check.True(recovered.Drops.Select(row=>row.Reward.StackCount).SequenceEqual(new uint[]{23,28}));
         f.Clock=f.Clock.AddDays(1);await Relog(f);await FinalRoom(f,6);
         Check.True(Plan(f,Replace(Assets(f)),items:_=>null) is null);
-        // A different admitted clear is still eligible under the new ledger.
-        Check.Equal((byte)2,Plan(f)!.Proof.WeeklyOrdinal);
+        Check.True(Plan(f,items:_=>null) is null);
     }
 
     private static void Sql(string path,string sql)
@@ -198,11 +199,11 @@ internal static class OculusBossDropTests
         var expected=Plan(f)!;Check.True(expected.Rewards.All(row=>row.StackCount is >=1 and <=5));
         for(uint value=0;value<6;value++)
         {
-            var plan=Plan(f,random:_=>value)!;uint total=23+value;
+            var plan=Plan(f,random:_=>value)!;uint total=2*(23+value);
             Check.Equal(total,plan.Rewards.Aggregate(0U,(sum,row)=>sum+row.StackCount));
-            Check.Equal((int)((total+4)/5),plan.Rewards.Length);
-            Check.True(plan.Rewards.Take(plan.Rewards.Length-1).All(row=>row.StackCount==5));
-            Check.Equal(total%5==0?5U:total%5,plan.Rewards[^1].StackCount);
+            Check.Equal(2*(int)((23+value+4)/5),plan.Rewards.Length);
+            uint[] perRound=value switch {0=>[5,5,5,5,3],1=>[5,5,5,5,4],2=>[5,5,5,5,5],3=>[5,5,5,5,5,1],4=>[5,5,5,5,5,2],_=>[5,5,5,5,5,3]};
+            Check.True(plan.Rewards.Select(row=>row.StackCount).SequenceEqual(perRound.Concat(perRound)));
         }
         Sql(f.Database,"CREATE TRIGGER abort_oculus_boss BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'boss rollback'); END");
         Check.Equal(LocalDungeonCombatStatus.Rejected,(await Kill(f)).Result);Check.Equal(account,f.Account);Check.Equal(before,Assets(f));Check.Equal(run,Run(f));
@@ -226,24 +227,25 @@ internal static class OculusBossDropTests
         var move=new byte[64];move[0]=1;await client.Request(45,move);await client.Request(37,new byte[8]);
         var frames=await client.Request(39,Death(f).CompleteBody.ToArray());
         byte[] ground=frames.Single(frame=>frame.Class==0&&frame.Opcode==38).Body;
-        Check.Equal(643,ground.Length);Check.Equal((ushort)5,BinaryPrimitives.ReadUInt16LittleEndian(ground.AsSpan(2)));
+        Check.Equal(1405,ground.Length);Check.Equal((ushort)11,BinaryPrimitives.ReadUInt16LittleEndian(ground.AsSpan(2)));
         byte[] pickup=new byte[20];uint total=0;
-        for(int i=0;i<5;i++)
+        uint[] quantities=[5,5,5,5,3,5,5,5,5,5,3];
+        for(int i=0;i<11;i++)
         {
             int offset=4+127*i;
             Check.Equal(10312874U,BinaryPrimitives.ReadUInt32LittleEndian(ground.AsSpan(offset+6)));
-            uint quantity=i==4?3U:5U;Check.Equal(quantity,BinaryPrimitives.ReadUInt32LittleEndian(ground.AsSpan(offset+10)));total+=quantity;
+            uint quantity=quantities[i];Check.Equal(quantity,BinaryPrimitives.ReadUInt32LittleEndian(ground.AsSpan(offset+10)));total+=quantity;
             uint key=BinaryPrimitives.ReadUInt32LittleEndian(ground.AsSpan(offset));
             BinaryPrimitives.WriteUInt32LittleEndian(pickup,key);frames=await client.Request(43,pickup);
             Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,43),(0,39),(0,14),(0,13)}));
             Check.Bytes([1],frames[0].Body);Check.Equal(19,frames[1].Body.Length);
-            Check.Equal((ushort)121,BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(16)));
+            Check.Equal((ushort)(i<=5?121:122),BinaryPrimitives.ReadUInt16LittleEndian(frames[1].Body.AsSpan(16)));
             var update=frames[2].Body;Check.Equal(122,update.Length);
-            Check.Equal(total,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(9)));
+            Check.Equal(i<=5?total:total-28,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(9)));
         }
-        Check.Equal(23U,Count(await Cold(f)));long revision=f.Account.Selected!.Revision;
+        Check.Equal(51U,Count(await Cold(f)));long revision=f.Account.Selected!.Revision;
         frames=await client.Request(43,pickup);Check.True(frames.All(frame=>frame.Opcode!=39));
-        Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(23U,Count(await Cold(f)));Check.Equal(1,draws);
+        Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(51U,Count(await Cold(f)));Check.Equal(2,draws);
         Check.Equal(0,f.Sink.Count("ConnectionFailure"));
     }
 }
