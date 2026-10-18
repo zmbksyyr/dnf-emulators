@@ -26,6 +26,7 @@ internal static partial class GameplayFullFlowTests
     private const uint RewardItem=10165055;
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Gameplay new character ten revival coins TCP projection reconnect and existing balance preservation",NewCharacterRevivalCoins);
         yield return("Tournament native TCP four rounds fixed material claim rollback replay and reconnect",TournamentTcp);
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
@@ -329,13 +330,13 @@ internal static partial class GameplayFullFlowTests
         Check.Equal(settled,CharacterFacts(f.Database));Check.True(!f.Assets.Receipts.ContainsKey("quest:3145"));
         Check.True(LocalItemRules.All(f.Assets).IsEmpty);Check.Equal(run,f.Run);
         Sql("DROP TRIGGER synthetic_quest_claim_failure");
-        await CompleteQuest(f,socket,26,coin:0,inDungeon:true);await Barrier(socket,27);
+        await CompleteQuest(f,socket,26,coin:10,inDungeon:true);await Barrier(socket,27);
         Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);Check.Equal(run,f.Run);
         Check.True(f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!.Current(f.Account,f.Run));
         var reward=LocalItemRules.All(f.Assets).Single();Check.Equal(RewardItem,reward.Template.TemplateId);
         Check.True(reward.InstanceId!=Guid.Empty);Check.Equal((ushort)9,reward.Slot);
         string committed=CharacterFacts(f.Database),items=ItemFacts(f.Database);
-        await CompleteQuest(f,socket,28,coin:0,inDungeon:true);await Barrier(socket,29);
+        await CompleteQuest(f,socket,28,coin:10,inDungeon:true);await Barrier(socket,29);
         Check.Equal(committed,CharacterFacts(f.Database));Check.Equal(items,ItemFacts(f.Database));
         Check.Equal(reward.InstanceId,LocalItemRules.All(f.Assets).Single().InstanceId);
         Check.Equal(1,f.Assets.Receipts.Values.Count(receipt=>receipt.Key=="quest:3145"));
@@ -347,7 +348,7 @@ internal static partial class GameplayFullFlowTests
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);Check.True(f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest));
         Check.True(!f.Character.Gameplay.Quests.Active.ContainsKey(FirstQuest));Check.Equal(280U,f.Character.Gameplay.Progression.Experience);
         Check.Equal(items,ItemFacts(f.Database));Check.Equal(reward.InstanceId,LocalItemRules.All(f.Assets).Single().InstanceId);
-        long revision=f.Character.Revision;await CompleteQuest(f,recovered,36,coin:0);
+        long revision=f.Character.Revision;await CompleteQuest(f,recovered,36,coin:10);
         Check.Equal(revision,f.Character.Revision);Check.Equal(items,ItemFacts(f.Database));
         void Sql(string statement)
         {
@@ -380,7 +381,7 @@ internal static partial class GameplayFullFlowTests
         await Move(f,socket,2,0,13,true,60004,1);await Loaded(socket,14);await Barrier(socket,15);
         Check.Equal((byte)2,f.Run.Room!.X);Check.Equal((byte)0,f.Run.Room.Y);
         await LocalEntryTests.Send(socket,42,[],16);await LocalEntryTests.ReadExpected(socket,0,23,16);await LocalEntryTests.ReadExpected(socket,0,24,16);
-        var restored=await Restore(f,socket,id,17,0,0,false,0,null,sp:17,tp:3);
+        var restored=await Restore(f,socket,id,17,0,0,false,10,null,sp:17,tp:3);
         Check.Equal((byte)2,restored.Actor.Level);Check.Equal(105U,restored.Player.Experience);
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);var recovered=await SelectTown(f,reconnect,id,19);
@@ -520,7 +521,7 @@ internal static partial class GameplayFullFlowTests
         Check.True(f.Run.RunId!=completedRun);Check.Equal(3U,f.Run.Definition!.Id);
         Check.Equal(LocalDungeonSettlementState.Empty,f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!);
         await LocalEntryTests.Send(socket,42,[],23);await LocalEntryTests.ReadExpected(socket,0,23,23);await LocalEntryTests.ReadExpected(socket,0,24,23);
-        await Restore(f,socket,id,24,0,0,false,0,null);
+        await Restore(f,socket,id,24,0,0,false,10,null);
         // The new run consumed the retry restriction. After its ordinary42/35
         // return, selecting a different synthetic dungeon must remain legal.
         await Enter(f,socket,id,25,4,60001);
@@ -538,10 +539,10 @@ internal static partial class GameplayFullFlowTests
         Check.True(f.Run.RunId!=otherCompleted);Check.Equal(3U,f.Run.Definition!.Id);
         Check.Equal(LocalDungeonSettlementState.Empty,f.Owner.Snapshot.Get<LocalDungeonSettlementState>()!);
         Check.Equal(60U,f.Character.Gameplay.Progression.Experience);Check.Equal((ushort)148,f.Character.Gameplay.Progression.Fatigue);
-        Check.Equal(0L,f.Assets.Coin);Check.Equal(0L,f.Assets.Gold);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
+        Check.Equal(10L,f.Assets.Coin);Check.Equal(0L,f.Assets.Gold);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
         Check.Equal(4,f.Assets.Receipts.Keys.Count(k=>k.StartsWith("dungeon-settlement:",StringComparison.Ordinal)));
         await LocalEntryTests.Send(socket,42,[],41);await LocalEntryTests.ReadExpected(socket,0,23,41);await LocalEntryTests.ReadExpected(socket,0,24,41);
-        await Restore(f,socket,id,42,0,0,false,0,null);
+        await Restore(f,socket,id,42,0,0,false,10,null);
     }
     private static async Task ClearOrdinary(Fixture f,Socket socket,ushort id,ushort seq,uint transitMap,uint bossMap,uint priorExperience)
     {

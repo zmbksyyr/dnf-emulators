@@ -206,7 +206,8 @@ internal static class FateIntroductionTests
                 var selected=account.Characters.Single();
                 using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=selected,Characters=[selected]},false,default)){write.Commit();account=write.Proposed;}
                 var fixture=new Fixture(store,account,file);await fixture.Character(c=>c with {Level=100,Town=38,Area=1,X=450,Y=234,Direction=5});
-                // Isolated fixture setup includes legacy excess balances; no player database is used.
+                // Isolated fixture setup includes its own initial wallet and legacy excess balances; no player database is used.
+                Sql(file,"UPDATE local_entry_characters SET coin=0");
                 if(gold!=0)Sql(file,"UPDATE local_entry_characters SET gold="+gold.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 var durable=await store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
                 Check.Equal((byte)100,durable.Selected!.Level);Check.Equal((byte)1,durable.Selected.Area);return fixture;
