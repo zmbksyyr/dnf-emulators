@@ -32,6 +32,7 @@ internal static partial class OculusEntryTests
         foreach(ushort mode in new ushort[]{2,6})
         {
             var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+            OculusLayoutTests.Enable(f.Catalog);
             var owner=await f.EnterOwner();await ArmOnly(f,owner,mode);var before=await Capture(f,owner);var id=f.Party.PartyId;
             foreach(long timestamp in new[]{1000L,5999L})
             {
@@ -111,6 +112,7 @@ internal static partial class OculusEntryTests
         foreach(string fault in new[]{"discard","prepare","commit"})
         {
             var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+            OculusLayoutTests.Enable(f.Catalog);
             var owner=await f.EnterOwner();await ArmOnly(f,owner,2);clock.Timestamp=6000;
             if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_oculus_prepare BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'synthetic Oculus countdown rollback'); END");
             if(fault=="commit")Sql(f.Database,"""
@@ -151,16 +153,25 @@ internal static partial class OculusEntryTests
         foreach(ushort mode in new ushort[]{2,6})
         {
             var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,monotonicClock:clock,ritualClock:true);
+            OculusLayoutTests.Enable(f.Catalog);
             var socket=await ArmTcp(f,mode);
             string before=Image(f.Database);clock.Timestamp=5999;
             await LocalEntryTests.Send(socket,63,[],13);await LocalEntryTests.ReadExpected(socket,1,63,13);await LocalEntryTests.ReadExpected(socket,0,53,13);
             Check.Equal(before,Image(f.Database));clock.Timestamp=6000;
             // No C15/C16 was sent. A forged ACK16 or ordinary N9 would violate
             // this exact native notification sequence, beginning with N27.
-            foreach(ushort opcode in new ushort[]{27,5,2,2,28,29,36,2,120,1771})
+            foreach(ushort opcode in new ushort[]{27,5,2,2,1770,28,29,36,2,120,1771})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,0);
                 if(opcode==27)Check.Bytes(new byte[47],packet.Body);
+                if(opcode==1770)
+                {
+                    Check.Equal(360,packet.Body.Length);
+                    var roles=Enumerable.Range(0,60).Select(index=>packet.Body[index*6]).ToArray();
+                    Check.Equal(2,roles.Count(role=>role==1));Check.Equal(2,roles.Count(role=>role==2));
+                    Check.Equal(2,roles.Count(role=>role==3));Check.Equal(1,roles.Count(role=>role==4));Check.Equal(3,roles.Count(role=>role==5));
+                    Check.True(Enumerable.Range(0,60).All(index=>packet.Body[index*6+5]==0));
+                }
                 if(opcode==1771)Check.Bytes(Convert.FromHexString(mode==2?"020000000000000000060000000000":"020000000000000000020000000000"),packet.Body);
             }
             Check.Equal(LocalOculusPhase.Running,f.Party.Phase);Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);

@@ -121,7 +121,19 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
                 .Concat(rules.KillCoinLimitBonuses.Select(row=>row.Id)).Concat(rules.KillTimeoverBonuses.Select(row=>row.Id)))
                 if(!knownMonster(monster))throw new InvalidDataException("Oculus rule references a missing monster");
             // The shared dungeon parser owns map monsters/AICs. Semiraid admission owns fatigue.
-            var definition=LocalDungeonCatalog.ParseDefinition(id,dungeonText,readMap,knownMonster,mainline:true,knownAic:knownAic)
+            var eventMaps=ImmutableHashSet.CreateBuilder<uint>();
+            var definition=LocalDungeonCatalog.ParseDefinition(id,dungeonText,mapId=>
+            {
+                string mapText=readMap(mapId);
+                if(Regex.IsMatch(mapText,@"(?im)^\[event monster position\]\s*$"))
+                {
+                    var positions=Values(mapText,"event monster position");
+                    if(positions.Length%3!=0||positions.Length>3*64)
+                        throw new InvalidDataException("Oculus event position list is malformed or exceeds capacity");
+                    if(!positions.IsEmpty)eventMaps.Add(mapId);
+                }
+                return mapText;
+            },knownMonster,mainline:true,knownAic:knownAic)
                 ??throw new InvalidDataException("Oculus maze is absent");
             ushort rawFatigue=U16(Scalar(dungeonText,"use fatigue only start dungeon"));
             if(definition.Difficulty!=4||definition.MinimumLevel!=100||!definition.QuestConnections.IsEmpty)
@@ -145,6 +157,8 @@ public sealed class LocalOculusCatalog : ILocalOculusCatalog
                 SelectableDifficulties=[4],ResourceHash=hash};
             var prepared=new LocalOculusModeDefinition(mode,definition,rules,shared)
             {
+                UsesPublishedLayout=mode is 2 or 6,
+                EventSpawnMaps=eventMaps.ToImmutable(),
                 StartMaps=starts,WarpConditions=warps,ClearMapId=clearMap,ClearMapRawValue=clear[1],
                 SpawnPlanKind=planKind,SpawnPlans=plans,SourceDungeonEntryFatigue=rawFatigue,
                 SourceCoinLimit=U8(Positive(Scalar(dungeonText,"coin limit"))),

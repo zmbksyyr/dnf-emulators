@@ -152,6 +152,7 @@ internal static class Program
                 .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))
                 .Concat(Group(nameof(OculusPartyTests),OculusPartyTests.Cases()))
                 .Concat(Group(nameof(OculusEntryTests),OculusEntryTests.Cases()))
+                .Concat(Group(nameof(OculusLayoutTests),OculusLayoutTests.Cases()))
                 .Concat(Group(nameof(OculusEntryLedgerTests),OculusEntryLedgerTests.Cases()))
                 .Concat(Group(nameof(OculusRitualTests),OculusRitualTests.Cases()))
                 .Concat(Group(nameof(OculusRitualTcpTests),OculusRitualTcpTests.Cases()))

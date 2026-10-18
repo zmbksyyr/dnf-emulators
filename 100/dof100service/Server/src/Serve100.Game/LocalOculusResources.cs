@@ -67,6 +67,8 @@ public sealed record LocalOculusSharedRules
 public sealed record LocalOculusModeDefinition(ushort Mode,LocalDungeonDefinition Dungeon,
     LocalOculusModeRules Rules,LocalOculusSharedRules SharedRules)
 {
+    public bool UsesPublishedLayout { get; init; }
+    public ImmutableHashSet<uint> EventSpawnMaps { get; init; }=ImmutableHashSet<uint>.Empty;
     public ImmutableArray<LocalOculusGridPosition> StartMaps { get; init; }=[];
     public ImmutableArray<LocalOculusWarpCondition> WarpConditions { get; init; }=[];
     public required uint ClearMapId { get; init; }

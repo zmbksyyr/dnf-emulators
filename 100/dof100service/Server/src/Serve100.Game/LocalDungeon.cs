@@ -13,6 +13,8 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     // uses the AIC script row and category5/8 rather than the monster catalog.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public byte? AiScriptIndex {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public uint? NativeSpawnIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
 }
@@ -172,6 +174,8 @@ public static class LocalDungeonNavigation
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
+                ||r.Monsters.Any(m=>m.NativeSpawnIndex is {} source&&(source<10000||source>=20000||m.AiScriptIndex is not null
+                    ||m.Code==0||m.Level==0||m.Type>3||!m.BlocksRoom))
                 ||r.Monsters.Where(m=>m.AiScriptIndex is not null).Select(m=>m.AiScriptIndex!.Value)
                     .Concat(r.Companions.Select(c=>c.ScriptIndex)).GroupBy(index=>index).Any(group=>group.Count()!=1))
             || scenes.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)

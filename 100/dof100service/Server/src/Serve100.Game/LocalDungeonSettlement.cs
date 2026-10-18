@@ -593,7 +593,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     {
         if(run.Definition is not {} definition||!LocalOculusRewardRules.Supported(definition.Id))return null;
         var party=context.Snapshot.Get<LocalOculusState>();
-        if(party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true||oculus?.Get(party.Mode) is not {} mode
+        if(party?.Current(account,context.Snapshot.Get<LocalChannelState>())!=true||(oculus is null?null:LocalOculusLayoutRules.Resolve(oculus,party)) is not {} mode
             ||mode.SourceHash!=party.SourceHash)
             throw new InvalidDataException("Oculus settlement lacks its current retained source owner");
         return LocalOculusClearRules.Qualify(account,assets,party,mode,run);

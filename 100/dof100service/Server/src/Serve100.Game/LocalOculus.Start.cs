@@ -28,7 +28,7 @@ public sealed partial class LocalOculusExecutor
         var durable=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);token.ThrowIfCancellationRequested();
         if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)
             throw new LocalEntryLeaseException();
-        var mode=catalog.Get(party.Mode);
+        var mode=LocalOculusLayoutRules.Resolve(catalog,party);
         var previous=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         CommandEffect Failed(string? reason)=>new("LocalOculus",new LocalOculusOutcome(LocalOculusStatus.Failed,account,
             party with {Phase=LocalOculusPhase.Failed,ArmedAtTimestamp=0},true,reason)

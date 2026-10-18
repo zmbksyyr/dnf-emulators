@@ -23,7 +23,7 @@ public static class LocalOculusCommerceRules
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0
             ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y)))
             throw new InvalidDataException("Oculus merchant requires its living loaded admitted scene");
-        var mode=catalog.Get(party.Mode)??throw new InvalidDataException("Oculus merchant mode is unavailable");
+        var mode=LocalOculusLayoutRules.Resolve(catalog,party)??throw new InvalidDataException("Oculus merchant mode is unavailable");
         var proof=LocalOculusRitualRules.Proof(account,assets,party,mode,run,timestamp,frequency);
         if(proof.Expired)throw new InvalidDataException("An expired Oculus challenge cannot use its merchant");
         if(LocalDungeonNavigation.OrderedRooms(run.Definition!).SingleOrDefault(value=>value.X==room.X&&value.Y==room.Y)!=room)

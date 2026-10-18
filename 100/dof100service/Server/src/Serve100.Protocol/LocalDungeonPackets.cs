@@ -5,6 +5,7 @@ namespace Serve100.Protocol;
 public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
 {
     public byte? AiScriptIndex {get;init;}
+    public uint? NativeSpawnIndex {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
@@ -85,9 +86,10 @@ public static class LocalDungeonPackets
         if(!run.CreateRoom)return new PacketWriter(16).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(0).U8(0).U8(255).Bytes();
         foreach(var monster in run.Monsters)
-            if(monster.AiScriptIndex is {} index
+            if((monster.AiScriptIndex is {} index
                 ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (0 or 3)
-                :monster.Type>3)
+                :monster.Type>3)||monster.NativeSpawnIndex is {} source&&(source<10000||source>=20000||monster.Code==0||monster.Level==0)
+                ||monster.AiScriptIndex is not null&&monster.NativeSpawnIndex is not null)
                 throw new ProtocolException("Dungeon actor lacks a supported native category or AIC script index");
         foreach(var companion in run.Companions)
             if(companion.Code==0 || companion.Level==0 || companion.Type!=5 || companion.ScriptIndex>=64)
@@ -105,7 +107,7 @@ public static class LocalDungeonPackets
             if(m.AiScriptIndex is >=64)throw new ProtocolException("Hostile APC script index exceeds its native bound");
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(0).U32(m.AiScriptIndex is {} script?(uint)script:(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(0).U32(0).U8(0);
+            w.U16(0).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(0).U32(0).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {

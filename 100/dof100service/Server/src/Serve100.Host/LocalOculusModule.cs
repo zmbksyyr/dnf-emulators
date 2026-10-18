@@ -98,6 +98,25 @@ public static class LocalOculusModule
         return LocalOculusPackets.State(2,0,party.PrayerProgress,coins.Total,coins.Used,0);
     }
 
+    public static byte[] Rooms(LocalOculusState party,LocalDungeonState run)
+    {
+        var layout=party.Layout??throw new ProtocolException("Oculus snapshot lacks its committed layout");
+        var views=Enumerable.Repeat(new LocalOculusRoomView(0,0,0),60).ToArray();
+        foreach(var status in LocalOculusLayoutRules.Status(party,run))
+        {
+            var cell=status.Cell;
+            byte raw=cell.Kind switch
+            {
+                LocalOculusCellKind.GrimSeeker=>1,LocalOculusCellKind.Imposter=>2,
+                LocalOculusCellKind.Kaiju=>3,LocalOculusCellKind.Soryun=>4,LocalOculusCellKind.Stairs=>5,
+                _=>throw new ProtocolException("Unsupported Oculus layout cell")
+            };
+            if(status.Defeated&&cell.Monster!=layout.RescueMonster)raw=0;
+            views[cell.Position.Y*10+cell.Position.X]=new(raw,cell.Monster,status.Defeated?(byte)1:(byte)0);
+        }
+        return LocalOculusPackets.Rooms(views);
+    }
+
     private static async ValueTask Lobby(LocalOculusOutcome outcome,RouteContext context,ushort sequence,CancellationToken token)
     {
         var point=outcome.LobbyPoint??throw new ProtocolException("Oculus return lacks its prepared lobby point");
