@@ -76,6 +76,8 @@ internal static class Program
                 .Concat(Group(nameof(PetBagTests),PetBagTests.Cases()))
                 .Concat(Group(nameof(PetHatchTests),PetHatchTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(PetHatchTests),PetHatchTests.FullCases()):[])
+                .Concat(Group(nameof(PetSupplyWireTests),PetSupplyWireTests.Cases()))
+                .Concat(Group(nameof(PetConsumableTests),PetConsumableTests.Cases()))
                 .Concat(Group(nameof(CashNameTagTests),CashNameTagTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(CashNameTagTests),CashNameTagTests.FullCases()):[])
                 .Concat(Group(nameof(CashNameTagIntegrationTests),CashNameTagIntegrationTests.Cases()))
