@@ -212,6 +212,13 @@ items['SceneRaw71']=asm('mov edx,0x47; mov rax,0x1111111111111111; jmp rax')
 items['ActorRaw16']=asm('mov edx,16; mov rax,0x1111111111111111; jmp rax')
 items['Experience32']=asm('mov qword ptr [rcx],0; mov rax,0x1111111111111111; jmp rax')
 items['Absent8']=asm('mov byte ptr [rcx],0; mov eax,1; ret')
+# Native034083D0 reads an extension absent from the paired wire. The following
+# store overwrites party+92: retain an already decoded Oculus type6 instead of
+# clearing it. Other party types retain the previous legacy-zero behavior.
+# RBX is the current party throughout034083C5..034083E1; RCX is the output byte.
+items['OculusPartyType']=asm('''xor eax,eax; cmp byte ptr [rbx+0x92],6;
+jne party_type_ready; mov al,6;
+party_type_ready: mov byte ptr [rcx],al; mov eax,1; ret''')
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
 items['Absent32']=asm('mov dword ptr [rcx],0; mov eax,1; ret')
 items['ItemRaw119']=asm('mov edx,0x77; mov rax,0x1111111111111111; jmp rax')
@@ -259,7 +266,7 @@ compat=[
  (0x3407605,'Absent8',0x5078B10),(0x3407627,'Absent32',0x5078CA0),(0x3407648,'Absent8',0x5078B10),
  (0x340766A,'Absent8',0x5078B10),(0x340768C,'Absent8',0x5078B10),(0x34076AE,'Absent8',0x5078B10),(0x34076D0,'Absent8',0x5078B10),
  (0x3408354,'Absent8',0x5078B10),(0x3408373,'Absent8',0x5078B10),(0x3408392,'Absent8',0x5078B10),
- (0x34083B1,'Absent8',0x5078B10),(0x34083D0,'Absent8',0x5078B10),(0x34083F6,'Absent8',0x5078B10),(0x3408418,'Absent8',0x5078B10), # op9 new party display extension
+ (0x34083B1,'Absent8',0x5078B10),(0x34083D0,'OculusPartyType',0x5078B10),(0x34083F6,'Absent8',0x5078B10),(0x3408418,'Absent8',0x5078B10), # op9 new party display extension
  (0x34080F6,'Absent8',0x5078B10), # new observer list: old 1D657DF proceeds directly to leader data
  (0x34088B0,'Absent32',0x5078CA0), # new per-member list: old 1D65CB8 proceeds directly to final mode byte
  (0x34218E7,'TownByte',0x5078CA0), # op24 legacy town:u8, modern town:u32

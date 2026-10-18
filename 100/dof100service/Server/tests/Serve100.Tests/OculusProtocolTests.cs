@@ -16,6 +16,7 @@ internal static class OculusProtocolTests
         yield return("Oculus N1770 has a complete independent 360-byte row-major grid",RoomVector);
         yield return("Oculus N1771 preserves status, ritual, coins and raw result in fifteen bytes",StateVector);
         yield return("Oculus N9 has the complete independent seventy-byte self-member projection",PartyVector);
+        yield return("Oculus N9 paired launcher projection omits skipped extensions without losing type or member identity",PartyLauncherVector);
     }
 
     private static Task CreateVector()
@@ -158,6 +159,25 @@ internal static class OculusProtocolTests
         Check.Bytes(new byte[15],LocalOculusPackets.State(0,0,0,0,0,0));
         Check.Bytes(Enumerable.Repeat((byte)255,15).ToArray(),
             LocalOculusPackets.State(uint.MaxValue,uint.MaxValue,255,255,255,uint.MaxValue));
+        return Task.CompletedTask;
+    }
+
+    private static Task PartyLauncherVector()
+    {
+        var view=new LocalOculusPartySelfView(9999,0x1234,0x56,0x78,0,0x9ABC,0x12345678,5,0,6,6,
+            new(0x82,0,0),new(0xA0,0x5A,1,0xBEEF,0x89,0,0,0,0,0,0,0,0,0,0),
+            new(0xC5,0xB8,0xC0,0xA7,0xA0,0x90,0x11223344),new(0xDA,0x50,0,0,0,0,0,0,0));
+        byte[] expected=Convert.FromHexString("01000F27341256788200A0005A017856341205EFBE890606000100BC9AC5B8C0A7A09044332211DA500000");
+        var body=LocalOculusPackets.PartySelfLauncher(view);
+        Check.Equal(43,body.Length);Check.Bytes(expected,body);
+        Check.Equal((ushort)6,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(23,2)));
+        Check.Equal((ushort)0x9ABC,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(27,2)));
+        foreach(var unsupported in new[]{
+            view with {HeaderRaw=view.HeaderRaw with {Raw4=1}},
+            view with {DetailRaw=view.DetailRaw with {Raw7C=1}},
+            view with {PostRaw=view.PostRaw with {Raw64=1}},
+            view with {PostRaw=view.PostRaw with {Raw239=1}}})
+            Check.Throws<ProtocolException>(()=>LocalOculusPackets.PartySelfLauncher(unsupported));
         return Task.CompletedTask;
     }
 

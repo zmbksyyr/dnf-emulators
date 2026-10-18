@@ -121,4 +121,17 @@ public static class LocalOculusPackets
             .U8(post.Raw6D).U8(post.Raw6E).U8(post.Raw77).U8(view.SemiRaidType).U8(post.Raw239).U8(post.Raw78)
             .U32(0).U8(0).Bytes();
     }
+
+    // The paired SceneCompatSites suppresses 27 native bytes without consuming
+    // the wire. Its034083D0 shim retains the already decoded Oculus type6.
+    // Keep the complete native builder above distinct from this actual profile.
+    public static byte[] PartySelfLauncher(LocalOculusPartySelfView view)
+    {
+        byte[] native=PartySelf(view);
+        foreach(var (offset,length) in new[]{(10,2),(27,13),(58,4),(63,2)})
+            if(native.AsSpan(offset,length).IndexOfAnyExcept((byte)0)>=0)
+                throw new ProtocolException("Paired Oculus9 cannot represent nonzero skipped extension fields");
+        return new PacketWriter(43).Raw(native.AsSpan(0,10)).Raw(native.AsSpan(12,15))
+            .Raw(native.AsSpan(40,14)).Raw(native.AsSpan(55,3)).Raw(native.AsSpan(69,1)).Bytes();
+    }
 }
