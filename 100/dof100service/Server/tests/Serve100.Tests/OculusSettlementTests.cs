@@ -25,11 +25,13 @@ internal static class OculusSettlementTests
     private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};
     private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
     private static LocalDungeonSettlementState? State(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonSettlementState>();
-    private static TrackingRewards Configure(OculusPartyTests.Fixture f)
+    internal static void BindSoloRewards(OculusPartyTests.Fixture f)=>Configure(f,false);
+    private static TrackingRewards Configure(OculusPartyTests.Fixture f,bool allowOneMemberNormal=true)
     {
         // A one-member normal mode is an explicit synthetic admission vector.
         // The two-room combat path does not assert native four-floor allocation.
-        f.Catalog.Modes=f.Catalog.Modes.Select(mode=>mode with {Rules=mode.Rules with {MinimumMembers=1}}).ToImmutableArray();
+        if(allowOneMemberNormal)
+            f.Catalog.Modes=f.Catalog.Modes.Select(mode=>mode with {Rules=mode.Rules with {MinimumMembers=1}}).ToImmutableArray();
         string special="[dungeon special reward add]\n"+string.Concat(f.Catalog.Modes.Select(mode=>$"[dungeon]\n{mode.Dungeon.Id} 0 1 1\n"
             +"100 0 4 1 0 1 101 0 4 1 0 1 102 4 4 100 0 1\n[/dungeon]\n"))
             +"[/dungeon special reward add]\n[dungeon special reward count share]\n400000389 100000007 100002669 100000007\n[/dungeon special reward count share]\n"
@@ -169,6 +171,22 @@ internal static class OculusSettlementTests
         Check.Equal(LocalEntryStatus.OculusAreaChanged,recruit.Status);await Unchanged(f,returned);
         Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await f.Owner.SubmitAsync(new LocalOculusCreateCommand(6,8,[66],7,true),f.Token)).Outcome!).Result);
         Check.Equal(returned.Database,Image(f.Database));
+    }
+    internal static async Task ClaimAndReturnFromLayout(OculusPartyTests.Fixture f)
+    {
+        var plan=await FreezeResult(f);var run=Run(f);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
+        var granted=await Capture(f);GrantFacts(granted.Assets,run,plan);
+        Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(granted.Assets,f.Clock));
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free(true))).Result);
+        await Unchanged(f,granted);
+        Check.Equal(LocalDungeonSettlementStatus.Exited,(await Send(f,new LocalDungeonSettlementExitCommand(1,2,[1,2,1]))).Result);
+        Check.Equal(LocalDungeonState.Empty,Run(f));
+        Check.True(((LocalTownRecoveryOutcome)(await f.Owner.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),f.Token)).Outcome!).Restored);
+        var cold=await Cold(f);
+        Check.True(LocalOculusRewardEntitlements.HasClaim(cold.Assets,run,plan));
+        Check.Equal((ushort)30,cold.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.Equal((byte)1,LocalOculusEntryRules.Read(cold.Assets,f.Clock).DailyUsed);
     }
     private static async Task Reconnect(OculusPartyTests.Fixture f)
     {var old=f.Owner;await old.DisposeAsync();await f.Store.ReleaseOwnerAsync(old.Id,f.Token);await f.EnterOwner();}
