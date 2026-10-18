@@ -254,6 +254,14 @@ public static class LocalQuestsRules
     {
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireDefinition(q,run);return;}
+        // Mainline collection progress is the authoritative inventory, not a
+        // synthetic kill counter. Every hand-in material must have a frozen
+        // drop source in this dungeon; NPC hand-ins retain their town contract.
+        if(q.Kind==LocalQuestKind.Seeking&&q.Grade=="epic"&&q.Parent==0&&q.AwakeningAward is null
+            &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
+            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)collection.Id)))
+            &&q.Materials.All(material=>q.DropRules.Any(row=>row.Template==material.Template
+                &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
@@ -277,6 +285,12 @@ public static class LocalQuestsRules
     {
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireCompleted(c,assets,q,run,account);return;}
+        if(q.Kind==LocalQuestKind.Seeking&&run is not null)
+        {
+            RequireDungeonObjective(q,run,catalog);
+            if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon collection materials are not complete");
+            return;
+        }
         if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
         {
             RequireCompletedDungeonTerminal(c,assets,q,catalog,run,account);

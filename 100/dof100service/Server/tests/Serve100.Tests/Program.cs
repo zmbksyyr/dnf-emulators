@@ -170,6 +170,7 @@ internal static class Program
                 .Concat(Group(nameof(MainlineCommunicatorTests),MainlineCommunicatorTests.Cases()))
                 .Concat(Group(nameof(MainlineHuntSelectorTests),MainlineHuntSelectorTests.Cases()))
                 .Concat(Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(MainlineQuestDropTests),MainlineQuestDropTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalGameplayRulesTests),LocalGameplayRulesTests.QuestMaterialFullCases()):[])
                 .Concat(Group(nameof(MainlineQuestionTests),MainlineQuestionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MainlineDungeonResourceTests),MainlineDungeonResourceTests.FullCases()):[])
