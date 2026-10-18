@@ -250,7 +250,7 @@ internal static class EquipmentAssetsTests
     private static async Task ReturnState()
     {
         var (store,path,account)=await New("return");var before=await store.ReadAssetsAsync(account,default);
-        var result=await Write(store,account,before,LocalAssetMutations.PlanChange(account,before,[],[],new(Coin:1)));account=result.Account;
+        var result=await Write(store,account,before,LocalAssetMutations.PlanChange(account,before,[],[],new(Coin:1-before.Coin)));account=result.Account;
         var entered=account.Selected! with {State=3,Revision=checked(account.Selected.Revision+1)};
         using(var position=await store.PrepareSaveAsync(account,account with {Selected=entered,Characters=account.Characters.Select(c=>c.Id==entered.Id?entered:c).ToImmutableArray()},false,default))
         {position.Commit();account=position.Proposed;}

@@ -18,6 +18,8 @@
 
 ## 接口与事务
 
+新角色在建角事务中一次性保存10个复活币，选角及入场沿普通背包投影发送真实余额。创建失败不留角色或钱包记录；登录、重连、schema初始化及创建另一角色不会给已有角色补发或重置复活币。
+
 ILocalEntryStore定义初始化、查询、PrepareLogin、PrepareCreate、PrepareSave和ReleaseOwner。prepared write拥有连接/事务及Proposed快照；GameSession确定COMMIT后一次发布，Host随后组织回复。提交后发送失败，重连读取已提交结果；未知COMMIT退休该owner并保留原异常。
 
 存储表为local_entry_accounts和local_entry_characters，结构维护见[Storage](Storage.md)。跨模块新增货币或物品时需复用同一次业务事务，不能在成功回复后再补写资产。

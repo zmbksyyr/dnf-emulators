@@ -146,7 +146,7 @@ internal static partial class LocalEntryHostTests
             Check.True(gameplay.Initialized);Check.Equal(initial.Sp,gameplay.Progression.Sp);Check.Equal((ushort)0,gameplay.Progression.Tp);
             Check.Equal(0UL,gameplay.Progression.Experience);Check.Equal((byte)0,gameplay.Progression.GrowType);
             Check.Equal(initial.Skills.Length,gameplay.Skills.Length);foreach(var skill in initial.Skills)Check.Equal(skill,gameplay.Skills.Single(s=>s.Id==skill.Id));
-            Check.Equal(0L,Scalar(database,"SELECT gold FROM local_entry_characters"));Check.Equal(0L,Scalar(database,"SELECT coin FROM local_entry_characters"));
+            Check.Equal(0L,Scalar(database,"SELECT gold FROM local_entry_characters"));Check.Equal(10L,Scalar(database,"SELECT coin FROM local_entry_characters"));
             Check.Equal(152L,Scalar(database,"SELECT personal_capacity FROM local_entry_characters"));
             Check.Equal(0L,Scalar(database,"SELECT cargo_capacity FROM local_entry_accounts"));
             var records=File.ReadLines(trace).Select(line=>JsonDocument.Parse(line)).ToArray();

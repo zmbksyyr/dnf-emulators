@@ -70,7 +70,8 @@ internal static class RevivalMigrationTests
                  Cleared=LocalQuestState.Empty.Cleared.Add(101,1)}};
             var next=account.Selected! with {Gameplay=profile,State=seed.State??account.Selected.State};
             var weapon=new LocalItemTemplate(100,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64)){WornSlotIsNative=true,WeaponQualification=LocalWeaponQualification.None};
-            var changed=LocalAssetMutations.PlanChange(account,assets,[],[new(weapon,1,new(1234567,45))],new(Coin:10));
+            // Seed this revival fixture's exact starting wallet, independently of creation policy.
+            var changed=LocalAssetMutations.PlanChange(account,assets,[],[new(weapon,1,new(1234567,45))],new(Coin:10-assets.Coin));
             var write=await store.PrepareGameplayChangeAsync(account,assets,next,changed,token);
             var room=new LocalDungeonRoom(0,1,58548,[]);
             var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,next.Id,LocalDungeonPhase.Ready,2,[3],new(3,1,0,0,1,room),7){RunId=Guid.Parse("12345678-1234-1234-1234-123456789abc"),Room=room};

@@ -70,7 +70,8 @@ internal static partial class CommerceIntegrationTests
         using(var create=await store.PrepareCreateAsync(account,"COMMERCE",new Characters().Get(0)!,1,default)){create.Commit();account=create.Proposed;}
         var selected=account.Characters.Single();
         using(var select=await store.PrepareSaveAsync(account,account with {Selected=selected,Characters=[selected],Phase=LocalEntryPhase.TownReady},false,default)){select.Commit();account=select.Proposed;}
-        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Cera:50));
+        // Commerce scenarios seed their own wallet, independently of new-character gifts.
+        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Coin:-before.Coin,Cera:50));
         using(var change=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default)){change.Commit();account=change.ProposedAccount;}
         using(var exit=await store.PrepareSaveAsync(account,account with {Selected=null,OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
         // Offline synthetic fixture placement; no running owner or player database is modified.

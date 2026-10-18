@@ -831,6 +831,7 @@ internal static partial class LocalEntryTests
         Check.True(f.Sink.Traces.Any(t=>t.Outcome=="LocalEntryPersistenceFailure" && t.Detail!.Contains("Commit",StringComparison.Ordinal)));
         Sql(f.Database,"DROP TRIGGER fail_create_commit;");await Create(client,"RETRYA",4);
         Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+        Check.Equal(10L,Scalar(f.Database,"SELECT coin FROM local_entry_characters"));
     }
 
     private static async Task EmptyRosterProbe()
@@ -1023,12 +1024,12 @@ internal static partial class LocalEntryTests
     internal static Task Send(Socket socket,ushort op,byte[] body,ushort sequence=1)=>CounterTests.Write(socket,Frame(op,body,sequence));
     internal static async Task<WirePacket> List(Socket socket,ushort sequence=1)
     {await Send(socket,8,[255,255,2],sequence);return await ReadExpected(socket,0,2,sequence);}
-    internal static async Task<ushort> Create(Socket socket,string name,ushort sequence)
+    internal static async Task<ushort> Create(Socket socket,string name,ushort sequence,byte expectedCount=1,string? firstName=null)
     {
         await Send(socket,5,CreateBody(name),sequence);var created=await ReadExpected(socket,1,5,sequence);
         Check.Equal((byte)1,created.Body[0]);ushort id=BinaryPrimitives.ReadUInt16LittleEndian(created.Body.AsSpan(1));
         Check.True(id>0);Check.Equal((uint)ActorText().GetByteCount(name),BinaryPrimitives.ReadUInt32LittleEndian(created.Body.AsSpan(3)));
-        Check.Equal(name,ActorText().GetString(created.Body.AsSpan(7)));AssertRoster(await ReadExpected(socket,0,2,sequence),1,name);return id;
+        Check.Equal(name,ActorText().GetString(created.Body.AsSpan(7)));AssertRoster(await ReadExpected(socket,0,2,sequence),expectedCount,firstName??name);return id;
     }
     internal static void AssertRoster(WirePacket roster,byte count,string? firstName=null)
     {
