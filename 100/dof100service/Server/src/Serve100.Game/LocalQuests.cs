@@ -437,7 +437,7 @@ public static class LocalQuestsRules
     public static Guid RequireCompletedScriptTerminal(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
-        if(quest.Id is not (12301 or 6422)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
+        if(quest.Id is not (12301 or 6422 or 3213)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
             ||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
             throw new InvalidDataException("Script terminal town claim has no current completed objective");
         foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
@@ -840,7 +840,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
-                else if(q.Id is 12301 or 6422)
+                else if(q.Id is 12301 or 6422 or 3213)
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
