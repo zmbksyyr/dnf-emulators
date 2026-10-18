@@ -30,7 +30,7 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 场景槽宽和经验兼容锚点共同读取`SceneCompatLayout`：每槽512B、64KiB分配，ActorRaw8位于+8000，Experience32位于+8600。启动器在写入前核对实际生成表的索引和容量，资源工具仍检查原始调用尾、完整stub、目标函数及RX分配归属。`DNF100Launcher.exe --self-test-scene-layout`直接验证实际生成表与拒绝条件；资源自检另覆盖旧256B位置混用的拒绝，不能通过放宽签名校验适配错误位置。
 
-已领取的洞察出口若仍处于默认坐标(0,0)，`OculusClaimReturn`还会调用原生0507EB10，把该唯一可见出口放到原布局首个可见按钮的位置(540,76)。其转换与布局通知仍由原生控件执行，已有非零坐标不覆盖。该补偿依据实际“可见但未定位”的只读样本及04D32810原生排列代码，不把可见标记当作像素验收；实际显示和点击回城仍需验收。
+已领取的单人洞察结果显示两个原生控件：“再次挑战”显示但禁用，位于(540,76)；“返回城镇”显示并启用，位于(540,106)。“选择其他地下城”和“下一任务”隐藏。位置转换与布局通知仍由原生0507EB10执行，避免上一版误恢复选择器按钮及两个按钮重叠。该补偿只处理已正式领取后的窗口，实际显示和点击回城仍需验收。
 
 `OculusRescueCell`补齐[具名死亡地图刷新](../../Docs/Protocols/Oculus.md)后的当前房间救援显示。025CAD46先原样执行五参数格状态写入，再仅对活动Running的mode2／6、内部状态8且坐标等于当前房间的格调用原生025D4020；原生函数保留同模板NPC去重。包装不创建服务端交易资格，不调用整段场景加载／清理回调。`python ClientTools/Launcher/Test-OculusRescueCell.py`验证生成代码的原参数、第五栈参数、返回值、ASLR、完整60格重复通知、拒绝条件和Win64 ABI；NPC与菜单仍需游戏内验收。场景兼容代码每槽512B，总区64KiB，超出任一边界仍拒绝安装。
 
@@ -38,7 +38,7 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 洞察N1770的完整快照不能编码原生起点1／终点3。`OculusRoomDefaults`在025CAD76保留原始栈cookie检查，仅当活动场景的虚表为07A3C458、挑战为Running且mode2／6时，随后调用原生025CF950(DL0)重建默认标记。初始加载、城镇、其他模式和已结束状态保留原路径；其他具名／楼梯／救援格沿同一快照保留。该配套显示策略不改入场、击杀或商店权限。`python ClientTools/Launcher/Test-OculusRoomDefaults.py`验证生成机器码的门槛、ASLR绑定、调用顺序、栈和无额外网络读取；完整原生地图重建及游戏内像素另行验收。
 
-`OculusClaimReturn`在共同卡窗事件末尾04D3302A保留原始栈cookie检查，再根据已收到的免费牌归属检查出口。仅当活动场景为洞察、mode2／6已通关、卡窗state10且八个视觉牌位之一已分配给本地成员0时，恢复既有option1按钮的隐藏／禁用位；已正常显示的控件不重复调用。免费牌会映射到玩家实际点击的视觉位置，不能只检查第0张。它复用原生点击及确认请求，不自动回城或发奖；服务器继续独立复验资格。原ACK71消费者保持原样。`python ClientTools/Launcher/Test-OculusClaimReturn.py`验证已观测的视觉牌位1、后续隐藏、重复事件、拒绝条件、原cookie调用、RAX／XMM0、非易失寄存器、栈与无额外网络读取；完整窗口及实际回城仍需游戏内验收。
+`OculusClaimReturn`在共同卡窗事件末尾04D3302A保留原始栈cookie检查，再根据已收到的免费牌归属检查出口。仅当活动场景为洞察、mode2／6已通关、卡窗state10且八个视觉牌位之一已分配给本地成员0时，按上述策略恢复原生控件。控件表是+1208起、每项16B；返回城镇为index2／+1228／C72 option2，不能把index1／+1218的选择器控件称为返回城镇。免费牌会映射到实际点击的视觉位置，不能只检查第0张。控件状态与坐标已匹配时不重复调用；复用原生点击及确认请求，服务器继续独立复验资格。`python ClientTools/Launcher/Test-OculusClaimReturn.py`验证四控件组合、已观测的视觉牌位1、后续隐藏、重复事件、拒绝条件、原cookie调用、RAX／XMM0、非易失寄存器、栈与无额外网络读取；完整窗口及实际回城仍需游戏内验收。
 
 本地客户端的进程启动过滤器覆盖 `TPHelper.exe`、`TP3Helper.exe` 和 `TPHelper.Installer.exe`，同时检查程序路径和命令行，忽略大小写。安装器名称按路径或参数边界匹配，带 `.bak` 等后缀的其他文件不拦截。过滤器仅安装到本次启动器所属的客户端进程，不修改磁盘上的 TP 文件、系统服务或其他目录的程序；已由其他进程启动的 TP 不会因此自动退出。
 

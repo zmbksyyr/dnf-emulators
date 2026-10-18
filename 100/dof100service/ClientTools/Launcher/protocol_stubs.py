@@ -291,32 +291,50 @@ dec r8d
 jnz claim_return_owner
 jmp claim_return_done
 claim_return_owned:
-mov rcx,[r14+0x1218]
+mov dword ptr [rsp+0x40],0
+claim_return_control:
+mov eax,[rsp+0x40]
+shl eax,4
+mov rcx,[r14+rax+0x1208]
 test rcx,rcx
-jz claim_return_done
+jz claim_return_next
 mov [rsp+0x28],rcx
-cmp byte ptr [rcx+0x88],0
-jne claim_return_enabled
+mov edx,[rsp+0x40]
+and edx,1
+xor edx,1
+cmp [rcx+0x88],dl
+je claim_return_visibility_done
 mov rax,[rcx]
-mov edx,1
 call qword ptr [rax+0x10]
-claim_return_enabled:
+claim_return_visibility_done:
+test dword ptr [rsp+0x40],1
+jnz claim_return_next
 mov rcx,[rsp+0x28]
-cmp byte ptr [rcx+0x89],0
-jne claim_return_position
+mov edx,[rsp+0x40]
+shr edx,1
+cmp [rcx+0x89],dl
+je claim_return_position
 mov rax,[rcx]
-mov edx,1
 call qword ptr [rax+0x18]
 claim_return_position:
 mov rcx,[rsp+0x28]
-cmp qword ptr [rcx+0x8c],0
-jne claim_return_done
+mov r8d,[rsp+0x40]
+imul r8d,r8d,15
+add r8d,0x4c
+cmp dword ptr [rcx+0x8c],0x21c
+jne claim_return_place
+cmp [rcx+0x90],r8d
+je claim_return_next
+claim_return_place:
 mov edx,0x21c
-mov r8d,0x4c
 mov rax,0x1111111111111111
 sub rax,0x62eb1a0
 add rax,0x507eb10
 call rax
+claim_return_next:
+inc dword ptr [rsp+0x40]
+cmp dword ptr [rsp+0x40],4
+jl claim_return_control
 claim_return_done:
 movdqu xmm0,[rsp+0x30]
 mov rax,[rsp+0x20]

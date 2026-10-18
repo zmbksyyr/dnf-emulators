@@ -21,7 +21,8 @@ internal static class OculusSettlementTests
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
         yield return("Oculus clear result and item claim SQL ABORT deferred COMMIT rollback preserve prior facts and one reserved draw",Rollback);
         yield return("Oculus uncertain result or reward COMMIT retires its owner and cold-reads only actual committed qualification and grants",UnknownCommit);
-        yield return("Oculus real TCP result-board0 manual special card skips ordinary layout and projects actual items without paid gold",Native);
+        yield return("Oculus real TCP result-board0 manual special card skips ordinary layout and projects actual items without paid gold",()=>Native(1));
+        yield return("Oculus native town button option2 returns after free claim and completes the real town loading barrier",()=>Native(2));
     }
 
     private sealed class DisplayClock(OculusPartyTests.Fixture fixture):TimeProvider
@@ -368,7 +369,7 @@ internal static class OculusSettlementTests
         }
     }
     private static WirePacket Only(List<WirePacket> frames,byte kind,ushort opcode)=>frames.Single(frame=>frame.Class==kind&&frame.Opcode==opcode);
-    private static async Task Native()
+    private static async Task Native(byte option)
     {
         await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,delegatedCombat:true,settlementRooms:true);
         var rewards=Configure(f);var socket=await f.Open();await f.EnterTcp(socket);var client=new Client(socket);
@@ -396,13 +397,20 @@ internal static class OculusSettlementTests
         GrantFacts(cold.Assets,Run(f),plan);var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
         Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         Check.True(!State(f)!.LayoutSent);
-        Check.Bytes([1,2,1],Only(await client.Request(72,[2,1,1]),1,72).Body);await Unchanged(f,prior);
-        var exit=await client.Request(72,[1,1,1]);
+        Check.Bytes([1,2,option],Only(await client.Request(72,[2,option,1]),1,72).Body);await Unchanged(f,prior);
+        var exit=await client.Request(72,[1,option,1]);
         Check.True(exit.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,72),(0,23),(0,24)}));
-        Check.Bytes([1,1,1],exit[0].Body);Check.Equal(LocalDungeonState.Empty,Run(f));
-        Check.Equal((byte?)1,State(f)!.ExitOption);Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
+        Check.Bytes([1,1,option],exit[0].Body);Check.Equal(LocalDungeonState.Empty,Run(f));
+        Check.Equal((byte?)option,State(f)!.ExitOption);Check.Equal(option==2,f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)==true);
         var returned=await Capture(f);Check.Equal(0,(await client.Request(72,[1,3,1])).Count);await Unchanged(f,returned);
         GrantFacts((await Cold(f)).Assets,prior.Run,plan);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        if(option==2)
+        {
+            var restored=await client.Request(35,LocalEntryTests.Position(990,328));
+            Check.True(restored.Any(frame=>frame.Opcode==120));
+            Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
+            GrantFacts((await Cold(f)).Assets,prior.Run,plan);Check.Equal(1,rewards.Calls);
+        }
     }
     private static SqliteConnection Open(string path)
     {
