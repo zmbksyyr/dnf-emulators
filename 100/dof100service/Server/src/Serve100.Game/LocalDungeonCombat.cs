@@ -42,6 +42,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     public LocalQuestDropReceipt? QuestDrop {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalAwakeningMaterialDropProof? MaterialPolicy {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalOculusBossDropProof? OculusBossPolicy {get;init;}
     // Only the validated receipt reader supplies this provenance. Keep the
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
@@ -269,10 +271,11 @@ public static partial class LocalDungeonCombatRules
                 (result.DropRuleHash.Length!=64 || !result.DropRuleHash.All(Uri.IsHexDigit))
                 || !result.Drops.IsEmpty && result.DropRuleHash.Length!=64)
                 throw new InvalidDataException("Committed ground rewards lack complete rule provenance");
+            var ordinary=LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,receipt);
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
-                ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
+                ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
-            LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,result);
+            LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
@@ -290,8 +293,10 @@ public static partial class LocalDungeonCombatRules
 public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,
     ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
-    ILocalAwakeningMaterialDropCatalog? materialDrops=null) : ICommandExecutor
+    ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
+    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null) : ICommandExecutor
 {
+    private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalDungeonDeathCommand report)return await inner.ExecuteAsync(command,context,token);
@@ -420,6 +425,19 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             materialProof=new(LocalAwakeningMaterialDropRules.Policy,dropHash,materialDrops.Hash,rewards.Length,seals.Length);
             rewards=rewards.AddRange(seals);dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,materialDrops.Hash);
         }
+        LocalOculusBossDropPlan? bossDrop=null;
+        if(!removal&&companion==0&&monster.AiScriptIndex is null&&oculus is not null
+            &&LocalOculusRewardRules.Supported(run.Definition.Id))
+        {
+            try
+            {
+                bossDrop=LocalOculusBossDropRules.Plan(account,assets,context.Snapshot.Get<LocalChannelState>(),
+                    context.Snapshot.Get<LocalOculusState>(),oculus,run,room,actor,monster,
+                    questItems??(_=>null),_time.GetUtcNow(),dropHash,rewards.Length,oculusRandom);
+            }
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+            if(bossDrop is not null){rewards=rewards.AddRange(bossDrop.Rewards);dropHash=bossDrop.Hash;}
+        }
         if(!removal&&(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"The run has exhausted its ground scene slots");
         var ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
@@ -449,9 +467,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
-            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof});
+            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof});
         LocalAssetsSnapshot nextAssets;
-        try{nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);}
+        try
+        {
+            nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
+            nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
+        }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;
         try{write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}

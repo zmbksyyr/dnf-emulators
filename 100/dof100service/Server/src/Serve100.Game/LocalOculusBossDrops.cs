@@ -1,0 +1,187 @@
+using System.Collections.Immutable;
+using System.Buffers.Binary;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Serve100.Game;
+
+public sealed record LocalOculusBossDropProof(string Policy,long Week,DateTimeOffset ObservedAt,
+    string EntryInput,uint BossMonster,string BaseHash,int FirstDrop,ImmutableArray<uint> Rounds);
+public sealed record LocalOculusBossDropPlan(LocalOculusBossDropProof Proof,
+    ImmutableArray<LocalDungeonDropReward> Rewards,string Hash);
+
+/// <summary>The adopted CN reward range, with explicitly authorized uniform
+/// quantity draws. The Boss allowance is distinct from the free-card claim.</summary>
+public static class LocalOculusBossDropRules
+{
+    public const uint TimeGuideStone=10312874;
+    public const string Policy="OculusBossTimeGuide/CN20210914;user-authorized-uniform23-28;two-rounds;stable-sha256-rejection/v1";
+    private const string Prefix="oculus-boss-reward:week:100000007:";
+    public static string Key(long week)=>Prefix+week.ToString(CultureInfo.InvariantCulture);
+
+    public static bool IsReward(LocalDungeonDropReward reward)=>reward is {Gold:0,QualitySeed:0,Durability:0,StackCount:>=23 and <=28}
+        &&reward.Template is {TemplateId:TimeGuideStone,Kind:LocalItemKind.Stackable,FirstBagSlot:121,LastBagSlot:176,
+            MinimumLevel:1,UsableJobs:ushort.MaxValue,CashPackage:false,CashPackageReward:false,PvfGiftItem:false,
+            AccountCommonInventory:false,FateCollection:false,ResourceExpiration:null,StackLimit:>=28} template
+        &&LocalItemRules.ValidTemplate(template);
+
+    public static LocalOculusBossDropPlan? Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalChannelState? channel,LocalOculusState? party,ILocalOculusCatalog catalog,LocalDungeonState run,
+        LocalDungeonRoom room,ushort actor,LocalDungeonMonster monster,Func<uint,LocalItemTemplate?> items,
+        DateTimeOffset now,string baseHash,int firstDrop,Func<uint,uint>? random=null)
+    {
+        // Other named encounters and unrelated dungeons never inherit this
+        // dedicated final-Boss policy. Mode0 still needs its real entry party.
+        if(!LocalOculusRewardRules.Supported(run.Definition!.Id))return null;
+        if(party?.Current(account,channel)!=true||party.Mode is not (0 or 2 or 6)||party.Phase!=LocalOculusPhase.Running
+            ||party.PartyId!=run.RunId||!run.Current(account))
+            throw new InvalidDataException("Oculus Boss rewards require the current admitted party");
+        var mode=LocalOculusLayoutRules.Resolve(catalog,party)
+            ??throw new InvalidDataException("Oculus Boss reward mode is not prepared");
+        if(monster.Code!=mode.Rules.BossMonsterId)return null;
+        if(monster is not {Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:null}
+            ||room.MapId!=mode.ClearMapId||room.X!=run.Definition.BossX||room.Y!=run.Definition.BossY
+            ||mode.Rules.WeeklyBossRewardLimit!=1||mode.SourceHash!=party.SourceHash)
+            throw new InvalidDataException("Oculus Boss reward differs from its prepared final encounter or weekly limit");
+        int spawn=actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
+        if(run.Phase!=LocalDungeonPhase.Ready||run.DungeonCleared||run.Room!=room||!run.InitializedRooms.Contains((room.X,room.Y))
+            ||spawn<0||spawn>=room.Monsters.Length||room.Monsters[spawn]!=monster||run.DeadActors.Contains(actor)
+            ||assets.Receipts.ContainsKey(LocalDungeonCombatRules.DeathKey(run,room,actor)))
+            throw new InvalidDataException("Oculus Boss reward requires its fresh loaded generated spawn");
+        LocalAssetsRules.Validate(assets,account);
+        LocalOculusSceneRules.Validate(account,assets,party,mode,run);
+        _=LocalOculusEntryRules.ValidateRun(assets,account,party,mode,LocalOculusSceneRules.Admission(party,run));
+        var entry=assets.Receipts[LocalOculusEntryRules.RunKey(run.RunId)];
+        var admitted=Parse<LocalOculusEntryReceipt>(entry.Input);
+        long latest=ReadLedger(assets).DefaultIfEmpty(0).Max();
+        long week=Math.Max(latest,Math.Max(admitted.Week,LocalOculusEntryRules.Periods(now).Week));
+        if(assets.Receipts.ContainsKey(Key(week)))return null;
+        var template=items(TimeGuideStone)??throw new InvalidDataException("Time Guide Stone template is not prepared");
+        uint Draw(int round)
+        {
+            if(random is null)return StableCount(run.RunId,actor,admitted.ModeHash,template.ResourceHash,round);
+            uint value=random(6);return value<6?23+value:throw new InvalidDataException("Oculus quantity draw exceeds its exclusive bound");
+        }
+        ImmutableArray<uint> rounds=[Draw(0),Draw(1)];
+        var rewards=rounds.Select(count=>new LocalDungeonDropReward(0,template){StackCount=count}).ToImmutableArray();
+        if(rewards.Any(reward=>!IsReward(reward)))throw new InvalidDataException("Oculus Boss material template or stack is unsupported");
+        var proof=new LocalOculusBossDropProof(Policy,week,now.ToUniversalTime(),entry.Input,monster.Code,baseHash,firstDrop,rounds);
+        return new(proof,rewards,Hash(baseHash,admitted.ModeHash,template.ResourceHash));
+    }
+
+    // Add a mirror of the complete death receipt to the same prepared asset
+    // change. No inventory UID is allocated until ordinary ground pickup.
+    public static LocalAssetsSnapshot Attach(LocalAssetsSnapshot assets,string deathKey,LocalOculusBossDropProof? proof)
+        =>proof is null?assets:assets with {Receipts=assets.Receipts.Add(Key(proof.Week),assets.Receipts[deathKey] with {Key=Key(proof.Week)})};
+
+    public static LocalDungeonDeathReceiptResult ValidateCommitted(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonRoom room,
+        LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result,LocalRewardReceipt receipt)
+    {
+        if(result.OculusBossPolicy is not {} proof)
+        {
+            if(result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
+                throw new InvalidDataException("Time Guide Stone ground reward lacks its Boss qualification");
+            return result;
+        }
+        if(!LocalOculusRewardRules.Supported(run.Definition!.Id)||room.X!=run.Definition.BossX||room.Y!=run.Definition.BossY
+            ||run.Definition.UsesOrdinaryRewards||input.Code!=proof.BossMonster)
+            throw new InvalidDataException("Oculus Boss reward is outside its frozen final encounter");
+        _=ReadLedger(assets);
+        if(!assets.Receipts.TryGetValue(Key(proof.Week),out var marker)||!SameReceipt(marker,receipt)
+            ||marker.Key!=Key(proof.Week))
+            throw new InvalidDataException("Oculus Boss ground reward lacks its jointly committed weekly allowance");
+        return result with {Drops=result.Drops.Take(proof.FirstDrop).ToImmutableArray(),DropRuleHash=proof.BaseHash,OculusBossPolicy=null};
+    }
+
+    private static List<long> ReadLedger(LocalAssetsSnapshot assets)
+    {
+        var weeks=new List<long>();var markers=new HashSet<string>(StringComparer.Ordinal);long revision=0,latest=0;
+        foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith("dungeon-death:",StringComparison.Ordinal)
+            &&pair.Value.Result.Contains("\"OculusBossPolicy\"",StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
+        {
+            var death=pair.Value;
+            var input=Parse<LocalDungeonDeathReceiptInput>(death.Input);
+            var result=Parse<LocalDungeonDeathReceiptResult>(death.Result);
+            var proof=result.OculusBossPolicy??throw new InvalidDataException("Oculus Boss weekly marker has no frozen reward");
+            string deathKey=$"dungeon-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Actor}";
+            string counter=Key(proof.Week);
+            if(pair.Key!=deathKey||death.Key!=pair.Key||death.Revision<=revision||death.Revision>assets.Revision
+                ||!assets.Receipts.TryGetValue(counter,out var marker)||!SameReceipt(marker,death)||marker.Key!=counter
+                ||!markers.Add(counter)||JsonSerializer.Serialize(input)!=death.Input||JsonSerializer.Serialize(result)!=death.Result)
+                throw new InvalidDataException("Oculus Boss weekly marker differs from its unique complete committed death");
+            ValidateProof(assets,input,result,death,latest);
+            latest=proof.Week;revision=death.Revision;weeks.Add(latest);
+        }
+        if(assets.Receipts.Keys.Any(key=>key.StartsWith(Prefix,StringComparison.Ordinal)&&!markers.Contains(key)))
+            throw new InvalidDataException("Oculus Boss allowance has an orphan or unsupported weekly marker");
+        return weeks;
+    }
+
+    private static void ValidateProof(LocalAssetsSnapshot assets,LocalDungeonDeathReceiptInput input,
+        LocalDungeonDeathReceiptResult result,LocalRewardReceipt death,long latest)
+    {
+        var proof=result.OculusBossPolicy??throw new InvalidDataException("Oculus Boss proof is absent");
+        var entry=Parse<LocalOculusEntryReceipt>(proof.EntryInput);
+        bool source=input.Source==LocalDungeonCombatRules.Source&&input.Version==LocalDungeonCombatRules.Version
+            ||input.Source==LocalDungeonCombatRules.GmSource&&input.Version==LocalDungeonCombatRules.GmVersion;
+        ImmutableArray<byte> body;
+        try{body=Convert.FromBase64String(input.Body).ToImmutableArray();}
+        catch(Exception error) when(error is FormatException or ArgumentNullException)
+        {throw new InvalidDataException("Oculus Boss death report is malformed",error);}
+        if(body.Length<74||!LocalDungeonCombatRules.BodyMatches(new(input.Actor,input.Character,body))
+            ||!LocalDungeonCombatRules.SupportedDeathSource(input)
+            ||input.Source==LocalDungeonCombatRules.GmSource&&(body.Length!=74||body[30]!=0)
+            ||BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..])!=input.Character)
+            throw new InvalidDataException("Oculus Boss death report changed its complete attributed source");
+        if(proof.Policy!=Policy||!source||input.CleanupBossActor!=0||input.CompanionActor!=0||input.ScriptTerminal is not null
+            ||input.Type!=3||input.Dummy||input.AiScriptIndex is not null||!input.BlocksRoom||input.Code!=proof.BossMonster
+            ||input.Code==0||result.Actor!=input.Actor||input.Actor is <402 or ushort.MaxValue
+            ||entry.Mode is not (0 or 2 or 6)||entry.Dungeon!=input.Dungeon||entry.RunId!=input.RunId
+            ||input.Dungeon!=(entry.Mode==0?100000007U:entry.Mode==2?400000389U:100002669U)
+            ||entry.Owner!=input.OwnerGuid||entry.Epoch!=input.Epoch||entry.CharacterId!=input.Character
+            ||entry.ModeHash is not {Length:64}||!entry.ModeHash.All(Uri.IsHexDigit)
+            ||!assets.Receipts.TryGetValue(LocalOculusEntryRules.RunKey(input.RunId),out var admission)
+            ||admission.Input!=proof.EntryInput||admission.Result!="admitted"||admission.Revision<=0||admission.Revision>=death.Revision
+            ||entry.Policy is not (LocalOculusEntryRules.Policy or "OfficialSharedOculusEntryCnSchedule/v1")
+            ||JsonSerializer.Serialize(entry)!=proof.EntryInput
+            ||proof.ObservedAt.Offset!=TimeSpan.Zero||proof.FirstDrop<0||proof.Rounds.IsDefault||proof.Rounds.Length!=2
+            ||proof.Week!=Math.Max(latest,Math.Max(entry.Week,LocalOculusEntryRules.Periods(proof.ObservedAt).Week))
+            ||result.Drops.IsDefault||result.Drops.Length!=proof.FirstDrop+2||result.Drops.Take(proof.FirstDrop).Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
+            throw new InvalidDataException("Oculus Boss reward differs from its frozen admission, source or two-round policy");
+        for(int i=0;i<2;i++)
+        {
+            var drop=result.Drops[proof.FirstDrop+i];
+            if(!IsReward(drop.Reward)||drop.Reward.StackCount!=proof.Rounds[i]||drop.MonsterActor!=input.Actor
+                ||drop.OwnerActorKey!=input.Character||drop.RoomX!=input.RoomX||drop.RoomY!=input.RoomY
+                ||drop.ObjectKey!=LocalDungeonDropRules.ObjectKey(input.Actor,proof.FirstDrop+i)
+                ||drop.DeathKey!=death.Key||drop.SceneSlot is 0 or ushort.MaxValue)
+                throw new InvalidDataException("Oculus Boss round differs from its frozen ground material and quantity");
+        }
+        if(result.Drops[^1].Reward.Template!=result.Drops[^2].Reward.Template
+            ||Hash(proof.BaseHash,entry.ModeHash,result.Drops[^1].Reward.Template!.ResourceHash)!=result.DropRuleHash)
+            throw new InvalidDataException("Oculus Boss reward changed its prepared material or rule provenance");
+    }
+
+    private static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>a.Input==b.Input&&a.Result==b.Result
+        &&a.Revision==b.Revision&&!a.Grants.IsDefault&&!b.Grants.IsDefault&&a.Grants.SequenceEqual(b.Grants);
+    private static uint StableCount(Guid run,ushort actor,string modeHash,string itemHash,int round)
+    {
+        // Rejection sampling avoids modulo bias. Independent round domains and
+        // the server-created run identity keep a rolled-back death unchanged.
+        string seed=Policy+"\n"+run.ToString("N")+"\n"+actor.ToString(CultureInfo.InvariantCulture)
+            +"\n"+modeHash+"\n"+itemHash+"\n"+round.ToString(CultureInfo.InvariantCulture);
+        for(int block=0;block<16;block++)
+            foreach(byte value in SHA256.HashData(Encoding.UTF8.GetBytes(seed+"\n"+block.ToString(CultureInfo.InvariantCulture))))
+                if(value<252)return 23U+value%6U;
+        throw new InvalidDataException("Oculus stable quantity draw exhausted its bounded rejection budget");
+    }
+    private static string Hash(string prefix,string mode,string item)=>LocalAwakeningMaterialDropRules.CombineHash(prefix,
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Policy+"\n"+mode+"\n"+item))));
+    private static T Parse<T>(string value)
+    {
+        try{return JsonSerializer.Deserialize<T>(value)??throw new InvalidDataException("Oculus Boss receipt is absent");}
+        catch(JsonException error){throw new InvalidDataException("Oculus Boss receipt is malformed",error);}
+    }
+}

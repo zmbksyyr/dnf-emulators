@@ -325,7 +325,7 @@ internal static partial class OculusPartyTests
     private static async Task Entry(GameSession owner,SessionCommand command,LocalEntryStatus expected)
         =>Check.Equal(expected,((LocalEntryOutcome)(await owner.SubmitAsync(command)).Outcome!).Status);
 
-    private static SqliteConnection Database(string path)
+    internal static SqliteConnection Database(string path)
     {
         path=Path.GetFullPath(path);
         if(OperatingSystem.IsWindows()&&!path.StartsWith(@"\\?\",StringComparison.Ordinal))
@@ -370,6 +370,8 @@ internal static partial class OculusPartyTests
         public ILocalAssetsStore? RevivalStore {get;set;}
         public ILocalAssetsStore? SettlementStore {get;set;}
         public ILocalOculusRewardCatalog? Rewards {get;set;}
+        public Func<uint,LocalItemTemplate?>? BossDropItems {get;set;}
+        public Func<uint,uint>? BossDropRandom {get;set;}
         public Func<ICommandExecutor,ICommandExecutor>? WrapGameplay {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
@@ -428,7 +430,7 @@ internal static partial class OculusPartyTests
             }
             if(commerce)routes=routes.Concat(LocalCommerceModule.Routes());
             routes=LocalDungeonSettlementModule.Routes(routes);
-            if(delegatedCombat)routes=LocalDungeonCombatModule.Routes(routes,new LocalGameplayRulesTests.QuestCatalog());
+            if(delegatedCombat)routes=LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,new LocalGameplayRulesTests.QuestCatalog()));
             routes=LocalRevivalModule.Routes(routes,oculus:f.Catalog);
             f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0,[63]=0}},
                 RouteRegistry.Foundation(routes,false),f.Sink,NullLogger.Instance,
@@ -445,7 +447,9 @@ internal static partial class OculusPartyTests
             if(DelegatedCombat)
             {
                 entry=new LocalDungeonCombatExecutor(Store,new LocalGameplayRulesTests.QuestCatalog(),
-                    new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),entry,true);
+                    new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),entry,true,
+                    questItems:BossDropItems,oculus:BossDropItems is null?null:Catalog,
+                    timeProvider:new FixtureClock(this),oculusRandom:BossDropRandom);
                 entry=new LocalDungeonPickupExecutor(Store,entry);
                 entry=new LocalDungeonSettlementExecutor(Store,SettlementStore??Store,entry,timeProvider:new FixtureClock(this),oculus:Catalog,oculusRewards:Rewards);
             }

@@ -301,7 +301,7 @@ public static class Program
         {
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
-                services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>());
+                services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>());
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor);
@@ -376,6 +376,13 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             if(oculus is not null)
             {
                 log.LogInformation("LocalOculusResourcesPrepared Modes={Modes} EntryFatigue=SemiRaidResource Lifecycle=PENDING ClientUI=NOT_OBSERVED",oculus.Prepare());
+                if(items is null)throw new InvalidDataException("Oculus Boss material preparation requires ordinary item templates");
+                items.Prepare([LocalOculusBossDropRules.TimeGuideStone]);
+                var bossMaterial=items.Get(LocalOculusBossDropRules.TimeGuideStone)
+                    ??throw new InvalidDataException("Oculus Time Guide Stone template is unavailable");
+                LocalDungeonDropRules.ValidateReward(new(0,bossMaterial){StackCount=23});
+                log.LogInformation("LocalOculusBossMaterialPrepared Template={Template} Rounds=2 WeeklyLimit=1 Policy={Policy} ClientUI=NOT_OBSERVED",
+                    bossMaterial.TemplateId,LocalOculusBossDropRules.Policy);
                 if(oculusRewards is not null)
                     log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
             }

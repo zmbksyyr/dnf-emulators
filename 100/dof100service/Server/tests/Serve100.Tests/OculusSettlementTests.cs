@@ -352,7 +352,7 @@ internal static class OculusSettlementTests
             if(!committed)Check.Equal(prior.Database,Image(f.Database));Check.Equal(1,rewards.Calls);
         }
     }
-    private sealed class Client(Socket socket)
+    internal sealed class Client(Socket socket)
     {
         private ushort _sequence=10;
         public async Task<List<WirePacket>> Request(ushort opcode,byte[] body)

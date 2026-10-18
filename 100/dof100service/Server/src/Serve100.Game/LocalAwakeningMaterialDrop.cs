@@ -55,7 +55,7 @@ public static class LocalAwakeningMaterialDropRules
         ValidateSelection(result.Drops.Skip(proof.FirstDrop).Select(drop=>drop.Reward).ToImmutableArray());
     }
     public static bool IsSealReward(LocalDungeonDropReward reward)
-        =>reward is not null&&reward.Gold==0&&reward.QualitySeed==0&&reward.Durability==0
+        =>reward is not null&&reward.Gold==0&&reward.QualitySeed==0&&reward.Durability==0&&reward.StackCount==0
             &&reward.Template is {TemplateId:3051 or 3052,Kind:LocalItemKind.Stackable,FirstBagSlot:121,LastBagSlot:176,
                 MinimumLevel:1,UsableJobs:ushort.MaxValue,CashPackage:false,CashPackageReward:false,ResourceExpiration:null} template
             &&LocalItemRules.ValidTemplate(template);
