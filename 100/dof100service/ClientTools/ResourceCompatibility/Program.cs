@@ -184,7 +184,7 @@ internal static class Program
             var handle = Native.OpenProcess(Native.Query, false, delegated.Id);
             if (handle.IsInvalid) { handle.Dispose(); throw Native.Error("无法确认新启动代理的身份"); }
             var native = Native.Identity(handle);
-            if (!SamePath(native.Image, options.Delegate) || native.Created != delegatedCreated || native.Exited != 0)
+            if (native.Exited != 0 || native.Created != delegatedCreated || !SamePath(native.Image, options.Delegate))
             { handle.Dispose(); throw new InvalidDataException("新代理进程身份不匹配或已退出。"); }
             var entry = Native.Snapshot().SingleOrDefault(e => e.Pid == delegated.Id);
             if (entry.Pid != delegated.Id || entry.Parent != Environment.ProcessId)

@@ -80,9 +80,32 @@ internal static class Native
         return entries;
     }
     internal static (long Created, long Exited, string Image) Identity(NativeHandle handle)
+        => ReadIdentity(() => Lifetime(handle), () => Image(handle));
+
+    internal static (long Created, long Exited, string Image) ReadIdentity(
+        Func<(int Pid, long Created, long Exited)> readLifetime, Func<string> readImage)
     {
-        var lifetime = Lifetime(handle);
-        return (lifetime.Created, lifetime.Exited, Image(handle));
+        var before = readLifetime();
+        (int Pid, long Created, long Exited) Recheck()
+        {
+            var after = readLifetime();
+            if (after.Pid != before.Pid || after.Created != before.Created)
+                throw new InvalidDataException("查询期间进程身份发生变化，拒绝使用路径。");
+            return after;
+        }
+        // A candidate that has already exited cannot become a tracked ancestor.
+        // In particular, do not query its potentially discarded image name.
+        if (before.Exited != 0) return (before.Created, before.Exited, "");
+        string image;
+        try { image = readImage(); }
+        catch (Win32Exception)
+        {
+            var ended = Recheck();
+            if (ended.Exited != 0) return (ended.Created, ended.Exited, "");
+            throw; // A live candidate's path failure is never authorization.
+        }
+        var final = Recheck();
+        return (final.Created, final.Exited, image);
     }
     internal static (int Pid, long Created, long Exited) Lifetime(NativeHandle handle)
     {
@@ -95,7 +118,11 @@ internal static class Native
     {
         var path = new StringBuilder(32768);
         uint size = (uint)path.Capacity;
-        if (!QueryFullProcessImageName(handle, 0, path, ref size)) throw Error("无法复核进程完整路径");
+        if (!QueryFullProcessImageName(handle, 0, path, ref size))
+        {
+            int error = Marshal.GetLastWin32Error();
+            throw new Win32Exception(error, $"无法复核进程完整路径 PID={GetProcessId(handle)}");
+        }
         return System.IO.Path.GetFullPath(path.ToString());
     }
     internal static long ModuleBase(int pid, string image)

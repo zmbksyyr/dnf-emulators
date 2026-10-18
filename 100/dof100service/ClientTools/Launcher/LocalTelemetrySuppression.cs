@@ -29,6 +29,19 @@ internal static class LocalTelemetrySuppression
             if (Inside(BinaryPrimitives.ReadInt64LittleEndian(stack[offset..]))) return true;
         return false;
     }
+    internal static bool ThreadHasActiveFrame(Func<uint> readExitCode, Func<bool> inspect)
+    {
+        const uint StillActive=259;
+        if(readExitCode()!=StillActive)return false;
+        try { return inspect(); }
+        catch(Exception error) when(error is Win32Exception or InvalidDataException)
+        {
+            // The retained thread handle cannot be replaced by TID reuse.
+            // Only confirmed termination makes an unavailable context harmless.
+            if(readExitCode()!=StillActive)return false;
+            throw;
+        }
+    }
 }
 
 internal static partial class Program
@@ -39,6 +52,8 @@ internal static partial class Program
     static extern uint GetProcessIdOfThread(IntPtr thread);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetThreadContext(IntPtr thread, IntPtr context);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetExitCodeThread(IntPtr thread, out uint exitCode);
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationThread(IntPtr thread, int informationClass, byte[] data, int size, out int returned);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -54,10 +69,21 @@ internal static partial class Program
             using (thread)
             {
                 IntPtr handle = OpenThread(0x48, false, checked((uint)thread.Id));
-                if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (handle == IntPtr.Zero)
+                {
+                    int error=Marshal.GetLastWin32Error();
+                    if(error==87)return false; // Snapshot thread disappeared: defer before any writes.
+                    throw new Win32Exception(error,$"无法读取客户端线程 PID={target.Process.Id} TID={thread.Id}");
+                }
                 IntPtr allocation = Marshal.AllocHGlobal(0x4E0);
                 try
                 {
+                    bool active=LocalTelemetrySuppression.ThreadHasActiveFrame(
+                        () => {
+                            if(!GetExitCodeThread(handle,out uint exitCode))
+                                throw new Win32Exception(Marshal.GetLastWin32Error(),$"无法复核线程退出状态 TID={thread.Id}");
+                            return exitCode;
+                        }, () => {
                     if (GetProcessIdOfThread(handle) != target.Process.Id)
                         throw new InvalidDataException("后台上报线程不属于当前客户端。");
                     IntPtr context = (IntPtr)((allocation.ToInt64() + 15) & ~15L);
@@ -76,7 +102,9 @@ internal static partial class Program
                         throw new InvalidDataException("客户端线程栈指针越界。");
                     byte[] stack = Read(target.Handle, sp, checked((int)(top - sp)))
                         ?? throw new InvalidDataException("无法核对客户端线程的活动发送帧。");
-                    if (LocalTelemetrySuppression.HasActiveFrame(target.Base, ip, stack)) return false;
+                    return LocalTelemetrySuppression.HasActiveFrame(target.Base, ip, stack);
+                    });
+                    if(active)return false;
                 }
                 finally { Marshal.FreeHGlobal(allocation); Native.CloseHandle(handle); }
             }
