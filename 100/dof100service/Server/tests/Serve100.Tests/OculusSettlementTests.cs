@@ -23,6 +23,8 @@ internal static class OculusSettlementTests
         yield return("Oculus uncertain result or reward COMMIT retires its owner and cold-reads only actual committed qualification and grants",UnknownCommit);
         yield return("Oculus real TCP result-board0 manual special card skips ordinary layout and projects actual items without paid gold",()=>Native(1));
         yield return("Oculus native town button option2 returns after free claim and completes the real town loading barrier",()=>Native(2));
+        yield return("Oculus spent weekly reward returns through native empty guide card without a new grant or claim receipt",()=>Native(2,true,2));
+        yield return("Oculus spent weekly reward returns through native empty single card after the guide mode consumed the shared allowance",()=>Native(2,true,6));
     }
 
     private sealed class DisplayClock(OculusPartyTests.Fixture fixture):TimeProvider
@@ -369,32 +371,69 @@ internal static class OculusSettlementTests
         }
     }
     private static WirePacket Only(List<WirePacket> frames,byte kind,ushort opcode)=>frames.Single(frame=>frame.Class==kind&&frame.Opcode==opcode);
-    private static async Task Native(byte option)
+    private static async Task Native(byte option,bool spent=false,ushort mode=2)
     {
         await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,delegatedCombat:true,settlementRooms:true);
-        var rewards=Configure(f);var socket=await f.Open();await f.EnterTcp(socket);var client=new Client(socket);
-        await client.Request(12,Convert.FromHexString("08000300000041424301000000000500000006020007"));
+        var rewards=Configure(f);
+        if(spent)
+        {
+            // Spend the real shared allowance through its normal transaction,
+            // then log in on the next day; never fabricate a counter mirror.
+            await f.EnterOwner();await Clear(f);var initial=await FreezeResult(f);
+            Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);
+            GrantFacts((await Capture(f)).Assets,Run(f),initial);
+            var old=f.Owner;await old.DisposeAsync();await f.Store.ReleaseOwnerAsync(old.Id,f.Token);
+            f.Clock=f.Clock.AddDays(1);
+        }
+        var socket=await f.Open();await f.EnterTcp(socket);var client=new Client(socket);
+        var create=Convert.FromHexString("08000300000041424301000000000500000006020007");
+        BinaryPrimitives.WriteUInt16LittleEndian(create.AsSpan(create.Length-3),mode);await client.Request(12,create);
         await client.Request(36,Convert.FromHexString("5100000002BC020401055100000001000000000000"));await client.Request(1736,[]);
-        await client.Request(15,Convert.FromHexString("8585D7170000"));await client.Request(16,Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000"));
+        var select=Convert.FromHexString("8585D7170000");BinaryPrimitives.WriteUInt32LittleEndian(select,Dungeon(mode));
+        var enter=Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000");BinaryPrimitives.WriteUInt32LittleEndian(enter,Dungeon(mode));
+        await client.Request(15,select);await client.Request(16,enter);
         await client.Request(37,new byte[8]);await client.Request(39,DeathBody(Actor(Run(f)),f.Account.Selected!.Id));
         var move=new byte[64];move[0]=1;await client.Request(45,move);await client.Request(37,new byte[8]);
         await client.Request(39,DeathBody(Actor(Run(f)),f.Account.Selected!.Id));Check.True(Run(f).DungeonCleared);
         var entered=await client.Request(117,BossBody(Run(f),f.Account.Selected!.Id));
         Check.True(entered.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,1771),(0,115),(0,31)}));Check.Bytes([0],Only(entered,0,31).Body);
         var result=await client.Request(46,PlayBody());Check.True(result.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,34),(0,37),(0,35),(0,36)}));
-        var reward=Only(result,0,35).Body;Check.Equal(277,reward.Length);Check.Equal((byte)2,reward[159]);
-        Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
-        Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
+        var reward=Only(result,0,35).Body;Check.Equal(spent?261:277,reward.Length);Check.Equal(spent?(byte)0:(byte)2,reward[159]);
+        if(!spent)
+        {
+            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
+            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
+        }
         // The native [result board]0 state10 free-card input has no C70 guard.
         // Send the actual manual body immediately after N35; do not synthesize
         // the ordinary scroll/layout sequence to make this test pass.
-        var claim=await client.Request(71,[0,0]);Check.True(claim.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,71),(0,14),(0,13)}));
-        Check.Equal((byte)1,claim[0].Body[0]);var bag=Only(claim,0,14).Body;Check.Equal(360,bag.Length);
-        Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(9)));
-        Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(124)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(128)));
-        Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(243)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(247)));
+        var beforeClaim=spent?await Capture(f):null;
+        var claim=await client.Request(71,[0,0]);
+        Check.True(claim.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(spent
+            ?new (byte,ushort)[]{(1,71)}:new (byte,ushort)[]{(1,71),(0,14),(0,13)}));
+        // Empty rewards still acknowledge free ownership, which the native
+        // card window remaps to its chosen slot before restoring the town exit.
+        Check.Bytes(Convert.FromHexString("0100FF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000"),claim[0].Body);
+        if(spent)await Unchanged(f,beforeClaim!,settlement:false);
+        else
+        {
+            var bag=Only(claim,0,14).Body;Check.Equal(360,bag.Length);
+            Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(9)));
+            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(124)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(128)));
+            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(243)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(247)));
+        }
         var cold=await Cold(f);var plan=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(cold.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(Run(f))].Result)!.OculusReward!;
-        GrantFacts(cold.Assets,Run(f),plan);var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
+        void RewardFacts(LocalAssetsSnapshot assets,LocalDungeonState run)
+        {
+            if(!spent){GrantFacts(assets,run,plan);return;}
+            Check.Equal((byte)0,plan.Ordinal);Check.True(plan.Reward is null);
+            Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(assets,f.Clock));
+            Check.True(!assets.Receipts.ContainsKey(LocalDungeonSettlementRules.FreeCardKey(run)));
+            Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("oculus-reward:week:",StringComparison.Ordinal)));
+            Check.Equal(3L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==500).Sum(item=>(long)item.Count));
+            Check.Equal(5L,LocalItemRules.All(assets).Where(item=>item.Template.TemplateId==501).Sum(item=>(long)item.Count));
+        }
+        RewardFacts(cold.Assets,Run(f));var prior=await Capture(f);await client.Request(71,[0]);await Unchanged(f,prior);
         Check.Equal(0,(await client.Request(46,PlayBody())).Count);Check.Equal(1,rewards.Calls);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         Check.True(!State(f)!.LayoutSent);
         Check.Bytes([1,2,option],Only(await client.Request(72,[2,option,1]),1,72).Body);await Unchanged(f,prior);
@@ -403,13 +442,13 @@ internal static class OculusSettlementTests
         Check.Bytes([1,1,option],exit[0].Body);Check.Equal(LocalDungeonState.Empty,Run(f));
         Check.Equal((byte?)option,State(f)!.ExitOption);Check.Equal(option==2,f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)==true);
         var returned=await Capture(f);Check.Equal(0,(await client.Request(72,[1,3,1])).Count);await Unchanged(f,returned);
-        GrantFacts((await Cold(f)).Assets,prior.Run,plan);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        RewardFacts((await Cold(f)).Assets,prior.Run);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         if(option==2)
         {
             var restored=await client.Request(35,LocalEntryTests.Position(990,328));
             Check.True(restored.Any(frame=>frame.Opcode==120));
             Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
-            GrantFacts((await Cold(f)).Assets,prior.Run,plan);Check.Equal(1,rewards.Calls);
+            RewardFacts((await Cold(f)).Assets,prior.Run);Check.Equal(1,rewards.Calls);
         }
     }
     private static SqliteConnection Open(string path)
