@@ -174,6 +174,7 @@ internal static partial class Program
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
      if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+      PublishResourceHandoff(target);
       Log(ResourcePathsExternal
        ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
        : $"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
@@ -187,6 +188,7 @@ internal static partial class Program
     Thread.Sleep(2);
    }
    foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+    PublishResourceHandoff(target);
     complete=true;Log(ResourcePathsExternal
      ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
      : "CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
@@ -203,6 +205,12 @@ internal static partial class Program
    }
    if(locked)mutex.ReleaseMutex();
   }
+ }
+ static void PublishResourceHandoff(Target target){
+  if(!ResourcePathsExternal)return;
+  using var launcher=Process.GetCurrentProcess();
+  LauncherStartupReadiness.Publish(Project,new(1,launcher.Id,launcher.StartTime.ToUniversalTime().ToFileTimeUtc(),
+   target.Process.Id,target.Process.StartTime.ToUniversalTime().ToFileTimeUtc(),Path.Combine(Client,"DNF.exe")));
  }
  static string FindProject(string? explicitRoot){
   bool IsProject(string root)=>File.Exists(Path.Combine(root,"runtime","config","instance.json")) || File.Exists(Path.Combine(root,"Config","instance.example.json"));

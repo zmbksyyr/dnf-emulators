@@ -78,8 +78,70 @@ internal static class ExperienceSelfTests
             if (!Native.VirtualFreeEx(process, block, 0, 0x8000)) throw Native.Error("EXP self-test VirtualFreeEx");
         }
     }
+    private static void VerifyLauncherHandoff(Action<bool, string> check, Action<Action, string> refuses)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "DNF100-exp-handoff-" + Guid.NewGuid().ToString("N"));
+        string path = LauncherStartupReadiness.PathFor(root);
+        var expected = new LauncherStartupReadiness.Proof(1, 10, 1000, 30, 1200, @"C:\client\DNF.exe");
+        var memory = new Memory();
+        memory.Bytes[Image + Reader64][0] ^= 1;
+        int captures = 0;
+        void Capture() { captures++; _ = memory.Capture(); }
+        try
+        {
+            // Reproduce the reported boundary: QuestNavigation is present but
+            // the native reader is temporarily unavailable during startup.
+            check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 0,
+                "EXP 导航标记已存在但完成交接未发布时零读取/写入经验入口");
+            foreach (var stale in new[] {
+                expected with { LauncherPid = 11 }, expected with { LauncherCreated = 1001 },
+                expected with { ClientPid = 31 }, expected with { ClientCreated = 1201 },
+                expected with { ClientImage = @"C:\other\DNF.exe" }
+            })
+            {
+                LauncherStartupReadiness.Publish(root, stale);
+                check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 0,
+                    "EXP 旧交接/启动器或客户端PID重用/其他路径均不触发经验验证");
+            }
+            LauncherStartupReadiness.Publish(root, expected);
+            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture),
+                "EXP 本次交接完成后原生读取签名异常继续严格拒绝");
+            check(captures == 1, "EXP 完成交接只进入一次真实签名验证");
+            memory.Bytes[Image + Reader64] = (byte[])NativeReaders.Single(reader => reader.Rva == Reader64).Bytes.Clone();
+            check(LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 2,
+                "EXP 延迟完成安装后接受同一客户端全部原生绑定");
+            check(LauncherStartupReadiness.RunWhenReady(root, expected with { ClientImage = @"c:\CLIENT\dnf.exe" }, () => { }),
+                "EXP 交接客户端路径按Windows大小写规则匹配");
+            Exception fault = new IOException("simulated live signature query failure");
+            Exception? actual = null;
+            try { LauncherStartupReadiness.RunWhenReady(root, expected, () => throw fault); }
+            catch (IOException error) { actual = error; }
+            check(ReferenceEquals(fault, actual), "EXP 交接后存活目标读取异常保留原始错误");
+            // Exercise the real atomic filesystem handoff while it is replaced.
+            var publishing = Task.Run(() => {
+                for (int i = 0; i < 20; i++) LauncherStartupReadiness.Publish(root, expected);
+            });
+            for (int i = 0; i < 20; i++)
+                check(LauncherStartupReadiness.RunWhenReady(root, expected, () => { }), "EXP 原子交接并发读取只见完整记录");
+            publishing.GetAwaiter().GetResult();
+            File.WriteAllText(path, "{}");
+            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture), "EXP 缺失身份字段不能成为完成记录");
+            File.WriteAllText(path, new string(' ', 4097));
+            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture), "EXP 超长交接记录拒绝且零经验读取");
+            check(captures == 2, "EXP 非法交接不会调用经验读取或写入");
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            if (Directory.Exists(Path.GetDirectoryName(path)!)) Directory.Delete(Path.GetDirectoryName(path)!);
+            string runtime = Path.Combine(root, "runtime");
+            if (Directory.Exists(runtime)) Directory.Delete(runtime);
+            if (Directory.Exists(root)) Directory.Delete(root);
+        }
+    }
     internal static void Run(Action<bool, string> check, Action<Action, string> refuses)
     {
+        VerifyLauncherHandoff(check, refuses);
         VerifyWindowsQueries(check);
         check(Sites.Select(site => (site.Call, Convert.ToHexString(site.Signature[..5]))).SequenceEqual(new[] {
             (0x374A40E, "E8DD9C8601"), (0x33FB3EB, "E8008DBB01") }), "EXP 两处精确原始5B调用");

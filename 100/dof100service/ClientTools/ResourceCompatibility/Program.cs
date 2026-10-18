@@ -6,6 +6,7 @@ using System.Text.Json;
 internal static class Program
 {
     internal static readonly string LauncherHash = LauncherBuildPin.SHA256.ToUpperInvariant();
+    private static readonly bool ExternalResourcePaths = LauncherBuildPin.ResourcePathsExternal;
     internal const string ClientHash = "C1B772ACB7C4C5086A4AD64DA619DEA3547B73BFD2D06DB93A24367186DD0E8B";
     private static string logPath = "";
     internal readonly record struct Options(string Client, string Delegate, string Project, bool ServerVerified, bool CheckOnly);
@@ -209,7 +210,17 @@ internal static class Program
                         () => SoundPathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => NpkCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
-                        () => ExperienceCompatibility.TryInstall(target));
+                        () => {
+                            if (!ExternalResourcePaths) { ExperienceCompatibility.TryInstall(target); return; }
+                            bool ready = LauncherStartupReadiness.RunWhenReady(options.Project,
+                                new(1, root.Identity.Pid, root.Identity.Created, target.Identity.Pid, target.Identity.Created, target.Identity.Image),
+                                () => ExperienceCompatibility.TryInstall(target));
+                            if (!ready && !target.ExperienceWaitingLogged)
+                            {
+                                target.ExperienceWaitingLogged = true;
+                                Log($"WAIT_LAUNCHER_EXPERIENCE_HANDOFF pid={target.Identity.Pid}; 等待本次固定启动器完成全部安装并交接，尚未验证或写入经验入口。");
+                            }
+                        });
                     if (!live)
                         Log($"OWNED_CLIENT_EXITED_DURING_RESOURCE_WAIT pid={target.Identity.Pid} createdFileTime={target.Identity.Created} exitFileTime={target.Exited}; 保留持有句柄用于后代归属校验，继续等待存活客户端。");
                 }

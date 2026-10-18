@@ -84,8 +84,9 @@ internal static class ExperienceCompatibility
         if (image <= 0 || (image & 0xFFFF) != 0) throw new InvalidDataException("经验兼容映像基址不合法。");
         bool BytesAt(int rva, byte[] bytes) => Executable(query(checked(image + rva), bytes.Length), checked(image + rva), bytes.Length) &&
             read(checked(image + rva), bytes.Length)?.SequenceEqual(bytes) == true;
-        // QuestNavigation is installed only after the fixed launcher's final
-        // SceneCompat call. Native EXP seen before that marker is not readiness.
+        // This marker establishes SceneCompat ordering, not completion of all
+        // launcher installations. External mode also requires the exact owned
+        // launcher's completion handoff before entering this strict capture.
         if (!BytesAt(ReadyMarker, ReadyBytes)) return null;
         if (!NativeReaders.All(reader => BytesAt(reader.Rva, reader.Bytes))) throw new InvalidDataException("固定启动器已完成，但经验原生读取函数签名或权限不匹配。");
         var anchorAddresses = new long[Anchors.Length];
