@@ -16,7 +16,7 @@
 | 1735，失败请求 | 空体 | 007834F0～00783505；manager+8限制重复发送 |
 | 1736，开始请求 | 空体 | 025D46A6～025D46BB；模式来自当前队伍，不在请求中重复发送 |
 
-专用创建窗口观测为semiRaidType6、dungeonIndex0、difficulty5、两个detailRaw为0；modeDerivedRaw在mode2为1，其余分支为4。这些观测值由业务层核对，读取器保留全部raw字段和原始标题字节，严格拒绝截断、伪造长度或额外尾。标题文本转换不由Protocol猜测。C12标题的长度和字节不能直接复制为N9标题。
+专用创建窗口观测为semiRaidType6、dungeonIndex0、difficulty5、两个detailRaw为0。支持的mode0使用modeDerivedRaw4，mode2和mode6使用1；mode6的1由匹配客户端实际请求确认，不能把022B0A50中mode2／其余分支的局部比较推广到所有创建入口。N9的成员槽循环上限也按普通4、引导／单人1投影。这些观测值由Host适配层核对，读取器保留全部raw字段和原始标题字节，严格拒绝截断、伪造长度或额外尾。标题文本转换不由Protocol猜测。C12标题的长度和字节不能直接复制为N9标题。
 
 033CCE80经033CCFB1注册ACK12消费者033C2160；消费者成功标志非零时直接返回，失败交现有错误处理。通用ACK框架复用既有依据，ACK本身不建立Oculus模式或队伍状态。
 

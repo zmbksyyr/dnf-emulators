@@ -25,7 +25,7 @@ public static class LocalOculusModule
                 var create=LocalOculusPackets.ReadCreate(packet.Body);
                 bool supported=create.HeaderRaw==0&&create.DungeonIndex==0&&create.Difficulty==5
                     &&create.DetailRaw6==0&&create.DetailRaw8==0&&create.SemiRaidType==6
-                    &&create.ModeDerivedRaw==(create.SemiRaidMode==2?1:4);
+                    &&create.ModeDerivedRaw==(create.SemiRaidMode is 2 or 6?1:4);
                 command=new LocalOculusCreateCommand(create.SemiRaidMode,create.TitleStyleRaw,
                     create.TitleBytes.ToImmutableArray(),create.OptionsRaw,supported);
             }
@@ -66,7 +66,7 @@ public static class LocalOculusModule
             // Title style0 deliberately uses the proven fixed-title branch;
             // the original requested title remains in the owner state.
             var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,0,0,party.CharacterId,0,5,0,6,party.Mode,
-                new(0,0,0),new(0,0,party.Mode==2?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
+                new(0,0,0),new(0,0,party.Mode is 2 or 6?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
                 new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             await Notice(9,LocalOculusPackets.PartySelf(view));
         }

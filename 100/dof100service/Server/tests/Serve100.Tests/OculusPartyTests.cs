@@ -19,6 +19,7 @@ internal static partial class OculusPartyTests
     private static readonly DateTimeOffset Now=new(2026,10,18,12,0,0,TimeSpan.FromHours(8));
     private static readonly byte[] NormalCreate=Convert.FromHexString("08000300000041424304000000000500000006000007");
     private static readonly byte[] GuideCreate=Convert.FromHexString("08000300000041424301000000000500000006020007");
+    private static readonly byte[] SoloCreate=Convert.FromHexString("08000300000041424301000000000500000006060007");
     // Synthetic independent native70-byte self branch: UID1, party indexes1/2,
     // N1/N2 identity0/0 and the currently supported fixed localized title style0.
     private static readonly byte[] NormalParty=Convert.FromHexString("01000F27010000000000000000000004000000000500000006000000000000000000000000000000010001000000000000000000000000000000000000000600000000000000");
@@ -31,6 +32,7 @@ internal static partial class OculusPartyTests
         yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
+        yield return("Oculus real TCP single mode6 accepts one-slot creation and N9 then arms without admitting or charging",NativeSoloCreate);
         yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
         yield return("Oculus real TCP native C15 C16 commits one admission and replays only its entry ACK",NativeEntryTcp);
         yield return("Oculus real TCP first120 and143 restore completed quests skills bags and native profile once",CharacterBootstrap);
@@ -210,6 +212,34 @@ internal static partial class OculusPartyTests
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,34)).Body);await Barrier(socket,35);
         Check.Equal(2L,f.Owner.Snapshot.Get<LocalChannelState>()!.SelectionGeneration);
         Check.Equal(baseline,DatabaseImage(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task NativeSoloCreate()
+    {
+        await using var f=await Fixture.Create(network:true);var socket=await f.Open();await f.EnterTcp(socket);
+        string baseline=DatabaseImage(f.Database);
+        // Independent synthetic vectors mirror the observed mode6 one-slot C12
+        // and its full N9 response. A four-slot mode6 request remains invalid.
+        var wrongSlots=SoloCreate.ToArray();wrongSlots[9]=4;
+        await LocalEntryTests.Send(socket,12,wrongSlots,10);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);await Barrier(socket,11);
+        Check.True(f.Owner.Snapshot.Get<LocalOculusState>() is null);
+        var expected=Convert.FromHexString("01000F27010000000000000000000001000000000500000006060000000000000000000000000000010001000000000000000000000000000000000000000600000000000000");
+        Guid? id=null;
+        foreach(ushort sequence in new ushort[]{12,13})
+        {
+            await LocalEntryTests.Send(socket,12,SoloCreate,sequence);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,sequence)).Body);
+            Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,9,sequence)).Body);
+            id??=f.Party.PartyId;Check.Equal(id.Value,f.Party.PartyId);
+            Check.Equal((ushort)6,f.Party.Mode);Check.Equal(1,f.Party.Members.Length);
+        }
+        await Transfer(socket,Wait,14,2);
+        await LocalEntryTests.Send(socket,1736,[],15);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,15)).Body);
+        Check.Bytes(Convert.FromHexString("010000000000000000020000000000"),(await LocalEntryTests.ReadExpected(socket,0,1771,15)).Body);
+        Check.Equal(LocalOculusPhase.Starting,f.Party.Phase);Check.Equal(baseline,DatabaseImage(f.Database));
+        Check.Equal(0,f.Sink.Count("ConnectionFailure"));
     }
 
     private static async Task NativeEntryTcp()
