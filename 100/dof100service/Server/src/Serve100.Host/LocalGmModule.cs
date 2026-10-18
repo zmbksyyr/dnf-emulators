@@ -5,10 +5,10 @@ using Serve100.Protocol;
 
 namespace Serve100.Host;
 
-public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,Action<uint> prepareItem)
+public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,Action<uint> prepareItem,Action<uint>? prepareApc=null)
 {
     public LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests,LocalPvfItemTemplates items,LocalPlayerMailPolicy carrying,
-        LocalCommerceCatalog? commerce=null,LocalCashAvatarCatalog? avatars=null)
+        LocalCommerceCatalog? commerce=null,LocalCashAvatarCatalog? avatars=null,LocalGmApcCatalog? apcs=null)
         :this(policy,quests,id=>
         {
             // A GM item may be absent from startup rewards, shops and saved bags.
@@ -19,18 +19,35 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             items.Prepare([id]);
             if(items.Get(id) is null)commerce?.PrepareGmSpecialItem(id);
             carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
-        }) { }
+        },apcs is null?null:apcs.Prepare) { }
     private readonly object _preparation=new();
     private readonly LocalGmPolicy _policy=policy;
     private readonly ILocalQuestCatalog _quests=quests;
     private readonly Action<uint> _prepareItem=prepareItem;
+    private readonly Action<uint>? _prepareApc=prepareApc;
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalGmPackets.Opcode),new Handler(this));}
+    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalGmPackets.Opcode),new SerializedHandler(new Handler(this)));}
+    private sealed class SerializedHandler(IFrameHandler inner):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {await LocalRevivalModule.ProjectionGate.WaitAsync(token);try{return await inner.HandleAsync(packet,context,token);}finally{LocalRevivalModule.ProjectionGate.Release();}}
+    }
     private sealed class Handler(LocalGmModule module):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             string text=LocalGmPackets.Read(packet.Body);
+            bool apcText=text=="//apc"||text.StartsWith("//apc ",StringComparison.Ordinal);
+            async ValueTask Feedback(string message)=>await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalGmPackets.FeedbackOpcode,packet.Sequence,LocalGmPackets.Feedback(message)),token);
+            if(LocalGmParser.TryParse(text,out var apcRequest,out _)&&apcRequest!.Operation==LocalGmOperation.Apc
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} apcAccount
+                &&LocalEntryRules.Owns(apcAccount,context.Session.Id)&&module._policy.CanUse(apcAccount.Account))
+            {
+                try{lock(module._preparation)module._prepareApc?.Invoke(apcRequest.Id);}
+                catch(Exception ex) when(ex is InvalidDataException or KeyNotFoundException or FileNotFoundException or OverflowException)
+                {await Feedback("APC召唤失败："+ex.Message);await context.RecordResultAsync("LocalGmApcResourceRejected",ex.Message);return new("LocalGmApcResourceRejected",ex.Message);}
+            }
             if(LocalGmParser.TryParse(text,out var request,out _)&&request!.Operation==LocalGmOperation.Item
                 &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} current
                 &&LocalEntryRules.Owns(current,context.Session.Id)&&module._policy.CanUse(current.Account))
@@ -43,9 +60,13 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             var effect=await context.Session.SubmitAsync(new LocalGmCommand(text,Guid.NewGuid().ToString("N")),token);
             var outcome=effect.Outcome as LocalGmOutcome??throw new ProtocolException("Unexpected GM owner result");
             await context.RecordResultAsync("LocalGm"+outcome.Result,JsonSerializer.Serialize(new
-                {outcome.Operation,outcome.Id,outcome.Count,outcome.Reason,Account=outcome.Account.Account,Revision=outcome.Account.Selected?.Revision,
+                {outcome.Operation,outcome.Id,outcome.Count,outcome.Reason,outcome.Apc,Account=outcome.Account.Account,Revision=outcome.Account.Selected?.Revision,
                     SpecialInstances=outcome.SpecialGrants.Select(row=>new{row.InstanceId,Detail=LocalSpecialAssetsRules.DetailIdentity(row),Serial=row.Pet?.NativeSerial}),ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGmStatus.LeaseLost)throw new ProtocolException("GM account lease lost");
+            if(outcome.Result==LocalGmStatus.ApcSpawned&&outcome.Apc is {} apc)
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalGmPackets.ApcOpcode,packet.Sequence,
+                    LocalGmPackets.Apc(apc.Actor,apc.Code,apc.Level,(byte)apc.Faction,apc.X,apc.Y)),token);
+            else if(apcText)await Feedback(outcome.Result==LocalGmStatus.Forbidden?"当前账号没有GM命令权限":outcome.Reason??"APC召唤失败");
             if(outcome.Result==LocalGmStatus.KillPlanned)
             {
                 int killed=0;

@@ -58,13 +58,14 @@ public interface ILocalDungeonCatalog
 /// do not replace this module state; a new GameSession begins a new key space.</summary>
 public sealed record LocalDungeonActorSpace(Guid Owner,int NextActor=402) : IModuleState
 {
-    public (ushort First,LocalDungeonActorSpace Next) Reserve(Guid owner,LocalDungeonDefinition definition)
+    public (ushort First,LocalDungeonActorSpace Next) Reserve(Guid owner,LocalDungeonDefinition definition,int? dynamicCount=null)
     {
         if(Owner!=owner || NextActor is <402 or >ushort.MaxValue)
             throw new InvalidDataException("Dungeon actor allocator does not belong to this connection");
         var rooms=LocalDungeonNavigation.OrderedRooms(definition);
         var scenes=LocalDungeonNavigation.Scenes(rooms).ToArray();
-        int count=Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
+        int count=dynamicCount??Math.Max(1,scenes.Sum(r=>r.Monsters.Length+r.Companions.Length));
+        if(count<1)throw new InvalidDataException("Actor reservation must be positive");
         int first=NextActor;
         // Native passive deaths use their template code in the same notice key
         // space as generated actors. Keep the entire run's contiguous allocation
@@ -86,6 +87,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
     public Guid RunId { get; init; }
     public LocalDungeonSummonState? NativeSummon { get; init; }
+    public ImmutableArray<LocalGmApcSpawn> GmApcs {get;init;}=[];
     public ushort ActorFirst { get; init; }=402;
     public byte RewardLevel { get; init; }
     public long StartedAtTimestamp { get; init; }

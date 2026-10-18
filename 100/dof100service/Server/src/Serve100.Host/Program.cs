@@ -107,6 +107,7 @@ public static class Program
             }
             builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
             builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
+            builder.Services.AddSingleton(sp=>new LocalGmApcCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)
             {
                 builder.Services.AddSingleton(sp=>new LocalCharacterTemplates(sp.GetRequiredService<PvfResourceProvider>()));
@@ -279,7 +280,7 @@ public static class Program
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));
         routes=LocalRevivalModule.Routes(routes,quests).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
-            services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>()).Routes());
+            services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>()).Routes());
         return LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>()),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>());
     }
@@ -327,7 +328,8 @@ public static class Program
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<ILocalItemTemplates>().Get,
-            services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem);
+            services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,
+            services.GetRequiredService<LocalGmApcCatalog>().Get,delegatedCombat);
         executor=new LocalFateExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor);
         executor=new LocalFateBoxExecutor(assets,services.GetRequiredService<ILocalFateCatalog>(),executor,
             services.GetRequiredService<ILocalFateRewardBoxCatalog>());

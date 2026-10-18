@@ -99,7 +99,8 @@ sequence:
 buffer:
 .zero 2048
 '''
-name_response='''
+from gm_apc_stub import SOURCE as gm_apc_source
+name_response=gm_apc_source+'''
 # All three transport callers pass the complete frame length in r9d.
 # The pinned receiver uses a 16-byte header (3A41CAC..3A41CB0).
 cmp r9d,16

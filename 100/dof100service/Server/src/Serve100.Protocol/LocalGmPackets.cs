@@ -8,6 +8,19 @@ namespace Serve100.Protocol;
 public static class LocalGmPackets
 {
     public const ushort Opcode=176;
+    // Explicit local launcher extensions, not original game notification numbers.
+    public const ushort ApcOpcode=0x7F42,FeedbackOpcode=0x7F43;
+    public static byte[] Apc(ushort actor,uint code,byte level,byte faction,byte x,byte y)
+    {
+        if(actor is <402 or ushort.MaxValue||code is 0 or >80000||level is <1 or >100||faction>2)
+            throw new ProtocolException("Invalid local APC spawn");
+        return new PacketWriter(14).U32(0x31435041).U16(actor).U32(code).U8(level).U8(faction).U8(x).U8(y).Bytes();
+    }
+    public static byte[] Feedback(string text)
+    {
+        if(text.Length>256)text=text[..256];
+        return Encoding.Unicode.GetBytes(text.Replace('\0',' ')+'\0');
+    }
     public const int MaximumTextBytes=256;
     public static string Read(ReadOnlySpan<byte> body)
     {

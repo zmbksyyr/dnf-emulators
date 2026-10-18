@@ -163,6 +163,9 @@ public static partial class LocalDungeonCombatRules
     public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report)
     {
         if(run.RunId==Guid.Empty||run.Definition is not {} definition||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return 0;
+        foreach(var apc in run.GmApcs)
+            if(apc.Faction==LocalGmApcFaction.Friendly&&LocalGmApcRules.InRoom(apc,run)
+                &&HasCompanionParticipation(report,apc.Actor))return apc.Actor;
         foreach(var origin in LocalDungeonNavigation.OrderedRooms(definition))
         {
             if(!run.InitializedRooms.Contains((origin.X,origin.Y)))continue;
@@ -245,7 +248,7 @@ public static partial class LocalDungeonCombatRules
                 LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {
-                if(ReportedCompanion(run,report)!=input.CompanionActor)
+                if(ReportedCompanion(run with {Room=room,InCinematicLayer=false},report)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
             }
             else if(input.Version==UnattributedVersion)
@@ -267,7 +270,7 @@ public static partial class LocalDungeonCombatRules
                 if(CommittedCleanupBoss(account,assets,run,room,receipt.Revision)!=input.CleanupBossActor)
                     throw new InvalidDataException("Cleanup differs from its committed boss dependency");
             }
-            if(!BodyMatches(report)||Input(account,run,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion,input.SummonedActor)!=receipt.Input
+            if(!BodyMatches(report)||Input(account,run with {Room=room,InCinematicLayer=false},room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion,input.SummonedActor)!=receipt.Input
                 ||result.Actor!=actor||result.ExperienceAward>input.ExperienceAward||result.Totals.IsDefault||result.Totals.Length!=4
                 ||result.Maps.IsDefault||!result.Maps.SequenceEqual(RoomMaps(room))||result.DungeonCleared&&!result.RoomCleared)
                 throw new InvalidDataException("Committed death input/result differs from the frozen spawn qualification");
@@ -331,6 +334,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
+        if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
+        {
+            // Administrative temporary actors never generate monster loot, EXP,
+            // quest counters or clear eligibility. A repeated death is a no-op.
+            assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);
+            bool replay=run.DeadActors.Contains(actor);
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
+                account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay){ProvenanceVersion="LocalGmApc/v1"});
+        }
         ushort first=LocalDungeonNavigation.ActorBase(run);
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");

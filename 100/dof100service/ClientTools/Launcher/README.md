@@ -71,3 +71,7 @@ ACK34原错误7及本服扩展0x7F01现在复用原生公告窗口显示领取�
 顶层 `build_*.py` 和 `protocol_stubs.py` 用于重新生成对应 C# 文件内的机器码，依赖 Python 3 和 `keystone-engine`。生成器按自身路径写入同目录的 C# 文件，重新生成会修改源码；应在确需改变 stub 时执行，并核对生成字节及匹配客户端证据。普通编译直接使用仓库中的 C# 机器码常量，不执行这些生成器。
 
 仓库不包含客户端 EXE/DLL、历史编译输出、私有运行配置或玩家数据。本目录的 `Work`、`artifacts`、`bin`、`obj` 和 Python 缓存均为本机产物，不随源码交付。
+
+### APC GM聊天与动态创建
+
+`//apc 编号 [等级] [阵营]`通过已有授权GM聊天桥接发送；中文阵营友方/中立/敌方转换为0/1/2，其他四种命令的ASCII字节合同不变。接收扩展和原生compact41创建依据见[GM协议](../../Docs/Protocols/Gm.md)。生成器`gm_apc_stub.py`由`build_stubs.py`合并，最终使用已提交`Stubs.cs`，普通编译不需要Python。新增验证命令为 `python ClientTools/Launcher/Test-GmApcDispatch.py`，与`Test-GmBridge.py`一起执行。更新此功能后必须使用新启动器重新进入游戏。

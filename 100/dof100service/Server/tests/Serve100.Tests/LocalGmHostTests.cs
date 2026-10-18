@@ -23,6 +23,7 @@ internal static partial class LocalGmHostTests
         yield return("GM real TCP quest clear projects complete flags without reward or unrelated task changes",QuestClear);
         yield return("GM launch readiness exposes explicit local account permission and disables nonlocal entry",LaunchReadiness);
         yield return("GM special direct grants TCP project avatar pet artifact containers and real creature serial",SpecialItems);
+        yield return("GM APC real TCP spawn defaults repeated requests and explicit rejection feedback",Apc);
     }
     private static async Task LaunchReadiness()
     {
@@ -43,7 +44,8 @@ internal static partial class LocalGmHostTests
     }
     private sealed record BootstrapSeed : SessionCommand;
     private sealed record SeedOutcome(LocalGmGameTests.Fixture Fixture) : IModuleOutcome
-    {public string Status=>"SyntheticGmTcpSeed";public ImmutableArray<IModuleState> StateChanges=>[Fixture.Account,Fixture.Assets];}
+    {public string Status=>"SyntheticGmTcpSeed";public ImmutableArray<IModuleState> StateChanges=>Fixture.Run is {} run
+        ?[Fixture.Account,Fixture.Assets,run,new LocalDungeonActorSpace(Fixture.Account.OwnerGuid,500)]:[Fixture.Account,Fixture.Assets];}
     private sealed class DelegatingExecutor : ICommandExecutor
     {
         public LocalGmGameTests.Fixture Fixture=null!;public ICommandExecutor Inner=null!;
@@ -66,7 +68,8 @@ internal static partial class LocalGmHostTests
         public LocalPvfItemTemplates? Items;public LocalPlayerMailPolicy? Carrying;
         public static async Task<Harness> New(string name,LocalGmPolicy policy,ILocalQuestCatalog? quests=null,
             Func<LocalGmGameTests.Fixture,Task>? seed=null,string? existing=null,bool invalidOwner=false,
-            PvfResourceProvider? resources=null,long weight=1000,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,bool specialResources=false)
+            PvfResourceProvider? resources=null,long weight=1000,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,bool specialResources=false,
+            Func<uint,LocalGmApcDefinition?>? apcs=null,Action<uint>? prepareApc=null)
         {
             var executor=new DelegatingExecutor();var owner=new GameSession(8,executor);
             try
@@ -79,7 +82,7 @@ internal static partial class LocalGmHostTests
                 var fixture=existing is null?await LocalGmGameTests.New("host-"+name,owner.Id,carrying,weight):await Restore(existing,owner.Id,carrying);
                 if(seed is not null)await seed(fixture);
                 var store=new ObservedStore(fixture.Store);quests??=new LocalGameplayRulesTests.QuestCatalog();
-                executor.Inner=items is null?fixture.Executor(quests,policy,store,specialItems:specialItems)
+                executor.Inner=items is null?fixture.Executor(quests,policy,store,specialItems:specialItems,apcs:apcs)
                     :new LocalGmExecutor(store,quests,items.Get,policy,new FoundationExecutor(),specialItems);executor.Fixture=fixture;
                 if(invalidOwner)fixture.Account=fixture.Account with {OwnerGuid=Guid.NewGuid()};
                 await owner.SubmitAsync(new BootstrapSeed());
@@ -88,7 +91,7 @@ internal static partial class LocalGmHostTests
                 {
                     Interlocked.Increment(ref harness!.ResourcePreparations);
                     if(id!=110&&specialItems?.Invoke(id) is null)throw new InvalidDataException("Synthetic PVF has no requested item template");
-                });
+                },prepareApc);
                 var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(gm.Routes()),sink,NullLogger.Instance,()=>owner);
                 harness=new(){Fixture=fixture,Owner=owner,Store=store,Server=server,Sink=sink,Items=items,Carrying=carrying};
                 try{await server.StartAsync();return harness;}catch{await server.DisposeAsync();throw;}
