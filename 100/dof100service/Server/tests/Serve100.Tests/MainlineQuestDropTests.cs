@@ -36,17 +36,21 @@ internal static class MainlineQuestDropTests
         yield return("Mainline dungeon collection claim debits materials atomically and rejects wrong sources missing items and stale runs",DungeonClaim);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",ActualCollection);}
-    private static Task ActualCollection()
+    {
+        yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
+        yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
+    }
+    private static Task ActualCollection(ushort id,uint count,uint dungeon)
     {
         using var config=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        string path=provider.ReadIndex("quest",1024*1024).Entries[3229];
-        var quest=LocalQuestCatalog.Parse(3229,provider.ReadText(path,1024*1024));
-        Check.Equal(LocalQuestKind.Seeking,quest.Kind);Check.Equal(25u,quest.Materials.Single().Count);
-        Check.Equal(Item,quest.Materials.Single().Template);Check.True(quest.UnsupportedReason is null);
+        string path=provider.ReadIndex("quest",1024*1024).Entries[id];
+        var quest=LocalQuestCatalog.Parse(id,provider.ReadText(path,1024*1024));
+        Check.Equal(LocalQuestKind.Seeking,quest.Kind);Check.Equal(count,quest.Materials.Single().Count);
+        if(id==3229)Check.Equal(Item,quest.Materials.Single().Template);
+        Check.True(quest.UnsupportedReason is null);
         var room=new LocalDungeonRoom(0,0,1,[]);
-        var run=LocalDungeonState.Empty with {Definition=new(31,1,0,0,0,room)};
+        var run=LocalDungeonState.Empty with {Definition=new(dungeon,1,0,0,0,room)};
         LocalQuestsRules.RequireDungeonObjective(quest,run);
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=3}}));
         return Task.CompletedTask;
