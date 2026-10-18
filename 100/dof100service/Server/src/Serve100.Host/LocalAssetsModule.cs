@@ -62,6 +62,8 @@ public static class LocalAssetsModule
                 throw new ProtocolException("Asset result omitted its committed projection");
             await Reply(LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot));
             await Notice(context,packet.Sequence,13,BagPacket(assets),token);
+            if(move.SourceList==7||move.DestinationList==7)
+                await Notice(context,packet.Sequence,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets),token);
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets),token);
@@ -100,6 +102,8 @@ public static class LocalAssetsModule
         IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? characterPolicies=null)
     {
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
+        if(character is not null&&assets.Items.Any(row=>row.Location==7))
+            packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
         if(assets.CashPurchases.Count!=0 || characterLimits?.Count>0 || cashPolicies?.Count>0)
             packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));

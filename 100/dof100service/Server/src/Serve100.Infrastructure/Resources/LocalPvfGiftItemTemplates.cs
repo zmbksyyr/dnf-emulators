@@ -128,6 +128,7 @@ public static class LocalPvfGiftItemTemplates
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
+        if(feed||creatureConsumable)result=result with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271};
         result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
             DailyDeletion=daily,WeeklyDeletionDay=weekly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");

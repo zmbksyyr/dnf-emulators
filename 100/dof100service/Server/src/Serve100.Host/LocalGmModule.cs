@@ -65,7 +65,7 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
                 if(outcome.Operation==LocalGmOperation.Item)
                 {
                     await LocalAssetsModule.ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);
-                    if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character))
+                    if(outcome.RefreshSpecialAssets)foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets))
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,projection.Opcode,packet.Sequence,projection.Body),token);
                 }
                 else foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,module._quests,

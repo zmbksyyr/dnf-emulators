@@ -4,7 +4,9 @@ namespace Serve100.Game;
 
 public static class LocalSpecialMoveRules
 {
-    public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList is 1 or 7 || move.DestinationList is 1 or 7
+    public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList==1 || move.DestinationList==1
+        || move.SourceList==7 && move.SourceSlot<LocalItemRules.FirstPetConsumableSlot
+        || move.DestinationList==7 && move.DestinationSlot<LocalItemRules.FirstPetConsumableSlot
         || move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29
         || move.DestinationList is 3 or 17 && move.DestinationSlot is <=11 or >=26 and <=29;
     public static (LocalGameplayProfile Next,LocalAssetMoveResult Result) Plan(LocalAccountSnapshot account,LocalGameplayProfile profile,LocalAssetMove request)

@@ -141,7 +141,7 @@ public static partial class LocalAssetsRules
                 var old=oldInventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
-                if(target.Count==0 || row is null || row.Location!=0 || row.Slot!=target.Slot
+                if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
                     ||!(LocalSharedMaterialRules.IsShared(row)?LocalSharedMaterialRules.Stack(receipt.Source,row):Frozen(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
