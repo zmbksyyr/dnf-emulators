@@ -19,6 +19,7 @@
 | GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
 | LEVEL-CAPSULE | 原生193按来源目标升至85/95/96/100级，保留职业与任务 | [目标等级胶囊](Modules/LevelCapsules.md) | U64成长、SQLite共同提交及恢复、完整507和重放拒绝；实际19模板中14定义接入、5拒绝，期限资格仍有效 | NOT_OBSERVED；不自动觉醒或完成任务 |
 | POTION-RECOVERY | 普通自身HP/MP药剂、异常解除和已证自身临时属性，单次扣除和持久化公共组冷却 | LocalPotion/LocalPvfPotionCatalog；[范围](Modules/Potions.md) | 独立44字节、真实SQLite回滚/重启、TCP包序与重放、实际PVF专项 | NOT_OBSERVED；双击、快捷栏、实际恢复和持续时间由用户验收 |
+| APC-ITEM-28 | 8008活动人偶的C44使用准入、一次扣源和15分钟组100冷却，接入原生5409召唤回调 | LocalPotion；[范围与原生分析边界](Modules/Potions.md#28号活动人偶) | 实际PVF、场景拒绝、SQLite回滚/重连与重放；44包序复用药剂验证 | NOT_OBSERVED；原生内部生成分支受保护，实际出现、辅助战斗、换房与到期由用户验收 |
 | DIRECT-EXP-ITEM | 普通固定、百分比及等级表经验道具，同族111个登记模板 | LocalExperienceItem；[范围](Modules/ExperienceItems.md) | 原生44消费者、三公式、全111资源、真实SQLite回滚/重连、TCP包序与重放 | NOT_OBSERVED；城镇/副本经验条、跨级成长与快捷使用由用户验收 |
 | FATIGUE-ITEM | 有限来源疲劳恢复及按角色/模板的每日使用次数，含魔界100点秘药10164964 | LocalFatigueItem；[范围与计数显示边界](Modules/FatigueItems.md) | 实际PVF、原生507真实TCP、156边界、SQLite共同扣源/恢复/计数、回滚及重连 | NOT_OBSERVED；100点恢复、道具扣除及游戏内提示由用户验收；未接N528全量次数初始化 |
 | NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；已知改造字段仅准入已核对全1倍率，不含契约/快捷或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |

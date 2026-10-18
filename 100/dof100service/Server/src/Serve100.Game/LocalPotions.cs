@@ -14,6 +14,12 @@ public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint Durati
 public enum LocalPotionNativeAbnormalStatus : byte
 {Freeze=1,Poison=2,Stun=3,Blind=5,Stone=7,Sleep=8,Burn=9,Bleeding=11,Confuse=15}
 public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
+// The matched ordinary-item callback consumes all five native summon fields.
+// Only the observed fixed-level No.28 contract is currently qualified.
+public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint DurationMilliseconds,int NativeFlag)
+{
+    public bool Supported=>ActorCode==5409&&Level==60&&DurationMilliseconds==900000&&NativeFlag==1;
+}
 // These names identify verified PVF properties, not protocol enum values or
 // server stat units. The native effect63 keeps the raw signed amount itself.
 public enum LocalPotionNativeStat : byte
@@ -45,6 +51,7 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     // Transient self attributes and their native timer remain client-owned in
     // delegated combat. Never convert these raw values into saved base Stats.
     public LocalPotionNativeSelfStatChanges? NativeSelfStatChanges {get;init;}
+    public LocalPotionNativeApcSummon? NativeApcSummon {get;init;}
 }
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
@@ -84,7 +91,9 @@ public static class LocalPotionRules
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
             ||definition.Hp is null&&definition.Mp is null&&definition.NativeAnyStatusRecoveryLevel is null
-                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null
+                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null
+            ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
+                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null)
             ||definition.NativeSelfStatChanges is {} stats&&!ValidNativeSelfStats(stats)
             ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
             ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
@@ -167,7 +176,7 @@ public static class LocalPotionRules
 }
 
 public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCatalog catalog,ICommandExecutor inner,
-    Func<long>? clock=null) : ICommandExecutor
+    Func<long>? clock=null,bool clientDelegatedCombatEnabled=false) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -187,6 +196,9 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native potion callback twice");
             var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
+            if(definition.NativeApcSummon is not null&&(!clientDelegatedCombatEnabled||run is null
+                ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
+                return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
             var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))());
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
             try

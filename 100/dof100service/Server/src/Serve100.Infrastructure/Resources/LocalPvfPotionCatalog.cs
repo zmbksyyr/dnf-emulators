@@ -14,6 +14,7 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
         "attach type","minimum level","maximum level","weight","price","value","icon","field image","stackable type",
         "item group name","move wav","stack limit","hp recovery","mp recovery","active status recovery","cool time","cooltime group",
         "stat change","/stat change","stat change duration",
+        "summon apc","expert type","sub type","icon mark","usable expired item",
         "expiration date","usable period","daily delete item","weekly delete item",
         "impossible contents","/impossible contents","item category","/item category"
     };
@@ -83,6 +84,23 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             return new(match.Groups[1].Value=="%",amount,duration);
         }
         var hp=Recovery("hp recovery");var mp=Recovery("mp recovery");
+        LocalPotionNativeApcSummon? summon=null;
+        if(script.Fields.Any(f=>f.Name=="summon apc"))
+        {
+            // Parser052ED3C9 writes five I32s at resource+C64..C74; constructor
+            // 03B09802 copies them into instance+920. Ordinary use03B106F9
+            // dispatches that complete structure to the native summon callback.
+            if(script.Section("summon apc")!="5409 60 60 900000 1"
+                ||script.Section("stackable type")!="`[waste]` 0"
+                ||script.Section("expert type")!="`[doll_controller]`"||script.Section("sub type")!="2"
+                ||script.Section("usable expired item").Length!=0
+                ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null
+                ||Number("cool time",0,int.MaxValue)!=900000||Number("cooltime group",uint.MaxValue)!=100)
+                throw new InvalidDataException("APC summon resource is outside the qualified No.28 native contract");
+            summon=new(5409,60,900000,1);
+        }
+        else if(script.Fields.Any(f=>f.Name is "expert type" or "sub type" or "usable expired item"))
+            throw new InvalidDataException("Potion has unsupported profession or expiry-use rules");
         LocalPotionNativeSelfStatChanges? nativeStats=null;
         if(script.Fields.Any(f=>f.Name is "stat change" or "/stat change" or "stat change duration"))
         {
@@ -160,10 +178,12 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
             mp=new(true,30,1000){NativeFloatPercent=true};
         }
         byte minimum=checked((byte)Number("minimum level",1,255)),maximum=checked((byte)Number("maximum level",255,255));
-        if(hp is null&&mp is null&&statusRecovery is null&&specificRecovery is null&&nativeStats is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
+        if(summon is not null&&(hp is not null||mp is not null||statusRecovery is not null||specificRecovery is not null||nativeStats is not null))
+            throw new InvalidDataException("APC summon cannot discard additional item effects");
+        if(hp is null&&mp is null&&statusRecovery is null&&specificRecovery is null&&nativeStats is null&&summon is null||minimum==0||maximum<minimum||minimum!=template.MinimumLevel)
             throw new InvalidDataException("Potion has no supported effect or its level qualification is inconsistent");
         return new(template.TemplateId,template.ResourceHash,minimum,maximum,template.UsableJobs,hp,mp,
             Number("cool time",0,int.MaxValue),script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null)
-        {AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats};
+        {AcquisitionTemplate=template,NativeAnyStatusRecoveryLevel=statusRecovery,NativeSelfStatusRecovery=specificRecovery,NativeSelfStatChanges=nativeStats,NativeApcSummon=summon};
     }
 }
