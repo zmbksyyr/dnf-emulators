@@ -37,6 +37,10 @@ internal static class LauncherStartupReadiness
         try { stream = new FileStream(PathFor(project), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
         catch (FileNotFoundException) { return false; }
         catch (DirectoryNotFoundException) { return false; }
+        // ReplaceFile can briefly deny a new open even with delete sharing.
+        // This is still pending, so the existing startup poll retries without
+        // entering installation. Malformed records and other I/O errors fail.
+        catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33) { return false; }
         using (stream)
         {
             if (stream.Length > 4096) throw new InvalidDataException("启动器完成记录长度异常。");

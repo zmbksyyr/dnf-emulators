@@ -117,13 +117,26 @@ internal static class ExperienceSelfTests
             try { LauncherStartupReadiness.RunWhenReady(root, expected, () => throw fault); }
             catch (IOException error) { actual = error; }
             check(ReferenceEquals(fault, actual), "EXP 交接后存活目标读取异常保留原始错误");
+            using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 2,
+                    "EXP 交接暂时锁定返回待就绪且不进入经验验证");
+            check(LauncherStartupReadiness.RunWhenReady(root, expected, () => { }),
+                "EXP 临时交接锁释放后同一严格身份正常就绪");
             // Exercise the real atomic filesystem handoff while it is replaced.
             var publishing = Task.Run(() => {
                 for (int i = 0; i < 20; i++) LauncherStartupReadiness.Publish(root, expected);
             });
-            for (int i = 0; i < 20; i++)
-                check(LauncherStartupReadiness.RunWhenReady(root, expected, () => { }), "EXP 原子交接并发读取只见完整记录");
-            publishing.GetAwaiter().GetResult();
+            int installed = 0;
+            try
+            {
+                for (int i = 0; i < 20; i++)
+                {
+                    int before = installed;
+                    bool ready = LauncherStartupReadiness.RunWhenReady(root, expected, () => installed++);
+                    check(installed == before + (ready ? 1 : 0), "EXP 并发交接只接受完整身份或保持待就绪且不安装");
+                }
+            }
+            finally { publishing.GetAwaiter().GetResult(); }
             File.WriteAllText(path, "{}");
             refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture), "EXP 缺失身份字段不能成为完成记录");
             File.WriteAllText(path, new string(' ', 4097));
