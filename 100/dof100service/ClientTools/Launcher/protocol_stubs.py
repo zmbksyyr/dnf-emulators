@@ -360,6 +360,67 @@ mov rax,[rsp+0x20]
 add rsp,0x58
 ret
 ''')
+# The common result guard rejects dungeon type 0x60 before checking input.
+# Keep that guard everywhere except these two claimed solo Oculus call sites;
+# the original button handler/sender and server settlement checks still run.
+items['OculusClaimInput']=asm('''
+push rbx
+push rsi
+sub rsp,0x48
+mov rbx,rcx
+mov rax,0x1111111111111111
+call rax
+mov [rsp+0x20],rax
+movdqu [rsp+0x30],xmm0
+test al,al
+jz claim_input_done
+mov rsi,0x1111111111111111
+sub rsi,0x4d40430
+mov rax,[rsi+0xa236bf0]
+test rax,rax
+jz claim_input_done
+lea rdx,[rsi+0x7a3c458]
+cmp [rax],rdx
+jne claim_input_done
+lea rdx,[rsi+0xa20ac30]
+cmp dword ptr [rdx+0x3b4],3
+jne claim_input_done
+mov eax,[rdx+0x3b0]
+cmp eax,2
+je claim_input_ready
+cmp eax,6
+jne claim_input_done
+claim_input_ready:
+cmp dword ptr [rbx+0xc],10
+jne claim_input_done
+lea rdx,[rbx+0xf70]
+mov r8d,8
+claim_input_owner:
+cmp dword ptr [rdx],0
+je claim_input_owned
+add rdx,4
+dec r8d
+jnz claim_input_owner
+jmp claim_input_done
+claim_input_owned:
+mov rcx,[rsi+0xa236b48]
+test rcx,rcx
+jz claim_input_done
+lea rax,[rsi+0x3a4be40]
+call rax
+test rax,rax
+jz claim_input_done
+cmp dword ptr [rax+0xb84],0x60
+jne claim_input_done
+mov byte ptr [rsp+0x20],0
+claim_input_done:
+movdqu xmm0,[rsp+0x30]
+mov rax,[rsp+0x20]
+add rsp,0x48
+pop rsi
+pop rbx
+ret
+''')
 # The N1770 reader has already converted the proven rescued Kaiju cell into
 # internal state8 and recorded its flag/quadrant before this original setter.
 # Retain all five setter arguments, then refresh only that current loaded cell.
@@ -492,6 +553,8 @@ compat=[
  (0x25CAD46,'OculusRescueCell',0x25D24C0), # N1770 original five-argument setter, then current-cell rescued NPC refresh
  (0x25CAD76,'OculusRoomDefaults',0x62EB1A0), # N1770 complete snapshot: retain cookie check and repair loaded solo defaults
  (0x4D3302A,'OculusClaimReturn',0x62EB1A0), # card event tail: retain cookie check, then restore a claimed solo Oculus exit
+ (0x4D32DE1,'OculusClaimInput',0x4D40430), # claimed solo Oculus event: retain native guard outside this result
+ (0x4D41FC3,'OculusClaimInput',0x4D40430), # the native button handler repeats the same guard
 ]
 
 def write_scene_sites(path):
