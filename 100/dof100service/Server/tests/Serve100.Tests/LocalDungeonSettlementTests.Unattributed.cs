@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
@@ -11,10 +12,17 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
-    private static LocalDungeonDeathCommand UnattributedReport(ushort actor,byte reason=0)
+    private static LocalDungeonDeathCommand UnattributedReport(ushort actor,byte reason=0,ushort participant=0)
     {
         var report=Death(actor,ushort.MaxValue);
-        return report with {CompleteBody=report.CompleteBody.SetItem(68,reason)};
+        if(participant==0)return report with {CompleteBody=report.CompleteBody.SetItem(68,reason)};
+        var body=new byte[88];report.CompleteBody.AsSpan(0,31).CopyTo(body);
+        report.CompleteBody.AsSpan()[31..].CopyTo(body.AsSpan(45));body[30]=1;body[82]=reason;
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(31),0x0211);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(33),participant);
+        BinaryPrimitives.WriteUInt64LittleEndian(body.AsSpan(35),53);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(43),2);
+        return report with {CompleteBody=body.ToImmutableArray()};
     }
     private static async Task<Fixture> UnattributedFixture(string name,uint map=901,Guid? owner=null,ILocalQuestCatalog? quests=null)
     {
@@ -40,8 +48,9 @@ internal static partial class LocalDungeonSettlementTests
             var f=await UnattributedFixture("unattributed-"+map,map);
             Check.Throws<InvalidDataException>(()=>LocalDungeonNavigation.Destination(f.Run,1,0));
             await Kill(f,402);var before=f.Account.Selected!;long revision=before.Revision;
+            var report=UnattributedReport(403,participant:map==901?(ushort)402:(ushort)0);
             f.Run=f.Run with {NextGroundSlot=ushort.MaxValue+1};
-            var effect=await Combat(f,UnattributedReport(403),drops:new NoCleanupDrops());
+            var effect=await Combat(f,report,drops:new NoCleanupDrops());
             Check.True(effect.Prepared is not null);Check.True(!f.Run.DeadActors.Contains(403));
             var outcome=(LocalDungeonCombatOutcome)f.Apply(effect).Outcome!;
             Check.Equal(LocalDungeonCombatStatus.Accepted,outcome.Result);Check.Equal(LocalDungeonCombatRules.UnattributedVersion,outcome.ProvenanceVersion);
@@ -56,18 +65,26 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(proof.UnattributedDeath);Check.True(proof.RoomCleared);Check.True(proof.QuestDrop is null);Check.True(proof.MaterialPolicy is null);
             string key=LocalDungeonCombatRules.DeathKey(f.Run,f.Run.Room!,403);
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(assets.Receipts[key].Input)!;
-            Check.Bytes(UnattributedReport(403).CompleteBody.ToArray(),Convert.FromBase64String(input.Body));
+            Check.Bytes(report.CompleteBody.ToArray(),Convert.FromBase64String(input.Body));
             if(map==901)
             {
                 var historical=LocalQuestsRules.RequireCompletedTownTerminal(account.Selected!,assets,f.Quests.Get(103)!,f.Quests,account);
                 Check.Equal(f.Run.RunId,historical.RunId);Check.Equal((ushort)101,historical.Terminal!.Id);
             }
             f.Account=account;f.Assets=assets;revision=account.Selected!.Revision;
-            var replay=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,UnattributedReport(403))).Outcome!;
+            var replay=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
             Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);Check.Equal(revision,f.Account.Selected!.Revision);
-            var altered=UnattributedReport(403);altered=altered with {CompleteBody=altered.CompleteBody.SetItem(73,1)};
+            var altered=report with {CompleteBody=report.CompleteBody.SetItem(report.CompleteBody.Length-1,1)};
             CombatRejected(await Combat(f,altered),"Changed report after committed death");
             var original=f.Assets.Receipts;
+            if(map==901)
+            {
+                var forgedInput=input with {Body=Convert.ToBase64String(UnattributedReport(403,participant:999).CompleteBody.AsSpan())};
+                SaveReceipts(f,original.SetItem(key,original[key] with {Input=JsonSerializer.Serialize(forgedInput)}));
+                var badSource=await cold.ReadAssetsAsync(account,default);
+                Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(account,badSource,f.Run,f.Run.Room!,403));
+                SaveReceipts(f,original);
+            }
             var forged=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(original[key].Result)! with {ExperienceAward=1};
             SaveReceipts(f,original.SetItem(key,original[key] with {Result=JsonSerializer.Serialize(forged)}));
             var tampered=await cold.ReadAssetsAsync(account,default);
@@ -78,6 +95,20 @@ internal static partial class LocalDungeonSettlementTests
     private static async Task UnattributedDeathFailures()
     {
         var f=await UnattributedFixture("unattributed-fail");var run=f.Run;var account=f.Account;
+        var enemy=UnattributedReport(402,participant:403);
+        foreach(var invalid in new[]{UnattributedReport(402,participant:402),UnattributedReport(402,participant:999),
+            UnattributedReport(402,reason:7,participant:403),
+            enemy with {CompleteBody=enemy.CompleteBody.SetItem(32,0xF1)},
+            enemy with {CompleteBody=enemy.CompleteBody.SetItem(35,0)},
+            enemy with {CompleteBody=enemy.CompleteBody.SetItem(43,0)}})
+            CombatRejected(await Combat(f,invalid),"Enemy statistics require another known ordinary monster and positive damage/hits");
+        foreach(var source in new[]{new LocalDungeonMonster(33,22,3),new(33,22,0){Dummy=true},new(33,22,0){AiScriptIndex=0}})
+        {
+            var room=run.Room! with {Monsters=run.Room!.Monsters.SetItem(1,source)};
+            f.Run=run with {Room=room,Definition=run.Definition! with {Start=room,Rooms=run.Definition!.Rooms.SetItem(0,room)}};
+            CombatRejected(await Combat(f,enemy),"Enemy participant cannot be a boss, dummy or APC");
+        }
+        f.Run=run;
         foreach(byte reason in new byte[]{1,2,7,255})CombatRejected(await Combat(f,UnattributedReport(402,reason)),"Unknown/script reason");
         foreach(var report in new[]{Death(999,ushort.MaxValue),Death(402,0),Death(402,ushort.MaxValue,rows:1)})
             CombatRejected(await Combat(f,report),"Unknown actor or incomplete attribution");
@@ -96,13 +127,13 @@ internal static partial class LocalDungeonSettlementTests
         f.Run=run with {Room=cinematic};CombatRejected(await Combat(f,UnattributedReport(402)),"Bound cinematic cannot bypass reason7/quest");f.Run=run;
         long revision=account.Selected!.Revision;
         Sql(f.Path,"CREATE TRIGGER unattributed_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientUnattributedDeath/v1%' BEGIN SELECT RAISE(ABORT,'unattributed rollback'); END");
-        CombatRejected(await Combat(f,UnattributedReport(402)),"Real SQL rollback");
+        CombatRejected(await Combat(f,enemy),"Real SQL rollback");
         Check.True(ReferenceEquals(run,f.Run));Check.True(f.Run.DeadActors.IsEmpty);Check.Equal(revision,f.Account.Selected!.Revision);
         var cold=new SqliteStateStore(f.Path);var saved=await cold.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
         Check.True((await cold.ReadAssetsAsync(saved,default)).Receipts.IsEmpty);Sql(f.Path,"DROP TRIGGER unattributed_fail");
         var cause=new IOException("Synthetic unattributed COMMIT result lost");
         var executor=new LocalDungeonCombatExecutor(new UnknownStore(f.Store,cause),f.Quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),new FoundationExecutor(),true);
-        var pending=await executor.ExecuteAsync(UnattributedReport(402),f.Context,default);
+        var pending=await executor.ExecuteAsync(enemy,f.Context,default);
         using(var prepared=pending.Prepared!)
         {try{prepared.Commit();throw new InvalidDataException("Unknown COMMIT swallowed");}catch(IOException actual){Check.True(ReferenceEquals(cause,actual));}}
         Check.True(ReferenceEquals(run,f.Run));saved=await cold.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);
@@ -129,7 +160,7 @@ internal static partial class LocalDungeonSettlementTests
             await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort sequence=1;
             foreach(ushort actor in new ushort[]{402,403})
             {
-                await LocalEntryTests.Send(client,39,UnattributedReport(actor).CompleteBody.ToArray(),sequence);
+                await LocalEntryTests.Send(client,39,UnattributedReport(actor,participant:actor==403?(ushort)402:(ushort)0).CompleteBody.ToArray(),sequence);
                 Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,sequence++)).Body);
                 // A positive heartbeat barrier detects any unwanted ACK39/EXP packets.
                 await LocalEntryTests.Send(client,120,[],sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,sequence++)).Body);

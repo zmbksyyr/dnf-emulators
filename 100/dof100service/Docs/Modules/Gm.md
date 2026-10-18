@@ -47,7 +47,7 @@ APC出现在角色当前位置，使用原生AI资源和阵营关系，不改PVF
 
 GM召唤物不计入原地图通关条件，其死亡只记录本次run的临时死亡状态，不发经验、掉落或推进任务。友方APC对地图原有怪物的有效参与可走既有同伴归属及死亡奖励事务；中立和敌方不获得该归属资格。请求处理与房间/复活投影共用既有投影门和GameSession owner，资源在进入owner前准备；召唤和临时死亡复验durable owner，纯读不保存玩家库。诊断保存编号、等级、阵营、对象键及资源摘要；通知成功只表示发送，不表示AI/UI已验收。
 
-`LocalGmGameTests` 的 APC 用例覆盖参数、权限、场景、编号、重复输入和无奖励死亡；`LocalGmHostTests` 的 APC 用例覆盖真实TCP及明确拒绝。`Test-GmBridge.py`验证中文阵营转码，`Test-GmApcDispatch.py`验证生成机器码的原生ABI调用、CRC/种子编码、字段、阵营、reader恢复和失败分支。实际APC模型、移动、攻击和中立关系由用户游戏内验收（NOT_OBSERVED）。
+`LocalGmGameTests` 的 APC 用例覆盖参数、权限、场景、编号、重复输入和无奖励死亡；`LocalGmHostTests` 的 APC 用例覆盖真实TCP及明确拒绝。`Test-GmBridge.py`验证中文阵营转码，`Test-GmApcDispatch.py`验证生成机器码的原生ABI调用、CRC/种子编码、独立的阵营/等级字段、reader恢复和失败分支，并执行匹配客户端的原始阵营getter/setter及装备子对象传播机器码，核对+CF8实际值、非零玩家队伍与+5B1标志不受误改。实际APC模型、移动、攻击和中立关系由用户游戏内验收（NOT_OBSERVED）。
 
 ## 本机运营点券发放
 

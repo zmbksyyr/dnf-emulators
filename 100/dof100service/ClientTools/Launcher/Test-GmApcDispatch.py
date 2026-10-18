@@ -15,7 +15,17 @@ APIS = {0x33795F0: 'scene', 0x3A4BED0: 'scene_kind', 0x3A4BE40: 'context',
         0x3BD4200: 'x', 0x3BD42C0: 'y', 0x3BD42F0: 'z', 0x4FAF960: 'crc',
         0x5070C50: 'seed', 0x49395B0: 'compact', 0x3CE4EA0: 'initialize',
         0x4979FD0: 'popup', 0x3A41C50: 'original',
-        0x6000000: 'flags', 0x6000010: 'key', 0x6000020: 'team', 0x6000030: 'set_team'}
+        0x6000000: 'flags', 0x6000010: 'key'}
+# Original native bytes from matched AF044678... / image base 0x140000000.
+# APC +8B8 propagates team to equipped child actors; +7C0 only writes a flag.
+NATIVE_TEAM = {
+    0x3CE4D00: ('set_team', bytes.fromhex('40534883ec20488bd9e8a2bf0c0080bbd0bb0000007420488b0333d2488bcbff90880f00004885c0740d488bcb4883c4205be9f9c4ffff4883c4205bc3')),
+    0x3DB0CB0: ('propagate_team', bytes.fromhex('48895c240848896c24104889742418574883ec20488bf1e874840400488b9e209200004885db741e488b06488bce488b1bff90c0080000488b8e209200008bd0ff93b8080000488b9e289200004885db741e488b06488bce488b1bff90c0080000488b8e289200008bd0ff93b8080000488d9e48a30000bd020000000f1f4000488b3b4885ff741a488b06488bce488b3fff90c0080000488b0b8bd0ff97b80800004883c3084883ed0175d4488b5c2430488b6c2438488b7424404883c4205fc3')),
+    0x3DF9140: ('write_team', bytes.fromhex('8991f80c0000c3')),
+    0x3DE6370: ('team', bytes.fromhex('8b81f80c0000c3')),
+    0x3BDCB90: ('wrong_flag', bytes.fromhex('8891b1050000c3')),
+}
+
 NONVOL = [UC_X86_REG_RBX, UC_X86_REG_RSI, UC_X86_REG_RDI, UC_X86_REG_RBP,
           UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_R15]
 
@@ -26,11 +36,12 @@ def frame(faction=0, level=60, actor=501, opcode=0x7F42):
 
 
 class Replay:
-    def __init__(self, packet=None, prefix=False, fail=None):
+    def __init__(self, packet=None, prefix=False, fail=None, player_team=0):
         self.uc = Uc(UC_ARCH_X86, UC_MODE_64)
         self.pages = set()
         self.packet = frame() if packet is None else packet
         self.prefix, self.fail = prefix, fail
+        self.player_team = player_team
         self.calls, self.messages, self.team_value = [], [], None
         self.created = False
         self.player, self.actor, self.compact, self.manager = HEAP, HEAP+0x10000, HEAP+0x20000, HEAP+0x250000
@@ -39,6 +50,8 @@ class Replay:
             self.map(addr,size)
         for rva in APIS:
             self.map(BASE+rva,16);self.uc.mem_write(BASE+rva,b'\xc3')
+        for rva, (_, raw) in NATIVE_TEAM.items():
+            self.map(BASE+rva,len(raw));self.uc.mem_write(BASE+rva,raw)
         for rva in (0xA4F6048,0xA4F6078,0xA236FE8):self.map(BASE+rva,16)
         self.put(BASE+0xA4F6048,'Q',self.compact)
         self.put(BASE+0xA236FE8,'Q',HEAP+0x270000)
@@ -46,8 +59,14 @@ class Replay:
         self.reader = struct.pack('<QQi',0x12345000,0x12345009,21)
         self.uc.mem_write(self.compact+0x20A038,self.reader)
         self.put(self.player,'Q',self.vtable);self.put(self.actor,'Q',self.vtable)
-        for slot, rva in ((0xF0,0x6000000),(0xF8,0x6000010),(0x8C0,0x6000020),(0x7C0,0x6000030)):
+        for slot, rva in ((0xF0,0x6000000),(0xF8,0x6000010),(0x8C0,0x3DE6370),(0x7C0,0x3BDCB90),(0x8B8,0x3CE4D00)):
             self.put(self.vtable+slot,'Q',BASE+rva)
+        self.put(self.player+0xCF8,'I',player_team)
+        self.put(self.actor+0x5B1,'B',0x5A)
+        self.children=[HEAP+0x271000+i*0x1000 for i in range(4)]
+        self.put(HEAP+0x261000+0x8B8,'Q',BASE+0x3DF9140)
+        for offset,child in zip((0x9220,0x9228,0xA348,0xA350),self.children):
+            self.put(self.actor+offset,'Q',child);self.put(child,'Q',HEAP+0x261000)
         self.uc.mem_write(HEAP+0x270A08,bytes([int(prefix)]))
         source=Path(__file__).with_name('Stubs.cs').read_text(encoding='utf-8-sig')
         code=bytes.fromhex(re.search(r'const string NameResponse="([0-9A-F]+)"',source)[1])
@@ -67,6 +86,9 @@ class Replay:
     def reg(self,reg):return self.uc.reg_read(reg)
     def call(self,uc,address,size,data):
         if address==RET:uc.emu_stop();return
+        if address-BASE in NATIVE_TEAM:
+            self.calls.append(NATIVE_TEAM[address-BASE][0])
+            return  # Execute the original getter/setter/child propagation bytes.
         name=APIS.get(address-BASE)
         if not name:return
         self.calls.append(name)
@@ -89,7 +111,6 @@ class Replay:
         elif name in ('x','y','z'):assert rcx==self.player;result={'x':450,'y':300,'z':0}[name]
         elif name=='flags':assert rcx==self.player;result=0x110
         elif name=='key':assert rcx==self.player;result=7
-        elif name=='team':assert rcx==self.player;result=0
         elif name=='crc':
             self.plain=bytes(uc.mem_read(rcx,rdx));result=0x1234ABCD
         elif name=='seed':self.put(r8,'I',0x10203040)
@@ -106,17 +127,20 @@ class Replay:
             if self.prefix:assert decoded[:2]==b'\x01\x02'
             body=decoded[2:] if self.prefix else decoded
             expected=bytearray(40)
-            struct.pack_into('<IH',expected,0,5409,self.packet[26])
+            team=(self.player_team,200,100)[self.packet[27]]
+            struct.pack_into('<IHB',expected,0,5409,team,self.packet[26])
             struct.pack_into('<HHHHHB',expected,7,0x111,501,450,300,0,4)
             if self.packet[27]==0:struct.pack_into('<HH',expected,19,0x110,7)
             struct.pack_into('<H',expected,23,65535)
             assert body==bytes(expected),(body.hex(),expected.hex())
+            # Native 4942974 -> 4942E05 and 4942987 -> 4942DF3.
+            self.put(self.actor+0xCF8,'I',struct.unpack_from('<H',body,4)[0])
+            self.put(self.actor+0xBEF4,'I',body[6])
             self.created=self.fail!='factory'
             uc.mem_write(self.compact+0x20A038,bytes(20))
         elif name=='initialize':
             assert rcx==self.actor and rdx==0 and r8==0 and r9==1
             self.put(self.actor+0xBB60,'Q',HEAP+0x270000)
-        elif name=='set_team':assert rcx==self.actor;self.team_value=rdx
         elif name=='popup':
             assert rdx==0x503 and r9==0
             raw=bytearray()
@@ -132,6 +156,7 @@ class Replay:
 
     def run(self):
         self.uc.emu_start(CODE,RET+1,count=10000)
+        if 'set_team' in self.calls:self.team_value=struct.unpack('<I',self.uc.mem_read(self.actor+0xCF8,4))[0]
         if 'original' not in self.calls:
             assert self.reg(UC_X86_REG_RSP)==self.rsp+8
             assert all(self.reg(reg)==value for reg,value in self.original_regs.items())
@@ -145,7 +170,13 @@ class Tests(unittest.TestCase):
             for faction,team in ((0,0),(1,200),(2,100)):
                 r=Replay(frame(faction,100),prefix=prefix).run()
                 self.assertEqual(team,r.team_value);self.assertEqual([],r.messages)
+                self.assertEqual(100,struct.unpack('<I',r.uc.mem_read(r.actor+0xBEF4,4))[0])
+                self.assertEqual(b'\x5a',bytes(r.uc.mem_read(r.actor+0x5B1,1)))
+                for child in r.children:self.assertEqual(team,struct.unpack('<I',r.uc.mem_read(child+0xCF8,4))[0])
                 self.assertEqual(1,r.calls.count('compact'));self.assertEqual(1,r.calls.count('initialize'))
+        r=Replay(frame(level=43),player_team=7).run()
+        self.assertEqual(7,r.team_value)
+        self.assertEqual(43,struct.unpack('<I',r.uc.mem_read(r.actor+0xBEF4,4))[0])
     def test_failures_and_duplicate_never_spawn_twice(self):
         for fail in ('town','room','collision','factory','duplicate'):
             r=Replay(fail=fail).run()

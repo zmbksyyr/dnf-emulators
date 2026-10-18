@@ -129,8 +129,21 @@ add esi,2
 gm_body:
 mov eax,[r13+22]
 mov [rdi],eax
-movzx eax,byte ptr [r13+26]
-mov [rdi+4],ax
+mov al,[r13+26]
+mov [rdi+6],al
+# Native compact41 reads U16 team at +4 and U8 level override at +6.
+mov edx,200
+cmp byte ptr [r13+27],1
+je gm_body_team
+mov edx,100
+cmp byte ptr [r13+27],2
+je gm_body_team
+mov rcx,r14
+mov rax,[rcx]
+call qword ptr [rax+0x8c0]
+mov edx,eax
+gm_body_team:
+mov [rdi+4],dx
 mov word ptr [rdi+7],0x111
 mov ax,[r13+20]
 mov [rdi+9],ax
@@ -256,7 +269,7 @@ mov edx,eax
 gm_set_team:
 mov rcx,rdi
 mov rax,[rcx]
-call qword ptr [rax+0x7c0]
+call qword ptr [rax+0x8b8]
 jmp gm_done
 gm_failed:
 lea r8,[rip+gm_failure_text]

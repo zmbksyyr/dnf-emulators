@@ -187,9 +187,34 @@ public static partial class LocalDungeonCombatRules
     // independent of the reason byte written at 03CE33F9. Observed ordinary
     // room reports have reason0, not cinematic DESTROY reason7. Accept the
     // death only under the existing local delegation policy; no kill credit.
-    public static bool IsUnattributedDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster)=>
-        !report.GmAuthorized&&BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
-        &&report.CompleteBody[30]==0&&report.CompleteBody[68]==0&&monster.Type<3&&!monster.Dummy&&monster.AiScriptIndex is null;
+    public static bool IsUnattributedDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster)
+    {
+        if(report.GmAuthorized||!BodyMatches(report)||report.ReportedOwnerKey!=ushort.MaxValue
+            ||monster.Type>=3||monster.Dummy||monster.AiScriptIndex is not null)return false;
+        var body=report.CompleteBody.AsSpan();int rows=body[30];
+        if(body[68+14*rows]!=0)return false;
+        for(int i=0;i<rows;i++)
+        {
+            var row=body.Slice(31+14*i,14);
+            if(BinaryPrimitives.ReadUInt16LittleEndian(row)!=0x0211
+                ||BinaryPrimitives.ReadUInt64LittleEndian(row[4..])==0||BinaryPrimitives.ReadUInt16LittleEndian(row[12..])==0)return false;
+        }
+        return true;
+    }
+    // Enemy-only damage statistics are not player kill credit. Every participant
+    // must be another ordinary monster from this exact generated room.
+    public static bool UnattributedParticipantsInRoom(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonDeathCommand report)
+    {
+        if(!BodyMatches(report))return false;
+        var body=report.CompleteBody.AsSpan();ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        for(int i=0;i<body[30];i++)
+        {
+            ushort actor=BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(33+14*i,2));int index=actor-first;
+            if(actor==report.ActorKey||index<0||index>=room.Monsters.Length
+                ||room.Monsters[index] is not {Type:<3,Dummy:false,AiScriptIndex:null})return false;
+        }
+        return true;
+    }
     // A local compatibility policy, not proof of the native client's death cause:
     // uncredited ordinary/dummy objects may finish only an already defeated boss room.
     // Every non-dummy boss must have an earlier attributed permanent death receipt.
@@ -254,6 +279,7 @@ public static partial class LocalDungeonCombatRules
             else if(input.Version==UnattributedVersion)
             {
                 if(room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY
+                    ||!UnattributedParticipantsInRoom(run,room,report)
                     ||LocalDungeonCinematicDestroy.Rule(room,index) is not null||LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index]))
                     throw new InvalidDataException("Unattributed death cannot bypass boss or script qualification");
             }
@@ -352,7 +378,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");
         bool unattributed=!terminal&&LocalDungeonCinematicDestroy.Rule(room,index) is null
-            &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster);
+            &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster)
+            &&LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,report);
         bool cleanup=!terminal&&!unattributed&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
         bool removal=terminal||cleanup||unattributed;
         ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);

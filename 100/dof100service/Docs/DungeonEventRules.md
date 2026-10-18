@@ -10,7 +10,7 @@
 
 当前 `Gameplay:ClientDelegatedCombatEnabled` 显式启用匹配100旧服本地战斗模式，仅允许本地账号及127.0.0.1入口。客户端计算命中、伤害与怪物HP，服务端接受符合当前生成对象身份的玩家归属怪物死亡报告；来源明确记录为 `ClientDelegated / TrustedLocalClientCombat/v1`。Boss房间的无归属清场另以 `ClientDelegated / TrustedLocalClientBossCleanup/v1` 保存完整报告和此前正式Boss死亡依赖，只提交零经验、零掉落的对象移除及清房/通关事实；准入和限制见[Dungeon](Modules/Dungeon.md)。这项信任政策不提供逐击服务端裁决，完整字节、CRC和身份校验也不证明客户端没有伪造死亡。
 
-普通房间已生成普通怪物的原生FFFF/N0/原因0死亡另以`ClientDelegated / TrustedLocalClientUnattributedDeath/v1`保存；它不要求当前房是Boss房，不产生玩家击杀、经验、物品或翻牌权重。当前owner/epoch/run、已加载房间及生成身份仍须有效，未绑定剧情或未知原因不能获得额外资格；准入及证据边界见[普通房间无归属死亡](Modules/Dungeon.md#普通房间无归属死亡)。
+普通房间已生成普通怪物的原生FFFF/原因0死亡（N0，或全部统计参与者为本房另一只普通怪物的0211正计数行）另以`ClientDelegated / TrustedLocalClientUnattributedDeath/v1`保存；它不要求当前房是Boss房，不产生玩家击杀、经验、物品或翻牌权重。当前owner/epoch/run、已加载房间及生成身份仍须有效，未绑定剧情或未知原因不能获得额外资格；准入及证据边界见[普通房间无归属死亡](Modules/Dungeon.md#普通房间无归属死亡)。
 
 [LocalDungeonState](../Server/src/Serve100.Game/LocalDungeon.cs) 管理独立run、owner/epoch/角色、冻结资源、房间、连接内不复用actor及清除状态。死亡完整输入、经验、任务进度和永久receipt共同提交；结算确认已提交死亡/清图及经验总额，并冻结普通免费金币计划，领取金币与唯一run/free收据在同一资产事务提交，规则见[免费翻牌金币](Modules/Dungeon.md#免费翻牌金币)。普通装备/金币地面资格与死亡共同保存，拾取以独立永久收据通过共同资产事务消费一次；地面对象属于冻结奖励资格，实际库存UID在拾取事务内创建。当前没有特殊/堆叠地面分支或翻牌实物奖池，也不恢复断线前运行中的副本。禁用本地委托时，观察报告不能推进这些玩法；玩家自报死亡政策本身仍不授予怪物清除资格。
 
