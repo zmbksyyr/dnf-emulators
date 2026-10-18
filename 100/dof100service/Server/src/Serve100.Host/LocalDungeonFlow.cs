@@ -76,6 +76,9 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.Sync:
                 await Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());break;
         }
+        if(outcome.Result is LocalDungeonStatus.Loaded or LocalDungeonStatus.LoadReplay)
+            foreach(var apc in LocalGmApcRules.Followers(outcome.Run))
+                await Notice(0x7F42,LocalGmPackets.Apc(apc.Actor,apc.Code,apc.Level,(byte)apc.Faction,outcome.Run.Room!.X,outcome.Run.Room.Y));
         return new("LocalDungeon"+outcome.Result);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);

@@ -15,7 +15,8 @@ APIS = {0x33795F0: 'scene', 0x3A4BED0: 'scene_kind', 0x3A4BE40: 'context',
         0x3BD4200: 'x', 0x3BD42C0: 'y', 0x3BD42F0: 'z', 0x4FAF960: 'crc',
         0x5070C50: 'seed', 0x49395B0: 'compact', 0x3CE4EA0: 'initialize',
         0x4979FD0: 'popup', 0x3A41C50: 'original',
-        0x6000000: 'flags', 0x6000010: 'key'}
+        0x6000000: 'flags', 0x6000010: 'key', 0x3A4C750: 'control_slot', 0x2569AE0: 'special_actor',
+        0x3BD4C20: 'special_owner', 0x6000020: 'has_aic'}
 # Original native bytes from matched AF044678... / image base 0x140000000.
 # APC +8B8 propagates team to equipped child actors; +7C0 only writes a flag.
 NATIVE_TEAM = {
@@ -25,6 +26,14 @@ NATIVE_TEAM = {
     0x3DE6370: ('team', bytes.fromhex('8b81f80c0000c3')),
     0x3BDCB90: ('wrong_flag', bytes.fromhex('8891b1050000c3')),
 }
+
+NATIVE_AI = {
+    0x3CDE130: ('ai_gate', bytes.fromhex('40534883ec2080b9d49c000000488bd9754de839e42900483bc37443b201488bcbe88ab988fe84c07535488b03488bcbff909000000084c0741d488b03488bcbff90d806000084c0750d488bcb4883c4205be9f975efff32c04883c4205bc3b0014883c4205bc3')),
+    0x3BD5780: ('ai_owner', bytes.fromhex('40574883ec20488bf9e892f4ffff84c07408b0014883c4205fc348895c2430e84c3e7aff488bc8e8a46fe7ff488bcf8bd8e84ac5ffff3bc3488b5c24300f94c04883c4205fc3')),
+    0x3BD1D00: ('owner_slot', bytes.fromhex('488bc456574154415641574883ec5048c740a8feffffff48895808488968184c8bf9e8c9787aff488bc8e8a1a1e7ff83f801751eb8ffffffff4c8d5c2450498b5b30498b6b40498be3415f415e415c5f5ec3418b878005000083f8ff75dbe88d')),
+    0x3CDDA30: ('remote_ai', bytes.fromhex('0fb681a0c00000c3')),
+}
+NATIVE_TEAM.update(NATIVE_AI)
 
 NONVOL = [UC_X86_REG_RBX, UC_X86_REG_RSI, UC_X86_REG_RDI, UC_X86_REG_RBP,
           UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_R15]
@@ -36,12 +45,13 @@ def frame(faction=0, level=60, actor=501, opcode=0x7F42):
 
 
 class Replay:
-    def __init__(self, packet=None, prefix=False, fail=None, player_team=0):
+    def __init__(self, packet=None, prefix=False, fail=None, player_team=0, replicated_ai=False):
         self.uc = Uc(UC_ARCH_X86, UC_MODE_64)
         self.pages = set()
         self.packet = frame() if packet is None else packet
         self.prefix, self.fail = prefix, fail
         self.player_team = player_team
+        self.replicated_ai = replicated_ai
         self.calls, self.messages, self.team_value = [], [], None
         self.created = False
         self.player, self.actor, self.compact, self.manager = HEAP, HEAP+0x10000, HEAP+0x20000, HEAP+0x250000
@@ -59,7 +69,7 @@ class Replay:
         self.reader = struct.pack('<QQi',0x12345000,0x12345009,21)
         self.uc.mem_write(self.compact+0x20A038,self.reader)
         self.put(self.player,'Q',self.vtable);self.put(self.actor,'Q',self.vtable)
-        for slot, rva in ((0xF0,0x6000000),(0xF8,0x6000010),(0x8C0,0x3DE6370),(0x7C0,0x3BDCB90),(0x8B8,0x3CE4D00)):
+        for slot, rva in ((0xF0,0x6000000),(0xF8,0x6000010),(0x8C0,0x3DE6370),(0x7C0,0x3BDCB90),(0x8B8,0x3CE4D00),(0x90,0x6000020),(0x6D8,0x3CDDA30)):
             self.put(self.vtable+slot,'Q',BASE+rva)
         self.put(self.player+0xCF8,'I',player_team)
         self.put(self.actor+0x5B1,'B',0x5A)
@@ -111,6 +121,9 @@ class Replay:
         elif name in ('x','y','z'):assert rcx==self.player;result={'x':450,'y':300,'z':0}[name]
         elif name=='flags':assert rcx==self.player;result=0x110
         elif name=='key':assert rcx==self.player;result=7
+        elif name=='control_slot':result=0xffffffff if self.fail=='control' else 2
+        elif name in ('special_actor','special_owner'):result=0
+        elif name=='has_aic':result=1
         elif name=='crc':
             self.plain=bytes(uc.mem_read(rcx,rdx));result=0x1234ABCD
         elif name=='seed':self.put(r8,'I',0x10203040)
@@ -137,10 +150,15 @@ class Replay:
             self.put(self.actor+0xCF8,'I',struct.unpack_from('<H',body,4)[0])
             self.put(self.actor+0xBEF4,'I',body[6])
             self.created=self.fail!='factory'
+            self.put(self.actor+0x580,'i',-1)
+            if self.replicated_ai:
+                self.put(self.actor+0xBB60,'Q',HEAP+0x270000)
+                self.put(self.actor+0xC0A0,'B',1)
             uc.mem_write(self.compact+0x20A038,bytes(20))
         elif name=='initialize':
             assert rcx==self.actor and rdx==0 and r8==0 and r9==1
             self.put(self.actor+0xBB60,'Q',HEAP+0x270000)
+            self.put(self.actor+0xC0A0,'B',0)
         elif name=='popup':
             assert rdx==0x503 and r9==0
             raw=bytearray()
@@ -154,6 +172,13 @@ class Replay:
         for reg in (UC_X86_REG_RCX,UC_X86_REG_RDX,UC_X86_REG_R8,UC_X86_REG_R9,UC_X86_REG_R10,UC_X86_REG_R11):uc.reg_write(reg,0xBAD)
         uc.reg_write(UC_X86_REG_RAX,result)
 
+    def ai_enabled(self):
+        top=STACK+0xF008
+        self.uc.reg_write(UC_X86_REG_RSP,top);self.put(top,'Q',RET)
+        self.uc.reg_write(UC_X86_REG_RCX,self.actor)
+        self.uc.emu_start(BASE+0x3CDE130,RET+1,count=1000)
+        return bool(self.reg(UC_X86_REG_RAX)&255)
+
     def run(self):
         self.uc.emu_start(CODE,RET+1,count=10000)
         if 'set_team' in self.calls:self.team_value=struct.unpack('<I',self.uc.mem_read(self.actor+0xCF8,4))[0]
@@ -165,6 +190,16 @@ class Replay:
 
 
 class Tests(unittest.TestCase):
+    def test_replicated_ai_must_become_local_before_it_can_think(self):
+        r=Replay(replicated_ai=True).run()
+        self.assertEqual(1,r.calls.count('initialize'))
+        self.assertEqual(2,struct.unpack('<i',r.uc.mem_read(r.actor+0x580,4))[0])
+        self.assertEqual(b'\0',bytes(r.uc.mem_read(r.actor+0xC0A0,1)))
+        self.assertEqual([],r.messages)
+        self.assertTrue(r.ai_enabled())
+        r.put(r.actor+0xC0A0,'B',1);self.assertFalse(r.ai_enabled())
+        r.put(r.actor+0xC0A0,'B',0);r.put(r.actor+0x580,'i',3)
+        self.assertFalse(r.ai_enabled())
     def test_native_creation_cipher_level_camps_and_reader_restore(self):
         for prefix in (False,True):
             for faction,team in ((0,0),(1,200),(2,100)):
@@ -178,7 +213,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(7,r.team_value)
         self.assertEqual(43,struct.unpack('<I',r.uc.mem_read(r.actor+0xBEF4,4))[0])
     def test_failures_and_duplicate_never_spawn_twice(self):
-        for fail in ('town','room','collision','factory','duplicate'):
+        for fail in ('town','room','control','collision','factory','duplicate'):
             r=Replay(fail=fail).run()
             self.assertIsNone(r.team_value)
             self.assertEqual(fail!='duplicate',bool(r.messages))

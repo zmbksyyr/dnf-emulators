@@ -35,6 +35,9 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon unattributed ordinary death clears multiple maps with permanent zero-credit proof and exact replay",UnattributedDeath);
         yield return("Dungeon unattributed death rejects unknown sources and preserves SQL rollback unknown COMMIT and cold facts",UnattributedDeathFailures);
         yield return("Dungeon unattributed death real TCP sends native38 and permits actual45 room transition",UnattributedDeathTcp);
+        yield return("Dungeon friendly monster participation preserves APC precedence and rejects hostile unknown or unloaded sources",FriendlyMonsterAttribution);
+        yield return("Dungeon friendly monster same-room and following kills preserve rewards SQL rollback cold replay and quest progress",FriendlyMonsterDeaths);
+        yield return("Dungeon following friendly monster real TCP clears four deaths and opens next room",FriendlyMonsterTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
         yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
         yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);

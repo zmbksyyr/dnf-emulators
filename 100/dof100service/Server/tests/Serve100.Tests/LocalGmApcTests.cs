@@ -78,14 +78,22 @@ internal static class LocalGmApcTests
         Check.Equal(0,drops.Rolls);await f.ColdUnchanged(before);
         var current=f.Run;f.Run=current with {Room=other,InitializedRooms=ImmutableHashSet.Create(((byte)1,(byte)0))};
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)(await combat.ExecuteAsync(death,Context(),default)).Outcome!).Result);f.Run=current;
-        // Friendly participation must survive receipt validation after changing
-        // rooms, without authorizing that old-room APC for new live reports.
+        // Friendly participation follows only into initialized ordinary rooms;
+        // neutral/enemy APCs remain in their original room.
         BinaryPrimitives.WriteUInt16LittleEndian(participation.AsSpan(33),501);
         var assisted=(LocalDungeonCombatOutcome)f.Apply(await combat.ExecuteAsync(new LocalDungeonDeathCommand(402,65535,participation.ToImmutableArray()),Context(),default)).Outcome!;
         Check.Equal(LocalDungeonCombatStatus.Accepted,assisted.Result);Check.Equal(99u,assisted.ExperienceAward);
         var moved=f.Run! with {Room=other};
         var laterBody=(byte[])participation.Clone();BinaryPrimitives.WriteUInt32LittleEndian(laterBody,403);
         Check.Equal((ushort)0,LocalDungeonCombatRules.ReportedCompanion(moved,new(403,65535,laterBody.ToImmutableArray())));
+        moved=moved with {InitializedRooms=moved.InitializedRooms.Add((other.X,other.Y))};
+        Check.Equal((ushort)501,LocalDungeonCombatRules.ReportedCompanion(moved,new(403,65535,laterBody.ToImmutableArray())));
+        Check.Equal((ushort)501,LocalGmApcRules.Followers(moved).Single().Actor);
+        Check.True(!LocalGmApcRules.InRoom(second.Apc,moved));
+        Check.True(!LocalGmApcRules.InRoom(first.Apc with {Faction=LocalGmApcFaction.Neutral},moved));
+        foreach(var invalid in new[]{moved with {InCinematicLayer=true},moved with {Phase=LocalDungeonPhase.Loading},
+            moved with {DeadActors=moved.DeadActors.Add(501)},moved with {InitializedRooms=moved.InitializedRooms.Remove((0,0))}})
+            Check.True(!LocalGmApcRules.Followers(invalid).Any());
         Check.Equal(99u,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,moved,room,402).ExperienceAward);
         using(var takeover=await f.Store.PrepareLoginAsync(Guid.NewGuid(),default))takeover.Commit();
         Check.Equal(LocalGmStatus.LeaseLost,(await Summon("//apc 5409")).Result);

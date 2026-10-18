@@ -29,7 +29,16 @@ public static class LocalGmApcRules
         request=new(LocalGmOperation.Apc,code){Level=level,Faction=faction};reason=null;return true;
     }
     public static bool InRoom(LocalGmApcSpawn apc,LocalDungeonState run)=>!run.InCinematicLayer
-        &&run.Room is {} room&&apc.X==room.X&&apc.Y==room.Y&&apc.Map==room.MapId;
+        &&run.Room is {} room&&run.InitializedRooms.Contains((room.X,room.Y))
+        &&run.InitializedRooms.Contains((apc.X,apc.Y))
+        &&(apc.X==room.X&&apc.Y==room.Y&&apc.Map==room.MapId
+            ||apc.Faction==LocalGmApcFaction.Friendly
+                &&run.Definition?.Rooms.Any(r=>r.X==apc.X&&r.Y==apc.Y&&r.MapId==apc.Map)==true);
+    public static IEnumerable<LocalGmApcSpawn> Followers(LocalDungeonState run)=>
+        run.Phase==LocalDungeonPhase.Ready
+            ?run.GmApcs.Where(apc=>apc.Faction==LocalGmApcFaction.Friendly
+                &&!run.DeadActors.Contains(apc.Actor)&&InRoom(apc,run))
+            :[];
     public static LocalGmOutcome Spawn(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
         LocalDungeonActorSpace? space,LocalGmRequest request,LocalGmApcDefinition? definition)
     {

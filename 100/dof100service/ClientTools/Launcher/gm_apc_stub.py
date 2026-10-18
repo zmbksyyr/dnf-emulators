@@ -56,6 +56,12 @@ call rax
 cmp eax,3
 jne gm_failed
 mov rcx,rbp
+lea rax,[r12+0x3a4c750]
+call rax
+cmp eax,-1
+je gm_failed
+mov [rsp+0x98],eax
+mov rcx,rbp
 lea rax,[r12+0x3a4be40]
 call rax
 test rax,rax
@@ -246,16 +252,19 @@ call rax
 test rax,rax
 jz gm_failed
 mov rdi,rax
-# Initialize the per-instance AIC before selecting the requested native team.
-cmp qword ptr [rdi+0xbb60],0
-jne gm_team
+# Compact41 is a replication receiver. An allocated AIC is not proof of
+# local AI ownership: +6D8/C0A0 and the control slot gate the native +538 tick.
+# This bridge owns newly created GM actors; duplicate frames returned above.
+mov eax,[rsp+0x98]
+mov [rdi+0x580],eax
 mov rcx,rdi
 xor edx,edx
 xor r8d,r8d
 mov r9d,1
 lea rax,[r12+0x3ce4ea0]
 call rax
-gm_team:
+cmp qword ptr [rdi+0xbb60],0
+je gm_failed
 mov edx,200
 cmp byte ptr [r13+27],1
 je gm_set_team

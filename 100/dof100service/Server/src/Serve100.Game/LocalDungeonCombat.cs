@@ -148,14 +148,16 @@ public static partial class LocalDungeonCombatRules
     // The native statistics identify a participant, not necessarily the final killer.
     // This explicit local policy credits an otherwise unowned death only when the
     // report names an explicitly supported actor generated in this run's loaded rooms.
-    public static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor)
+    public static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor)=>
+        HasCompanionParticipation(report,actor,0xF111)||HasCompanionParticipation(report,actor,0x0211);
+    private static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor,ushort nativeType)
     {
         if(report.GmAuthorized||actor is <402 or ushort.MaxValue||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return false;
         var body=report.CompleteBody.AsSpan();
         for(int i=0;i<body[30];i++)
         {
             var row=body.Slice(31+14*i,14);
-            if(BinaryPrimitives.ReadUInt16LittleEndian(row)==0xF111&&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==actor
+            if(BinaryPrimitives.ReadUInt16LittleEndian(row)==nativeType&&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==actor
                 &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0&&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0)return true;
         }
         return false;
@@ -165,7 +167,7 @@ public static partial class LocalDungeonCombatRules
         if(run.RunId==Guid.Empty||run.Definition is not {} definition||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return 0;
         foreach(var apc in run.GmApcs)
             if(apc.Faction==LocalGmApcFaction.Friendly&&LocalGmApcRules.InRoom(apc,run)
-                &&HasCompanionParticipation(report,apc.Actor))return apc.Actor;
+                &&HasCompanionParticipation(report,apc.Actor,0xF111))return apc.Actor;
         foreach(var origin in LocalDungeonNavigation.OrderedRooms(definition))
         {
             if(!run.InitializedRooms.Contains((origin.X,origin.Y)))continue;
@@ -176,7 +178,21 @@ public static partial class LocalDungeonCombatRules
                     ||!companion.CreditsPlayerKills&&(companion.Code,companion.ScriptIndex) is not ((65006,0) or (2012,0 or 1) or (6114,0) or (1521,0)))continue;
                 if(companion.Code==1521&&(definition.Id!=7123||origin.MapId!=53546))continue;
                 ushort actor=checked((ushort)(first+origin.Monsters.Length+i));
-                if(HasCompanionParticipation(report,actor))return actor;
+                if(HasCompanionParticipation(report,actor,0xF111))return actor;
+            }
+        }
+        // Preserve the existing APC selection order for permanent mixed reports.
+        // Map [monster team]=0 freezes BlocksRoom=false. These friendly monster
+        // actors can follow across rooms and report native 0211.
+        foreach(var origin in LocalDungeonNavigation.OrderedRooms(definition))
+        {
+            if(!run.InitializedRooms.Contains((origin.X,origin.Y)))continue;
+            ushort first=LocalDungeonNavigation.ActorBase(run with {Room=origin});
+            for(int i=0;i<origin.Monsters.Length;i++)
+            {
+                if(origin.Monsters[i] is not {BlocksRoom:false,Type:<3,Dummy:false,AiScriptIndex:null})continue;
+                ushort actor=checked((ushort)(first+i));
+                if(actor!=report.ActorKey&&HasCompanionParticipation(report,actor,0x0211))return actor;
             }
         }
         return 0;
@@ -377,12 +393,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");
-        bool unattributed=!terminal&&LocalDungeonCinematicDestroy.Rule(room,index) is null
+        ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
+        bool unattributed=companion==0&&!terminal&&LocalDungeonCinematicDestroy.Rule(room,index) is null
             &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster)
             &&LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,report);
         bool cleanup=!terminal&&!unattributed&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
         bool removal=terminal||cleanup||unattributed;
-        ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         if(removal || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
             assets=await store.ReadAssetsAsync(account,token);
