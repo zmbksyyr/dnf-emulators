@@ -18,21 +18,28 @@ internal static class LocalTelemetrySelfTests
         try
         {
             int reads=0,inspections=0;
-            Check(!LocalTelemetrySuppression.ThreadHasActiveFrame(()=>0,()=>{inspections++;return true;}) && inspections==0,
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>0,()=>{inspections++;return true;}) && inspections==0,
                 "terminated snapshot thread has no active frame and no context read");
-            Check(!LocalTelemetrySuppression.ThreadHasActiveFrame(()=>++reads==1?259u:0u,()=>throw new Win32Exception(31)),
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>0xC000004B,()=>{inspections++;return true;}) && inspections==0,
+                "abnormally terminated thread is also excluded before context inspection");
+            var queryFailure=new Win32Exception(5);Exception? queryActual=null;
+            try { OwnedThreadInspection.HasActiveFrame(()=>throw queryFailure,()=>{inspections++;return true;}); }
+            catch(Exception e){queryActual=e;}
+            Check(ReferenceEquals(queryActual,queryFailure)&&inspections==0,
+                "unavailable exit status is preserved and cannot authorize installation");
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:0u,()=>throw new Win32Exception(31)),
                 "thread exits during GetThreadContext without failing startup");
             reads=0;
-            Check(!LocalTelemetrySuppression.ThreadHasActiveFrame(()=>++reads==1?259u:0u,()=>throw new InvalidDataException("teb unavailable")),
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:0u,()=>throw new InvalidDataException("teb unavailable")),
                 "thread exit during stack inspection is confirmed on the retained handle");
             foreach(Exception failure in new Exception[]{new Win32Exception(31),new Win32Exception(5),new InvalidDataException("live stack unavailable")})
             {
                 Exception? actual=null;
-                try { LocalTelemetrySuppression.ThreadHasActiveFrame(()=>259,()=>throw failure); } catch(Exception e){actual=e;}
+                try { OwnedThreadInspection.HasActiveFrame(()=>259,()=>throw failure); } catch(Exception e){actual=e;}
                 Check(ReferenceEquals(actual,failure),"live thread inspection failure is preserved");
             }
-            Check(LocalTelemetrySuppression.ThreadHasActiveFrame(()=>259,()=>true),"live active consumer still defers installation");
-            Check(!LocalTelemetrySuppression.ThreadHasActiveFrame(()=>259,()=>false),"live idle consumer allows installation");
+            Check(OwnedThreadInspection.HasActiveFrame(()=>259,()=>true),"live active consumer still defers installation");
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>259,()=>false),"live idle consumer allows installation");
             var originals = LocalTelemetrySuppression.Sites.ToDictionary(s => s.Rva, s => Convert.FromHexString(s.Original));
             LocalTelemetrySuppression.Validate(rva => originals[rva]);
             Check(true, "three original sites accepted");
