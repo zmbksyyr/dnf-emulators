@@ -260,10 +260,11 @@ internal static partial class OculusPartyTests
         var before=f.Account.Selected!;
         await LocalEntryTests.Send(socket,16,enter,14);
         Check.Bytes([1,3,1,0],(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
-        foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771})
+        foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771,1769})
         {
             var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,14);
             if(opcode==28)Check.Equal((byte)4,packet.Body[4]);
+            if(opcode==1769)Check.Bytes([1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0],packet.Body);
         }
         Check.Equal(before.Revision+1,f.Account.Selected!.Revision);Check.Equal((ushort)30,f.Account.Selected.Gameplay.Progression.Fatigue);
         Check.Equal(LocalOculusPhase.Running,f.Party.Phase);

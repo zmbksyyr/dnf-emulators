@@ -20,6 +20,7 @@ internal static partial class OculusEntryTests
         yield return("Oculus countdown unknown COMMIT before or after storage preserves the error retires owner and cold-recovers actual debit",CountdownUnknownCommit);
         yield return("Oculus real TCP countdown activates the native loader before entry notices without a forged ACK16 or ordinary N9 party replacement",CountdownTcp);
         yield return("Oculus real TCP deferred countdown COMMIT rollback cancels the same party without entry notices debit or connection retirement",CountdownTcpRollback);
+        yield return("Oculus exhausted guide and single entry refuses start over real TCP without countdown failure refund notice or another debit",CountdownExhaustedTcp);
     }
     private static async Task ArmOnly(OculusPartyTests.Fixture f,GameSession owner,ushort mode)
     {
@@ -209,5 +210,42 @@ internal static partial class OculusEntryTests
         clock.Timestamp=12000;
         await LocalEntryTests.Send(socket,63,[],20);await LocalEntryTests.ReadExpected(socket,1,63,20);await LocalEntryTests.ReadExpected(socket,0,53,20);
         Check.Equal(before,Image(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task CountdownExhaustedTcp()
+    {
+        foreach(ushort mode in new ushort[]{2,6})
+        {
+            var clock=new CountdownClock();
+            await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,monotonicClock:clock,ritualClock:true);
+            var owner=await f.EnterOwner();await Ready(f,owner);
+            Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(owner,token:f.Token)).Result);
+            await owner.DisposeAsync();await f.Store.ReleaseOwnerAsync(owner.Id,f.Token);
+            var socket=await f.Open();await f.EnterTcp(socket);
+            var create=Convert.FromHexString("08000300000041424301000000000500000006020007");create[19]=(byte)mode;
+            await LocalEntryTests.Send(socket,12,create,10);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);
+            await LocalEntryTests.ReadExpected(socket,0,9,10);
+            await LocalEntryTests.Send(socket,36,Convert.FromHexString("5100000002BC020401055100000001000000000000"),11);
+            await LocalEntryTests.ReadExpected(socket,0,23,11);await LocalEntryTests.ReadExpected(socket,0,24,11);
+            var before=await Capture(f,f.Owner);
+            foreach(ushort sequence in new ushort[]{12,13})
+            {
+                await LocalEntryTests.Send(socket,1736,[],sequence);
+                Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,sequence)).Body);
+                // The next packet must be the barrier ACK, never N1771 start
+                // or failure (whose subtype2 falsely announces a refund).
+                ushort barrier=checked((ushort)(sequence+10));
+                await LocalEntryTests.Send(socket,63,[],barrier);
+                await LocalEntryTests.ReadExpected(socket,1,63,barrier);
+                await LocalEntryTests.ReadExpected(socket,0,53,barrier);
+                await Unchanged(f,f.Owner,before);
+            }
+            clock.Timestamp=12000;
+            Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await f.Owner.SubmitAsync(
+                new LocalOculusClockCommand(f.Party.PartyId),f.Token)).Outcome!).Result);
+            await Unchanged(f,f.Owner,before);
+            Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);Check.Equal(0L,f.Party.ArmedAtTimestamp);
+            Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        }
     }
 }

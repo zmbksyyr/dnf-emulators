@@ -169,7 +169,21 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
                     ||party.Members.Distinct().Count()!=party.Members.Length||!party.Members.Contains(character.Id)
                     ||party.Members.Length<mode.Rules.MinimumMembers)
                     return Reject("Oculus party does not have the resource-required real members");
-                var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,(clock??(()=>DateTimeOffset.UtcNow))());
+                var now=(clock??(()=>DateTimeOffset.UtcNow))();
+                var entryAssets=assetsStore??store as ILocalAssetsStore;
+                if(entryAssets is null)return Reject("Oculus entry counters are unavailable");
+                try
+                {
+                    var assets=await entryAssets.ReadAssetsAsync(account,token);
+                    LocalAssetsRules.Validate(assets,account);
+                    var counts=LocalOculusEntryRules.Read(assets,now);
+                    if(counts.DailyUsed>=mode.Rules.DailyEntryLimit||counts.WeeklyUsed>=mode.Rules.WeeklyEntryLimit)
+                        return Reject("Oculus shared daily or weekly entry limit is exhausted");
+                }
+                catch(InvalidDataException error){return Reject(error.Message);}
+                // This read only gates the animation. Admission still rechecks
+                // the durable ledger and charges in its existing transaction.
+                var progression=LocalProgressionRules.RefreshFatigue(character.Gameplay.Progression,now);
                 if(progression.Fatigue<mode.Rules.NeedFatigue)return Reject("Insufficient fatigue for Oculus entry");
                 return Result(LocalOculusStatus.StartArmed,party with {Phase=LocalOculusPhase.Starting,
                     ArmedAtTimestamp=_time.GetTimestamp()},true);

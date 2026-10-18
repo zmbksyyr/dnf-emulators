@@ -24,14 +24,20 @@ internal static partial class OculusEntryTests
     private static LocalDungeonEnterCommand Request(ushort mode=2)=>new(Dungeon(mode),true,0){Difficulty=4};
     private static async Task<LocalDungeonOutcome> Enter(GameSession owner,LocalDungeonEnterCommand? request=null,CancellationToken token=default)
         =>(LocalDungeonOutcome)(await owner.SubmitAsync(request??Request(),token)).Outcome!;
-    private static async Task Ready(OculusPartyTests.Fixture f,GameSession owner,ushort mode=2)
+    private static async Task Ready(OculusPartyTests.Fixture f,GameSession owner,ushort mode=2,bool exhausted=false)
     {
         var created=(LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusCreateCommand(mode,8,[65,66,67],7,true),f.Token)).Outcome!;
         Check.Equal(LocalOculusStatus.Created,created.Result);
         var moved=(LocalEntryOutcome)(await owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token)).Outcome!;
         Check.Equal(LocalEntryStatus.OculusAreaChanged,moved.Status);
         var armed=(LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusStartCommand(),f.Token)).Outcome!;
-        Check.Equal(LocalOculusStatus.StartArmed,armed.Result);
+        Check.Equal(exhausted?LocalOculusStatus.Rejected:LocalOculusStatus.StartArmed,armed.Result);
+        if(exhausted)
+        {
+            Check.Equal("Oculus shared daily or weekly entry limit is exhausted",armed.Reason);
+            Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);
+            return;
+        }
         var selected=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonSelectCommand(Dungeon(mode)),f.Token)).Outcome!;
         Check.Equal(LocalDungeonStatus.SelectorAcknowledged,selected.Result);
         Check.Equal(armed.Party!.PartyId,selected.Run.RunId);
@@ -130,7 +136,7 @@ internal static partial class OculusEntryTests
         Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(owner,token:f.Token)).Result);
         var first=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Counts(first,f.Clock,20261019,20261015,1,1);
         Check.Equal((ushort)126,f.Account.Selected!.Gameplay.Progression.Fatigue);
-        owner=await Reconnect(f);await Ready(f,owner,6);var prior=await Capture(f,owner);
+        owner=await Reconnect(f);await Ready(f,owner,6,exhausted:true);var prior=await Capture(f,owner);
         Check.Equal(LocalDungeonStatus.Rejected,(await Enter(owner,Request(6),f.Token)).Result);await Unchanged(f,owner,prior);
         f.Clock=At(20,6);owner=await Reconnect(f);await Ready(f,owner,6);
         Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(owner,Request(6),f.Token)).Result);
@@ -139,7 +145,7 @@ internal static partial class OculusEntryTests
         Check.Equal((ushort)126,f.Account.Selected!.Gameplay.Progression.Fatigue);
         foreach(var exhausted in new[]{At(21,6),At(22,5,59)})
         {
-            f.Clock=exhausted;owner=await Reconnect(f);await Ready(f,owner);prior=await Capture(f,owner);
+            f.Clock=exhausted;owner=await Reconnect(f);await Ready(f,owner,exhausted:true);prior=await Capture(f,owner);
             Counts(prior.Assets,f.Clock,20261021,20261015,0,2);
             Check.Equal(LocalDungeonStatus.Rejected,(await Enter(owner,token:f.Token)).Result);await Unchanged(f,owner,prior);
         }
@@ -147,7 +153,7 @@ internal static partial class OculusEntryTests
         Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(owner,token:f.Token)).Result);
         var nextWeek=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Counts(nextWeek,f.Clock,20261022,20261022,1,1);
         Check.Equal(second.Receipts.Count+3,nextWeek.Receipts.Count);
-        f.Clock=At(21);owner=await Reconnect(f);await Ready(f,owner,6);prior=await Capture(f,owner);
+        f.Clock=At(21);owner=await Reconnect(f);await Ready(f,owner,6,exhausted:true);prior=await Capture(f,owner);
         Counts(prior.Assets,f.Clock,20261022,20261022,1,1);
         Check.Equal(LocalDungeonStatus.Rejected,(await Enter(owner,Request(6),f.Token)).Result);await Unchanged(f,owner,prior);
     }
@@ -248,7 +254,7 @@ internal static partial class OculusEntryTests
             Check.Equal(prior.Assets.Receipts.Count+(committed?3:0),cold.Assets.Receipts.Count);
             Counts(cold.Assets,f.Clock,20261018,20261015,committed?1:0,committed?1:0);
             if(!committed){Check.Equal(prior.Database,Image(f.Database));AssetsEqual(prior.Assets,cold.Assets);}
-            owner=await Reconnect(f);await Ready(f,owner,6);
+            owner=await Reconnect(f);await Ready(f,owner,6,exhausted:committed);
             Check.Equal(committed?LocalDungeonStatus.Rejected:LocalDungeonStatus.EntryStarted,(await Enter(owner,Request(6),f.Token)).Result);
             var restored=await Cold(f,f.Account);Counts(restored.Assets,f.Clock,20261018,20261015,1,1);
             Check.Equal((ushort)30,restored.Account.Selected!.Gameplay.Progression.Fatigue);
