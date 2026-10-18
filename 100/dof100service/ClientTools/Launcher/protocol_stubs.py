@@ -219,6 +219,40 @@ items['Absent8']=asm('mov byte ptr [rcx],0; mov eax,1; ret')
 items['OculusPartyType']=asm('''xor eax,eax; cmp byte ptr [rbx+0x92],6;
 jne party_type_ready; mov al,6;
 party_type_ready: mov byte ptr [rcx],al; mov eax,1; ret''')
+# N1770 overwrites all sixty cells and cannot encode native defaults1/3.
+# Preserve the original security-cookie call, then rebuild those defaults only
+# in the active, loaded Oculus scene of a running guide/single challenge. The
+# original CF950(DL0) leaves nonoverlapping special/stair/rescue cells intact.
+items['OculusRoomDefaults']=asm('''
+sub rsp,0x28
+mov [rsp+0x20],rax
+mov r11,0x1111111111111111
+call r11
+mov r11,0x1111111111111111
+sub r11,0x62eb1a0
+mov rax,[r11+0xa236bf0]
+test rax,rax
+jz room_defaults_done
+lea r10,[r11+0x7a3c458]
+cmp [rax],r10
+jne room_defaults_done
+lea rcx,[r11+0xa20ac30]
+cmp dword ptr [rcx+0x3b4],2
+jne room_defaults_done
+mov eax,[rcx+0x3b0]
+cmp eax,2
+je room_defaults_ready
+cmp eax,6
+jne room_defaults_done
+room_defaults_ready:
+xor edx,edx
+lea rax,[r11+0x25cf950]
+call rax
+room_defaults_done:
+mov rax,[rsp+0x20]
+add rsp,0x28
+ret
+''')
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
 items['Absent32']=asm('mov dword ptr [rcx],0; mov eax,1; ret')
 items['ItemRaw119']=asm('mov edx,0x77; mov rax,0x1111111111111111; jmp rax')
@@ -274,6 +308,7 @@ compat=[
  (0x375209B,'ActorPanelRaw8',0x5078CC0), # mode3 raw8 precedes actor key; modern raw13
  (0x37523A3,'Absent32',0x5078CA0),(0x3752407,'Absent32',0x5078CA0), # mode3 additions, like mode1
  (0x33FB3EB,'Experience32',0x4FB40F0), # op37 cumulative EXP widened to u64 in modern reader
+ (0x25CAD76,'OculusRoomDefaults',0x62EB1A0), # N1770 complete snapshot: retain cookie check and repair loaded solo defaults
 ]
 
 def write_scene_sites(path):

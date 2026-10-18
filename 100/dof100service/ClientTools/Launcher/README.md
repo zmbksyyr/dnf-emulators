@@ -28,6 +28,8 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 洞察N9使用[配套队伍通知投影](../../Docs/Protocols/Oculus.md#n9队伍与身份)。`OculusPartyType`替代034083D0处的旧补零处理，仅保留已从队伍主体读取的type6，其他类型维持旧默认0；不增加读取、不生成队伍或赋予入场资格。对应机器码与调用点表由`protocol_stubs.py`、`build_stubs.py`共同生成，修改后须成对更新服务端通知和启动工具。可用`python ClientTools/Launcher/Test-OculusParty.py`在Unicorn中验证生成代码，不附加游戏；普通编译仍不依赖Python。
 
+洞察N1770的完整快照不能编码原生起点1／终点3。`OculusRoomDefaults`在025CAD76保留原始栈cookie检查，仅当活动场景的虚表为07A3C458、挑战为Running且mode2／6时，随后调用原生025CF950(DL0)重建默认标记。初始加载、城镇、其他模式和已结束状态保留原路径；其他具名／楼梯／救援格沿同一快照保留。该配套显示策略不改入场、击杀或商店权限。`python ClientTools/Launcher/Test-OculusRoomDefaults.py`验证生成机器码的门槛、ASLR绑定、调用顺序、栈和无额外网络读取；完整原生地图重建及游戏内像素另行验收。
+
 本地客户端的进程启动过滤器覆盖 `TPHelper.exe`、`TP3Helper.exe` 和 `TPHelper.Installer.exe`，同时检查程序路径和命令行，忽略大小写。安装器名称按路径或参数边界匹配，带 `.bak` 等后缀的其他文件不拦截。过滤器仅安装到本次启动器所属的客户端进程，不修改磁盘上的 TP 文件、系统服务或其他目录的程序；已由其他进程启动的 TP 不会因此自动退出。
 
 过滤器核对 `CreateProcessW` 的完整入口签名，匹配已有的本启动器过滤器时复用；未知入口签名会拒绝安装。未命中的请求继续执行原函数，命中时返回失败和错误码2，并递增本地计数。日志 `Helper filter installed` 或 `Inherited owned helper filter` 表示安装成功，不能代替实际启动验收。`DNF100Launcher.exe --self-test-helper-filter` 在本进程运行生产匹配代码，仅将原函数回退替换为合成成功返回，验证允许、拒绝、名称边界、Unicode路径、扫描上限、返回码和计数，不创建子进程或启动游戏；重新启动游戏后是否还出现 TP 由用户验收。
