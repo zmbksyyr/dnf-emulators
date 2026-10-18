@@ -36,6 +36,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay duel NPC dialogue TCP scene guards rollback claim replay and owner reconnect",DuelQuestDialogue);
         yield return("Gameplay synthetic real TCP unbound skill swap clear shortcut and refused move persist through reconnect",SkillSlots);
         yield return("Gameplay synthetic real TCP skill drag and native training errors keep connection and reconnect one saved collection",SkillSlotDrag);
+        yield return("Gameplay dungeon skill slots TCP move swap rollback and reconnect preserve loaded run and learned skills",DungeonSkillSlotsTcp);
         yield return("Gameplay mixed SP TP training TCP rollback reset and reconnect",TpSkillsTcp);
         yield return("Gameplay native483 reset then automatic29 preserves SP rollback order repeat and reconnect",SkillAutoResetTcp);
         yield return("Gameplay duel lobby automatic skills TCP loading guards rollback repeat and town reconnect",DuelSkillAutoTcp);
