@@ -65,6 +65,11 @@ internal static class LocalDungeonFlow
             throw new ProtocolException("Automatic entry requires the jointly committed Oculus first admission");
         await context.RecordResultAsync("LocalOculusAutomaticEntry",System.Text.Json.JsonSerializer.Serialize(new
             {outcome.Run.RunId,outcome.Oculus.Mode,Dungeon=outcome.Run.Definition!.Id,UI="NOT_OBSERVED"}));
+        // Native N27 enters loader scene2 before consuming its empty context.
+        // A countdown has no client C16 entry helper to activate that scene;
+        // N29 alone can set target34 while the town scene remains active.
+        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,27,0,
+            LocalDungeonPackets.SelectorPreparation47()),token);
         await SendEntryAsync(outcome,context,0,false,token);
     }
 

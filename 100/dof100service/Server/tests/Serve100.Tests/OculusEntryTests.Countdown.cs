@@ -18,7 +18,7 @@ internal static partial class OculusEntryTests
         yield return("Oculus countdown rejects corrupt preparation without publishing actor space or charging assets",CountdownRejectedPreparation);
         yield return("Oculus countdown discarded prepare SQL ABORT and deferred COMMIT failure preserve every asset and stop automatic retries",CountdownKnownRollback);
         yield return("Oculus countdown unknown COMMIT before or after storage preserves the error retires owner and cold-recovers actual debit",CountdownUnknownCommit);
-        yield return("Oculus real TCP countdown alone emits committed entry notices without a forged ACK16 or ordinary N9 party replacement",CountdownTcp);
+        yield return("Oculus real TCP countdown activates the native loader before entry notices without a forged ACK16 or ordinary N9 party replacement",CountdownTcp);
         yield return("Oculus real TCP deferred countdown COMMIT rollback cancels the same party without entry notices debit or connection retirement",CountdownTcpRollback);
     }
     private static async Task ArmOnly(OculusPartyTests.Fixture f,GameSession owner,ushort mode)
@@ -156,10 +156,11 @@ internal static partial class OculusEntryTests
             await LocalEntryTests.Send(socket,63,[],13);await LocalEntryTests.ReadExpected(socket,1,63,13);await LocalEntryTests.ReadExpected(socket,0,53,13);
             Check.Equal(before,Image(f.Database));clock.Timestamp=6000;
             // No C15/C16 was sent. A forged ACK16 or ordinary N9 would violate
-            // this exact native notification sequence before its first N5.
-            foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771})
+            // this exact native notification sequence, beginning with N27.
+            foreach(ushort opcode in new ushort[]{27,5,2,2,28,29,36,2,120,1771})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,0);
+                if(opcode==27)Check.Bytes(new byte[47],packet.Body);
                 if(opcode==1771)Check.Bytes(Convert.FromHexString(mode==2?"020000000000000000060000000000":"020000000000000000020000000000"),packet.Body);
             }
             Check.Equal(LocalOculusPhase.Running,f.Party.Phase);Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
