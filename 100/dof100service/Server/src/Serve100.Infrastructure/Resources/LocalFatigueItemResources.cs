@@ -5,7 +5,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Ordinary finite sources with one native add-fatigue action and no usage-count owner.</summary>
+/// <summary>Ordinary finite sources with one native add-fatigue action and optional per-template daily limit.</summary>
 public sealed class LocalFatigueItemResources : ILocalFatigueItemCatalog
 {
     private ImmutableDictionary<uint,LocalFatigueItemDefinition> _definitions=ImmutableDictionary<uint,LocalFatigueItemDefinition>.Empty;
@@ -15,7 +15,7 @@ public sealed class LocalFatigueItemResources : ILocalFatigueItemCatalog
         "maximum level","icon","icon mark","field image","weight","price","value","stackable type","item group name","move wav",
         "use wav","stack limit","item category","impossible contents","expiration date","usable period","daily delete item",
         "weekly delete item","cool time","cooltime group","cooltime maintenance","action usable place","use action packet","action type",
-        "need material","purchase limit","daily purchase limit","reset daily purchase item"
+        "need material","purchase limit","daily purchase limit","reset daily purchase item","total usable count"
     };
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_definitions.GetValueOrDefault(template);
     public bool Prepare(LocalItemTemplate template,string text)
@@ -88,8 +88,11 @@ public sealed class LocalFatigueItemResources : ILocalFatigueItemCatalog
             throw new InvalidDataException("Fatigue item daily purchase metadata is unsupported");
         if(script.Fields.Any(f=>f.Name=="reset daily purchase item")&&script.Section("reset daily purchase item").Length!=0)
             throw new InvalidDataException("Fatigue item daily purchase reset metadata is malformed");
+        uint daily=Number("total usable count",0,byte.MaxValue);
+        if(script.Fields.Any(f=>f.Name=="total usable count")&&daily==0)
+            throw new InvalidDataException("Fatigue item daily use limit must be positive");
         return new(template,amount,(byte)maximum,Number("cool time",0,int.MaxValue),
-            script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null,places);
+            script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group",0):null,places){DailyLimit=(byte)daily};
     }
     private static ImmutableArray<string> Tags(string text,bool bracketed)
     {

@@ -23,6 +23,7 @@ internal static class FatigueItemProtocolTests
         yield return("Fatigue item Host507 action58 native vectors preserve other actions and reject malformed inventory selectors",Routes);
         yield return("Fatigue item Host committed ACK36 inventory order replay refusal rejection lease and partial send failures",Projection);
         yield return("Fatigue item native507 real TCP SQLite once-only fatigue rollback replay and reconnect",Tcp);
+        yield return("Fatigue item daily100 native507 TCP restores100 once and reconnect retains daily quota",DailyTcp);
     }
 
     private sealed class Original:IFrameHandler
@@ -131,9 +132,9 @@ internal static class FatigueItemProtocolTests
         owner.Assets=null;await Check.ThrowsAsync<ProtocolException>(async()=>await handler.HandleAsync(packet,context,default));Check.Equal(0,frames.Count);
     }
 
-    private sealed class Catalog:ILocalFatigueItemCatalog
+    private sealed class Catalog(byte dailyLimit=0,ushort amount=30):ILocalFatigueItemCatalog
     {
-        public LocalFatigueItemDefinition? GetFatigueItem(uint id)=>id==7005?new(Template,30,100,1000,null,["village","seria room"]):null;
+        public LocalFatigueItemDefinition? GetFatigueItem(uint id)=>id==7005?new(Template,amount,100,1000,null,["village","seria room"]){DailyLimit=dailyLimit}:null;
     }
     private sealed class Towns:ILocalTownRoutes
     {
@@ -156,9 +157,9 @@ internal static class FatigueItemProtocolTests
         public required QuestCinematicTests.Fixture Seed;public required GameSession Owner;public required TcpServer Server;
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
-        public static async Task<TcpFixture> Create(QuestCinematicTests.Fixture seed,Func<long> clock)
+        public static async Task<TcpFixture> Create(QuestCinematicTests.Fixture seed,Func<long> clock,ILocalFatigueItemCatalog? catalog=null)
         {
-            ICommandExecutor executor=new LocalFatigueItemExecutor(seed.Store,new Catalog(),new Towns(),new FoundationExecutor(),clock);
+            ICommandExecutor executor=new LocalFatigueItemExecutor(seed.Store,catalog??new Catalog(),new Towns(),new FoundationExecutor(),clock);
             var owner=new GameSession(8,new Bootstrap(seed,executor));
             TcpServer? server=null;
             try
@@ -196,6 +197,34 @@ internal static class FatigueItemProtocolTests
     {
         await LocalEntryTests.Send(socket,1422,[],sequence);
         Check.Bytes([0x5A],(await LocalEntryTests.ReadExpected(socket,1,1422,sequence)).Body);
+    }
+    private static async Task DailyTcp()
+    {
+        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var seed=await QuestCinematicTests.Fixture.Create("fatigue-daily-tcp");var c=seed.Account.Selected!;
+        long now=new DateTimeOffset(2026,10,17,2,0,0,TimeSpan.Zero).ToUnixTimeMilliseconds();
+        await seed.Save(c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Fatigue=0,FatigueDay=20261017}}});
+        var granted=LocalAssetsRules.PlanGrant(seed.Account,seed.Assets,[new(Template,2,new(0,0))]);
+        using(var write=await seed.Store.PrepareGameplayChangeAsync(seed.Account,seed.Assets,seed.Account.Selected!,granted,default))
+        {write.Commit();seed.Account=write.ProposedAccount;seed.Assets=write.ProposedAssets;}
+        await using(var f=await TcpFixture.Create(seed,()=>now,new Catalog(1,100)))
+        {
+            using var socket=await f.Open(deadline.Token);using var cancel=deadline.Token.Register(socket.Dispose);
+            await LocalEntryTests.Send(socket,507,Use,801);await Projection(socket,801,true,56);f.Sync();
+            Check.Equal((ushort)100,f.Account.Selected!.Gameplay.Progression.Fatigue);Check.Equal(1u,Count(f.Assets));
+            Check.Equal(new LocalFatigueItemUse(20261017,1),f.Account.Selected.Gameplay.FatigueItemUses[7005]);
+            await LocalEntryTests.Send(socket,507,Use,801);await Projection(socket,801,false,56);Check.Equal(1u,Count(f.Assets));
+        }
+        // Simulate spending fatigue before reconnect; the quota still rejects a
+        // second bottle even after cooldown and when restoration would fit.
+        c=seed.Account.Selected!;await seed.Save(c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Fatigue=0}}});now+=1000;
+        await using(var f=await TcpFixture.Create(seed,()=>now,new Catalog(1,100)))
+        {
+            using var socket=await f.Open(deadline.Token);using var cancel=deadline.Token.Register(socket.Dispose);
+            string facts=seed.Facts();await LocalEntryTests.Send(socket,507,Use,802);
+            Check.Bytes(Rejected,(await LocalEntryTests.ReadExpected(socket,1,507,802)).Body);await Barrier(socket,803);
+            Check.Equal(facts,seed.Facts());Check.Equal((ushort)0,f.Account.Selected!.Gameplay.Progression.Fatigue);Check.Equal(1u,Count(f.Assets));
+        }
     }
     private static async Task Tcp()
     {

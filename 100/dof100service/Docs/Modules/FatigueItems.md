@@ -1,10 +1,12 @@
 # 疲劳恢复道具
 
-入口为[动作507路由](../../Server/src/Serve100.Host/LocalFatigueItemModule.cs)、[单owner规则与事务](../../Server/src/Serve100.Game/LocalFatigueItems.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFatigueItemResources.cs)。请求与回复见[协议](../Protocol.md#疲劳恢复507action58)。本功能接入已有疲劳状态及资产事务，不新增钱包、每日计数或第二套在线角色状态。
+入口为[动作507路由](../../Server/src/Serve100.Host/LocalFatigueItemModule.cs)、[单owner规则与事务](../../Server/src/Serve100.Game/LocalFatigueItems.cs)、[资源目录](../../Server/src/Serve100.Infrastructure/Resources/LocalFatigueItemResources.cs)。请求与回复见[协议](../Protocol.md#疲劳恢复507action58)。本功能接入已有疲劳状态及资产事务，每日次数保存在同一角色Gameplay中，不新增钱包或第二套在线角色状态。
 
 ## 完整来源与覆盖
 
-本版PVF摘要`6D3791116A6242C4BDDB39726650BE77AC95EE19EA7679FE7FBE28B1240CC60F`共有398个注册`[add fatigue]`模板。无`total usable count`的61个中，本轮支持56个有限来源；完整ID及逐项预期见[实际资源测试](../../Server/tests/Serve100.Tests/FatigueItemTests.cs)。5个拒绝项为490007909/490007911/490007913的网吧资格、8221重复attach type、2600413的炼金资格。另337个带使用次数的模板尚未闭合计数周期与作用域，其中2个还是无限来源，不能沿用有限来源扣1。
+参考PVF摘要`6D3791116A6242C4BDDB39726650BE77AC95EE19EA7679FE7FBE28B1240CC60F`共有398个注册`[add fatigue]`模板。无`total usable count`的61个中支持56个有限来源；完整ID及逐项预期见[实际资源测试](../../Server/tests/Serve100.Tests/FatigueItemTests.cs)。5个拒绝项为490007909/490007911/490007913的网吧资格、8221重复attach type、2600413的炼金资格。有限来源现在也接受单个正数`total usable count`（1～255）；周次数、累计次数、共享使用次数组及无限来源仍拒绝，不把原337个带次数字段的模板一概标为已支持。
+
+魔界抗疲劳秘药（100点）10164964已核对实际`stackable/10164001/10164964.stk`：恢复100、城镇使用、冷却10000ms、每日1次、账号绑定、资源相对期限30天、堆叠上限1。2026-10-18本地C507/action58/slot69日志显示零疲劳下被旧目录以resource unavailable拒绝，原因是旧解析器排除了`total usable count`；修复保留原完整来源及期限校验，不改玩家物品或PVF。
 
 支持定义须为`expert town potion 0`、`use action packet=1`、一个`add fatigue N`参数（1～156）、城镇/赛丽亚房间资格及完整获取模板。获取时冻结绑定、交易与绝对/相对/每日/每周期限；使用拒绝过期、缺截止时间、锁定、非普通核心、源摘要不匹配或来源格不合法。`need material`、已确认的购买限制只属于获取元数据，不在使用时重复扣材料，也不转换成每日使用限制。未知附加效果和资格整体拒绝。
 
@@ -20,6 +22,8 @@
 
 扣源1、恢复疲劳、冷却截止时间在同一`PrepareGameplayChangeAsync`提交，确定COMMIT后发布。无组按`item:模板号`，有组按既有`group:组号`与其它消耗品共享；明确`cooltime maintenance`只接已核对的`1 1 1`形态。换场景、重连不提前清除有效截止，now等于截止可再次使用。现有角色`PotionCooldowns`和`Progression`承担持久化，不需数据库升级。
 
+带每日限制的来源同时更新可选`Gameplay.FatigueItemUses`：按角色/模板记录日界与已用次数，旧存档缺省为空；账号绑定不代表全账号共用使用次数。该作用域为本服明确政策，日界复用UTC+8每日06:00，与资源展示一致，不宣称恢复了原服账号计数设计。限额检查与扣药、恢复、冷却同事务，重登、换槽、换瓶和新序号不绕过。未来日记录拒绝，成功使用时清理过期记录，容量4096；只读拒绝不做日界保存。跨日疲劳已满仍不能收费恢复。
+
 取消、丢弃prepared、SQL回滚不扣源、不增加疲劳、不启动冷却。未知COMMIT保留原异常并停止旧owner，重连读取真实保存事实；提交后发送失败不重跑业务。同连接/场景/请求/提交后版本完全相同的立即重放不再次扣源，通过失败ACK释放原生pending，再同步已提交疲劳和库存。不把帧序号当永久领取身份，不增加永久道具领取账本。
 
 ## 原生依据及验证边界
@@ -28,4 +32,4 @@
 
 REA6.5.0/Ghidra12.1.4定向函数切片成功，原字节/地址/SHA与汇编交叉核对，完整398项分类和原始输出保存在仓库外。合成容器缺外部上下文，不代表完整客户端分析。ACK没有action58专用尾或注册回调，但共享source+150仍可调用actor+1C40，未证明所有实际角色类型完全无本地副效；提交后的N36提供权威疲劳投影，不能用ACK代替保存。这里的回复顺序依据消费者设计，未冒充原服成功抓包。
 
-运行`Tool/Commands/TEST.bat --suite full --group FatigueItemTests,FatigueItemProtocolTests`，覆盖156精确边界、日刷新、来源期限、资格、共享冷却、SQLite回滚/重连/未知COMMIT、完整61候选、真实TCP请求/包序/重放/失败及其它action透传。游戏内为**NOT_OBSERVED**；用户验收购买及使用10/30/50疲劳药、刚好补到156、剩余过高拒绝、冷却、最后一个来源与重登保存。另337个带使用次数模板仍待接入：已定位原生N528三组计数和按模板/组索引，但角色/账号作用域、原服周期及在线跨日完整同步尚未闭合，不直接放行。
+运行`Tool/Commands/TEST.bat --suite full --group FatigueItemTests,FatigueItemProtocolTests`，覆盖156精确边界、日刷新、来源期限、资格、共享冷却、每日配额、SQLite回滚/重连/未知COMMIT、原61候选与实际10164964、真实TCP请求/包序/重放/失败及其它action透传。游戏内为**NOT_OBSERVED**；用户验收100点药从零疲劳使用后剩余100、道具减1，以及冷却、每日限额和重登保存。当前回复仍为既有ACK507→N36→N13，未新增N528每日计数全量初始化；重登后的原生每日剩余次数显示可能尚未反映服务器记录，但服务器始终按持久次数拒绝超限，不因客户端显示可用而放行。

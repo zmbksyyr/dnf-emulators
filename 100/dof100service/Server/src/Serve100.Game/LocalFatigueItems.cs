@@ -4,7 +4,15 @@ using System.Globalization;
 namespace Serve100.Game;
 
 public sealed record LocalFatigueItemDefinition(LocalItemTemplate Template,ushort Amount,byte MaximumLevel,
-    uint CooldownMilliseconds,uint? CooldownGroup,ImmutableArray<string> UsablePlaces);
+    uint CooldownMilliseconds,uint? CooldownGroup,ImmutableArray<string> UsablePlaces)
+{
+    public byte DailyLimit { get; init; }
+}
+public sealed record LocalFatigueItemUse(long Day,byte Count);
+public sealed partial record LocalGameplayProfile
+{
+    public ImmutableDictionary<uint,LocalFatigueItemUse> FatigueItemUses { get; init; }=ImmutableDictionary<uint,LocalFatigueItemUse>.Empty;
+}
 public interface ILocalFatigueItemCatalog { LocalFatigueItemDefinition? GetFatigueItem(uint template); }
 public sealed record LocalFatigueItemCommand(ushort Sequence,ushort Slot,byte List,uint Reserved0=0,
     uint Action=58,uint Reserved1=0,uint Reserved2=0) : SessionCommand;
@@ -68,6 +76,22 @@ public static class LocalFatigueItemRules
         uint restored=(uint)progression.Fatigue+definition.Amount;
         if(restored>NativeMaximum||restored>progression.FatigueLimit)
             throw new InvalidDataException("Fatigue item would exceed the native maximum or saved fatigue limit");
+        var uses=c.Gameplay.FatigueItemUses;
+        if(definition.DailyLimit>0)
+        {
+            long day=LocalProgressionRules.DayKey(DateTimeOffset.FromUnixTimeMilliseconds(now));
+            if(uses is null||uses.Count>4096||uses.Any(p=>p.Key is 0 or uint.MaxValue||p.Value is null||p.Value.Day<=0))
+                throw new InvalidDataException("Saved fatigue item use counts are invalid");
+            var old=uses.GetValueOrDefault(template.TemplateId);
+            if(old is not null&&old.Day>day)throw new InvalidDataException("Fatigue item use day is ahead of the server calendar");
+            byte count=old?.Day==day?old.Count:(byte)0;
+            if(count>=definition.DailyLimit)throw new InvalidDataException("Fatigue item daily use limit has been reached");
+            // Per-character/template daily policy shares the fatigue 06:00 boundary.
+            // Keep future rows fail-closed; expired rows have no remaining entitlement.
+            uses=uses.Where(p=>p.Value.Day>=day).ToImmutableDictionary();
+            if(uses.Count>=4096&&!uses.ContainsKey(template.TemplateId))throw new InvalidDataException("Fatigue item use count capacity is full");
+            uses=uses.SetItem(template.TemplateId,new(day,checked((byte)(count+1))));
+        }
         cooldowns=cooldowns.Where(p=>p.Value>now).ToImmutableDictionary();
         if(definition.CooldownMilliseconds>0)
         {
@@ -75,7 +99,7 @@ public static class LocalFatigueItemRules
             cooldowns=cooldowns.SetItem(key,checked(now+definition.CooldownMilliseconds));
         }
         var next=c with {Gameplay=c.Gameplay with
-            {Progression=progression with {Fatigue=(ushort)restored},PotionCooldowns=cooldowns}};
+            {Progression=progression with {Fatigue=(ushort)restored},PotionCooldowns=cooldowns,FatigueItemUses=uses}};
         var assets=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next);
         return new(next,assets);
     }

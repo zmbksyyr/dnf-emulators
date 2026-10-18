@@ -16,10 +16,14 @@ internal static class FatigueItemTests
         yield return("Fatigue item native fixed156 exact boundary daily rollover level scene and source qualification",Rules);
         yield return("Fatigue item SQLite source debit fatigue shared cooldown immediate replay reconnect and final source",Lifecycle);
         yield return("Fatigue item cancellation rollback discarded prepare and uncertain COMMIT preserve durable facts",Failures);
+        yield return("Fatigue item daily count persists with debit rejects replay bypass and resets at06",DailyUses);
         yield return("Fatigue resources finite add-fatigue lifecycle and purchase metadata never create a daily use limit",Resources);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual PVF no-usage-count fatigue family prepares verified sources and refuses special qualification",ActualResources);}
+    {
+        yield return("Actual PVF no-usage-count fatigue family prepares verified sources and refuses special qualification",ActualResources);
+        yield return("Actual PVF10164964 daily100 fatigue potion prepares complete source and restores100",ActualDailyPotion);
+    }
 
     private sealed class Towns:ILocalTownRoutes
     {
@@ -149,7 +153,7 @@ internal static class FatigueItemTests
     }
     private static async Task Failures()
     {
-        var f=await Fixture.Create();string facts=f.F.Facts();var assets=f.F.Assets;
+        var f=await Fixture.Create();f.Catalog.Current=Definition() with {DailyLimit=1};string facts=f.F.Facts();var assets=f.F.Assets;
         using(var cancel=new CancellationTokenSource())
         {cancel.Cancel();await Check.ThrowsAsync<OperationCanceledException>(async()=>await f.Executor.ExecuteAsync(f.Request(),f.Context(),cancel.Token));}
         var discarded=await f.Executor.ExecuteAsync(f.Request(),f.Context(),default);Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
@@ -168,6 +172,7 @@ internal static class FatigueItemTests
         foreach(var fault in new[]{PotionTests.Fault.Before,PotionTests.Fault.After})
         {
             var boot=new Bootstrap();await using var owner=new GameSession(8,boot);var g=await Fixture.Create(owner.Id);boot.Fixture=g;
+            g.Catalog.Current=Definition() with {DailyLimit=1};
             await owner.SubmitAsync(new ObserveFrameCommand("SyntheticFatigueBoot"));var before=g.F.Assets;g.Store.Next=fault;
             Exception? observed=null;try{await owner.SubmitAsync(g.Request());}catch(Exception ex){observed=ex;}
             Check.True(ReferenceEquals(g.Store.Cause,observed));await owner.Completion.WaitAsync(TimeSpan.FromSeconds(10));
@@ -175,8 +180,36 @@ internal static class FatigueItemTests
             Check.Equal(1,g.Store.Calls);Check.Equal(1,g.Store.Disposals);Check.True(LocalItemRules.SameAssets(before,owner.Snapshot.Get<LocalAssetsSnapshot>()!));
             await g.F.Reconnect(Guid.NewGuid());g.Replay=null;bool committed=fault==PotionTests.Fault.After;
             Check.Equal(committed?2u:3u,g.Count);Check.Equal(committed?(ushort)50:(ushort)20,g.Fatigue);
+            Check.Equal(committed?1:0,g.F.Account.Selected!.Gameplay.FatigueItemUses.Count);
             Check.True(g.F.Assets.Receipts.IsEmpty);await g.Apply(committed?LocalFatigueItemStatus.Rejected:LocalFatigueItemStatus.Used);
         }
+    }
+
+    private static async Task DailyUses()
+    {
+        var f=await Fixture.Create();f.Catalog.Current=Definition() with {DailyLimit=1};
+        await f.Apply(LocalFatigueItemStatus.Used);Check.Equal((ushort)50,f.Fatigue);Check.Equal(2u,f.Count);
+        Check.Equal((byte)1,f.F.Account.Selected!.Gameplay.FatigueItemUses[7005].Count);
+        string facts=f.F.Facts();var assets=f.F.Assets;
+        await f.Apply(LocalFatigueItemStatus.Replay);await f.Unchanged(facts,assets);
+        f.Now+=1000;var rejected=await f.Apply(LocalFatigueItemStatus.Rejected,f.Request(322));
+        Check.Equal("Fatigue item daily use limit has been reached",rejected.Reason!);await f.Unchanged(facts,assets);
+        await f.F.Reconnect(Guid.NewGuid());f.Replay=null;
+        rejected=await f.Apply(LocalFatigueItemStatus.Rejected,f.Request(323));
+        Check.Equal("Fatigue item daily use limit has been reached",rejected.Reason!);
+        Check.Equal((byte)1,f.F.Account.Selected!.Gameplay.FatigueItemUses[7005].Count);
+        // The day before06 still shares the old quota; after06 new fatigue must
+        // first be spent before another potion is eligible, independently of quota.
+        f.Now=new DateTimeOffset(2026,10,17,21,59,59,TimeSpan.Zero).ToUnixTimeMilliseconds();
+        await f.Apply(LocalFatigueItemStatus.Rejected,f.Request(324));
+        f.Now+=1000;await f.Apply(LocalFatigueItemStatus.Rejected,f.Request(325));Check.Equal(2u,f.Count);
+        var c=f.F.Account.Selected!;
+        await f.F.Save(c with {Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Fatigue=20,FatigueDay=20261018}}});
+        await f.Apply(LocalFatigueItemStatus.Used,f.Request(326));Check.Equal(1u,f.Count);
+        Check.Equal(new LocalFatigueItemUse(20261018,1),f.F.Account.Selected!.Gameplay.FatigueItemUses[7005]);
+        f.Now-=24*60*60*1000;await f.Apply(LocalFatigueItemStatus.Rejected,f.Request(327));Check.Equal(1u,f.Count);
+        var other=await Fixture.Create();other.Catalog.Current=Definition() with {DailyLimit=1};
+        await other.Apply(LocalFatigueItemStatus.Used);Check.Equal((ushort)50,other.Fatigue);
     }
 
     private static string Text()=>"[name]\n`Synthetic fatigue source`\n[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n"
@@ -196,7 +229,12 @@ internal static class FatigueItemTests
             Check.True(definition.Template.ResourceExpiration is not null||definition.Template.RelativeLifetimeSeconds!=0||definition.Template.DailyDeletion);
             Check.Throws<InvalidDataException>(()=>LocalFatigueItemResources.Parse(item.Template,Text()+lifetime));
         }
-        foreach(string invalid in new[]{Text()+"[total usable count]\n1\n",Text()+"[hp recovery]\n30\n",Text()+"[expert type]\n`[alchemist]`\n",
+        Check.Equal((byte)1,Parse(Text()+"[total usable count]\n1\n").DailyLimit);
+        Check.Equal((byte)0,item.DailyLimit);Check.Equal((byte)0,bought.DailyLimit);
+        foreach(string invalid in new[]{Text()+"[total usable count]\n0\n",Text()+"[total usable count]\n256\n",
+            Text()+"[total weekly usable count]\n1\n",Text()+"[total usable count group]\n1\n",
+            Text()+"[impossible contents]\n`delete booster`\n[/impossible contents]\n",
+            Text()+"[hp recovery]\n30\n",Text()+"[expert type]\n`[alchemist]`\n",
             Text()+"[item category]\n`must use at pcbang`\n[/item category]\n",Text()+"[unknown fatigue qualification]\n1\n",
             Text().Replace("1 1 1","1 0 1",StringComparison.Ordinal),Text().Replace("`[add fatigue]` 30","`[add fatigue]` 0",StringComparison.Ordinal),
             Text().Replace("`[add fatigue]` 30","`[add fatigue]` 157",StringComparison.Ordinal),
@@ -239,5 +277,27 @@ internal static class FatigueItemTests
             if(id==490709073)Check.Equal((ushort)50,item.Amount);
         }
         Check.Equal(56,prepared);return Task.CompletedTask;
+    }
+    private static async Task ActualDailyPotion()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        string path=provider.ReadIndex("stackable",1024*1024).Entries[10164964];
+        string text=provider.ReadText(path,1024*1024),hash=provider.Probe(path).Sha256;
+        var source=LocalPvfGiftItemTemplates.Parse(10164964,false,text,hash);
+        var items=new LocalPvfItemTemplates(provider);items.RegisterGiftTemplates([source]);
+        var definition=items.GetFatigueItem(10164964)!;Check.True(definition is not null);
+        Check.Equal((ushort)100,definition!.Amount);Check.Equal((byte)1,definition.DailyLimit);
+        Check.Equal(10000u,definition.CooldownMilliseconds);Check.Equal(1u,source.StackLimit);
+        var f=await Fixture.Create();var c=f.F.Account.Selected!;
+        var grant=LocalGiftBoxRules.Grant(source,1,DateTimeOffset.FromUnixTimeMilliseconds(f.Now));
+        var granted=LocalAssetsRules.PlanGrant(f.F.Account,f.F.Assets,[grant]);
+        using(var write=await f.F.Store.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,c,granted,default))
+        {write.Commit();f.F.Account=write.ProposedAccount;f.F.Assets=write.ProposedAssets;granted=write.ProposedAssets;}
+        var row=LocalItemRules.All(granted).Single(i=>i.Template.TemplateId==10164964);
+        var plan=LocalFatigueItemRules.Plan(f.F.Account,granted,f.Request() with {Slot=row.Slot},definition,TownCatalog,f.Now);
+        Check.Equal((ushort)120,plan.Character.Gameplay.Progression.Fatigue);
+        Check.Equal((byte)1,plan.Character.Gameplay.FatigueItemUses[10164964].Count);
+        Check.True(!LocalItemRules.All(plan.Assets).Any(i=>i.Template.TemplateId==10164964));
     }
 }
