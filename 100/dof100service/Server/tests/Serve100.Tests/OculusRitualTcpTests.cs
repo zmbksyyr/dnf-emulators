@@ -36,6 +36,8 @@ internal static class OculusRitualTcpTests
         await LocalEntryTests.Send(socket,16,Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000"),14);
         Check.Bytes([1,3,1,0],(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
         foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771})await LocalEntryTests.ReadExpected(socket,0,opcode,14);
+        Check.Bytes([1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0],
+            (await LocalEntryTests.ReadExpected(socket,0,1769,14)).Body);
         return socket;
     }
     private static async Task Lobby(Socket socket,ushort sequence)

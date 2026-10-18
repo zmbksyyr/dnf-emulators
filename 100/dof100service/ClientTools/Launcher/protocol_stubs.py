@@ -303,14 +303,98 @@ call qword ptr [rax+0x10]
 claim_return_enabled:
 mov rcx,[rsp+0x28]
 cmp byte ptr [rcx+0x89],0
-jne claim_return_done
+jne claim_return_position
 mov rax,[rcx]
 mov edx,1
 call qword ptr [rax+0x18]
+claim_return_position:
+mov rcx,[rsp+0x28]
+cmp qword ptr [rcx+0x8c],0
+jne claim_return_done
+mov edx,0x21c
+mov r8d,0x4c
+mov rax,0x1111111111111111
+sub rax,0x62eb1a0
+add rax,0x507eb10
+call rax
 claim_return_done:
 movdqu xmm0,[rsp+0x30]
 mov rax,[rsp+0x20]
 add rsp,0x58
+ret
+''')
+# The N1770 reader has already converted the proven rescued Kaiju cell into
+# internal state8 and recorded its flag/quadrant before this original setter.
+# Retain all five setter arguments, then refresh only that current loaded cell.
+# Native NPC creation keeps its own template-specific duplicate guard.
+items['OculusRescueCell']=asm('''
+push rbx
+push rsi
+push rdi
+push r12
+sub rsp,0x38
+mov rbx,rcx
+mov esi,edx
+mov edi,r8d
+mov r12d,r9d
+mov eax,[rsp+0x80]
+mov [rsp+0x20],eax
+mov rax,0x1111111111111111
+call rax
+mov [rsp+0x28],rax
+cmp r12d,8
+jne rescue_cell_done
+mov r12,0x1111111111111111
+sub r12,0x25d24c0
+lea rax,[r12+0xa20ac30]
+cmp rbx,rax
+jne rescue_cell_done
+mov rax,[r12+0xa236bf0]
+test rax,rax
+jz rescue_cell_done
+lea r10,[r12+0x7a3c458]
+cmp [rax],r10
+jne rescue_cell_done
+cmp dword ptr [rbx+0x3b4],2
+jne rescue_cell_done
+mov eax,[rbx+0x3b0]
+cmp eax,2
+je rescue_cell_current
+cmp eax,6
+jne rescue_cell_done
+rescue_cell_current:
+lea rax,[r12+0x33795f0]
+call rax
+test rax,rax
+jz rescue_cell_done
+mov rcx,rax
+lea rax,[r12+0x3a4c000]
+call rax
+test rax,rax
+jz rescue_cell_done
+mov [rsp+0x30],rax
+mov rcx,rax
+lea rax,[r12+0x3f1aca0]
+call rax
+cmp eax,esi
+jne rescue_cell_done
+mov rcx,[rsp+0x30]
+lea rax,[r12+0x3f1acb0]
+call rax
+cmp eax,edi
+jne rescue_cell_done
+mov rcx,rbx
+xor edx,edx
+xor r8d,r8d
+lea rax,[r12+0x25d4020]
+call rax
+rescue_cell_done:
+mov rax,[rsp+0x28]
+add rsp,0x38
+pop r12
+pop rdi
+pop rsi
+pop rbx
 ret
 ''')
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
@@ -368,6 +452,7 @@ compat=[
  (0x375209B,'ActorPanelRaw8',0x5078CC0), # mode3 raw8 precedes actor key; modern raw13
  (0x37523A3,'Absent32',0x5078CA0),(0x3752407,'Absent32',0x5078CA0), # mode3 additions, like mode1
  (0x33FB3EB,'Experience32',0x4FB40F0), # op37 cumulative EXP widened to u64 in modern reader
+ (0x25CAD46,'OculusRescueCell',0x25D24C0), # N1770 original five-argument setter, then current-cell rescued NPC refresh
  (0x25CAD76,'OculusRoomDefaults',0x62EB1A0), # N1770 complete snapshot: retain cookie check and repair loaded solo defaults
  (0x4D3302A,'OculusClaimReturn',0x62EB1A0), # card event tail: retain cookie check, then restore a claimed solo Oculus exit
 ]

@@ -28,6 +28,10 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 ## 启动边界
 
+已领取的洞察出口若仍处于默认坐标(0,0)，`OculusClaimReturn`还会调用原生0507EB10，把该唯一可见出口放到原布局首个可见按钮的位置(540,76)。其转换与布局通知仍由原生控件执行，已有非零坐标不覆盖。该补偿依据实际“可见但未定位”的只读样本及04D32810原生排列代码，不把可见标记当作像素验收；实际显示和点击回城仍需验收。
+
+`OculusRescueCell`补齐[具名死亡地图刷新](../../Docs/Protocols/Oculus.md)后的当前房间救援显示。025CAD46先原样执行五参数格状态写入，再仅对活动Running的mode2／6、内部状态8且坐标等于当前房间的格调用原生025D4020；原生函数保留同模板NPC去重。包装不创建服务端交易资格，不调用整段场景加载／清理回调。`python ClientTools/Launcher/Test-OculusRescueCell.py`验证生成代码的原参数、第五栈参数、返回值、ASLR、完整60格重复通知、拒绝条件和Win64 ABI；NPC与菜单仍需游戏内验收。场景兼容代码每槽512B，总区64KiB，超出任一边界仍拒绝安装。
+
 洞察N9使用[配套队伍通知投影](../../Docs/Protocols/Oculus.md#n9队伍与身份)。`OculusPartyType`替代034083D0处的旧补零处理，仅保留已从队伍主体读取的type6，其他类型维持旧默认0；不增加读取、不生成队伍或赋予入场资格。对应机器码与调用点表由`protocol_stubs.py`、`build_stubs.py`共同生成，修改后须成对更新服务端通知和启动工具。可用`python ClientTools/Launcher/Test-OculusParty.py`在Unicorn中验证生成代码，不附加游戏；普通编译仍不依赖Python。
 
 洞察N1770的完整快照不能编码原生起点1／终点3。`OculusRoomDefaults`在025CAD76保留原始栈cookie检查，仅当活动场景的虚表为07A3C458、挑战为Running且mode2／6时，随后调用原生025CF950(DL0)重建默认标记。初始加载、城镇、其他模式和已结束状态保留原路径；其他具名／楼梯／救援格沿同一快照保留。该配套显示策略不改入场、击杀或商店权限。`python ClientTools/Launcher/Test-OculusRoomDefaults.py`验证生成机器码的门槛、ASLR绑定、调用顺序、栈和无额外网络读取；完整原生地图重建及游戏内像素另行验收。

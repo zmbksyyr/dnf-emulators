@@ -69,6 +69,8 @@ public static class LocalDungeonCombatModule
                     outcome.Account.Selected!.Id)));
                 else if(outcome.Result==LocalDungeonCombatStatus.Replay)
                     bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
+                if(LocalOculusModule.NamedDeathRooms(outcome,context.Session.Snapshot.Get<LocalOculusState>()) is {} namedRooms)
+                    bodies.Add((1770,namedRooms));
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;var progress=character.Gameplay.Progression;

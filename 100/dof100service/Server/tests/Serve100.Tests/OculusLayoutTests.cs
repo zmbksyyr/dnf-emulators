@@ -107,6 +107,7 @@ internal static class OculusLayoutTests
             {
                 var killed=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalGmKillActorCommand(plan.KillRunId,actor),f.Token)).Outcome!;
                 Check.Equal(LocalDungeonCombatStatus.Accepted,killed.Result);
+                CheckDeathRooms(killed,f.Party);
             }
             return;
         }
@@ -117,7 +118,33 @@ internal static class OculusLayoutTests
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);body[30]=1;
             var result=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalDungeonDeathCommand(actor,f.Account.Selected.Id,body.ToImmutableArray()),f.Token)).Outcome!;
             Check.Equal(LocalDungeonCombatStatus.Accepted,result.Result);
+            CheckDeathRooms(result,f.Party);
+            if(LocalOculusModule.NamedDeathRooms(result,f.Party) is {} snapshot)
+            {
+                var before=Assets(f);
+                var replay=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalDungeonDeathCommand(actor,f.Account.Selected.Id,body.ToImmutableArray()),f.Token)).Outcome!;
+                Check.Equal(LocalDungeonCombatStatus.Replay,replay.Result);
+                Check.Bytes(snapshot,LocalOculusModule.NamedDeathRooms(replay,f.Party)!);
+                Check.Equal(before,Assets(f));
+            }
         }
+    }
+    private static void CheckDeathRooms(LocalDungeonCombatOutcome outcome,LocalOculusState currentParty)
+    {
+        var run=outcome.Run;var room=run.Room!;var party=outcome.Oculus??currentParty;
+        var cell=party.Layout!.Cells.SingleOrDefault(value=>value.Position.X==room.X&&value.Position.Y==room.Y&&value.Monster!=0);
+        byte[]? body=LocalOculusModule.NamedDeathRooms(outcome,currentParty);
+        if(cell is null||party.Phase!=LocalOculusPhase.Running){Check.True(body is null);return;}
+        Check.True(body is not null);Check.Equal(360,body!.Length);
+        int offset=6*(10*cell.Position.Y+cell.Position.X);
+        Check.Equal(cell.Monster==party.Layout.RescueMonster?(byte)3:(byte)0,body[offset]);
+        Check.Equal(cell.Monster,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(offset+1)));
+        Check.Equal((byte)1,body[offset+5]);
+        foreach(var stair in party.Layout.Cells.Where(value=>value.Kind==LocalOculusCellKind.Stairs))
+            Check.Equal((byte)5,body[6*(10*stair.Position.Y+stair.Position.X)]);
+        Check.True(LocalOculusModule.NamedDeathRooms(outcome with {Result=LocalDungeonCombatStatus.Rejected},currentParty) is null);
+        Check.True(LocalOculusModule.NamedDeathRooms(outcome with {Actor=0},currentParty) is null);
+        Check.True(LocalOculusModule.NamedDeathRooms(outcome with {PassiveObjectCode=80456},currentParty) is null);
     }
     private static async Task<LocalDungeonOutcome> Move(OculusPartyTests.Fixture f,LocalOculusGridPosition to)
         =>(LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonMoveCommand(to.X,to.Y),f.Token)).Outcome!;

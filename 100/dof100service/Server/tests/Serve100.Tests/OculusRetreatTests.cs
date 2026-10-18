@@ -257,10 +257,12 @@ internal static class OculusRetreatTests
         var enter=await client.Request(16,Enter25);EntryFrames(enter,f.Account.Selected!.Id);
         var loaded=await client.Request(37,new byte[8]);Check.Bytes([1],Only(loaded,1,37).Body);Check.Equal(LocalDungeonPhase.Ready,Run(f).Phase);
     }
-    private static void EntryFrames(List<WirePacket> frames,ushort character)
+    private static void EntryFrames(List<WirePacket> frames,ushort character,bool admission=true)
     {
-        Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{
-            (1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,120),(0,1771)}));
+        var expected=new List<(byte,ushort)>{(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,120),(0,1771)};
+        if(admission)expected.Add((0,1769));
+        Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(expected));
+        if(admission)Check.Bytes([1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0],Only(frames,0,1769).Body);
         Check.Bytes([1,3,checked((byte)character),0],Only(frames,1,16).Body);
         var state=Only(frames,0,1771).Body;Check.Equal(15,state.Length);
         Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(state));
@@ -293,7 +295,7 @@ internal static class OculusRetreatTests
         var selected=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Equal(1,selected.Count);Check.Bytes([1],selected[0].Body);
         var actors=f.Owner.Snapshot.Get<LocalDungeonActorSpace>();
         var selectedAgain=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Equal(1,selectedAgain.Count);Check.Equal(actors,f.Owner.Snapshot.Get<LocalDungeonActorSpace>());
-        var continued=await client.Request(16,Enter25);EntryFrames(continued,f.Account.Selected!.Id);var resumed=Run(f);Retained(admission,resumed,f.Party);
+        var continued=await client.Request(16,Enter25);EntryFrames(continued,f.Account.Selected!.Id,admission:false);var resumed=Run(f);Retained(admission,resumed,f.Party);
         var spawn=Only(continued,0,29).Body;Check.Equal((byte)1,spawn[18]);
         Check.Equal(resumed.ActorFirst,BinaryPrimitives.ReadUInt16LittleEndian(spawn.AsSpan(25)));
         Check.Equal(71U,BinaryPrimitives.ReadUInt32LittleEndian(spawn.AsSpan(27)));
@@ -399,7 +401,7 @@ internal static class OculusRetreatTests
             var recovered=await SavePoint(f);
             var confirmed=await client.Request(35,LocalEntryTests.Position(700,260));Check.True(confirmed.Any(frame=>frame.Opcode==120));
             var selected=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Bytes([1],Only(selected,1,15).Body);
-            var resumed=await client.Request(16,Enter25);EntryFrames(resumed,f.Account.Selected!.Id);Retained(admission,Run(f),f.Party);
+            var resumed=await client.Request(16,Enter25);EntryFrames(resumed,f.Account.Selected!.Id,admission:false);Retained(admission,Run(f),f.Party);
             await NoWrites(f,recovered);Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         }
     }

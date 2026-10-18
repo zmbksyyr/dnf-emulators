@@ -114,6 +114,27 @@ public static class LocalOculusModule
         return LocalOculusPackets.Counters(daily,weekly,new sbyte[7],0);
     }
 
+    public static byte[]? NamedDeathRooms(LocalDungeonCombatOutcome outcome,LocalOculusState? currentParty=null)
+    {
+        var run=outcome.Run;
+        // A replay has no state changes. Its already-published party comes from
+        // the same serial session snapshot, rather than a new death mutation.
+        var projectedParty=outcome.Oculus??currentParty;
+        if(outcome.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay)
+            ||outcome.PassiveObjectCode is not null||run.Phase!=LocalDungeonPhase.Ready
+            ||projectedParty is not {Mode:2 or 6,Phase:LocalOculusPhase.Running,Layout:not null} party
+            ||run.Room is not {} room||!run.DeadActors.Contains(outcome.Actor))return null;
+        int index=outcome.Actor-LocalDungeonNavigation.ActorBase(run);
+        if(index<0||index>=room.Monsters.Length)return null;
+        // The owner has already committed this exact actor death. Refresh the
+        // complete layout only for a defeated named cell in the current room;
+        // ordinary kills and old-room replays do not reschedule the map.
+        bool named=LocalOculusLayoutRules.Status(party,run).Any(status=>status.Defeated
+            &&status.Cell.Position.X==room.X&&status.Cell.Position.Y==room.Y
+            &&status.Cell.Monster==room.Monsters[index].Code);
+        return named?Rooms(party,run):null;
+    }
+
     public static byte[] Rooms(LocalOculusState party,LocalDungeonState run)
     {
         var layout=party.Layout??throw new ProtocolException("Oculus snapshot lacks its committed layout");

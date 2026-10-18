@@ -323,16 +323,17 @@ internal static partial class Program
    long block=0;
    for(long at=target.Base+0x1A000000;at<target.Base+0x70000000;at+=0x10000){block=VirtualAllocEx(target.Handle,(IntPtr)at,0x10000,0x3000,0x04).ToInt64();if(block!=0)break;}
    if(block==0)throw new Win32Exception();
+   const int sceneSlotBytes=0x200;
    var payload=new byte[0x10000];int offset=0;
    foreach(var site in SceneCompatSites.Values){
     var code=Bind(Bind(Bind(Convert.FromHexString(site.Stub),0x1111111111111111,target.Base+site.Target),0x2222222222222222,target.Base+0xA5FE7B4),0x3333333333333333,target.Base+0xA5FE7C0);
-    if(code.Length>0x100||offset+code.Length>payload.Length)throw new Exception("场景兼容代码大小超限。");
-    code.CopyTo(payload,offset);offset+=0x100;
+    if(code.Length>sceneSlotBytes||offset+code.Length>payload.Length)throw new Exception("场景兼容代码大小超限。");
+    code.CopyTo(payload,offset);offset+=sceneSlotBytes;
    }
    Write(target.Handle,block,payload);Protect(target.Handle,block,payload.Length,0x20);offset=0;
    foreach(var site in SceneCompatSites.Values){
     long at=target.Base+site.Rva;changed.Add((at,Convert.FromHexString(site.Expected)));
-    WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=0x100;
+    WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=sceneSlotBytes;
    }
    target.SceneCompat=true;Log("Scene, dungeon, inventory and equipment field compatibility applied");
   }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
