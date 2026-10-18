@@ -41,14 +41,18 @@ internal static class OculusSettlementTests
         f.WrapGameplay=inner=>new LocalDungeonSpecialRewardCountExecutor(f.Store,new DisplayDaily(),inner,
             new DisplayClock(f),oculusRewards:f.Rewards);
         await f.EnterOwner();
-        async Task Verify(byte remaining)
+        byte[] unused=new byte[22];
+        byte[] admitted=[1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0];
+        byte[] nextDay=[0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0];
+        async Task Verify(byte remaining,byte[] expectedEntries)
         {
             string before=Image(f.Database);long revision=f.Account.Selected!.Revision;
             var frames=new List<WirePacket>();
             var context=new RouteContext(f.Owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
                 (_,_)=>ValueTask.CompletedTask);
             await LocalDungeonSpecialRewardsModule.ProjectAsync(context,77,f.Token);
-            Check.Equal(1,frames.Count);Check.Equal((ushort)1734,frames[0].Opcode);
+            Check.Equal(2,frames.Count);Check.Equal((ushort)1734,frames[0].Opcode);
+            Check.Equal((ushort)1769,frames[1].Opcode);Check.Bytes(expectedEntries,frames[1].Body);
             byte[] body=frames[0].Body;Check.Equal(41,body.Length);Check.Equal((byte)8,body[0]);
             var actual=Enumerable.Range(0,8).ToDictionary(i=>BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(1+i*5)),i=>body[5+i*5]);
             Check.Equal((byte)6,actual[100000002]);Check.Equal((byte)3,actual[100000176]);Check.Equal((byte)3,actual[100000177]);
@@ -56,12 +60,12 @@ internal static class OculusSettlementTests
             foreach(uint id in new uint[]{100000007,400000389,100002669})Check.Equal(remaining,actual[id]);
             Check.Equal(revision,f.Account.Selected.Revision);Check.Equal(before,Image(f.Database));
         }
-        await Verify(1);await Clear(f);await FreezeResult(f);await Layout(f);await Verify(1);
-        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0);
-        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0);
-        f.Clock=f.Clock.AddDays(1);await Verify(0); // A daily boundary does not reset a weekly card.
-        f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(1);
-        f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0);
+        await Verify(1,unused);await Clear(f);await FreezeResult(f);await Layout(f);await Verify(1,admitted);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0,admitted);
+        Check.Equal(LocalDungeonSettlementStatus.FreeCard,(await Send(f,Free())).Result);await Verify(0,admitted);
+        f.Clock=f.Clock.AddDays(1);await Verify(0,nextDay); // Daily entry and weekly card have distinct periods.
+        f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(1,unused);
+        f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0,nextDay);
     }
     private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
     private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};

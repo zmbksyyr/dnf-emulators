@@ -54,10 +54,17 @@ public static class LocalDungeonSpecialRewardsModule
         var count=effect.Outcome as LocalDungeonSpecialRewardCountOutcome
             ??throw new ProtocolException("Special reward count has no current-owner projection");
         var rows=count.Rows.AddRange(count.OculusRows);
-        if(rows.IsEmpty)return;
-        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
-            LocalDungeonSpecialRewardPackets.CountNotification,sequence,
-            LocalDungeonSpecialRewardPackets.Remaining(rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
+        if(!rows.IsEmpty)
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalDungeonSpecialRewardPackets.CountNotification,sequence,
+                LocalDungeonSpecialRewardPackets.Remaining(rows.Select(row=>(row.Dungeon,row.Remaining)).ToArray())),token);
+        if(count.OculusEntryCounts is {} entry)
+        {
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
+                LocalOculusPackets.CountersOpcode,sequence,LocalOculusModule.EntryCounters(entry)),token);
+            await context.RecordResultAsync("LocalOculusEntryCounts",
+                $"Day={entry.Day}; Week={entry.Week}; DailyUsed={entry.DailyUsed}; WeeklyUsed={entry.WeeklyUsed}; RawTail=NativeInitialZero; UI=NOT_OBSERVED");
+        }
         foreach(var row in count.Rows)
             await context.RecordResultAsync("LocalDungeonSpecialRewardCount",
                 $"Dungeon={row.Dungeon}; Day={count.Day}; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");

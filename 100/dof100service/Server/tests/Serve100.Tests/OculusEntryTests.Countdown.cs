@@ -160,7 +160,7 @@ internal static partial class OculusEntryTests
             Check.Equal(before,Image(f.Database));clock.Timestamp=6000;
             // No C15/C16 was sent. A forged ACK16 or ordinary N9 would violate
             // this exact native notification sequence, beginning with N27.
-            foreach(ushort opcode in new ushort[]{27,5,2,2,1770,28,29,36,2,120,1771})
+            foreach(ushort opcode in new ushort[]{27,5,2,2,1770,28,29,36,2,120,1771,1769})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,0);
                 if(opcode==27)Check.Bytes(new byte[47],packet.Body);
@@ -173,6 +173,7 @@ internal static partial class OculusEntryTests
                     Check.True(Enumerable.Range(0,60).All(index=>packet.Body[index*6+5]==0));
                 }
                 if(opcode==1771)Check.Bytes(Convert.FromHexString(mode==2?"020000000000000000060000000000":"020000000000000000020000000000"),packet.Body);
+                if(opcode==1769)Check.Bytes([1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0],packet.Body);
             }
             Check.Equal(LocalOculusPhase.Running,f.Party.Phase);Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
             string after=Image(f.Database);

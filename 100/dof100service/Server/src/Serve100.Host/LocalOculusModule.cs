@@ -98,6 +98,22 @@ public static class LocalOculusModule
         return LocalOculusPackets.State(2,0,party.PrayerProgress,coins.Total,coins.Used,0);
     }
 
+    public static byte[] EntryCounters(LocalOculusEntryCounts counts)
+    {
+        // The official policy shares the known mode0/2/6 entry ledger. Native
+        // 025CF920/025CF8E0 read daily/weekly used by mode, not remaining.
+        var daily=new sbyte[7];var weekly=new sbyte[7];
+        foreach(int mode in new[]{0,2,6})
+        {
+            daily[mode]=checked((sbyte)counts.DailyUsed);
+            weekly[mode]=checked((sbyte)counts.WeeklyUsed);
+        }
+        // 025C9E4E zeroes RBP;025C9F43 zeroes manager+3DE..3E5.
+        // Preserve that initial raw group and tail. Their gameplay meaning is
+        // unresolved; neither is populated from the special-card claim ledger.
+        return LocalOculusPackets.Counters(daily,weekly,new sbyte[7],0);
+    }
+
     public static byte[] Rooms(LocalOculusState party,LocalDungeonState run)
     {
         var layout=party.Layout??throw new ProtocolException("Oculus snapshot lacks its committed layout");

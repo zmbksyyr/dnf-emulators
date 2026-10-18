@@ -13,6 +13,7 @@ public sealed record LocalDungeonSpecialRewardCountOutcome(long Day,byte Used,by
     // A separate view of the permanent weekly Oculus claim ledger. These are
     // display rows, not additions to the ordinary daily entitlement catalog.
     public ImmutableArray<LocalDungeonSpecialRewardCountRow> OculusRows {get;init;}=[];
+    public LocalOculusEntryCounts? OculusEntryCounts {get;init;}
     public byte Remaining=>checked((byte)Math.Max(0,Limit-Used));
     public string Status=>"Current";
     public ImmutableArray<IModuleState> StateChanges=>[];
@@ -31,9 +32,9 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         if(account is null||!LocalEntryRules.Owns(account,context.SessionId)
             ||account.Selected is not {Gameplay.Initialized:true})throw new LocalEntryLeaseException();
         var limits=catalog.DailyLimits;
-        var weekly=context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
-            ?oculusRewards?.Prepared??[]:[];
-        if(limits.IsEmpty&&weekly.IsEmpty)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
+        bool oculus=context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
+        var weekly=oculus?oculusRewards?.Prepared??[]:[];
+        if(limits.IsEmpty&&weekly.IsEmpty&&!oculus)return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(0,0,0));
         if(limits.Length>LocalDungeonSpecialRewardRules.MaximumCounterDungeons||limits.Select(row=>row.Dungeon).Distinct().Count()!=limits.Length
             ||limits.Any(row=>!LocalDungeonSpecialRewardRules.Supported(row.Dungeon)
                 ||LocalDungeonSpecialRewardRules.CounterDungeon(row.Dungeon)!=row.Dungeon||row.Limit is 0 or >32))
@@ -51,6 +52,7 @@ public sealed class LocalDungeonSpecialRewardCountExecutor(ILocalAssetsStore sto
         byte used=weekly.IsEmpty?(byte)0:LocalOculusRewardEntitlements.Used(assets,now);
         var oculusRows=weekly.OrderBy(row=>row.DungeonId).Select(row=>new LocalDungeonSpecialRewardCountRow(row.DungeonId,used,row.Limit)).ToImmutableArray();
         var first=rows.IsEmpty?new LocalDungeonSpecialRewardCountRow(0,0,0):rows[0];
-        return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,first.Used,first.Limit){Rows=rows,OculusRows=oculusRows});
+        return new("LocalDungeonSpecialRewardCount",new LocalDungeonSpecialRewardCountOutcome(day,first.Used,first.Limit)
+            {Rows=rows,OculusRows=oculusRows,OculusEntryCounts=oculus?LocalOculusEntryRules.Read(assets,now):null});
     }
 }

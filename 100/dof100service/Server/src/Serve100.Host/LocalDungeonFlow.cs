@@ -112,6 +112,7 @@ internal static class LocalDungeonFlow
         if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));
         await Notice(120,LocalEntryPackets.TownScene());
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
+        if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
 }
