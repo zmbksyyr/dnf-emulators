@@ -15,6 +15,8 @@ internal static class OculusLayoutTests
         yield return("Oculus missing event spawn resources reject before fatigue quota or layout publication",MissingSources);
         yield return("Oculus guide four-floor layout applies all named bonuses retains rescue over retreat and claims one weekly card before returning",()=>OwnerFlow(2));
         yield return("Oculus single four-floor layout applies all named bonuses retains rescue over retreat and claims one weekly card before returning",()=>OwnerFlow(6));
+        yield return("Oculus authorized GM guide four-floor kill keeps the native clock bonuses terminal settlement and return under the same owner",()=>OwnerFlow(2,true));
+        yield return("Oculus authorized GM single four-floor kill keeps the native clock bonuses terminal settlement and return under the same owner",()=>OwnerFlow(6,true));
     }
 
     internal static void Enable(OculusPartyTests.Catalog catalog)
@@ -94,9 +96,20 @@ internal static class OculusLayoutTests
     private static LocalAssetsSnapshot Assets(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
     private static async Task Load(OculusPartyTests.Fixture f)
         =>Check.Equal(LocalDungeonStatus.Loaded,((LocalDungeonOutcome)(await f.Owner.SubmitAsync(new LocalDungeonLoadedCommand(),f.Token)).Outcome!).Result);
-    private static async Task Clear(OculusPartyTests.Fixture f)
+    private static async Task Clear(OculusPartyTests.Fixture f,bool gm=false)
     {
         var run=Run(f);ushort first=LocalDungeonNavigation.ActorBase(run);
+        if(gm)
+        {
+            var plan=(LocalGmOutcome)(await f.Owner.SubmitAsync(new LocalGmKillPlanCommand(),f.Token)).Outcome!;
+            Check.Equal(LocalGmStatus.KillPlanned,plan.Result);
+            foreach(ushort actor in plan.KillActors)
+            {
+                var killed=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalGmKillActorCommand(plan.KillRunId,actor),f.Token)).Outcome!;
+                Check.Equal(LocalDungeonCombatStatus.Accepted,killed.Result);
+            }
+            return;
+        }
         for(int index=0;index<run.Room!.Monsters.Length;index++)
         {
             ushort actor=checked((ushort)(first+index));if(Run(f).DeadActors.Contains(actor))continue;
@@ -124,7 +137,7 @@ internal static class OculusLayoutTests
         Check.Equal((byte)0,LocalOculusEntryRules.Read(assets,f.Clock).DailyUsed);
         Check.True(owner.Snapshot.Get<LocalDungeonActorSpace>() is null);
     }
-    private static async Task Walk(OculusPartyTests.Fixture f,LocalOculusGridPosition to,LocalOculusGridPosition? avoid=null)
+    private static async Task Walk(OculusPartyTests.Fixture f,LocalOculusGridPosition to,LocalOculusGridPosition? avoid=null,bool gm=false)
     {
         var initial=new LocalOculusGridPosition(Run(f).Room!.X,Run(f).Room!.Y);
         var pending=new Queue<LocalOculusGridPosition>();pending.Enqueue(initial);
@@ -140,12 +153,13 @@ internal static class OculusLayoutTests
         }
         Check.True(prior.ContainsKey(to));var route=new Stack<LocalOculusGridPosition>();
         for(var at=to;at!=initial;at=prior[at]!.Value)route.Push(at);
-        while(route.TryPop(out var next)){await Clear(f);Check.Equal(LocalDungeonStatus.RoomStarted,(await Move(f,next)).Result);await Load(f);}
+        while(route.TryPop(out var next)){await Clear(f,gm);Check.Equal(LocalDungeonStatus.RoomStarted,(await Move(f,next)).Result);await Load(f);}
     }
 
-    private static async Task OwnerFlow(ushort modeId)
+    private static async Task OwnerFlow(ushort modeId,bool gm=false)
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true);
+        if(gm)f.WrapGameplay=inner=>new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),_=>null,new LocalGmPolicy(["local"]),inner);
         Enable(f.Catalog);OculusSettlementTests.BindSoloRewards(f);var owner=await f.EnterOwner();
         Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusCreateCommand(modeId,8,[65],7,true),f.Token)).Outcome!).Result);
         await owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token);
@@ -163,7 +177,7 @@ internal static class OculusLayoutTests
         {
             foreach(var cell in layout.Cells.Where(cell=>cell.Position.Floor==floor&&cell.Monster!=0&&cell.Kind!=LocalOculusCellKind.Soryun))
             {
-                await Walk(f,cell.Position,floor==2?soryun.Position:null);await Clear(f);
+                await Walk(f,cell.Position,floor==2?soryun.Position:null,gm);await Clear(f,gm);
                 if(cell.Monster==layout.RescueMonster)
                 {
                     var room=LocalOculusCommerceRules.RequireRoom(f.Account,Assets(f),owner.Snapshot.Get<LocalChannelState>(),f.Party,Run(f),
@@ -172,12 +186,12 @@ internal static class OculusLayoutTests
                 }
             }
             var stair=layout.Cells.Single(cell=>cell.Kind==LocalOculusCellKind.Stairs&&cell.Position.Floor==floor);
-            await Walk(f,stair.Position,floor==2?soryun.Position:null);await Clear(f);
+            await Walk(f,stair.Position,floor==2?soryun.Position:null,gm);await Clear(f,gm);
             var destination=f.Catalog.Get(modeId)!.StartMaps[floor+1];
             if(floor==2)
             {
                 Check.Equal(LocalDungeonStatus.Rejected,(await Move(f,destination)).Result);
-                await Walk(f,soryun.Position);await Clear(f);
+                await Walk(f,soryun.Position,gm:gm);await Clear(f,gm);
                 Check.True(LocalOculusLayoutRules.Status(f.Party,Run(f)).Single(status=>status.Cell.Kind==LocalOculusCellKind.Soryun).Defeated);
                 Check.Equal(LocalOculusStatus.Retreated,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalDungeonSettlementExitCommand(1,2,[1,2,1]),f.Token)).Outcome!).Result);
                 await owner.SubmitAsync(new LocalTownRecoveryConfirmedCommand(),f.Token);
@@ -185,7 +199,7 @@ internal static class OculusLayoutTests
                 Check.Equal(LocalDungeonStatus.EntryResumed,((LocalDungeonOutcome)(await owner.SubmitAsync(new LocalDungeonEnterCommand(dungeon,true,0){Difficulty=4},f.Token)).Outcome!).Result);
                 await Load(f);Check.True(ReferenceEquals(layout,f.Party.Layout));
                 Check.True(Run(f).Definition!.Rooms.Single(room=>room.X==soryun.Position.X&&room.Y==soryun.Position.Y).Monsters.IsEmpty);
-                await Walk(f,stair.Position);await Clear(f);
+                await Walk(f,stair.Position,gm:gm);await Clear(f,gm);
             }
             Check.Equal(LocalDungeonStatus.RoomStarted,(await Move(f,destination)).Result);await Load(f);
             Check.Equal((byte)(floor+1),new LocalOculusGridPosition(Run(f).Room!.X,Run(f).Room!.Y).Floor);
@@ -199,7 +213,7 @@ internal static class OculusLayoutTests
         // A retained rescue on an earlier floor remains qualified at the B4 start.
         _=LocalOculusCommerceRules.RequireRoom(f.Account,Assets(f),owner.Snapshot.Get<LocalChannelState>(),f.Party,Run(f),
             owner.Snapshot.Get<LocalTownRecovery>(),f.Catalog,TimeProvider.System.GetTimestamp(),TimeProvider.System.TimestampFrequency);
-        await Walk(f,new(8,4));await Clear(f);Check.True(Run(f).DungeonCleared);
+        await Walk(f,new(8,4),gm:gm);await Clear(f,gm);Check.True(Run(f).DungeonCleared);
         var cold=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,f.Token);
         var saved=await f.Store.ReadAssetsAsync(cold,f.Token);
         Check.Equal((ushort)30,cold.Selected!.Gameplay.Progression.Fatigue);

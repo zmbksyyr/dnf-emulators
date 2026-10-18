@@ -84,7 +84,11 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
             &&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
             &&context.Snapshot.Get<LocalOculusState>()?.Phase==LocalOculusPhase.Running)
             return await DeathRetreat(command,context,token);
-        if(command is LocalDungeonDeathCommand&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
+        // The authorized GM executor translates its actor command into a death
+        // below this wrapper. Keep that prepared effect under the same Oculus
+        // clock, bonus and terminal-clear publication as native death reports.
+        if(command is LocalDungeonDeathCommand or LocalGmKillActorCommand
+            &&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
             return await Death(command,context,token);
         if(command is LocalDungeonMoveCommand move&&context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus)
             return await Move(move,context,token);
