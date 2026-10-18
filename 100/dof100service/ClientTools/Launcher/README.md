@@ -26,7 +26,7 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 ## 启动边界
 
-洞察N9使用[配套43B投影](../../Docs/Protocols/Oculus.md#n9队伍与身份)。`OculusPartyType`替代034083D0处的旧补零处理，仅保留已从队伍主体读取的type6，其他类型维持旧默认0；不增加读取、不生成队伍或赋予入场资格。对应机器码与调用点表由`protocol_stubs.py`、`build_stubs.py`共同生成，修改后须成对更新服务端通知和启动工具。可用`python ClientTools/Launcher/Test-OculusParty.py`在Unicorn中验证生成代码，不附加游戏；普通编译仍不依赖Python。
+洞察N9使用[配套队伍通知投影](../../Docs/Protocols/Oculus.md#n9队伍与身份)。`OculusPartyType`替代034083D0处的旧补零处理，仅保留已从队伍主体读取的type6，其他类型维持旧默认0；不增加读取、不生成队伍或赋予入场资格。对应机器码与调用点表由`protocol_stubs.py`、`build_stubs.py`共同生成，修改后须成对更新服务端通知和启动工具。可用`python ClientTools/Launcher/Test-OculusParty.py`在Unicorn中验证生成代码，不附加游戏；普通编译仍不依赖Python。
 
 本地客户端的进程启动过滤器覆盖 `TPHelper.exe`、`TP3Helper.exe` 和 `TPHelper.Installer.exe`，同时检查程序路径和命令行，忽略大小写。安装器名称按路径或参数边界匹配，带 `.bak` 等后缀的其他文件不拦截。过滤器仅安装到本次启动器所属的客户端进程，不修改磁盘上的 TP 文件、系统服务或其他目录的程序；已由其他进程启动的 TP 不会因此自动退出。
 

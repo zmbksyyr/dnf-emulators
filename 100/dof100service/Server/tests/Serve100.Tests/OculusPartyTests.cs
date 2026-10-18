@@ -20,10 +20,10 @@ internal static partial class OculusPartyTests
     private static readonly byte[] NormalCreate=Convert.FromHexString("08000300000041424304000000000500000006000007");
     private static readonly byte[] GuideCreate=Convert.FromHexString("08000300000041424301000000000500000006020007");
     private static readonly byte[] SoloCreate=Convert.FromHexString("08000300000041424301000000000500000006060007");
-    // Synthetic independent paired43-byte self branch: UID1, party indexes1/2,
+    // Synthetic independent paired47-byte self branch: UID1, party indexes1/2,
     // N1/N2 identity0/0 and the currently supported fixed localized title style0.
-    private static readonly byte[] NormalParty=Convert.FromHexString("01000F27010000000000000000040000000005000000060000010001000000000000000000000000000000");
-    private static readonly byte[] GuideParty=Convert.FromHexString("01000F27020000000000000000010000000005000000060200010001000000000000000000000000000000");
+    private static readonly byte[] NormalParty=Convert.FromHexString("01000F2701000000000000000000000000040000000005000000060000010001000000000000000000000000000000");
+    private static readonly byte[] GuideParty=Convert.FromHexString("01000F2702000000000000000000000000010000000005000000060200010001000000000000000000000000000000");
     private static readonly byte[] Wait=Convert.FromHexString("5100000002BC020401055100000001000000000000");
     private static readonly byte[] Recruit=Convert.FromHexString("5100000001DE034801055100000002000000000000");
 
@@ -224,7 +224,7 @@ internal static partial class OculusPartyTests
         await LocalEntryTests.Send(socket,12,wrongSlots,10);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);await Barrier(socket,11);
         Check.True(f.Owner.Snapshot.Get<LocalOculusState>() is null);
-        var expected=Convert.FromHexString("01000F27010000000000000000010000000005000000060600010001000000000000000000000000000000");
+        var expected=Convert.FromHexString("01000F2701000000000000000000000000010000000005000000060600010001000000000000000000000000000000");
         Guid? id=null;
         foreach(ushort sequence in new ushort[]{12,13})
         {

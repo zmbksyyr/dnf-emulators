@@ -101,16 +101,19 @@ public static class LocalOculusPackets
         =>new PacketWriter(StateBytes).U32(state).U32(resultSubtypeRaw).U8(prayerProgress)
             .U8(totalReviveCoins).U8(usedReviveCoins).U32(resultValueRaw).Bytes();
 
-    // Native03407020's complete same-identity, updateKind0, one-self branch.
-    // DungeonIndex is U32. No custom title string is read by this branch.
+    // Native03407020's same-identity, updateKind0, one-self branch.
+    // Style0 calls04FB41D0, which always reads a U32 byte length before
+    // selecting the localized fallback for an empty title. Other styles skip it.
     public static byte[] PartySelf(LocalOculusPartySelfView view)
     {
         if(view is null || view.SelfSlot!=0 || view.SemiRaidType!=6)
             throw new ProtocolException("Oculus9 requires the frozen slot0 self-member and semiRaidType6 branch");
         var header=view.HeaderRaw;var detail=view.DetailRaw;var member=view.MemberRaw;var post=view.PostRaw;
-        return new PacketWriter(PartySelfBytes).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
+        var writer=new PacketWriter(PartySelfBytes+4).U16(1).U16(view.HeaderWordRaw).U16(view.PartyIndex)
             .U8(view.ChannelGroup).U8(view.ChannelIndex).U8(header.Raw2).U8(0).U8(header.Raw4).U8(header.Raw5)
-            .U8(detail.Raw0).U8(view.TitleStyleRaw).U8(detail.Raw5A).U8(detail.Raw3)
+            .U8(detail.Raw0).U8(view.TitleStyleRaw);
+        if(view.TitleStyleRaw==0)writer.U32(0);
+        return writer.U8(detail.Raw5A).U8(detail.Raw3)
             .U32(view.DungeonIndex).U8(view.Difficulty).U16(detail.Raw6).U8(detail.Raw8)
             .U8(view.SemiRaidType).U16(view.SemiRaidMode).U8(detail.Raw64).U8(detail.Raw6D)
             .U8(detail.Raw6E).U8(detail.Raw77).U32(detail.Raw7C).U8(detail.Raw228).U8(detail.Raw22C)
@@ -128,10 +131,12 @@ public static class LocalOculusPackets
     public static byte[] PartySelfLauncher(LocalOculusPartySelfView view)
     {
         byte[] native=PartySelf(view);
-        foreach(var (offset,length) in new[]{(10,2),(27,13),(58,4),(63,2)})
+        int titlePrefix=view.TitleStyleRaw==0?4:0;
+        foreach(var (offset,length) in new[]{(10,2),(27+titlePrefix,13),(58+titlePrefix,4),(63+titlePrefix,2)})
             if(native.AsSpan(offset,length).IndexOfAnyExcept((byte)0)>=0)
                 throw new ProtocolException("Paired Oculus9 cannot represent nonzero skipped extension fields");
-        return new PacketWriter(43).Raw(native.AsSpan(0,10)).Raw(native.AsSpan(12,15))
-            .Raw(native.AsSpan(40,14)).Raw(native.AsSpan(55,3)).Raw(native.AsSpan(69,1)).Bytes();
+        return new PacketWriter(43+titlePrefix).Raw(native.AsSpan(0,10)).Raw(native.AsSpan(12,15+titlePrefix))
+            .Raw(native.AsSpan(40+titlePrefix,14)).Raw(native.AsSpan(55+titlePrefix,3))
+            .Raw(native.AsSpan(69+titlePrefix,1)).Bytes();
     }
 }

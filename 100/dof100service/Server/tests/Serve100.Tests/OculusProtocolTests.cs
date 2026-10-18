@@ -15,7 +15,7 @@ internal static class OculusProtocolTests
         yield return("Oculus N1769 has three exact signed seven-byte groups and qualification",CounterVector);
         yield return("Oculus N1770 has a complete independent 360-byte row-major grid",RoomVector);
         yield return("Oculus N1771 preserves status, ritual, coins and raw result in fifteen bytes",StateVector);
-        yield return("Oculus N9 has the complete independent seventy-byte self-member projection",PartyVector);
+        yield return("Oculus N9 preserves both title-style branches including the default name length",PartyVector);
         yield return("Oculus N9 paired launcher projection omits skipped extensions without losing type or member identity",PartyLauncherVector);
     }
 
@@ -167,11 +167,15 @@ internal static class OculusProtocolTests
         var view=new LocalOculusPartySelfView(9999,0x1234,0x56,0x78,0,0x9ABC,0x12345678,5,0,6,6,
             new(0x82,0,0),new(0xA0,0x5A,1,0xBEEF,0x89,0,0,0,0,0,0,0,0,0,0),
             new(0xC5,0xB8,0xC0,0xA7,0xA0,0x90,0x11223344),new(0xDA,0x50,0,0,0,0,0,0,0));
-        byte[] expected=Convert.FromHexString("01000F27341256788200A0005A017856341205EFBE890606000100BC9AC5B8C0A7A09044332211DA500000");
+        byte[] expected=Convert.FromHexString("01000F27341256788200A000000000005A017856341205EFBE890606000100BC9AC5B8C0A7A09044332211DA500000");
         var body=LocalOculusPackets.PartySelfLauncher(view);
-        Check.Equal(43,body.Length);Check.Bytes(expected,body);
-        Check.Equal((ushort)6,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(23,2)));
-        Check.Equal((ushort)0x9ABC,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(27,2)));
+        Check.Equal(47,body.Length);Check.Bytes(expected,body);
+        Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(12,4)));
+        Check.Equal((ushort)6,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(27,2)));
+        Check.Equal((ushort)0x9ABC,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(31,2)));
+        // Nonzero title style does not call the nested string reader.
+        Check.Bytes(Convert.FromHexString("01000F27341256788200A0085A017856341205EFBE890606000100BC9AC5B8C0A7A09044332211DA500000"),
+            LocalOculusPackets.PartySelfLauncher(view with {TitleStyleRaw=8}));
         foreach(var unsupported in new[]{
             view with {HeaderRaw=view.HeaderRaw with {Raw4=1}},
             view with {DetailRaw=view.DetailRaw with {Raw7C=1}},
@@ -194,6 +198,12 @@ internal static class OculusProtocolTests
             "01000F273412567882008485A0085A017856341205EFBE89060102646D6E77"+
             "C4C3C2C1282C3039780100BC9AC5B8C0A7A0904433221100DA5000E4EDEEF706F9F80000000000");
         byte[] body=LocalOculusPackets.PartySelf(view);Check.Equal(70,body.Length);Check.Bytes(expected,body);
+        // Style0 adds its empty-string length, independently of skipped launcher extensions.
+        byte[] defaultTitle=Convert.FromHexString(
+            "01000F273412567882008485A000000000005A017856341205EFBE89060102646D6E77"+
+            "C4C3C2C1282C3039780100BC9AC5B8C0A7A0904433221100DA5000E4EDEEF706F9F80000000000");
+        Check.Equal(74,defaultTitle.Length);
+        Check.Bytes(defaultTitle,LocalOculusPackets.PartySelf(view with {TitleStyleRaw=0}));
         Check.Equal(0x12345678U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(16,4)));
         Check.Equal((byte)0x56,body[6]);Check.Equal((byte)0x78,body[7]);
         Check.Equal((ushort)0x9ABC,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(42,2)));

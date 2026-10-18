@@ -42,8 +42,8 @@ internal static partial class OculusPartyTests
             await LocalEntryTests.Send(socket,12,GuideCreate,300);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,300)).Body);
             var party=await LocalEntryTests.ReadExpected(socket,0,9,300);
-            Check.Equal(43,party.Body.Length);Check.Equal((byte)6,party.Body[22]);
-            Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(party.Body.AsSpan(23,2)));
+            Check.Equal(47,party.Body.Length);Check.Equal((byte)6,party.Body[26]);
+            Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(party.Body.AsSpan(27,2)));
             Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);
         }
         static void NoProfile(List<WirePacket> packets)
