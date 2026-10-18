@@ -1,0 +1,102 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Infrastructure.Resources;
+using Serve100.Infrastructure.Storage;
+
+namespace Serve100.Tests;
+
+internal static partial class LocalGameplayRulesTests
+{
+    private static Task QueenHandInResources()
+    {
+        using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610]);
+        var parent=catalog.Get(3249)!;
+        Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
+        Check.Equal((byte)35,parent.MinimumLevel);
+        Check.True(parent.Required.Single().SequenceEqual(new ushort[]{3248}));
+        Check.True(catalog.All.All(q=>q.UnsupportedReason is null));
+        return Task.CompletedTask;
+    }
+
+    private static async Task QueenHandIn(bool separateLast)
+    {
+        // Synthetic rewards and level policy; objective shape matches the resource chain.
+        var first=LocalQuestCatalog.Parse(3609,MeetNpc.Replace("[normal]","[sub]").Replace("100\n[/int data]","303\n[/int data]")
+            +"[main quest]\n3249\n");
+        var last=LocalQuestCatalog.Parse(3610,MeetNpc.Replace("[normal]","[sub]").Replace("meet npc","seek n meet npc")
+            .Replace("100\n[/int data]","10164786 1 303\n[/int data]")+"[main quest]\n3249\n");
+        var parent=LocalQuestCatalog.Parse(3249,MeetNpc.Replace("[normal]","[epic]").Replace("meet npc","quest clear")
+            .Replace("[sub type]\n-1","[sub type]\n2").Replace("100\n[/int data]","3609 3610\n[/int data]")) with {GoldAward=1872};
+        var catalog=new QuestCatalog(parent,first,last){Award=0};
+        var letter=new LocalItemTemplate(10164786,LocalItemKind.Stackable,121,176,ushort.MaxValue,99,0,1,1,new('A',64));
+        var seeded=await Seed(separateLast?"QUEEN2":"QUEEN1",true);var store=seeded.Store;var account=seeded.Account;
+        using(var w=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady},false,default))
+        {w.Commit();account=w.Proposed;}
+        var assets=await store.ReadAssetsAsync(account,default);
+        var executor=new LocalQuestsExecutor(store,catalog,new ProgressionCatalog(),id=>id==10164786?letter:null,new FoundationExecutor());
+        async Task<CommandEffect> Execute(SessionCommand command)=>await executor.ExecuteAsync(command,Context(account,assets),default);
+        async Task Apply(SessionCommand command)
+        {var outcome=Commit(await Execute(command));Check.True(outcome.Result!=LocalGameplayStatus.Rejected,outcome.Reason??"Quest command rejected");account=outcome.Account;assets=outcome.Assets!;}
+        static void Reject(CommandEffect e,LocalGameplayStatus status=LocalGameplayStatus.Rejected)
+        {Check.True(e.Prepared is null);Check.Equal(status,((LocalGameplayOutcome)e.Outcome!).Result);}
+        void Sql(string sql)
+        {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();using var c=db.CreateCommand();c.CommandText=sql;c.ExecuteNonQuery();}
+        await Apply(new LocalQuestAcceptCommand(3249));
+        Reject(await Execute(new LocalQuestAcceptCommand(3610)));
+        await Apply(new LocalQuestAcceptCommand(3609));await Apply(new LocalQuestTriggerCommand(3609,0,0));
+        await Apply(new LocalQuestCompleteCommand(3609));await Apply(new LocalQuestAcceptCommand(3610));
+        Reject(await Execute(new LocalQuestCompleteCommand(3249)));
+        Reject(await Execute(new LocalQuestTriggerCommand(3610,0x20,0){HasExplicitTrigger=true}));
+        var granted=LocalAssetsRules.PlanChange(account,assets,[],[new(letter,1,new(0,0))],new());
+        using(var w=await store.PrepareGameplayChangeAsync(account,assets,account.Selected!,granted,default))
+        {w.Commit();account=w.ProposedAccount;assets=w.ProposedAssets;}
+        Reject(await Execute(new LocalQuestCompleteCommand(3249))); // Material alone is not the NPC fact.
+        Reject(await Execute(new LocalQuestTriggerCommand(3610,0x20,1){HasExplicitTrigger=true}));
+        await Apply(new LocalQuestTriggerCommand(3610,0x20,0){HasExplicitTrigger=true});
+        Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,last,catalog));
+        Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,parent,catalog));
+        var projection=LocalQuestsModule.ProjectionPackets(account.Selected!,assets,catalog).Single(p=>p.Opcode==561).Body;
+        Check.True(projection.SequenceEqual(new byte[]{2,0,0,0,0xB1,0x0C,0,0,0,0,0x1A,0x0E,0,0,0,0}));
+        var confirm=await Execute(new LocalQuestTriggerCommand(3249,0,0));Check.True(confirm.Prepared is null);
+        Check.Equal(0U,((LocalGameplayOutcome)confirm.Outcome!).Remaining);
+        foreach(var invalid in new[]{assets with {Items=[]},assets with {Receipts=assets.Receipts.Remove("quest:3609")}})
+            Check.Throws<InvalidDataException>(()=>LocalQuestTownHandInParent.RequireCompleted(account.Selected!,invalid,parent,catalog));
+        var stale=new QuestCatalog(parent,first with {Hash=new('B',64)},last);
+        Check.Throws<InvalidDataException>(()=>LocalQuestTownHandInParent.RequireCompleted(account.Selected!,assets,parent,stale));
+        Check.True(!LocalQuestTownHandInParent.Supported(parent with {Id=3250},catalog));
+        Check.True(!LocalQuestTownHandInParent.Supported(parent,new QuestCatalog(parent,first,last with {Data=[10164786,2,303]})));
+        if(separateLast)await Apply(new LocalQuestCompleteCommand(3610));
+        var before=assets;var revision=account.Selected!.Revision;
+        var discarded=await Execute(new LocalQuestCompleteCommand(3249));Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
+        Sql("CREATE TRIGGER queen_failure BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'queen rollback'); END;");
+        try{Reject(await Execute(new LocalQuestCompleteCommand(3249)),LocalGameplayStatus.PersistenceFailure);}
+        finally{Sql("DROP TRIGGER queen_failure");}
+        Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));
+        Check.Equal(revision,(await store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default)).Selected!.Revision);
+        await Apply(new LocalQuestCompleteCommand(3249));
+        Check.True(account.Selected!.Gameplay.Quests.Active.IsEmpty);Check.Equal(1872L,assets.Gold-before.Gold);
+        Check.True(assets.Items.All(i=>i.Template.TemplateId!=10164786));
+        foreach(ushort id in new ushort[]{3249,3609,3610})Check.Equal((byte)1,account.Selected.Gameplay.Quests.Cleared[id]);
+        if(!separateLast)
+        {
+            Check.Equal(assets.Receipts["quest:3249"].Revision,assets.Receipts["quest:3610"].Revision);
+            Check.Equal((ushort)3610,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(assets.Receipts["quest:3249"].Result)!.TerminalQuestId);
+            Check.Equal((ushort)3249,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(assets.Receipts["quest:3610"].Result)!.ParentQuestId);
+        }
+        var committed=assets;var old=account;
+        var reopened=new SqliteStateStore(seeded.File);await reopened.InitializeLocalEntryAsync(default);
+        using(var w=await reopened.PrepareLoginAsync(Guid.NewGuid(),default)){w.Commit();account=w.Proposed;}
+        using(var w=await reopened.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
+        {w.Commit();account=w.Proposed;}
+        assets=await reopened.ReadAssetsAsync(account,default);
+        Reject(await executor.ExecuteAsync(new LocalQuestCompleteCommand(3249),Context(old,committed),default),LocalGameplayStatus.LeaseLost);
+        executor=new LocalQuestsExecutor(reopened,catalog,new ProgressionCatalog(),id=>id==10164786?letter:null,new FoundationExecutor());
+        foreach(ushort id in new ushort[]{3249,3610})
+        {var replay=await Execute(new LocalQuestCompleteCommand(id));Check.True(replay.Prepared is null);Check.Equal(LocalGameplayStatus.Completed,((LocalGameplayOutcome)replay.Outcome!).Result);}
+        Check.True(LocalItemRules.SameAssets(committed,await reopened.ReadAssetsAsync(account,default)));
+    }
+}

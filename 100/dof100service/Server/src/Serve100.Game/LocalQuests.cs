@@ -156,6 +156,8 @@ public static class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.QuestClear)
         {
+            if(!inDungeon&&LocalQuestTownHandInParent.Supported(q,catalog)&&LocalQuestTownHandInParent.Ready(c,assets,q,catalog))
+                return 0;
             uint remaining=(uint)q.Children.Count(id=>c.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0);
             // The native subtype-2 wrapper claims the parent for its ready last
             // child. This projection reads committed progress; claim eligibility
@@ -203,6 +205,11 @@ public static class LocalQuestsRules
             }
             else RequireCompletedPassiveTarget(c,assets,q,run,account);
             return c;
+        }
+        if(run is null&&LocalQuestTownHandInParent.Supported(q,catalog))
+        {
+            if(trigger!=0)throw new InvalidDataException("Unsupported town hand-in parent callback");
+            LocalQuestTownHandInParent.RequireCompleted(c,assets,q,catalog);return c;
         }
         if(run is null&&IsOrderedDungeonParent(q,catalog))
         {
@@ -846,6 +853,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestQuestions.RequireScene(selected,q,towns);
                     LocalQuestQuestions.RequireAnswered(selected,q);
                 }
+                else if(LocalQuestTownHandInParent.Supported(q,quests))
+                    terminal=LocalQuestTownHandInParent.RequireCompleted(selected,before,q,quests);
                 else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
                     (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
                 else if(q.Parent!=0&&quests.Get(q.Parent) is {} mixedParent&&LocalQuestMixedDungeonParents.Supported(mixedParent,quests)
