@@ -94,9 +94,9 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var result=await entry.HandleAsync(packet,context,token);
-            // Duel entry also rebuilds the native task book. Its Selected phase
-            // still blocks town mutations; only publish the existing quest state.
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
+            // Each supported channel rebuilds the native task book. Publish the
+            // existing completed flags so client-side entry checks see the same facts.
+            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character}
                 &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
                 await module.ProjectAsync(context,packet.Sequence,character,assets,token);
             return result;

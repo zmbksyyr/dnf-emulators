@@ -14,7 +14,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class OculusPartyTests
+internal static partial class OculusPartyTests
 {
     private static readonly DateTimeOffset Now=new(2026,10,18,12,0,0,TimeSpan.FromHours(8));
     private static readonly byte[] NormalCreate=Convert.FromHexString("08000300000041424304000000000500000006000007");
@@ -33,6 +33,7 @@ internal static class OculusPartyTests
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
         yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
         yield return("Oculus real TCP native C15 C16 commits one admission and replays only its entry ACK",NativeEntryTcp);
+        yield return("Oculus real TCP first120 and143 restore completed quests skills bags and native profile once",CharacterBootstrap);
     }
 
     private static LocalOculusCreateCommand Create(ushort mode=2)
@@ -332,6 +333,7 @@ internal static class OculusPartyTests
         public required SqliteStateStore Store {get;init;}
         public Catalog Catalog {get;init;}=new();
         public bool DelegatedCombat {get;init;}
+        public bool CharacterProjection {get;init;}
         public DateTimeOffset Clock {get;set;}=Now;
         public TimeProvider MonotonicClock {get;set;}=TimeProvider.System;
         public Func<long>? RevivalClock {get;set;}
@@ -349,7 +351,7 @@ internal static class OculusPartyTests
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null,
-            bool settlementRooms=false,long? gold=null,bool commerce=false)
+            bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -381,12 +383,20 @@ internal static class OculusPartyTests
                 }
             }
             var f=new Fixture{Database=path,Store=store,AdmissionStore=admission?store:null,
-                MonotonicClock=monotonicClock??TimeProvider.System,Catalog=new(sceneRooms,settlementRooms),DelegatedCombat=delegatedCombat};
+                MonotonicClock=monotonicClock??TimeProvider.System,Catalog=new(sceneRooms,settlementRooms),DelegatedCombat=delegatedCombat,
+                CharacterProjection=characterProjection};
             if(!network)return f;
             const string script="[server]\n0\n19 `town` 1 `[town]` 0 0 0 0 0 0 100 0 0 0 0 ``\n501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]\n";
             var channels=LocalChannelCatalog.Parse(script,includeOculus:true);Check.Equal(4,channels.Entries.Count);
             f.Module=new(store,channels.ChannelScript,()=>f.Server!.GamePort,channels,id=>f.Server!.GameChannelPort(id));
             var routes=LocalOculusModule.Routes(f.Module.Routes(),f.Catalog);
+            if(characterProjection)
+            {
+                var quests=new LocalGameplayRulesTests.QuestCatalog();
+                routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
+                    .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(routes))),quests)
+                    .Select(LocalGoldExpansionModule.WithState);
+            }
             if(commerce)routes=routes.Concat(LocalCommerceModule.Routes());
             routes=LocalDungeonSettlementModule.Routes(routes);
             if(delegatedCombat)routes=LocalDungeonCombatModule.Routes(routes,new LocalGameplayRulesTests.QuestCatalog());
@@ -411,6 +421,14 @@ internal static class OculusPartyTests
                 entry=new LocalDungeonSettlementExecutor(Store,SettlementStore??Store,entry,timeProvider:new FixtureClock(this),oculus:Catalog,oculusRewards:Rewards);
             }
             entry=WrapGameplay?.Invoke(entry)??entry;
+            if(CharacterProjection)
+            {
+                entry=new LocalAssetsExecutor(Store,entry);
+                entry=new LocalSpecialAssetsExecutor(Store,entry);
+                entry=new LocalSkillsExecutor(Store,new LocalGameplayRulesTests.SkillsCatalog(),
+                    new LocalGameplayRulesTests.ProgressionCatalog(),entry);
+                entry=new LocalMailboxPresentationExecutor(entry);
+            }
             var owner=new GameSession(8,new ChannelEntryExecutor(new LocalOculusExecutor(Store,Catalog,entry,true,()=>Clock,AdmissionStore,MonotonicClock,RevivalClock)));
             _sessions.Enqueue(owner);return owner;
         }
