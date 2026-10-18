@@ -4,6 +4,8 @@
 
 ## 当前能力与准入
 
+道具召唤的28号另采用`ClientDelegated / TrustedLocalClientItemSummonCombat/v1`，死亡引用与扣源/冷却共同提交的永久召唤授权；首次参与actor的本地绑定、有效期与历史重放边界见[道具召唤APC击杀](Modules/Dungeon.md#道具召唤apc击杀)。它不等同地图生成身份，也不放行任意FFFF死亡。
+
 已支持地图同伴参与的无玩家归属击杀另采用 `ClientDelegated / TrustedLocalClientCompanionCombat/v1`：完整统计绑定本轮已加载房间生成的同伴actor，保持原文并以 `CompanionActor` 标明来源。按本服既有玩家击杀规则共同提交经验、任务、掉落和清房；未知同伴、尚未加载来源及无匹配正计数的FFFF报告不获此资格。完整范围与客户端待验边界见[地图同伴参与的怪物击杀](Modules/Dungeon.md#地图同伴参与的怪物击杀)。
 
 当前 `Gameplay:ClientDelegatedCombatEnabled` 显式启用匹配100旧服本地战斗模式，仅允许本地账号及127.0.0.1入口。客户端计算命中、伤害与怪物HP，服务端接受符合当前生成对象身份的玩家归属怪物死亡报告；来源明确记录为 `ClientDelegated / TrustedLocalClientCombat/v1`。Boss房间的无归属清场另以 `ClientDelegated / TrustedLocalClientBossCleanup/v1` 保存完整报告和此前正式Boss死亡依赖，只提交零经验、零掉落的对象移除及清房/通关事实；准入和限制见[Dungeon](Modules/Dungeon.md)。这项信任政策不提供逐击服务端裁决，完整字节、CRC和身份校验也不证明客户端没有伪造死亡。

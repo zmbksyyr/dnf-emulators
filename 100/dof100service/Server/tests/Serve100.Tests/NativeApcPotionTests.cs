@@ -4,14 +4,16 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class NativeApcPotionTests
+internal static partial class NativeApcPotionTests
 {
+    internal static string ResourceText=>Text;
     private static string Text=>PotionTests.Text("[summon apc]\n5409 60 60 900000 1\n[expert type]\n`[doll_controller]`\n[sub type]\n2\n[icon mark]\n`item/IconMark.img` 34\n[usable expired item]\n",
         "[cooltime group]\n100\n").Replace("`[waste]` 4","`[waste]` 0").Replace("10000\n","900000\n");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Native APC potion complete No28 resource rejects mixed effects and unknown summon contracts",Resources);
         yield return("Native APC potion loaded dungeon SQL rollback debit cooldown replay and reconnect",Storage);
+        yield return("Native APC summon committed source binds death attribution rollback expiry replay and room transitions",SummonCombat);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -47,7 +49,7 @@ internal static class NativeApcPotionTests
         long now=1_000_000;var executor=new LocalPotionExecutor(f.Store,catalog,new FoundationExecutor(),()=>now,true);
         var room=new LocalDungeonRoom(0,0,91311,[]);
         var run=new LocalDungeonState(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,11,[],new(31,1,0,0,0,room))
-            {RunId=Guid.NewGuid(),Room=room};
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=System.Collections.Immutable.ImmutableHashSet.Create(((byte)0,(byte)0))};
         CommandContext Context(LocalDungeonState? state)
         {
             var context=f.Context();return state is null?context:context with {Snapshot=context.Snapshot with

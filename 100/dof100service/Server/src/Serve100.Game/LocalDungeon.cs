@@ -85,6 +85,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
 {
     public static LocalDungeonState Empty { get; } = new(Guid.Empty,0,0,LocalDungeonPhase.Idle,-1,[]);
     public Guid RunId { get; init; }
+    public LocalDungeonSummonState? NativeSummon { get; init; }
     public ushort ActorFirst { get; init; }=402;
     public byte RewardLevel { get; init; }
     public long StartedAtTimestamp { get; init; }

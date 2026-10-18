@@ -14,6 +14,7 @@ internal static partial class GameplayAssetsTests
     {
         yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
         yield return("Gameplay receipt JSON memo remains lossless beyond its byte budget",ReceiptJsonBudget);
+        yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
         yield return("Gameplay assets atomic profile wallet reward UID and exact permanent receipt restart",GrantAndReceipt);
         yield return("Gameplay assets SQL fault disposal and zero-change read preserve every fact",RollbackAndNoChange);
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);

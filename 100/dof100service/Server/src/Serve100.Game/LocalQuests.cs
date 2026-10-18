@@ -522,6 +522,8 @@ public static class LocalQuestsRules
                     return(proof.Input,proof.Result,dependencyReceipt);
                 });
             }
+            else if(input.SummonedActor is not null)
+                LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
             else if(input.Version==LocalDungeonCombatRules.UnattributedVersion)

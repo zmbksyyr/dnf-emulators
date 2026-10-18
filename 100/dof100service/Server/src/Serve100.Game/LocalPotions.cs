@@ -66,7 +66,9 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
     string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
+    public LocalDungeonState? SummonRun {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null
+        ?SummonRun is null?[Account,Assets,Replay]:[Account,Assets,Replay,SummonRun]:[];
 }
 public sealed record LocalPotionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
 
@@ -199,14 +201,18 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
             if(definition.NativeApcSummon is not null&&(!clientDelegatedCombatEnabled||run is null
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
                 return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))());
+            long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,now);
+            LocalDungeonState? summonRun=null;
+            if(definition.NativeApcSummon is not null)
+                (plan,summonRun)=LocalDungeonSummonRules.Authorize(account,assets,plan,run!,use,definition,now);
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var saved=new LocalPotionReplay(scene,use,items.Revision,items.AccountRevision);
-                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved));
+                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved){SummonRun=summonRun});
                 return new("LocalPotion",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalPotionStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

@@ -79,4 +79,39 @@ internal static partial class GameplayAssetsTests
         Check.Equal(131,restored.Receipts.Count);Check.True(LocalItemRules.SameAssets(result.Assets,restored));
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,restored.Receipts[pair.Key]));
     }
+
+    private static async Task ReceiptJsonAppendBoundaries()
+    {
+        var (store,path,account)=await New("receipt-append-boundaries");
+        var legacy=new LocalRewardReceipt("legacy:中文",new string('界',25000),new string('B',32000),1);
+        var history=ImmutableDictionary<string,LocalRewardReceipt>.Empty.Add(legacy.Key,legacy);
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {
+            sql.CommandText="UPDATE local_entry_characters SET receipts_json=$json";
+            sql.Parameters.AddWithValue("$json",JsonSerializer.Serialize(history,new JsonSerializerOptions
+                {Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));sql.ExecuteNonQuery();
+        }
+        var before=await store.ReadAssetsAsync(account,default);
+        // Cross a 64 KiB block and the bounded memo's segment compaction. The
+        // legacy prefix contains raw multibyte UTF-8, so SQL must slice bytes.
+        for(int i=0;i<140;i++)
+        {
+            var next=LocalAssetMutations.PlanChange(account,before,[],[],new(1),
+                new($"append:{i}",new string('A',600),$"tail-marker-{i}"));
+            var result=await Write(store,account,before,next);account=result.Account;before=result.Assets;
+        }
+        var restored=await new SqliteStateStore(path).ReadAssetsAsync(account,default);
+        Check.Equal(141,restored.Receipts.Count);Check.Equal(140L,restored.Gold);
+        Check.True(LocalItemRules.SameAssets(before,restored));Check.True(LocalItemRules.SameReceipt(legacy,restored.Receipts[legacy.Key]));
+        using(var db=Open(path))using(var sql=db.CreateCommand())
+        {
+            sql.CommandText="SELECT receipts_json FROM local_entry_characters";string json=(string)sql.ExecuteScalar()!;
+            string changed=json.Replace("tail-marker-139","TAIL-marker-139",StringComparison.Ordinal);
+            Check.True(changed!=json);Check.Equal(System.Text.Encoding.UTF8.GetByteCount(json),System.Text.Encoding.UTF8.GetByteCount(changed));
+            sql.CommandText="UPDATE local_entry_characters SET receipts_json=$json";sql.Parameters.AddWithValue("$json",changed);sql.ExecuteNonQuery();
+        }
+        Check.Equal("TAIL-marker-139",(await store.ReadAssetsAsync(account,default)).Receipts["append:139"].Result);
+        var rejected=LocalAssetMutations.PlanChange(account,before,[],[],new(1),new("stale-append","source","result"));
+        await Throws<LocalEntryLeaseException>(async()=>{using var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,rejected,default);});
+    }
 }
