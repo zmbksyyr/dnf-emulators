@@ -41,14 +41,78 @@ internal static class QuestDungeonCompletionSelfTests
             Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3A4BED0, stack), "callee returning into completion defers installation");
             BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3177DCE);
             Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3177DCE, stack), "completed frame permits installation");
-            Execute(Check);
-            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; clear-map/hunt-enemy objectives, native CALL/CMP/JNE and Win64 ABI; no game launched");
+            foreach (var (start, end) in new[] { (0x30276F0, 0x302796D), (0x3027970, 0x3027CCF) })
+            {
+                Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + start, []), "dialog entry defers installation");
+                Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + end - 1, []), "dialog last instruction defers installation");
+                BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + start + 0x30);
+                Check(QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3A4BED0, stack), "dialog callee return defers installation");
+                Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + end, []), "dialog end permits installation");
+            }
+            Install(Check);
+            foreach (var (name, code, probe, site) in new[] {
+                ("story", QuestDungeonCompletionStub.Code, QuestDungeonCompletionStub.Probe, QuestDungeonCompletionStub.ProbeSiteOffset),
+                ("dialog", QuestDungeonCompletionStub.DialogCode, QuestDungeonCompletionStub.DialogProbe, QuestDungeonCompletionStub.DialogProbeSiteOffset),
+                ("manual", QuestDungeonCompletionStub.ManualCode, QuestDungeonCompletionStub.ManualProbe, QuestDungeonCompletionStub.ManualProbeSiteOffset) })
+                Execute((condition, label) => Check(condition, name + ": " + label), code, probe, site);
+            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; three entries, clear-map/hunt-enemy objectives, rollback and Win64 ABI; no game launched");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
     }
 
-    static void Execute(Action<bool, string> check)
+    static void Install(Action<bool, string> check)
+    {
+        const long image = 0x140000000, block = 0x15B000000;
+        var entries = QuestDungeonCompletionCompatibility.Entries;
+        for (int failAt = -1; failAt < entries.Length; failAt++)
+        foreach (bool readback in new[] { false, true })
+        {
+            var memory = entries.ToDictionary(e => image + e.Rva, e => Convert.FromHexString(e.Original));
+            int writes = 0; bool failed = false, restored = false;
+            try
+            {
+                QuestDungeonCompletionCompatibility.ApplyCalls(image, block, (site, bytes) => {
+                    memory[site] = bytes.ToArray();
+                    if (writes++ == failAt)
+                    {
+                        memory[site][1] ^= 1; // partial write or corrupted readback
+                        if (!readback) throw new IOException("injected write failure");
+                    }
+                }, (site, size) => memory[site], out restored);
+            }
+            catch (IOException) { failed = true; }
+            check(failed == (failAt >= 0) && restored, "each write/readback failure restores all attempted entries");
+            for (int index = 0; index < entries.Length; index++)
+            {
+                byte[] bytes = memory[image + entries[index].Rva];
+                check(failAt >= 0 ? bytes.SequenceEqual(Convert.FromHexString(entries[index].Original)) :
+                    image + entries[index].Rva + 5 + BitConverter.ToInt32(bytes, 1) == block + index * 0x200,
+                    "entry restored or targets its own register profile");
+            }
+        }
+        foreach (bool readback in new[] { false, true })
+        {
+            var memory = entries.ToDictionary(e => image + e.Rva, e => Convert.FromHexString(e.Original));
+            int writes = 0; bool restored = true, failed = false;
+            try
+            {
+                QuestDungeonCompletionCompatibility.ApplyCalls(image, block, (site, bytes) => {
+                    memory[site] = bytes.ToArray();
+                    if (++writes == 3) throw new IOException("last entry write failed");
+                    if (writes == 4)
+                    {
+                        memory[site][1] ^= 1;
+                        if (!readback) throw new IOException("rollback write failed");
+                    }
+                }, (site, size) => memory[site], out restored);
+            }
+            catch (AggregateException) { failed = true; }
+            check(failed && !restored && writes == 6, "unverified rollback blocks resume and still restores other entries");
+        }
+    }
+
+    static void Execute(Action<bool, string> check, string codeHex, string probeHex, int site)
     {
         IntPtr process = new(-1);
         IntPtr memory = Native.VirtualAllocEx(process, IntPtr.Zero, 4096, 0x3000, 4);
@@ -58,11 +122,11 @@ internal static class QuestDungeonCompletionSelfTests
         {
             const int predicateOffset = 0x200, getterOffset = 0x800;
             long image = memory.ToInt64() + getterOffset - 0x3A4BED0;
-            byte[] code = Convert.FromHexString(QuestDungeonCompletionStub.Code);
+            byte[] code = Convert.FromHexString(codeHex);
             byte[] placeholder = BitConverter.GetBytes(0x1111111111111111L);
             for (int offset = 0; offset + 8 <= code.Length; offset++)
                 if (code.AsSpan(offset, 8).SequenceEqual(placeholder)) BitConverter.GetBytes(image).CopyTo(code, offset);
-            byte[] probe = Convert.FromHexString(QuestDungeonCompletionStub.Probe);
+            byte[] probe = Convert.FromHexString(probeHex);
             byte[] getter = Convert.FromHexString(QuestDungeonCompletionStub.Getter);
             check(probe.Length < predicateOffset && predicateOffset + code.Length < getterOffset && getterOffset + getter.Length < 4096,
                 "synthetic code regions do not overlap");
@@ -72,7 +136,6 @@ internal static class QuestDungeonCompletionSelfTests
             if (!Native.VirtualProtectEx(process, memory, 4096, 0x20, out _) ||
                 !Native.FlushInstructionCache(process, memory, 4096)) throw new Win32Exception();
             var run = Marshal.GetDelegateForFunctionPointer<Probe>(memory);
-            int site = QuestDungeonCompletionStub.ProbeSiteOffset;
             byte[] original = probe.AsSpan(site, 5).ToArray();
             byte[] patch = [0xE8, .. BitConverter.GetBytes(predicateOffset - site - 5)];
             check(probe.AsSpan(site + 5, 5).SequenceEqual(Convert.FromHexString("83F8037506")),
@@ -95,6 +158,7 @@ internal static class QuestDungeonCompletionSelfTests
             }
             void Case(string name, int scene = 3, int quest = 3204, bool admitted = false, bool nullResource = false)
             {
+                Marshal.WriteInt32(resource, 0, quest);
                 byte[] before = new byte[0x600]; Marshal.Copy(resource, before, 0, before.Length);
                 IntPtr input = nullResource ? IntPtr.Zero : resource;
                 void Run(byte[] siteBytes)
@@ -113,7 +177,8 @@ internal static class QuestDungeonCompletionSelfTests
                     (Marshal.ReadByte(state, 4) == 1) == (scene != 3 || admitted), name + " native branch or qualified dungeon entry");
                 check(Marshal.ReadInt64(state, 0x10) == Marshal.ReadInt64(state, 0x28) &&
                     Marshal.ReadIntPtr(state, 0x18) == Marshal.ReadIntPtr(state, 0x30) &&
-                    Marshal.ReadInt64(state, 0x20) == Marshal.ReadInt64(state, 0x38),
+                    Marshal.ReadInt64(state, 0x20) == Marshal.ReadInt64(state, 0x38) &&
+                    Marshal.ReadInt64(state, 0x98) == Marshal.ReadInt64(state, 0xA0),
                     name + " stack, shadow slots, alignment and nonvolatile inputs retained");
                 byte[] after = new byte[0x600]; Marshal.Copy(resource, after, 0, after.Length);
                 check(before.SequenceEqual(after), name + " resource read only");
@@ -123,6 +188,15 @@ internal static class QuestDungeonCompletionSelfTests
                     name + " getter volatile register and XMM effects retained");
             }
 
+            // Read-only live resource fields, matched to the PVF IDs on 2026-10-18:
+            // 3204=behimos_epic_11, 3205=_12, 3206=_13, 3210=_17.
+            foreach (var (quest, kind, start, end) in new[] {
+                (3204,3,358,358), (3205,6,358,308), (3206,3,308,11), (3210,6,358,595) })
+            {
+                Reset(quest); Marshal.WriteInt32(resource, 0x480, kind);
+                Marshal.WriteInt32(resource, 0x2A8, start); Marshal.WriteInt32(resource, 0x2AC, end);
+                Case("observed resource " + quest, quest: quest, admitted: true);
+            }
             foreach (int kind in new[] { 3, 6 })
             {
                 const int supported = 3205;
