@@ -72,7 +72,7 @@ public static class LocalPvfGiftItemTemplates
         }
         if(script.Fields.Any(f=>f.Name=="weekly delete item"))
             weekly=script.Section("weekly delete item") switch
-            {"0"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift weekly deletion day requires its verified calendar mapping")};
+            {"0"=>(byte)4,"4"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift weekly deletion day requires its verified calendar mapping")};
         if(daily && weekly is not null)throw new InvalidDataException("Gift combines daily and weekly deletion calendars");
         LocalItemTemplate result;
         if(equipment)

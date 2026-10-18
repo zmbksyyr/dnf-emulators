@@ -4,7 +4,11 @@ namespace Serve100.Game;
 
 public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds);
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
-    ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup);
+    ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
+{
+    public ImmutableHashSet<uint> Dungeons { get; init; }=ImmutableHashSet<uint>.Empty;
+    public byte? WeeklyDeletionDay { get; init; }
+}
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
 {
@@ -36,11 +40,17 @@ public static class LocalPotionRules
             &&settlement?.Current(account,run)!=true;
     }
     public static string Scene(LocalAccountSnapshot account,LocalDungeonState? run)
-        =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}";
+        =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}:{run?.Definition?.Id}:{run?.Definition?.ResourceHash}";
     public static LocalPotionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
-        LocalPotionDefinition definition,long now)
+        LocalPotionDefinition definition,long now,LocalDungeonState? run=null)
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
+        if(definition.Dungeons is null||definition.Dungeons.Count>2||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
+            ||!definition.Dungeons.IsEmpty&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
+                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
+                ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
+                ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
+            throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
             ||definition.Hp is null&&definition.Mp is null||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
             ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
@@ -49,6 +59,9 @@ public static class LocalPotionRules
             throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
         var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
             ??throw new InvalidDataException("Potion source slot is empty");
+        if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
+            ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
+            throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
         if(source.Template.TemplateId!=use.TemplateId||source.Template.Kind!=LocalItemKind.Stackable
             ||source.Template.ResourceHash!=definition.ResourceHash||source.InstanceId==Guid.Empty||source.Count==0
             ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Template.FirstBagSlot!=65
@@ -115,7 +128,7 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
                 return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native healing callback twice");
             var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion recovery resource is unavailable or requires unsupported effects");
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))());
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))(),run);
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
             try
             {

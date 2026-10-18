@@ -30,6 +30,7 @@ internal static class PotionTests
         yield return("Potion independent command44 success and failure vectors and malformed inputs",Protocol);
         yield return("Potion SQLite recovery debit shared cooldown exact deadline replay reconnect and restart",Lifecycle);
         yield return("Potion scene source identity expiry cancellation and SQL rollback keep all facts",Guards);
+        yield return("Potion dungeon permission rejects town other mode unloaded scene and preserves cooldown through SQLite rollback and reconnect",DungeonScope);
         yield return("Potion uncertain COMMIT preserves original cause retires owner and recovers durable result",UnknownCommit);
         yield return("Potion native44 TCP success old source ordering replay refusal rollback and reconnect",CommerceIntegrationTests.PotionTcp);
     }
@@ -49,6 +50,18 @@ internal static class PotionTests
             Text().Replace("[cooltime group]\n0","[cooltime group]\n"),Text().Replace("[minimum level]\n1","[minimum level]\n0"),
             Text().Replace("[hp recovery]\n`+` 180 1000 `myself`\n","")})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(Template(10),invalid));
+        const string scope="[weekly delete item]\n4\n[action usable place]\n`[dungeon]`\n[/action usable place]\n[action usable dungeon]\n100000007 100002669\n[/action usable dungeon]\n[impossible contents]\n`ban redeemitem`\n[/impossible contents]\n";
+        string dedicated=Text("[hp recovery]\n`%` 30 500 `myself`\n[mp recovery]\n`%` 30 500 `myself`\n","[cooltime group]\n102\n")
+            .Replace("`[free]`","`[account]`",StringComparison.Ordinal).Replace("`[waste]` 4","`[waste]` 0",StringComparison.Ordinal)+scope;
+        var dedicatedTemplate=LocalPvfGiftItemTemplates.Parse(10312870,false,dedicated,Hash);
+        var dedicatedPotion=LocalPvfPotionCatalog.Parse(dedicatedTemplate,dedicated);
+        Check.True(dedicatedPotion.Dungeons.SetEquals(new uint[]{100000007,100002669}));Check.Equal((byte)4,dedicatedTemplate.WeeklyDeletionDay!.Value);
+        foreach(string bad in new[]{dedicated.Replace("100000007 100002669","400000389",StringComparison.Ordinal),
+            dedicated.Replace("`[dungeon]`","`[town]`",StringComparison.Ordinal),dedicated.Replace("[weekly delete item]\n4","[weekly delete item]\n6",StringComparison.Ordinal),
+            dedicated+"[stat change]\n`%` 15 `attack`\n[/stat change]\n",dedicated.Replace("[impossible contents]\n`ban redeemitem`\n[/impossible contents]\n","",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(dedicatedTemplate,bad));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(dedicatedTemplate with {PvfGiftItem=false},dedicated));
+        Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(Template(10),Text()+scope));
         return Task.CompletedTask;
     }
     private static Task Protocol()
@@ -72,8 +85,9 @@ internal static class PotionTests
         public LocalDungeonState? Run;
         public LocalTownRecovery? Recovery {get;set;}
         public LocalDungeonSettlementState? Settlement {get;set;}
+        public ILocalPotionCatalog PotionCatalog {get;set;}=new Catalog();
         public LocalPotionUseCommand Request(uint id=10,ushort sequence=321)=>new(sequence,LocalItemRules.All(F.Assets).First(i=>i.Template.TemplateId==id).Slot,0,0x01020304,id);
-        public ICommandExecutor Executor=>new LocalPotionExecutor(Store,new Catalog(),new FoundationExecutor(),()=>Now);
+        public ICommandExecutor Executor=>new LocalPotionExecutor(Store,PotionCatalog,new FoundationExecutor(),()=>Now);
         public CommandContext Context(LocalAccountSnapshot? account=null)
         {
             var context=F.Context(account);var modules=context.Snapshot.Modules!;
@@ -137,7 +151,7 @@ internal static class PotionTests
         var account=f.F.Account;
         var definition=new Catalog().GetPotion(10)!;
         foreach(var invalid in new[]{definition with {MinimumLevel=23},definition with {MaximumLevel=21},definition with {UsableJobs=2},
-            definition with {ResourceHash=new string('B',64)},definition with {Hp=null,Mp=null}})
+            definition with {ResourceHash=new string('B',64)},definition with {Hp=null,Mp=null},definition with {WeeklyDeletionDay=4}})
             Check.Throws<InvalidDataException>(()=>LocalPotionRules.Plan(account,before,request,invalid,f.Now));
         var dead=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Progression=account.Selected.Gameplay.Progression with {Hp=0}}}};
         Check.True(!LocalPotionRules.CanUse(dead,null,null,null));
@@ -164,6 +178,36 @@ internal static class PotionTests
         f.Run=run;await f.Apply(LocalPotionStatus.Used,request);Check.True(ReferenceEquals(run,f.Run));
         var stale=f.Context();await f.F.Reconnect(Guid.NewGuid());
         var staleResult=await f.Executor.ExecuteAsync(request with {Sequence=999},stale,default);Check.Equal(LocalPotionStatus.LeaseLost,((LocalPotionOutcome)staleResult.Outcome!).Result);
+    }
+    private sealed class ScopedCatalog:ILocalPotionCatalog
+    {
+        public LocalPotionDefinition? GetPotion(uint id)=>new Catalog().GetPotion(id) is {} definition
+            ?definition with {Dungeons=ImmutableHashSet.Create(100000007u,100002669u)}:null;
+    }
+    private static async Task DungeonScope()
+    {
+        var f=await Fixture.Create();f.PotionCatalog=new ScopedCatalog();var request=f.Request();var before=f.F.Assets;string facts=f.F.Facts();
+        LocalDungeonState Run(uint id)
+        {
+            var account=f.F.Account;var room=new LocalDungeonRoom(0,0,1,[]);
+            return new(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,1,[],new(id,1,0,0,0,room){ResourceHash=Hash})
+                {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        }
+        await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);
+        foreach(var run in new[]{Run(1),Run(400000389),Run(100000007) with {Phase=LocalDungeonPhase.Loading},
+            Run(100000007) with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},Run(100000007) with {Room=null},
+            Run(100000007) with {DungeonCleared=true}})
+        {f.Run=run;await f.Apply(LocalPotionStatus.Rejected,request);await f.Unchanged(facts,before);}
+        f.Run=Run(100000007);
+        f.F.Sql("CREATE TRIGGER reject_scoped_potion BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'scoped potion rollback'); END");
+        try{await f.Apply(LocalPotionStatus.PersistenceFailure,request);await f.Unchanged(facts,before);}
+        finally{f.F.Sql("DROP TRIGGER reject_scoped_potion");}
+        await f.Apply(LocalPotionStatus.Used,request);Check.Equal(2u,f.Count(10));
+        var granted=f.F.Assets;facts=f.F.Facts();await f.Apply(LocalPotionStatus.Replay,request);await f.Unchanged(facts,granted);
+        await f.F.Reconnect(Guid.NewGuid());f.Run=Run(100002669);
+        await f.Apply(LocalPotionStatus.Rejected,request with {Sequence=322});Check.Equal(2u,f.Count(10));
+        f.Now+=10000;await f.Apply(LocalPotionStatus.Used,request with {Sequence=323});Check.Equal(1u,f.Count(10));
+        Check.Equal(4600u,f.F.Account.Selected!.Gameplay.Progression.Hp);
     }
     internal enum Fault { None,Before,After }
     internal sealed class FaultStore(SqliteStateStore actual):ILocalAssetsStore
@@ -215,6 +259,19 @@ internal static class PotionTests
         Check.Equal(0u,hp.CooldownGroup!.Value);Check.Equal(1u,mp.CooldownGroup!.Value);Check.Equal((byte)6,hp.MinimumLevel);
         Check.True(percent.Mp!.Percent);Check.Equal(30m,percent.Mp.Amount);Check.True(percent.CooldownGroup is null);Check.Equal(0u,percent.CooldownMilliseconds);
         Check.Equal(items.Get(1107)!.ResourceHash,hp.ResourceHash);items.Prepare([1107u,1113u]);Check.True(ReferenceEquals(hp,items.GetPotion(1107)));
+        items.Prepare([10312870u,490015880u]);
+        foreach(uint id in new uint[]{10312870,490015880})
+        {
+            var template=items.Get(id)??throw new InvalidDataException("Dedicated recovery acquisition was not prepared");
+            var recovery=items.GetPotion(id)??throw new InvalidDataException("Dedicated recovery use definition was not prepared");
+            Check.True(template.PvfGiftItem);Check.Equal((byte)4,template.WeeklyDeletionDay!.Value);Check.Equal(5u,template.StackLimit);
+            Check.True(recovery.Dungeons.SetEquals(id==10312870?new uint[]{100000007,100002669}:new uint[]{400000389}));
+            Check.Equal((byte)4,recovery.WeeklyDeletionDay!.Value);
+            Check.Equal(30m,recovery.Hp!.Amount);Check.True(recovery.Hp.Percent);Check.Equal(30m,recovery.Mp!.Amount);Check.True(recovery.Mp.Percent);
+            Check.Equal(500u,recovery.Hp.DurationMilliseconds);Check.Equal(500u,recovery.Mp.DurationMilliseconds);
+            Check.Equal(10000u,recovery.CooldownMilliseconds);Check.Equal(102u,recovery.CooldownGroup!.Value);
+            items.RegisterGiftTemplates([template]);Check.True(ReferenceEquals(recovery,items.GetPotion(id)));
+        }
         return Task.CompletedTask;
     }
 }

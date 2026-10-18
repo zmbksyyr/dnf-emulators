@@ -69,7 +69,7 @@ public sealed class LocalPvfSpecialTemplates(PvfResourceProvider provider)
         }
         if(script.Fields.Any(f=>f.Name=="weekly delete item"))
             weekly=script.Section("weekly delete item") switch
-            {"0"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift special weekly deletion day requires its verified calendar mapping")};
+            {"0"=>(byte)4,"4"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift special weekly deletion day requires its verified calendar mapping")};
         if(script.Fields.Any(f=>f.Name=="monthly delete item"))throw new InvalidDataException("Gift special monthly deletion calendar is unverified");
         string plain=definition;
         foreach(var field in script.Fields.Where(f=>f.Name is "usable period" or "expiration date" or "daily delete item" or "weekly delete item").OrderByDescending(f=>f.Start))

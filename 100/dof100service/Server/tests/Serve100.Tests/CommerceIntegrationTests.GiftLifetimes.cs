@@ -34,6 +34,15 @@ internal static partial class CommerceIntegrationTests
         Ordinary(GiftEquipment() with {WeeklyDeletionDay=6},saturday,saturday.AddDays(7));
         var thursday=DateTimeOffset.Parse("2026-10-22T06:00:00+08:00");
         Ordinary(GiftEquipment() with {WeeklyDeletionDay=4},thursday.AddSeconds(-1),thursday);
+        Ordinary(GiftEquipment() with {WeeklyDeletionDay=4},thursday,thursday.AddDays(7));
+        const string oculusRecovery="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[stackable type]\n`[waste]` 0\n[stack limit]\n5\n[weekly delete item]\n4\n";
+        var oculus=LocalPvfGiftItemTemplates.Parse(10312870,false,oculusRecovery,Hash);
+        Check.Equal((byte)4,oculus.WeeklyDeletionDay!.Value);Check.Equal(5u,oculus.StackLimit);
+        Check.Equal((ushort)65,oculus.FirstBagSlot);Check.True(oculus.PvfGiftItem);
+        Ordinary(oculus,thursday.AddSeconds(-1),thursday);Ordinary(oculus,thursday,thursday.AddDays(7));
+        foreach(string invalidDay in new[]{"-1","7","4 6"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312870,false,
+                oculusRecovery.Replace("[weekly delete item]\n4","[weekly delete item]\n"+invalidDay,StringComparison.Ordinal),Hash));
         var sealedTemplate=GiftEquipment() with {InitialSealed=true};var sealedGrant=LocalGiftBoxRules.Grant(sealedTemplate,1,GiftNow);
         var sealedRow=new LocalItemAsset(Guid.Empty,sealedTemplate,1,0,9,sealedGrant.Attributes,sealedGrant.Raw119,[]);
         Check.Equal((byte)1,sealedGrant.Attributes.Binding);Check.Equal((byte)1,sealedGrant.Raw119[13]);Check.Equal((byte)0,sealedGrant.Raw119[89]);
@@ -54,6 +63,17 @@ internal static partial class CommerceIntegrationTests
             var weekly=LocalPvfGiftSpecialResources.Parse(700007,definition.Replace("[daily delete item]\n1","[weekly delete item]\n6",StringComparison.Ordinal),Hash);
             Check.Equal((byte)6,weekly.Template.WeeklyDeletionDay!.Value);
             Check.Equal(saturday.AddDays(7).ToUnixTimeSeconds(),LocalGiftSpecialRewards.Create(weekly,0,saturday).Attributes.ExpiresAt!.Value);
+            var weekly4=LocalPvfGiftSpecialResources.Parse(700007,definition.Replace("[daily delete item]\n1","[weekly delete item]\n4",StringComparison.Ordinal),Hash);
+            Check.Equal((byte)4,weekly4.Template.WeeklyDeletionDay!.Value);
+            foreach(var time in new[]{thursday.AddSeconds(-1),thursday})
+            {
+                long expected=(time<thursday?thursday:thursday.AddDays(7)).ToUnixTimeSeconds();
+                var timed=LocalGiftSpecialRewards.Create(weekly4,0,time);
+                Check.Equal(expected,timed.Attributes.ExpiresAt!.Value);
+                Check.Equal(expected,(long)BinaryPrimitives.ReadInt32LittleEndian(timed.Core153.AsSpan(56,4)));
+            }
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(700007,
+                definition.Replace("[daily delete item]\n1","[weekly delete item]\n7",StringComparison.Ordinal),Hash));
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(700007,definition+"[weekly delete item]\n6\n",Hash));
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftSpecialResources.Parse(700007,definition+"[monthly delete item]\n1\n",Hash));
         }

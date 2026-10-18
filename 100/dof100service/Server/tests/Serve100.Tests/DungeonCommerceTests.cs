@@ -23,6 +23,7 @@ internal static class DungeonCommerceTests
         yield return("Dungeon commerce actual SQLite buy sale immediate replay preserve run and settlement through return",Storage);
         yield return("Dungeon commerce actual SQL purchase and sale rollback preserve full assets and scene facts",Rollback);
         yield return("Dungeon commerce actual SQLite material purchase multistack debit rollback insufficiency and exact replay",MaterialPayments);
+        yield return("Dungeon commerce synthetic Oculus recovery merchant grants freeze Thursday expiry with atomic fee rollback and exact replay",RecoveryPurchases);
     }
     public static void ActualResources(PvfResourceProvider provider,LocalDungeonCatalog dungeons)
     {
@@ -193,6 +194,56 @@ internal static class DungeonCommerceTests
     {
         public LocalItemTemplate? Get(uint id)=>id==30?new(30,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,Hash)
             :new CommerceIntegrationTests.Items().Get(id);
+    }
+    private sealed class RecoveryItems(LocalItemTemplate template):ILocalItemTemplates
+    {public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:new Items().Get(id);}
+    private sealed class RecoveryCatalog(uint id):ILocalCommerceCatalog
+    {
+        public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)=>throw new InvalidDataException("No synthetic town offer");
+        public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>throw new InvalidDataException("No synthetic cash offer");
+        public uint SalePrice(uint template)=>throw new InvalidDataException("No synthetic sale offer");
+        public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>throw new InvalidDataException("No synthetic disassembly");
+        public void RequireNpc(LocalCharacter character,uint npc)=>throw new InvalidDataException("No synthetic town NPC");
+        public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
+        {
+            bool normal=id==10312870;
+            if(!room.NpcTemplates.Contains(npc)||npc!=(normal?100000277u:400001123u)||shop!=(normal?100000075u:400000105u))
+                throw new InvalidDataException("Synthetic merchant binding differs");
+        }
+        public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
+        {RequireDungeonShop(character,dungeon,room,npc,shop);return template==id?new(id,5000,false):throw new InvalidDataException("Synthetic recovery product differs");}
+    }
+    private static async Task RecoveryPurchases()
+    {
+        // This exercises the real commerce grant/transaction entry after a
+        // synthetic merchant permission. It does not prove Oculus rescue or UI.
+        foreach(uint dungeon in new uint[]{100000007,100002669,400000389})
+        {
+            bool normal=dungeon!=400000389;uint id=normal?10312870u:490015880u,npc=normal?100000277u:400001123u,shop=normal?100000075u:400000105u;
+            var f=await Create(settle:false);var account=f.Account;var assets=f.Assets;
+            var funded=LocalAssetMutations.PlanChange(account,assets,[],[],new(Gold:50000));
+            using(var write=await f.Store.PrepareGameplayChangeAsync(account,assets,account.Selected!,funded,default))
+            {write.Commit();f.Modules=f.Modules.SetItem(typeof(LocalAccountSnapshot),write.ProposedAccount).SetItem(typeof(LocalAssetsSnapshot),write.ProposedAssets);}
+            var room=f.Run.Room! with {NpcTemplates=ImmutableHashSet.Create(npc)};
+            var run=f.Run with {Definition=f.Run.Definition! with {Id=dungeon,Start=room,Rooms=[room]},Room=room};
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),run);
+            var template=new LocalItemTemplate(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash)
+                {PvfGiftItem=true,WeeklyDeletionDay=4};
+            var boundary=new DateTimeOffset(2026,10,22,6,0,0,TimeSpan.FromHours(8));
+            f.Commerce=new(f.Store,new RecoveryCatalog(id),new RecoveryItems(template),new FoundationExecutor(),clock:()=>boundary.AddSeconds(-1));
+            var request=new LocalNpcBuyCommand(801,id,2,npc,shop);string before=Facts(f.Database);long gold=f.Assets.Gold;
+            var wrong=await f.Commerce.ExecuteAsync(request,f.Context(run:run with {Definition=run.Definition! with {Id=1}}),default);
+            Check.True(wrong.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});Check.Equal(before,Facts(f.Database));
+            Sql(f.Database,"CREATE TRIGGER reject_oculus_recovery BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'recovery purchase rollback'); END");
+            try{Check.Equal(LocalCommerceStatus.PersistenceFailure,(await f.Execute(request)).Result);Check.Equal(before,Facts(f.Database));}
+            finally{Sql(f.Database,"DROP TRIGGER reject_oculus_recovery");}
+            var bought=await f.Execute(request);Check.Equal(LocalCommerceStatus.Bought,bought.Result);Check.Equal(gold-10000,bought.Assets!.Gold);
+            var item=bought.Assets.Items.Single(row=>row.Template.TemplateId==id);Check.Equal(2u,item.Count);Check.True(item.InstanceId!=Guid.Empty);
+            Check.Equal(boundary.ToUnixTimeSeconds(),item.Attributes.ExpiresAt!.Value);
+            Check.Equal(boundary.ToUnixTimeSeconds(),(long)BinaryPrimitives.ReadInt32LittleEndian(item.Raw119.AsSpan(56,4)));
+            Check.True(LocalItemRules.SameAssets(bought.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
+            string committed=Facts(f.Database);Check.Equal(LocalCommerceStatus.Replayed,(await f.Execute(request)).Result);Check.Equal(committed,Facts(f.Database));
+        }
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {public string Hash=>DungeonCommerceTests.Hash;public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>0;}

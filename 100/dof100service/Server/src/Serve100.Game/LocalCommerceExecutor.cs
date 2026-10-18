@@ -207,6 +207,18 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
                         npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
                     }
+                    else if(offer.TemplateId is 10312870 or 490015880)
+                    {
+                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId==10312870;
+                        if(dungeonRoom is null||buy.Template!=offer.TemplateId||offer.Equipment
+                            ||buy.Npc!=(normal?100000277u:400001123u)||buy.Shop!=(normal?100000075u:400000105u)
+                            ||(normal?run!.Definition!.Id is not (100000007 or 100002669):run!.Definition!.Id!=400000389)
+                            ||offer.Materials.IsDefault||!offer.Materials.IsEmpty||!product.PvfGiftItem
+                            ||product.Kind!=LocalItemKind.Stackable||product.WeeklyDeletionDay!=4
+                            ||product.DailyDeletion||product.RelativeLifetimeSeconds!=0)
+                            throw new InvalidDataException("Oculus recovery purchase requires its exact dungeon merchant and deletion policy");
+                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
+                    }
                     else npcGrant=Grant(offer.TemplateId,count);
                     next=LocalAssetMutations.PlanChange(account,before,PurchaseMaterials(before,offer,count),[npcGrant],new(Gold:-debit));status=LocalCommerceStatus.Bought;break;
                 case LocalCashBuyCommand cash:
