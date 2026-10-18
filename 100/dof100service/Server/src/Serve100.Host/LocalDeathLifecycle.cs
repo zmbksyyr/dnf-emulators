@@ -46,15 +46,26 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                 bool ritualDue=oculus is not null&&run is {DungeonCleared:false}&&party is
                     {Phase:LocalOculusPhase.Running,Ritual:{} ritual}&&party.PartyId==run.RunId
                     &&LocalOculusRitualRules.Progress(ritual,_time.GetTimestamp())!=party.PrayerProgress;
-                if(run?.Death is null&&!ritualDue)continue;
+                bool countdownDue=oculus is not null&&party is {Phase:LocalOculusPhase.Starting}
+                    &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
+                if(run?.Death is null&&!ritualDue&&!countdownDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
-                    if(ritualDue)
+                    if(ritualDue||countdownDue)
                     {
-                        var tick=await context.Session.SubmitAsync(new LocalOculusClockCommand(run!.RunId),token);
+                        var tick=await context.Session.SubmitAsync(new LocalOculusClockCommand(party!.PartyId),token);
+                        if(tick.Outcome is LocalDungeonOutcome {Result:LocalDungeonStatus.EntryStarted} started)
+                            await LocalDungeonFlow.SendAutomaticEntryAsync(started,context,token);
                         if(tick.Outcome is LocalOculusOutcome outcome)
                         {
+                            if(countdownDue&&outcome is {Result:LocalOculusStatus.Failed,Apply:false})
+                            {
+                                var stopped=await context.Session.SubmitAsync(new LocalOculusFailCommand
+                                    {ExpectedStartingPartyId=party!.PartyId},token);
+                                outcome=stopped.Outcome as LocalOculusOutcome
+                                    ??throw new ProtocolException("Oculus countdown rollback lacks its fenced cancellation");
+                            }
                             await LocalOculusModule.SendAsync(outcome,oculus!,context,0,null,token);
                             if(outcome.Result==LocalOculusStatus.Rejected)
                                 throw new InvalidOperationException("Oculus ritual ending failed; the connection clock cannot retry a durable operation indefinitely");

@@ -1,0 +1,200 @@
+using System.Net.Sockets;
+using Serve100.Game;
+
+namespace Serve100.Tests;
+
+internal static partial class OculusEntryTests
+{
+    private sealed class CountdownClock:TimeProvider
+    {
+        public long Timestamp=1000;
+        public override long TimestampFrequency=>1000;
+        public override long GetTimestamp()=>Interlocked.Read(ref Timestamp);
+    }
+    private static IEnumerable<(string,Func<Task>)> CountdownCases()
+    {
+        yield return("Oculus countdown admits guide and single without C15 C16 exactly once after the boundary and cold-recovers its joint debit",CountdownAdmission);
+        yield return("Oculus countdown canceled or replaced party cannot admit from an old timer",CountdownCancellation);
+        yield return("Oculus countdown rejects corrupt preparation without publishing actor space or charging assets",CountdownRejectedPreparation);
+        yield return("Oculus countdown discarded prepare SQL ABORT and deferred COMMIT failure preserve every asset and stop automatic retries",CountdownKnownRollback);
+        yield return("Oculus countdown unknown COMMIT before or after storage preserves the error retires owner and cold-recovers actual debit",CountdownUnknownCommit);
+        yield return("Oculus real TCP countdown alone emits committed entry notices without a forged ACK16 or ordinary N9 party replacement",CountdownTcp);
+        yield return("Oculus real TCP deferred countdown COMMIT rollback cancels the same party without entry notices debit or connection retirement",CountdownTcpRollback);
+    }
+    private static async Task ArmOnly(OculusPartyTests.Fixture f,GameSession owner,ushort mode)
+    {
+        Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusCreateCommand(mode,8,[65],7,true),f.Token)).Outcome!).Result);
+        Check.Equal(LocalEntryStatus.OculusAreaChanged,((LocalEntryOutcome)(await owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token)).Outcome!).Status);
+        Check.Equal(LocalOculusStatus.StartArmed,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusStartCommand(),f.Token)).Outcome!).Result);
+    }
+    private static async Task CountdownAdmission()
+    {
+        foreach(ushort mode in new ushort[]{2,6})
+        {
+            var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+            var owner=await f.EnterOwner();await ArmOnly(f,owner,mode);var before=await Capture(f,owner);var id=f.Party.PartyId;
+            foreach(long timestamp in new[]{1000L,5999L})
+            {
+                clock.Timestamp=timestamp;
+                Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(id),f.Token)).Outcome!).Result);
+                await Unchanged(f,owner,before);
+            }
+            Check.True(!LocalOculusStartRules.Due(f.Party with {Mode=0},6000,1000));
+            clock.Timestamp=6000;
+            var started=(LocalDungeonOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(id),f.Token)).Outcome!;
+            Check.Equal(LocalDungeonStatus.EntryStarted,started.Result);Check.Equal(LocalDungeonPhase.Loading,started.Run.Phase);
+            Check.Equal(id,started.Run.RunId);Check.Equal(Dungeon(mode),started.Run.Definition!.Id);
+            Check.Equal(LocalOculusPhase.Running,f.Party.Phase);Check.Equal(before.Account.Selected!.Revision+1,f.Account.Selected!.Revision);
+            Check.Equal((ushort)30,f.Account.Selected.Gameplay.Progression.Fatigue);
+            var after=await Capture(f,owner);var saved=await Cold(f,f.Account);
+            Check.Equal((ushort)30,saved.Account.Selected!.Gameplay.Progression.Fatigue);
+            Check.Equal(before.Assets.Receipts.Count+3,saved.Assets.Receipts.Count);
+            Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(id),f.Token)).Outcome!).Result);
+            Check.Equal(LocalDungeonStatus.EntryReplay,(await Enter(owner,Request(mode),f.Token)).Result);
+            Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(
+                new LocalOculusFailCommand {ExpectedStartingPartyId=id},f.Token)).Outcome!).Result);
+            await Unchanged(f,owner,after);
+        }
+    }
+    private static async Task CountdownCancellation()
+    {
+        var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+        var owner=await f.EnterOwner();await ArmOnly(f,owner,2);var id=f.Party.PartyId;var before=await Capture(f,owner);
+        clock.Timestamp=6000;
+        Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(Guid.NewGuid()),f.Token)).Outcome!).Result);
+        await Unchanged(f,owner,before);
+        Check.Equal(LocalOculusStatus.Failed,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusFailCommand(),f.Token)).Outcome!).Result);
+        string canceled=Image(f.Database);
+        Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(id),f.Token)).Outcome!).Result);
+        Check.Equal(canceled,Image(f.Database));
+        Check.Equal(LocalEntryStatus.OculusAreaChanged,((LocalEntryOutcome)(await owner.SubmitAsync(new LocalTownChangeCommand(81,1,990,328,5,81,2),f.Token)).Outcome!).Status);
+        await ArmOnly(f,owner,6);clock.Timestamp=11000;
+        Check.True(f.Party.PartyId!=id);
+        Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(
+            new LocalOculusFailCommand {ExpectedStartingPartyId=id},f.Token)).Outcome!).Result);
+        Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(id),f.Token)).Outcome!).Result);
+        Check.Equal(canceled,Image(f.Database));Check.Equal((ushort)60,f.Account.Selected!.Gameplay.Progression.Fatigue);
+    }
+    private static async Task CountdownRejectedPreparation()
+    {
+        var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+        var faults=new FaultStore(f.Store);f.AdmissionStore=faults;var owner=await f.EnterOwner();await ArmOnly(f,owner,2);
+        var before=await Capture(f,owner);faults.Next=Fault.Corrupt;clock.Timestamp=6000;
+        var failed=(LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(f.Party.PartyId),f.Token)).Outcome!;
+        Check.Equal(LocalOculusStatus.Failed,failed.Result);Check.Equal(LocalOculusPhase.Failed,f.Party.Phase);
+        Check.Equal(before.Database,Image(f.Database));Check.Equal(0,faults.Calls);Check.Equal(1,faults.Disposals);
+        Check.Equal(before.Space,owner.Snapshot.Get<LocalDungeonActorSpace>());
+        Check.Equal(before.Account,f.Account);Check.Equal(before.Selector,owner.Snapshot.Get<LocalDungeonState>());
+        clock.Timestamp=12000;
+        Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusClockCommand(f.Party.PartyId),f.Token)).Outcome!).Result);
+        Check.Equal(before.Database,Image(f.Database));
+    }
+    private static async Task CountdownUnknownCommit()
+    {
+        foreach(var fault in new[]{Fault.Before,Fault.After})
+        {
+            var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+            var faults=new FaultStore(f.Store);f.AdmissionStore=faults;var owner=await f.EnterOwner();await ArmOnly(f,owner,2);
+            var before=await Capture(f,owner);faults.Next=fault;clock.Timestamp=6000;Exception? observed=null;
+            try{await owner.SubmitAsync(new LocalOculusClockCommand(f.Party.PartyId),f.Token);}catch(Exception error){observed=error;}
+            Check.True(ReferenceEquals(faults.Cause,observed));await owner.Completion.WaitAsync(f.Token);
+            Check.True(!owner.Snapshot.Active);Check.True(ReferenceEquals(observed,owner.UncertainCommit!.Cause));
+            Check.Equal(before.Party,owner.Snapshot.Get<LocalOculusState>());Check.Equal(before.Space,owner.Snapshot.Get<LocalDungeonActorSpace>());
+            Check.Equal(1,faults.Calls);Check.Equal(1,faults.Disposals);
+            var saved=await Cold(f,before.Account);bool committed=fault==Fault.After;
+            Check.Equal((ushort)(committed?30:60),saved.Account.Selected!.Gameplay.Progression.Fatigue);
+            Check.Equal(before.Assets.Receipts.Count+(committed?3:0),saved.Assets.Receipts.Count);
+        }
+    }
+    private static async Task CountdownKnownRollback()
+    {
+        foreach(string fault in new[]{"discard","prepare","commit"})
+        {
+            var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(admission:true,monotonicClock:clock);
+            var owner=await f.EnterOwner();await ArmOnly(f,owner,2);clock.Timestamp=6000;
+            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_oculus_prepare BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'synthetic Oculus countdown rollback'); END");
+            if(fault=="commit")Sql(f.Database,"""
+                CREATE TABLE oculus_fault_parent(id INTEGER PRIMARY KEY);
+                CREATE TABLE oculus_fault_child(id INTEGER REFERENCES oculus_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);
+                CREATE TRIGGER reject_oculus_commit AFTER UPDATE OF gameplay_json ON local_entry_characters BEGIN INSERT INTO oculus_fault_child VALUES(999); END;
+                """);
+            var before=await Capture(f,owner);var tick=new LocalOculusClockCommand(f.Party.PartyId);
+            if(fault=="discard")
+            {
+                var effect=await Direct(f).ExecuteAsync(tick,new(owner.Id,owner.Snapshot),f.Token);
+                Check.True(effect.Prepared is not null);var pending=effect.Prepared!;
+                try{Check.Equal(LocalDungeonStatus.EntryStarted,((LocalDungeonOutcome)pending.Success.Outcome!).Result);}
+                finally{pending.Dispose();pending.Dispose();}
+                await Unchanged(f,owner,before);
+            }
+            else
+            {
+                var result=(LocalOculusOutcome)(await owner.SubmitAsync(tick,f.Token)).Outcome!;
+                Check.Equal(LocalOculusStatus.Failed,result.Result);
+                if(!result.Apply)
+                {
+                    Check.Equal(LocalOculusPhase.Starting,f.Party.Phase);
+                    Check.Equal(LocalOculusStatus.Failed,((LocalOculusOutcome)(await owner.SubmitAsync(
+                        new LocalOculusFailCommand {ExpectedStartingPartyId=tick.RunId},f.Token)).Outcome!).Result);
+                }
+                Check.Equal(LocalOculusPhase.Failed,f.Party.Phase);
+                Check.Equal(before.Account,f.Account);Check.Equal(before.Database,Image(f.Database));
+                Check.Equal(before.Space,owner.Snapshot.Get<LocalDungeonActorSpace>());
+                Check.Equal(LocalOculusStatus.ClockIgnored,((LocalOculusOutcome)(await owner.SubmitAsync(tick,f.Token)).Outcome!).Result);
+                Check.Equal(before.Database,Image(f.Database));
+            }
+            Check.True(owner.Snapshot.Active);Check.True(owner.UncertainCommit is null);
+        }
+    }
+    private static async Task CountdownTcp()
+    {
+        foreach(ushort mode in new ushort[]{2,6})
+        {
+            var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,monotonicClock:clock,ritualClock:true);
+            var socket=await ArmTcp(f,mode);
+            string before=Image(f.Database);clock.Timestamp=5999;
+            await LocalEntryTests.Send(socket,63,[],13);await LocalEntryTests.ReadExpected(socket,1,63,13);await LocalEntryTests.ReadExpected(socket,0,53,13);
+            Check.Equal(before,Image(f.Database));clock.Timestamp=6000;
+            // No C15/C16 was sent. A forged ACK16 or ordinary N9 would violate
+            // this exact native notification sequence before its first N5.
+            foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771})
+            {
+                var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,0);
+                if(opcode==1771)Check.Bytes(Convert.FromHexString(mode==2?"020000000000000000060000000000":"020000000000000000020000000000"),packet.Body);
+            }
+            Check.Equal(LocalOculusPhase.Running,f.Party.Phase);Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
+            string after=Image(f.Database);
+            await LocalEntryTests.Send(socket,63,[],14);await LocalEntryTests.ReadExpected(socket,1,63,14);await LocalEntryTests.ReadExpected(socket,0,53,14);
+            Check.Equal(after,Image(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+        }
+    }
+    private static async Task<Socket> ArmTcp(OculusPartyTests.Fixture f,ushort mode)
+    {
+        var socket=await f.Open();await f.EnterTcp(socket);
+        var create=Convert.FromHexString("08000300000041424301000000000500000006020007");create[19]=(byte)mode;
+        await LocalEntryTests.Send(socket,12,create,10);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);
+        var party=await LocalEntryTests.ReadExpected(socket,0,9,10);Check.Equal(47,party.Body.Length);
+        await LocalEntryTests.Send(socket,36,Convert.FromHexString("5100000002BC020401055100000001000000000000"),11);
+        await LocalEntryTests.ReadExpected(socket,0,23,11);await LocalEntryTests.ReadExpected(socket,0,24,11);
+        await LocalEntryTests.Send(socket,1736,[],12);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1736,12)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,1771,12);return socket;
+    }
+    private static async Task CountdownTcpRollback()
+    {
+        var clock=new CountdownClock();await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,monotonicClock:clock,ritualClock:true);
+        var socket=await ArmTcp(f,2);
+        Sql(f.Database,"""
+            CREATE TABLE oculus_fault_parent(id INTEGER PRIMARY KEY);
+            CREATE TABLE oculus_fault_child(id INTEGER REFERENCES oculus_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER reject_oculus_commit AFTER UPDATE OF gameplay_json ON local_entry_characters BEGIN INSERT INTO oculus_fault_child VALUES(999); END;
+            """);
+        string before=Image(f.Database);clock.Timestamp=6000;
+        var failed=await LocalEntryTests.ReadExpected(socket,0,1771,0);
+        Check.Bytes(Convert.FromHexString("050000000200000000060000000000"),failed.Body);
+        Check.Equal(LocalOculusPhase.Failed,f.Party.Phase);Check.Equal((ushort)60,f.Account.Selected!.Gameplay.Progression.Fatigue);
+        Check.True(f.Owner.Snapshot.Active);Check.True(f.Owner.UncertainCommit is null);Check.Equal(before,Image(f.Database));
+        clock.Timestamp=12000;
+        await LocalEntryTests.Send(socket,63,[],20);await LocalEntryTests.ReadExpected(socket,1,63,20);await LocalEntryTests.ReadExpected(socket,0,53,20);
+        Check.Equal(before,Image(f.Database));Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+}

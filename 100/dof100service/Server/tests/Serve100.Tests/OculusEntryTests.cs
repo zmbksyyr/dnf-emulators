@@ -6,10 +6,11 @@ using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Tests;
 
-internal static class OculusEntryTests
+internal static partial class OculusEntryTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var test in CountdownCases())yield return test;
         yield return("Oculus C16 SQLite entry atomically saves fatigue shared counters and three receipts before loading replay and cold read",AdmissionAndReplay);
         yield return("Oculus C16 shared guide single day06 Thursday06 limits survive reconnect and clock rollback",PeriodBoundaries);
         yield return("Oculus C16 discarded prepare SQL ABORT and actual deferred COMMIT failure preserve every prior fact",Rollback);
@@ -157,7 +158,7 @@ internal static class OculusEntryTests
             =>throw new InvalidOperationException("Oculus admission unexpectedly escaped its special-channel owner");
     }
     private static LocalOculusExecutor Direct(OculusPartyTests.Fixture f,ILocalOculusCatalog? catalog=null)
-        =>new(f.Store,catalog??f.Catalog,new UnusedExecutor(),true,()=>f.Clock,f.AdmissionStore);
+        =>new(f.Store,catalog??f.Catalog,new UnusedExecutor(),true,()=>f.Clock,f.AdmissionStore,f.MonotonicClock);
     private static async Task Rollback()
     {
         foreach(string fault in new[]{"discard","prepare","commit"})

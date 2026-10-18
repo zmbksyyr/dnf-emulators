@@ -32,30 +32,7 @@ internal static class LocalDungeonFlow
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
             case LocalDungeonStatus.EntryResumed:
-                var definition=outcome.Run.Definition!;
-                var room=outcome.Run.Room??definition.Start;
-                var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
-                    room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
-                    {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};
-                await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor));
-                await Reply(16,LocalDungeonPackets.EntryAccepted(actor.Id));
-                await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
-                await Notice(2,LocalEntryPackets.Mode0(actor));
-                await Notice(2,LocalEntryPackets.Mode1(actor));
-                if(definition.Tournament is not null)
-                {
-                    await Notice(372,LocalTournamentModule.Information(outcome.Run));
-                    await Notice(373,LocalTournamentPackets.Map(definition.Tournament.ArenaMapId,outcome.Run.Seed));
-                }
-                else
-                {
-                    await Notice(28,LocalDungeonPackets.Info(run));
-                    await Notice(29,LocalDungeonPackets.Start(run));
-                }
-                await Notice(36,LocalEntryPackets.Fatigue(actor));
-                await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
-                await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));
-                await Notice(120,LocalEntryPackets.TownScene());break;
+                await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
             case LocalDungeonStatus.RoomStarted:
                 var next=outcome.Run.Scene!;var dungeon=outcome.Run.Definition!;
                 await Reply(45,LocalEntryPackets.Ack());
@@ -79,5 +56,50 @@ internal static class LocalDungeonFlow
         return new("LocalDungeon"+outcome.Result);
         ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
+    }
+
+    internal static async ValueTask SendAutomaticEntryAsync(LocalDungeonOutcome outcome,RouteContext context,CancellationToken token)
+    {
+        if(outcome is not {Result:LocalDungeonStatus.EntryStarted,Apply:true,Oculus.Phase:LocalOculusPhase.Running}
+            ||outcome.Run.Phase!=LocalDungeonPhase.Loading||outcome.Run.RunId!=outcome.Oculus.PartyId)
+            throw new ProtocolException("Automatic entry requires the jointly committed Oculus first admission");
+        await context.RecordResultAsync("LocalOculusAutomaticEntry",System.Text.Json.JsonSerializer.Serialize(new
+            {outcome.Run.RunId,outcome.Oculus.Mode,Dungeon=outcome.Run.Definition!.Id,UI="NOT_OBSERVED"}));
+        await SendEntryAsync(outcome,context,0,false,token);
+    }
+
+    private static async ValueTask SendEntryAsync(LocalDungeonOutcome outcome,RouteContext context,ushort sequence,
+        bool acknowledgeEntry,CancellationToken token)
+    {
+        var selected=outcome.Account.Selected??throw new ProtocolException("Dungeon entry has no committed character");
+        var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
+        var room=outcome.Run.Room??definition.Start;
+        var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
+            room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
+            {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};
+        // The ordinary town N9 removes/replaces its self party. Oculus already
+        // owns a real type6 party, which must survive through native loading.
+        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor));
+        if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
+            LocalDungeonPackets.EntryAccepted(actor.Id)),token);
+        await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
+        await Notice(2,LocalEntryPackets.Mode0(actor));
+        await Notice(2,LocalEntryPackets.Mode1(actor));
+        if(definition.Tournament is not null)
+        {
+            await Notice(372,LocalTournamentModule.Information(outcome.Run));
+            await Notice(373,LocalTournamentPackets.Map(definition.Tournament.ArenaMapId,outcome.Run.Seed));
+        }
+        else
+        {
+            await Notice(28,LocalDungeonPackets.Info(run));
+            await Notice(29,LocalDungeonPackets.Start(run));
+        }
+        await Notice(36,LocalEntryPackets.Fatigue(actor));
+        await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
+        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));
+        await Notice(120,LocalEntryPackets.TownScene());
+        if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
+        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
 }

@@ -259,9 +259,8 @@ internal static partial class OculusPartyTests
         byte[] enter=Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000");
         var before=f.Account.Selected!;
         await LocalEntryTests.Send(socket,16,enter,14);
-        await LocalEntryTests.ReadExpected(socket,0,9,14);
         Check.Bytes([1,3,1,0],(await LocalEntryTests.ReadExpected(socket,1,16,14)).Body);
-        foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,9,120})
+        foreach(ushort opcode in new ushort[]{5,2,2,28,29,36,2,120,1771})
         {
             var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,14);
             if(opcode==28)Check.Equal((byte)4,packet.Body[4]);

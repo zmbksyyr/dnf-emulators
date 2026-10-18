@@ -260,8 +260,10 @@ internal static class OculusRetreatTests
     private static void EntryFrames(List<WirePacket> frames,ushort character)
     {
         Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{
-            (0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)}));
+            (1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,120),(0,1771)}));
         Check.Bytes([1,3,checked((byte)character),0],Only(frames,1,16).Body);
+        var state=Only(frames,0,1771).Body;Check.Equal(15,state.Length);
+        Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(state));
     }
     private static async Task NativeContinuation()
     {
