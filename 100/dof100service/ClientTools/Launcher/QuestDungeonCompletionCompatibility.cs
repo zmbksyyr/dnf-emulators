@@ -4,10 +4,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using static Native;
 
-// The native parser replaces complete-NPC -1 with the start NPC. Therefore the
-// raw no-NPC policy cannot be inferred from runtime NPC equality in general.
-// Only frozen quests 3204 and 3206 with their individual NPC shapes are admitted.
-// Quest 3206 uses the existing server combat-claim policy despite complete-NPC 11.
+// Match the server's completed combat-objective claim policy. Native active and
+// completion checks precede this local scene check; C34 still validates the run,
+// durable objective evidence and atomic rewards. NPC fields remain unchanged.
 internal static class QuestDungeonCompletionCompatibility
 {
     internal const int Site = 0x3177CC4;
@@ -19,6 +18,7 @@ internal static class QuestDungeonCompletionCompatibility
         (0x3177CE2, "83F80A7407B9619C0000EB6F"), // native dungeon rejection
         (0x3A4BED0, "40534883EC20488BD9488B0D10AD7E064885C9741E"),
         (0x597F266, "41C7878004000003000000"), // clear-map kind 3
+        (0x597F1C6, "41C7878004000006000000"), // hunt-enemy kind 6
         (0x597D496, "418987B0040000"), // native subtype
         (0x597C7FE, "4189B798050000"), // item reward 0 (ESI=0)
         (0x596951B, "4489A39C020000"), // absent job-change type is 0
@@ -99,7 +99,7 @@ internal static partial class Program
                 throw;
             }
             installed = target.QuestDungeonCompletion = true;
-            Log("QUEST_DUNGEON_COMPLETION_ENTRY: frozen clear-map quests 3204/3206 open native completion window; active checks and C34 validation retained");
+            Log("QUEST_DUNGEON_COMPLETION_ENTRY: completed clear-map/hunt-enemy objectives open native completion window; active checks and C34 validation retained");
         }
         finally
         {

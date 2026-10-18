@@ -42,7 +42,7 @@ internal static class QuestDungeonCompletionSelfTests
             BinaryPrimitives.WriteInt64LittleEndian(stack.AsSpan(8), image + 0x3177DCE);
             Check(!QuestDungeonCompletionCompatibility.HasActiveFrame(image, image + 0x3177DCE, stack), "completed frame permits installation");
             Execute(Check);
-            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; frozen quests 3204/3206, native CALL/CMP/JNE and Win64 ABI; no game launched");
+            Console.WriteLine($"Quest dungeon completion self-test: {count}/{count}; clear-map/hunt-enemy objectives, native CALL/CMP/JNE and Win64 ABI; no game launched");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -123,29 +123,34 @@ internal static class QuestDungeonCompletionSelfTests
                     name + " getter volatile register and XMM effects retained");
             }
 
-            foreach (int supported in new[] { 3204, 3206 })
+            foreach (int kind in new[] { 3, 6 })
             {
-                Reset(supported); Case($"{supported} clear-map entry", quest: supported, admitted: true);
+                const int supported = 3205;
+                void ResetCombat() { Reset(supported); Marshal.WriteInt32(resource, 0x480, kind); }
+                foreach (int quest in new[] { 1,3145,3197,3198,3199,3200,3201,3202,3203,3204,3205,3206,3210,3211,29999 })
+                { ResetCombat(); Case($"combat kind{kind} quest{quest} entry", quest: quest, admitted: true); }
                 foreach (int scene in new[] { -1, 0, 1, 2, 4, 9, 10, 11, 13, int.MaxValue })
-                { Reset(supported); Case("native scene " + scene, scene, supported); }
-                foreach (int quest in new[] { -1, 0, 3145, 3203, 3205, 3207, 3210, int.MaxValue })
-                { Reset(supported); Case("other quest " + quest, quest: quest); }
-                Reset(supported); Case("missing quest resource", quest: supported, nullResource: true);
+                { ResetCombat(); Case("native scene " + scene, scene, supported); }
+                foreach (int quest in new[] { -1, 0, 30000, int.MaxValue })
+                { ResetCombat(); Case("invalid quest " + quest, quest: quest); }
+                ResetCombat(); Case("missing quest resource", quest: supported, nullResource: true);
                 foreach (var (offset, values) in new (int, int[])[]
                 {
-                    (0x480, [0,1,2,6,int.MaxValue]), (0x4B0, [0,2,6,11]),
-                    (0x598, [-1,1,2,3]), (0x29C, [-1,1,2]),
-                    (0x2A8, [-1,0,11,308,358,359]), (0x2AC, [-1,0,11,308,358,359])
+                    (0x480, [0,1,2,4,5,7,10,int.MaxValue]), (0x4B0, [0,2,6,11]),
+                    (0x598, [-1,1,2,3]), (0x29C, [-1,1,2])
                 })
                     foreach (int value in values)
                     {
-                        Reset(supported);
+                        ResetCombat();
                         if (Marshal.ReadInt32(resource, offset) == value) continue;
                         Marshal.WriteInt32(resource, offset, value);
                         Case($"{supported} resource +{offset:X} mismatch {value}", quest: supported);
                     }
-                Reset(supported == 3204 ? 3206 : 3204);
-                Case($"{supported} cannot use the other quest's NPC shape", quest: supported);
+                foreach (int npc in new[] { -1,0,11,308,358,595 })
+                {
+                    ResetCombat(); Marshal.WriteInt32(resource, 0x2AC, npc);
+                    Case($"kind{kind} retains completion NPC{npc}", quest: supported, admitted: true);
+                }
             }
         }
         finally

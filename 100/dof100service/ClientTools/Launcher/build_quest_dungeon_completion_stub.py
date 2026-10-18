@@ -1,4 +1,4 @@
-"""Local entry policy for the frozen clear-map quests 3204 and 3206; native C34 remains authoritative."""
+"""Local completion entry for clear-map and hunt-enemy objectives; native C34 remains authoritative."""
 import hashlib
 import pathlib
 from keystone import Ks, KS_ARCH_X86, KS_MODE_64
@@ -14,28 +14,20 @@ jne finished
 test rsi,rsi
 je finished
 cmp dword ptr [rsi+0x480],3
+je combat_objective
+cmp dword ptr [rsi+0x480],6
 jne finished
+combat_objective:
 cmp dword ptr [rsi+0x4B0],-1
 jne finished
 cmp dword ptr [rsi+0x598],0
 jne finished
 cmp dword ptr [rsi+0x29C],0
 jne finished
-cmp ebx,3206
-je return_ground
-cmp ebx,3204
-jne finished
-cmp dword ptr [rsi+0x2A8],358
-jne finished
-cmp dword ptr [rsi+0x2AC],358
-jne finished
-jmp admitted
-return_ground:
-cmp dword ptr [rsi+0x2A8],308
-jne finished
-cmp dword ptr [rsi+0x2AC],11
-jne finished
-admitted:
+cmp ebx,1
+jl finished
+cmp ebx,29999
+jg finished
 mov eax,1
 finished:
 ret

@@ -91,6 +91,9 @@ internal static partial class DungeonPassiveCombatTests
         using var cancel=deadline.Token.Register(socket.Dispose);
         await server.StartAsync(deadline.Token);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         await owner.SubmitAsync(new BootstrapPassive(),deadline.Token);
+        byte[] claim=[34,0,(byte)id,(byte)(id>>8),255,255,1,0,255,255];
+        await LocalEntryTests.Send(socket,34,claim,90);
+        Check.Bytes([0,7,0],(await LocalEntryTests.ReadExpected(socket,1,34,90)).Body);
         for(ushort seq=1;seq<=2;seq++)
         {
             await LocalEntryTests.Send(socket,39,Body(code),seq);
@@ -102,5 +105,22 @@ internal static partial class DungeonPassiveCombatTests
         await LocalEntryTests.Send(socket,33,[33,0,(byte)id,(byte)(id>>8),0x10,0,0],3);
         Check.Bytes([1,(byte)id,(byte)(id>>8),0,0,0,0],(await LocalEntryTests.ReadExpected(socket,1,33,3)).Body);
         Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+        long? claimedRevision=null;
+        foreach(ushort seq in new ushort[]{4,5})
+        {
+            await LocalEntryTests.Send(socket,34,claim,seq);
+            Check.Bytes([1,(byte)id,(byte)(id>>8),0,0,0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,1,34,seq)).Body);
+            foreach(ushort opcode in new ushort[]{561,21,356,37})
+                await LocalEntryTests.ReadExpected(socket,0,opcode,opcode==356?(ushort)0:seq);
+            var completed=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!;
+            Check.True(!completed.Gameplay.Quests.Active.ContainsKey(id));Check.Equal((byte)1,completed.Gameplay.Quests.Cleared[id]);
+            claimedRevision??=completed.Revision;Check.Equal(claimedRevision.Value,completed.Revision);
+            Check.Equal(f.Run.RunId,owner.Snapshot.Get<LocalDungeonState>()!.RunId);
+            var receipt=owner.Snapshot.Get<LocalAssetsSnapshot>()!.Receipts["quest:"+id];
+            Check.Equal(f.Run.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(receipt.Result)!.DungeonRunId);
+        }
+        var saved=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+        var cold=await f.Store.ReadLocalEntryAsync(saved.OwnerGuid,saved.Epoch,deadline.Token);
+        Check.Equal(claimedRevision!.Value,cold.Selected!.Revision);Check.Equal((byte)1,cold.Selected.Gameplay.Quests.Cleared[id]);
     }
 }

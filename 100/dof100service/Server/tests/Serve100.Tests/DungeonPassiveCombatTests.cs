@@ -24,7 +24,7 @@ internal static partial class DungeonPassiveCombatTests
         {
             ushort questId=id;
             yield return($"Passive quest{id} wide identity commits once with rollback and survives town completion without low-word alias",()=>StandaloneWide(questId));
-            yield return($"Passive quest{id} real TCP sends progress without a truncated death notice and confirms native trigger",()=>StandaloneWideTcp(questId));
+            yield return($"Passive quest{id} real TCP confirms progress and claims once in the current dungeon without a truncated death notice",()=>StandaloneWideTcp(questId));
         }
     }
     private const uint Code=13099;
