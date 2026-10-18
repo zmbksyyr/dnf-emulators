@@ -226,7 +226,7 @@ internal static class OculusRetreatTests
     private static readonly byte[] GuideCreate=Convert.FromHexString("08000300000041424301000000000500000006020007");
     private static readonly byte[] Wait=Convert.FromHexString("5100000002BC020401055100000001000000000000");
     private static readonly byte[] Enter25=Convert.FromHexString("8585D7170400000000FFFF0000000000000000000000000000");
-    private sealed class Client(Socket socket)
+    internal sealed class Client(Socket socket)
     {
         private ushort _sequence=10;
         public async Task<List<WirePacket>> Request(ushort opcode,byte[] body)
@@ -247,7 +247,7 @@ internal static class OculusRetreatTests
     }
     private static WirePacket Only(List<WirePacket> frames,byte @class,ushort opcode)
         =>frames.Single(frame=>frame.Class==@class&&frame.Opcode==opcode);
-    private static async Task NativeReady(OculusPartyTests.Fixture f,Socket socket,Client client)
+    internal static async Task NativeReady(OculusPartyTests.Fixture f,Socket socket,Client client)
     {
         await f.EnterTcp(socket);
         var create=await client.Request(12,GuideCreate);Check.Bytes([1],Only(create,1,12).Body);Check.Equal(2,create.Count);

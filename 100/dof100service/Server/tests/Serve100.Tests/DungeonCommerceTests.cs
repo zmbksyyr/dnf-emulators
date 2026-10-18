@@ -23,7 +23,7 @@ internal static class DungeonCommerceTests
         yield return("Dungeon commerce actual SQLite buy sale immediate replay preserve run and settlement through return",Storage);
         yield return("Dungeon commerce actual SQL purchase and sale rollback preserve full assets and scene facts",Rollback);
         yield return("Dungeon commerce actual SQLite material purchase multistack debit rollback insufficiency and exact replay",MaterialPayments);
-        yield return("Dungeon commerce synthetic Oculus recovery merchant grants freeze Thursday expiry with atomic fee rollback and exact replay",RecoveryPurchases);
+        yield return("Dungeon commerce synthetic cleared Oculus NPC placement cannot bypass formal admission and rescue",RecoveryPurchases);
     }
     public static void ActualResources(PvfResourceProvider provider,LocalDungeonCatalog dungeons)
     {
@@ -215,8 +215,8 @@ internal static class DungeonCommerceTests
     }
     private static async Task RecoveryPurchases()
     {
-        // This exercises the real commerce grant/transaction entry after a
-        // synthetic merchant permission. It does not prove Oculus rescue or UI.
+        // Preserve the former synthetic permission as an explicit bypass
+        // refusal. Positive purchases now require the formal Oculus fixture.
         foreach(uint dungeon in new uint[]{100000007,100002669,400000389})
         {
             bool normal=dungeon!=400000389;uint id=normal?10312870u:490015880u,npc=normal?100000277u:400001123u,shop=normal?100000075u:400000105u;
@@ -234,15 +234,9 @@ internal static class DungeonCommerceTests
             var request=new LocalNpcBuyCommand(801,id,2,npc,shop);string before=Facts(f.Database);long gold=f.Assets.Gold;
             var wrong=await f.Commerce.ExecuteAsync(request,f.Context(run:run with {Definition=run.Definition! with {Id=1}}),default);
             Check.True(wrong.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});Check.Equal(before,Facts(f.Database));
-            Sql(f.Database,"CREATE TRIGGER reject_oculus_recovery BEFORE INSERT ON local_item_assets BEGIN SELECT RAISE(ABORT,'recovery purchase rollback'); END");
-            try{Check.Equal(LocalCommerceStatus.PersistenceFailure,(await f.Execute(request)).Result);Check.Equal(before,Facts(f.Database));}
-            finally{Sql(f.Database,"DROP TRIGGER reject_oculus_recovery");}
-            var bought=await f.Execute(request);Check.Equal(LocalCommerceStatus.Bought,bought.Result);Check.Equal(gold-10000,bought.Assets!.Gold);
-            var item=bought.Assets.Items.Single(row=>row.Template.TemplateId==id);Check.Equal(2u,item.Count);Check.True(item.InstanceId!=Guid.Empty);
-            Check.Equal(boundary.ToUnixTimeSeconds(),item.Attributes.ExpiresAt!.Value);
-            Check.Equal(boundary.ToUnixTimeSeconds(),(long)BinaryPrimitives.ReadInt32LittleEndian(item.Raw119.AsSpan(56,4)));
-            Check.True(LocalItemRules.SameAssets(bought.Assets,await f.Store.ReadAssetsAsync(f.Account,default)));
-            string committed=Facts(f.Database);Check.Equal(LocalCommerceStatus.Replayed,(await f.Execute(request)).Result);Check.Equal(committed,Facts(f.Database));
+            Check.True(LocalDungeonCommerceRules.CurrentRoom(f.Account,run) is null);
+            Check.Equal(LocalCommerceStatus.Rejected,(await f.Execute(request)).Result);Check.Equal(before,Facts(f.Database));
+            Check.Equal(gold,f.Assets.Gold);
         }
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
