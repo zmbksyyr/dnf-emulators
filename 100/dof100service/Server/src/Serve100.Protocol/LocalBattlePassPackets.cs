@@ -8,6 +8,16 @@ public readonly record struct LocalBattlePassMissionWire(ushort Id,int Progress,
 // payload, not another transport header. Never interpret them as reward facts.
 public static class LocalBattlePassPackets
 {
+    // N68 / 034245B0: reset U8, count U16, buy-code U32 per row.
+    // Append only: other services own their existing purchased-code entries.
+    public static byte[] PurchasedCodes(IReadOnlyList<uint> codes)
+    {
+        if(codes.Count is <1 or >2||codes.Distinct().Count()!=codes.Count||codes.Any(code=>code is 0 or >int.MaxValue))
+            throw new ProtocolException("Invalid Battle Pass purchased codes");
+        var writer=new PacketWriter().U8(0).U16((ushort)codes.Count);
+        foreach(uint code in codes)writer.U32(code);
+        return writer.Bytes();
+    }
     // D11DA0: opaque13, action U8, id U16, argument I32, visible slot I32,
     // zero U8, zero I32. Visible order is sorted by the client, not storage order.
     public static (byte Action,ushort MissionId,int Argument,int VisibleSlot) ReadMission(ReadOnlySpan<byte> body)

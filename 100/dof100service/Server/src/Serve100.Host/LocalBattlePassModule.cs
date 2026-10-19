@@ -138,6 +138,19 @@ public static class LocalBattlePassModule
             if(projection.Last!=stamp||packet.Opcode is 1767 or 1768)
             {
                 var pass=LocalBattlePassRules.Bind(stamp.State,catalog);
+                // ACK64 hides purchases only for the current client session.
+                // Restore the PVF buy-code list after login, and on qualification
+                // changes, without resetting other services' purchased codes.
+                var previous=projection.Last;
+                bool restore=previous is null||previous.Owner!=stamp.Owner||previous.Epoch!=stamp.Epoch;
+                if(restore
+                    ||previous!.State.Advanced!=pass.Advanced||previous.State.Deluxe!=pass.Deluxe)
+                {
+                    var codes=new List<uint>(2);
+                    if(pass.Deluxe&&(restore||!previous!.State.Deluxe))codes.Add(catalog.BuyCode);
+                    if(pass.Advanced&&(restore||!previous!.State.Advanced))codes.Add(checked(catalog.BuyCode+1));
+                    if(codes.Count!=0)await Send(0,68,LocalBattlePassPackets.PurchasedCodes(codes));
+                }
                 await Send(0,1850,LocalBattlePassPackets.Info(pass.Advanced,pass.Level,pass.Experience));
                 var missions=pass.MissionState;
                 if(missions.Daily.Length==6&&missions.Weekly.Length==6&&missions.Season.Length==30)
