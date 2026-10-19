@@ -419,6 +419,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)
                     throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
                 int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
+                if(dungeonDrops.FarmingBossTemplateCount>0)
+                    log.LogInformation("LocalFarmingBossDropsReady Templates={Count} Policy={Policy} IndependentDenominator=1000000 ClientUI=NOT_OBSERVED",
+                        dungeonDrops.FarmingBossTemplateCount,LocalFarmingBossDropCatalog.Policy);
                 log.LogInformation("LocalDungeonDropsReady Policy=LocalInherited/v1 Candidates={Candidates} Unsupported={Unsupported} Hash={Hash} ClientUI=NOT_OBSERVED",
                     pool,dungeonDrops.UnsupportedCount,dungeonDrops.Hash);
             }

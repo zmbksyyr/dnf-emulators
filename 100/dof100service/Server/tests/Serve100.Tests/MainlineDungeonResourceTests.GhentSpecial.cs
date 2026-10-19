@@ -32,6 +32,7 @@ internal static partial class MainlineDungeonResourceTests
             Check.True(ordinary>0);
         }
         var items=new LocalPvfItemTemplates(resources);var special=new LocalGhentSpecialRewardCatalog(resources,items);
+        FarmingBossDropTests.ActualResources(resources,items,definitions);
         Check.True(special.Prepare(definitions)>60);Check.Equal((byte)6,special.GhentDailyLimit);
         Check.True(special.Weights(0).SequenceEqual(new[]{(10313357U,85195U),(10313337U,14805U)}));
         Check.True(special.Weights(1).SequenceEqual(new[]{(10313362U,8191U),(10313348U,1809U)}));
