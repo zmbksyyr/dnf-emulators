@@ -43,6 +43,17 @@ public static class LocalDungeonSettlementModule
     internal static async ValueTask ProjectFreeCardAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
         ushort sequence,CancellationToken token)
     {
+        LocalOculusState? exitParty=null;
+        if(outcome.Receipt?.OculusReward is not null)
+        {
+            var snapshot=context.Session.Snapshot;
+            exitParty=snapshot.Get<LocalOculusState>();
+            if(outcome.Result!=LocalDungeonSettlementStatus.FreeCard || outcome.Settlement is not {EmptyCardRevealed:true,ExitOption:null} claimed
+                || !claimed.Current(outcome.Account,outcome.Run) || !outcome.Run.DungeonCleared
+                || outcome.Run.Phase!=LocalDungeonPhase.Ready || exitParty is not {Phase:LocalOculusPhase.Cleared,Coins:not null}
+                || exitParty.PartyId!=outcome.Run.RunId || !exitParty.Current(outcome.Account,snapshot.Get<LocalChannelState>()))
+                throw new ProtocolException("Oculus exit selection lost its committed current clear and free card");
+        }
         await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
             ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
             : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
@@ -61,6 +72,12 @@ public static class LocalDungeonSettlementModule
                 await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
                     $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
         }
+        // Native N1771 state5/subtype1 opens Oculus UI275, whose own input
+        // sends C72; subtype2 is the distinct failure presentation. Publish
+        // after the actual card/asset reply, including a legitimately empty card.
+        // This changes presentation only: the owner's party stays Cleared.
+        if(exitParty is {Coins:{} coins})
+            await Notice(1771,LocalOculusPackets.State(5,1,exitParty.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
         ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
         static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)

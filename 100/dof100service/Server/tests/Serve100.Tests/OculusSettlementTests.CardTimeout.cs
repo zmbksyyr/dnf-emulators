@@ -1,9 +1,46 @@
 using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
 internal static partial class OculusSettlementTests
 {
+    private static byte[] NativeExitBody(OculusPartyTests.Fixture f)
+    {
+        var expected=new byte[15];expected[0]=5;expected[4]=1;
+        expected[8]=f.Party.PrayerProgress;expected[9]=f.Party.Coins!.Total;expected[10]=f.Party.Coins.Used;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(11),Run(f).ClearElapsedMilliseconds);
+        return expected;
+    }
+    private sealed class ExitClockInner:IConnectionLifecycle
+    {
+        public ValueTask OpenedAsync(TransportKind transport,RouteContext context,CancellationToken token)=>ValueTask.CompletedTask;
+        public ValueTask ClosedAsync(TransportKind transport,GameSession session)=>ValueTask.CompletedTask;
+    }
+    private static async Task AutomaticExitProjection()
+    {
+        var clock=new CardClock();
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true,monotonicClock:clock);
+        Configure(f);await f.EnterOwner();await Clear(f);var plan=await FreezeResult(f);await Layout(f);
+        var frames=new List<WirePacket>();
+        var exit=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var context=new RouteContext(f.Owner,(raw,_)=>
+        {
+            var packet=PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient);frames.Add(packet);
+            if(packet.Class==0&&packet.Opcode==1771)exit.TrySetResult();
+            return ValueTask.CompletedTask;
+        },(_,_)=>ValueTask.CompletedTask);
+        var lifecycle=new LocalDeathLifecycle(new ExitClockInner(),timeProvider:clock);
+        clock.Tick+=4000;
+        await lifecycle.OpenedAsync(TransportKind.Game,context,f.Token);
+        try{await exit.Task.WaitAsync(TimeSpan.FromSeconds(5),f.Token);}
+        finally{await lifecycle.ClosedAsync(TransportKind.Game,f.Owner);}
+        Check.True(frames.Take(4).Select(p=>(p.Class,p.Opcode)).SequenceEqual(new (byte,ushort)[]{(1,71),(0,14),(0,13),(0,1771)}));
+        Check.Bytes(NativeExitBody(f),Only(frames,0,1771).Body);
+        Check.True(State(f)!.EmptyCardRevealed);Check.Equal(LocalOculusPhase.Cleared,f.Party.Phase);
+        GrantFacts((await Capture(f)).Assets,Run(f),plan);
+    }
     private sealed class CardClock:TimeProvider
     {
         public long Tick=100;

@@ -9,7 +9,7 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
- static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie;
+ static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie,NativeOculusExit;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -48,6 +48,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-video-path")return VideoAbsolutePathSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-party-vitals")return PartyVitalsSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-oculus-movie")return OculusMovieSettlementSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-oculus-exit")return OculusExitCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
@@ -60,6 +61,7 @@ internal static partial class Program
    CompanionEnabled=args.Contains("--companion") || string.Equals(Environment.GetEnvironmentVariable("SERVE100_NATIVE_COMPANION"),"1",StringComparison.Ordinal);
    NativePartyVitals=PartyVitalsCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_PARTY_VITALS"));
    NativeOculusMovie=OculusMovieSettlementCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_MOVIE"));
+   NativeOculusExit=OculusExitCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_EXIT"));
    string? imageLoadEnvironment=Environment.GetEnvironmentVariable("SERVE100_IMAGE_LOAD_PROBE_REQUEST");
    if(!string.IsNullOrWhiteSpace(imageLoadEnvironment))ImageLoadProbeRequest=Path.GetFullPath(imageLoadEnvironment);
    for(int i=0;i<args.Length;i++){
@@ -342,9 +344,11 @@ internal static partial class Program
    }
    Write(target.Handle,block,payload);Protect(target.Handle,block,payload.Length,0x20);offset=0;
    foreach(var site in SceneCompatSites.Values){
+    if(!OculusExitCompatibility.ShouldPatch(NativeOculusExit,site.Rva)){offset+=sceneSlotBytes;continue;}
     long at=target.Base+site.Rva;changed.Add((at,Convert.FromHexString(site.Expected)));
     WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=sceneSlotBytes;
    }
+   if(NativeOculusExit){OculusExitCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("OCULUS_NATIVE_EXIT_VERIFIED: three original return display/input calls verified; fallback bridges disabled; UI=NOT_OBSERVED");}
    target.SceneCompat=true;Log("Scene, dungeon, inventory and equipment field compatibility applied");
   }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
   finally{Resume(target);}

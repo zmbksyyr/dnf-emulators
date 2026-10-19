@@ -16,6 +16,7 @@ internal static partial class OculusSettlementTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Oculus card timeout starts after movie and layout and reveals eligible or exhausted shared cards once",CardTimeout);
+        yield return("Oculus automatic free-card projection opens native exit UI after committed rewards and preserves the clear",AutomaticExitProjection);
         yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
@@ -455,7 +456,9 @@ internal static partial class OculusSettlementTests
         var beforeClaim=spent?await Capture(f):null;
         var claim=await client.Request(71,[0,0]);
         Check.True(claim.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(spent
-            ?new (byte,ushort)[]{(1,71)}:new (byte,ushort)[]{(1,71),(0,14),(0,13)}));
+            ?new (byte,ushort)[]{(1,71),(0,1771)}:new (byte,ushort)[]{(1,71),(0,14),(0,13),(0,1771)}));
+        Check.Bytes(NativeExitBody(f),Only(claim,0,1771).Body);
+        Check.Equal(LocalOculusPhase.Cleared,f.Party.Phase);
         // Empty rewards still acknowledge free ownership, which the native
         // card window remaps to its chosen slot before restoring the town exit.
         Check.Bytes(Convert.FromHexString("0100FF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000"),claim[0].Body);
