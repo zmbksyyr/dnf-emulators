@@ -6,6 +6,11 @@ internal static class PartyVitalsSelfTests
         void Check(bool value){if(!value)throw new InvalidDataException("Party vitals installation contract failed");count++;}
         try
         {
+            foreach(var value in new string?[]{null,"","0","1"})Check(PartyVitalsCompatibility.NativeRequested(value)==(value=="1"));
+            foreach(var value in new[]{"true"," 1","2"})
+            {bool rejected=false;try{PartyVitalsCompatibility.NativeRequested(value);}catch(InvalidDataException){rejected=true;}Check(rejected);}
+            foreach(bool native in new[]{false,true})foreach(bool patched in new[]{false,true})foreach(bool verified in new[]{false,true})
+                Check(PartyVitalsCompatibility.Ready(native,patched,verified)==(native?verified&&!patched:patched));
             var anchors=PartyVitalsCompatibility.Anchors;
             byte[]? Read(int rva,int size)=>Convert.FromHexString(anchors.Single(e=>e.Rva==rva).Bytes);
             PartyVitalsCompatibility.Validate(Read);

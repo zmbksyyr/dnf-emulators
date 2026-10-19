@@ -214,7 +214,7 @@ public static class LocalEntryPackets
     {
         ArgumentNullException.ThrowIfNull(character);
         if(character.Id==0 || character.Job>15 || character.Level==0 || character.Stats is null
-            || character.Stats.Length!=StatsBytes || character.FatigueUsed>character.FatigueLimit)
+            || character.Stats.Length!=StatsBytes || character.Stats[84]>100 || character.FatigueUsed>character.FatigueLimit)
             throw new ProtocolException("Invalid local character wire projection");
         _=NameBytes(character.Name);
         if(character.Weapon is {} weapon && (weapon.TemplateId is 0 or uint.MaxValue
@@ -355,7 +355,11 @@ public static class LocalEntryPackets
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
             .U8(0).U8(0).U32(0).U32(0).U32(0).U32(1)
             .Raw(new byte[4]).U32(0).U8(0).U32(0).U16(0).U8(0).U8(0).U16(0);
-        return writer.U32(0).U64(0).U8(6).U32(0).U8(0).U16(0).U8(0).U16(0).U8(0)
+        // Native37509A5 reads this separate town-bar percentage into info+43C.
+        // The town HUD uses it for both strips; the dungeon HUD reads separate
+        // actor HP/MP getters. Preserve the owner's existing condition percent
+        // (stat byte84), rather than initializing the town cache to zero.
+        return writer.U32(0).U64(0).U8(6).U32(0).U8(character.Stats[84]).U16(0).U8(0).U16(0).U8(0)
             .U16(0).U8(0).U8(0).U32(0).Bytes();
     }
     public static byte[] Mode1(LocalCharacterView character,bool full=false)

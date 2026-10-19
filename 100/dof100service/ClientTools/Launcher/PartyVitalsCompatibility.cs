@@ -6,6 +6,9 @@ internal static class PartyVitalsCompatibility
 {
     internal const int Site=0x36811FB,End=0x3681208;
     internal const string Original="E8B02B90008B983C0400008BFB";
+    internal static bool NativeRequested(string? value)=>value switch
+    {null or "" or "0"=>false,"1"=>true,_=>throw new InvalidDataException("SERVE100_NATIVE_PARTY_VITALS must be 0 or 1.")};
+    internal static bool Ready(bool native,bool patched,bool verified)=>native?verified&&!patched:patched;
     internal static readonly (int Rva,string Bytes)[] Anchors=
     [
         (Site,Original),
@@ -58,6 +61,19 @@ internal sealed class PartyVitalsRollbackException(Exception failure,Exception r
 
 internal static partial class Program
 {
+    static bool PartyVitalsReady(Target target)=>PartyVitalsCompatibility.Ready(NativePartyVitals,target.PartyVitals,target.NativePartyVitalsVerified);
+    static void CheckNativePartyVitals(Target target)
+    {
+        if(!target.SceneCompat)return; // Wait for the paired native image/layout to finish loading.
+        var bytes=Read(target.Handle,target.Base+PartyVitalsCompatibility.Site,PartyVitalsCompatibility.Original.Length/2);
+        if(bytes is null)return;
+        if(!bytes.SequenceEqual(Convert.FromHexString(PartyVitalsCompatibility.Original)))
+            throw new InvalidDataException("Native party vitals verification requires the original unpatched HUD entry.");
+        if(target.NativePartyVitalsVerified)return;
+        PartyVitalsCompatibility.Validate((rva,size)=>Read(target.Handle,target.Base+rva,size));
+        target.NativePartyVitalsVerified=true;
+        Log("PARTY_NATIVE_VITALS_VERIFIED pid="+target.Process.Id+"; original HUD bytes verified; party vitals memory patch disabled; UI=NOT_OBSERVED");
+    }
     static void TryPatchPartyVitals(Target target)
     {
         if(target.PartyVitals||!PartyVitalsCompatibility.Anchors.All(e=>Read(target.Handle,target.Base+e.Rva,e.Bytes.Length/2)?.SequenceEqual(Convert.FromHexString(e.Bytes))==true))return;
