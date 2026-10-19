@@ -161,6 +161,9 @@ internal static partial class SqliteSchemaMigrations
                 CREATE TABLE local_account_battle_pass (
                     account TEXT PRIMARY KEY REFERENCES local_entry_accounts(account),
                     state_json TEXT NOT NULL CHECK(json_valid(state_json)));
+                """),
+             Sql(23,"保存账号圣者遗物箱宝物能量","""
+                ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
                 """)])
     ];
 

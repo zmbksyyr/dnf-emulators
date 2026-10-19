@@ -123,6 +123,7 @@ public static class Program
                 builder.Services.AddSingleton<ILocalCommerceCatalog>(sp=>sp.GetRequiredService<LocalCommerceCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalEquipmentCraftCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalCommerceCatalog>()));
                 builder.Services.AddSingleton<ILocalEquipmentCraftCatalog>(sp=>sp.GetRequiredService<LocalEquipmentCraftCatalog>());
+                builder.Services.AddSingleton(sp=>new LocalPvfAncientHeroLuckyBoxCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton(sp=>new LocalPvfRandomBoxCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton(sp=>new LocalCashAvatarCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalCashAvatarCatalog>(sp=>sp.GetRequiredService<LocalCashAvatarCatalog>());
@@ -197,7 +198,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalArcadeCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalEquipmentCraftCatalog>() : null,
                 gameplay.LocalAccountEnabled && sp.GetRequiredService<LocalGmPolicy>().CanUse(LocalAccountSnapshot.LocalAccount),
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfRandomBoxCatalog>() : null));
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfRandomBoxCatalog>() : null,
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>() : null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -284,6 +286,7 @@ public static class Program
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>()).Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
+        routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
         routes=LocalBattlePassModule.Routes(routes,()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
         return LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>());
@@ -322,6 +325,8 @@ public static class Program
         executor=new LocalAvatarDyeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarDyes,executor);
         executor=new LocalPetHatchExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetHatches,executor);
         executor=new LocalRandomBoxExecutor(assets,services.GetRequiredService<LocalPvfRandomBoxCatalog>(),executor);
+        executor=new LocalAncientHeroLuckyBoxExecutor(assets,services.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>(),
+            services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalBattlePassExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor,clientDelegatedCombatEnabled:delegatedCombat);
         executor=new LocalFatigueItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),
@@ -353,7 +358,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalDungeonCardRewardCatalog? dungeonCards=null,LocalPlayerMailPolicy? mailPolicy=null,LocalDungeonPaidCardRewardCatalog? dungeonPaidCards=null,
     LocalCashAvatarCatalog? cashAvatars=null,LocalAwakeningMaterialDropCatalog? awakeningMaterials=null,
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
-    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,bool localGmCommands=false,LocalPvfRandomBoxCatalog? randomBoxes=null) : IHostedService
+    LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,bool localGmCommands=false,LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -418,6 +423,14 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             {
                 randomBoxes.Prepare(new uint[]{490708133}.Concat(commerce.TemplateIds).Concat(existingIds));
                 items!.RegisterGiftTemplates(randomBoxes.Templates);
+            }
+            if(ancientHeroLuckyBoxes is not null)
+            {
+                int luckyBoxCount=ancientHeroLuckyBoxes.Prepare(new uint[]{490708135}.Concat(commerce.TemplateIds).Concat(existingIds));
+                items!.RegisterGiftTemplates(ancientHeroLuckyBoxes.Templates);
+                foreach(var unavailable in ancientHeroLuckyBoxes.Unavailable)
+                    log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
+                log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
             int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds),items);
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
