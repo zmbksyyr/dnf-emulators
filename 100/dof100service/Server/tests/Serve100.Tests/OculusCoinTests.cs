@@ -12,6 +12,8 @@ namespace Serve100.Tests;
 
 internal static class OculusCoinTests
 {
+    private static readonly ImmutableDictionary<string,long> PotionCooldowns=new Dictionary<string,long>
+        {{"group:0",1_900_000_000_000},{"group:10",1_900_000_010_000},{"group:102",1_900_000_020_000}}.ToImmutableDictionary();
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Oculus shared revival quota personal coin debit exact replay retained scenes and formal elite bonus use one SQLite history",QuotaAndBonus);
@@ -88,7 +90,7 @@ internal static class OculusCoinTests
     }
     private static async Task QuotaAndBonus()
     {
-        await using(var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10))
+        await using(var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10,potionCooldowns:PotionCooldowns))
         {
             Freeze(f);f.MonotonicClock=new ManualClock();f.RevivalClock=()=>100000;await f.EnterOwner();await Ready(f);
             var admission=Run(f);var entry=(await Cold(f)).Assets.Receipts[LocalOculusEntryRules.RunKey(admission.RunId)];
@@ -96,10 +98,13 @@ internal static class OculusCoinTests
             for(byte used=1;used<=2;used++)
             {
                 await Die(f);var dead=await Capture(f);
+                Check.Equal(used==1?3:0,dead.Account.Selected!.Gameplay.PotionCooldowns.Count);
                 if(used==1){Check.Equal(LocalRevivalStatus.Rejected,(await Revive(f,2)).Result);await Unchanged(f,dead);}
                 var result=await Revive(f);Check.Equal(LocalRevivalStatus.Revived,result.Result);Check.True(result.Apply);
                 Check.Equal(dead.Account.Selected!.Revision+1,f.Account.Selected!.Revision);Check.True(Run(f).Death is null);
                 await CheckCoins(f,2,used,10-used);var replayed=await Capture(f);
+                Check.True(f.Account.Selected!.Gameplay.PotionCooldowns.IsEmpty);
+                Check.True((await Cold(f)).Account.Selected!.Gameplay.PotionCooldowns.IsEmpty);
                 Check.Equal(LocalRevivalStatus.Replay,(await Revive(f)).Result);await Unchanged(f,replayed);
             }
             await Die(f);var rejected=await Capture(f);Check.Equal(LocalRevivalStatus.Rejected,(await Revive(f)).Result);await Unchanged(f,rejected);
@@ -121,11 +126,12 @@ internal static class OculusCoinTests
             Check.True(LocalItemRules.SameReceipt(entry,(await Cold(f)).Assets.Receipts[entry.Key]));
             Check.Equal((ushort)30,f.Account.Selected!.Gameplay.Progression.Fatigue);
         }
-        await using(var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:0))
+        await using(var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:0,potionCooldowns:PotionCooldowns))
         {
             Freeze(f);f.MonotonicClock=new ManualClock();f.RevivalClock=()=>100000;await f.EnterOwner();await Ready(f,6);
             await CheckCoins(f,6,0,0);await Die(f);var prior=await Capture(f);
             Check.Equal(LocalRevivalStatus.Rejected,(await Revive(f)).Result);await Unchanged(f,prior);await CheckCoins(f,6,0,0);
+            Check.Equal(3,(await Cold(f)).Account.Selected!.Gameplay.PotionCooldowns.Count);
         }
         await using(var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10))
         {
@@ -159,7 +165,7 @@ internal static class OculusCoinTests
     {
         foreach(string fault in new[]{"prepare","commit"})
         {
-            await using var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10);
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10,potionCooldowns:PotionCooldowns);
             Freeze(f);f.MonotonicClock=new ManualClock();f.RevivalClock=()=>100000;await f.EnterOwner();await Ready(f);await Die(f);
             if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_oculus_coin_prepare BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'synthetic Oculus coin rollback'); END");
             else Sql(f.Database,"""
@@ -168,6 +174,7 @@ internal static class OculusCoinTests
                 CREATE TRIGGER reject_oculus_coin_commit AFTER UPDATE OF gameplay_json ON local_entry_characters BEGIN INSERT INTO oculus_coin_fault_child VALUES(999); END;
                 """);
             var prior=await Capture(f);
+            Check.Equal(3,prior.Account.Selected!.Gameplay.PotionCooldowns.Count);
             try
             {
                 Check.Equal(LocalRevivalStatus.Rejected,(await Revive(f)).Result);await Unchanged(f,prior);
@@ -175,6 +182,7 @@ internal static class OculusCoinTests
             }
             finally{Sql(f.Database,fault=="prepare"?"DROP TRIGGER reject_oculus_coin_prepare":"DROP TRIGGER reject_oculus_coin_commit");}
             Check.Equal(LocalRevivalStatus.Revived,(await Revive(f)).Result);await CheckCoins(f,2,1,9);
+            Check.True((await Cold(f)).Account.Selected!.Gameplay.PotionCooldowns.IsEmpty);
         }
     }
     private enum Fault { None,Before,After }
@@ -197,7 +205,7 @@ internal static class OculusCoinTests
     {
         foreach(var fault in new[]{Fault.Before,Fault.After})
         {
-            await using var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10);
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,sceneRooms:true,delegatedCombat:true,revivalCoins:10,potionCooldowns:PotionCooldowns);
             Freeze(f);f.MonotonicClock=new ManualClock();f.RevivalClock=()=>100000;var faults=new FaultStore(f.Store);f.RevivalStore=faults;
             await f.EnterOwner();await Ready(f);await Die(f);var prior=await Capture(f);faults.Calls=0;faults.Disposals=0;faults.Next=fault;
             Exception? observed=null;try{await Revive(f);}catch(Exception error){observed=error;}
@@ -208,6 +216,7 @@ internal static class OculusCoinTests
             var cold=await Cold(f);bool committed=fault==Fault.After;
             Check.Equal(committed?9L:10L,cold.Assets.Coin);Check.Equal(prior.Account.Selected!.Revision+(committed?1:0),cold.Account.Selected!.Revision);
             Check.Equal(committed?100U:0U,cold.Account.Selected!.Gameplay.Progression.Hp);
+            Check.Equal(committed?0:3,cold.Account.Selected.Gameplay.PotionCooldowns.Count);
             Check.Equal((ushort)30,cold.Account.Selected!.Gameplay.Progression.Fatigue);
             Check.Equal(prior.Assets.Receipts.Count+(committed?1:0),cold.Assets.Receipts.Count);
             string key=$"revive:{prior.Run.RunId:N}:{prior.Run.DeathCycle}";Check.Equal(committed,cold.Assets.Receipts.ContainsKey(key));
@@ -271,8 +280,8 @@ internal static class OculusCoinTests
         {
             await client.Request(40,new byte[6]);SuccessfulRevival(await client.Request(41,[1,0]),checked((uint)(10-used)),2,used);
             await CheckCoins(f,2,used,10-used);var prior=await Capture(f);
-            var replay=await client.Request(41,[1,0]);Check.Bytes([1,1,0,0],Only(replay,1,41).Body);
-            foreach(var projection in replay.Where(frame=>frame.Opcode==1771))Check.Bytes(State(2,used),projection.Body);
+            var replay=await client.Request(41,[1,0]);Check.Equal(1,replay.Count);
+            Check.Bytes([0,0,0],Only(replay,1,41).Body);
             await Unchanged(f,prior);
         }
         await client.Request(40,new byte[6]);var rejected=await Capture(f);var refused=await client.Request(41,[1,0]);

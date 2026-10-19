@@ -91,9 +91,13 @@ public static class LocalRevivalModule
         if(outcome.Result==LocalRevivalStatus.Rejected)
         {if(opcode==41)await Reply(41,LocalRevivalPackets.Rejected());else throw new ProtocolException(outcome.Reason??"Dungeon action rejected");return;}
         if(outcome.Result==LocalRevivalStatus.Ignored)return;
+        // N32 revival also clears native potion cooldowns. A duplicate C41
+        // must not repeat that side effect after the player has used a potion.
+        if(outcome.Result==LocalRevivalStatus.Replay&&opcode==41)
+        {await Reply(41,LocalRevivalPackets.Rejected());return;}
         var character=outcome.Account.Selected!;
         if(outcome.Result==LocalRevivalStatus.Dead)await Notice(32,LocalRevivalPackets.State(character.Id,false));
-        else if(outcome.Result==LocalRevivalStatus.Revived || outcome.Result==LocalRevivalStatus.Replay&&opcode==41)
+        else if(outcome.Result==LocalRevivalStatus.Revived)
         {
             await Reply(41,LocalRevivalPackets.Accepted(character.Id));
             await Notice(32,LocalRevivalPackets.State(character.Id,true));

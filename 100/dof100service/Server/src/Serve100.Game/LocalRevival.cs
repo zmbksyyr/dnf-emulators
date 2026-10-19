@@ -167,7 +167,12 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};break;
         }
         var nextCharacter=character with {Revision=checked(character.Revision+1),State=status==LocalRevivalStatus.Returned?(byte)0:character.State,
-            Gameplay=character.Gameplay with {Progression=progression}};
+            Gameplay=character.Gameplay with {Progression=progression,
+                // Every currently admitted potion omits cooltime maintenance;
+                // its native default is 0/0/0. N32 state1 invokes maintenance1.
+                // Clear only with the committed revival, never a death report,
+                // refused/replayed revive, or an unproved town/floor event.
+                PotionCooldowns=status==LocalRevivalStatus.Revived?ImmutableDictionary<string,long>.Empty:character.Gameplay.PotionCooldowns}};
         var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
         var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId):null;
         try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}

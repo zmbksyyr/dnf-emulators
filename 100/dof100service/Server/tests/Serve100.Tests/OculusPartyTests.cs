@@ -384,7 +384,8 @@ internal static partial class OculusPartyTests
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null,
-            bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false)
+            bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
+            ImmutableDictionary<string,long>? potionCooldowns=null)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -394,7 +395,8 @@ internal static partial class OculusPartyTests
             {list.Commit();account=list.Proposed;}
             var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with
             {Gameplay=new([],new(0,321,12,0,fatigue,156,20261018,100,80),
-                LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(12167,1)},true)};
+                LocalQuestState.Empty with {Cleared=LocalQuestState.Empty.Cleared.Add(12167,1)},true)
+                {PotionCooldowns=potionCooldowns??ImmutableDictionary<string,long>.Empty}};
             using(var create=await store.PrepareCreateAsync(account,"OculusTcp",template,1,default)){create.Commit();account=create.Proposed;}
             Check.Equal((ushort)1,account.Characters.Single().Id);
             await store.ReleaseOwnerAsync(account.OwnerGuid,default);

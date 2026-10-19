@@ -45,6 +45,7 @@ internal static class PotionTests
         yield return("Potion PVF flat percent mixed duration group0 and unsupported effect grammar",Resources);
         yield return("Potion independent command44 success and failure vectors and malformed inputs",Protocol);
         yield return("Potion SQLite recovery debit shared cooldown exact deadline replay reconnect and restart",Lifecycle);
+        yield return("Potion committed revival resets cooldown once and duplicate revival preserves the next use",RevivalCooldown);
         yield return("Potion scene source identity expiry cancellation and SQL rollback keep all facts",Guards);
         yield return("Potion dungeon permission rejects town other mode unloaded scene and preserves cooldown through SQLite rollback and reconnect",DungeonScope);
         yield return("Oculus six exact native stat potions preserve raw values self duration and closed acquisition permissions",OculusStatResources);
@@ -65,6 +66,7 @@ internal static class PotionTests
             Text().Replace("180 1000","180 -1"),Text().Replace("myself","party"),Text().Replace("`+` 180","`%` 101"),
             Text()+"[cool time]\n1\n",Text()+"[action type]\n`[level up]`\n[/action type]\n",
             Text()+"[hp recovery]\n`+` 1 0 `myself`\n",Text().Replace("10000\n","-1\n"),
+            Text()+"[cooltime maintenance]\n0 0 0\n",Text()+"[cooltime maintenance]\n1 1 1\n",
             Text().Replace("[cooltime group]\n0","[cooltime group]\n"),Text().Replace("[minimum level]\n1","[minimum level]\n0"),
             Text().Replace("[hp recovery]\n`+` 180 1000 `myself`\n","")})
             Check.Throws<InvalidDataException>(()=>LocalPvfPotionCatalog.Parse(Template(10),invalid));
@@ -247,6 +249,36 @@ internal static class PotionTests
         }
         public async Task Unchanged(string facts,LocalAssetsSnapshot before)
         {Check.Equal(facts,F.Facts());Check.True(LocalItemRules.SameAssets(before,await F.Store.ReadAssetsAsync(F.Account,default)));}
+    }
+    private static async Task RevivalCooldown()
+    {
+        var f=await Fixture.Create();await f.Apply(LocalPotionStatus.Used);
+        using(var seed=await f.F.Store.PrepareGameplayChangeAsync(f.F.Account,f.F.Assets,f.F.Account.Selected!,f.F.Assets with {Coin=2},default))
+        {seed.Commit();f.F.Account=seed.ProposedAccount;f.F.Assets=seed.ProposedAssets;}
+        var account=f.F.Account;var room=new LocalDungeonRoom(0,0,1,[]);
+        f.Run=new(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,1,[],new(1,1,0,0,0,room))
+            {RunId=Guid.NewGuid(),Room=room,InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var executor=new LocalRevivalExecutor(f.F.Store,new FoundationExecutor(),()=>1000);
+        async Task<LocalRevivalOutcome> Revive(SessionCommand command)
+        {
+            var effect=await executor.ExecuteAsync(command,f.Context(),default);using var prepared=effect.Prepared;
+            var outcome=(LocalRevivalOutcome)(prepared is null?effect:prepared.Commit()??prepared.Success).Outcome!;
+            foreach(var state in outcome.StateChanges)switch(state)
+            {case LocalAccountSnapshot a:f.F.Account=a;break;case LocalAssetsSnapshot a:f.F.Assets=a;break;case LocalDungeonState r:f.Run=r;break;}
+            return outcome;
+        }
+        Check.Equal(LocalRevivalStatus.Dead,(await Revive(new LocalPlayerDeathCommand(0,0,0))).Result);
+        Check.Equal(1_010_000L,f.F.Account.Selected!.Gameplay.PotionCooldowns["group:0"]);
+        Check.Equal(LocalRevivalStatus.Rejected,(await Revive(new LocalCoinRevivalCommand(checked((ushort)(account.Selected.Id+1))))).Result);
+        Check.Equal(1_010_000L,f.F.Account.Selected.Gameplay.PotionCooldowns["group:0"]);
+        Check.Equal(LocalRevivalStatus.Revived,(await Revive(new LocalCoinRevivalCommand(account.Selected.Id))).Result);
+        Check.True(f.F.Account.Selected!.Gameplay.PotionCooldowns.IsEmpty);Check.Equal(1L,f.F.Assets.Coin);
+        await f.Apply(LocalPotionStatus.Used,f.Request(10,322));
+        var assets=f.F.Assets;string facts=f.F.Facts();
+        Check.Equal(LocalRevivalStatus.Replay,(await Revive(new LocalCoinRevivalCommand(account.Selected.Id))).Result);
+        await f.Unchanged(facts,assets);Check.Equal(1_010_000L,f.F.Account.Selected.Gameplay.PotionCooldowns["group:0"]);
+        await f.F.Reconnect(Guid.NewGuid());f.Run=null;f.Replay=null;
+        await f.Apply(LocalPotionStatus.Rejected,f.Request(10,323));
     }
     private static async Task Lifecycle()
     {
