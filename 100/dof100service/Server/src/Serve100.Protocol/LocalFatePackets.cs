@@ -79,9 +79,11 @@ public static class LocalFatePackets
     public static byte[] EventVisibility108()=>EventVisibility108(new ushort[]{EventId});
     public static byte[] EventVisibility108(IReadOnlyList<ushort> activeEvents,uint? battlePassEndsAt=null)
     {
-        if(activeEvents.Count is <1 or >2 || activeEvents.Distinct().Count()!=activeEvents.Count
-            || activeEvents.Any(id=>id is not (EventId or 2520)))
-            throw new ProtocolException("Only verified Destiny2 and BattlePass visibility entries are registered");
+        if(activeEvents.Count is <1 or >3 || activeEvents.Distinct().Count()!=activeEvents.Count
+            || activeEvents.Any(id=>id is not (EventId or 2520 or 2554)))
+            throw new ProtocolException("Only verified Destiny2, BattlePass and ancient relic visibility entries are registered");
+        // AF044 038428A0 reads the relic PVF usable event and checks the
+        // same event map through037B8E50. Event2554 needs no detail/extra tail.
         // AF044 037BCECF reads U16 count, 037BCF30 repeats the event row.
         // 00669E70 checks event2520 before opening BattlePass. Visibility alone
         // supplies no account entitlement. Extras belong after the entire list.

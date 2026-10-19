@@ -1,0 +1,104 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalAncientHeroLuckyBoxModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner)
+    {
+        foreach(var route in inner)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:1715}
+                ?new(route.Key,new GaugeProjectionHandler(route.Value)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1829),new OpenHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1830),new FinishHandler());
+    }
+
+    private sealed class OpenHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var request=LocalAncientHeroLuckyBoxPackets.ReadOpen(packet.Body);
+            var effect=await context.Session.SubmitAsync(new LocalAncientHeroLuckyBoxOpenCommand(packet.Sequence,request.Mode,
+                request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex),token);
+            var outcome=effect.Outcome as LocalAncientHeroLuckyBoxOutcome
+                ??throw new ProtocolException("Ancient hero lucky-box owner omitted its outcome");
+            if(outcome.Result==LocalAncientHeroLuckyBoxStatus.LeaseLost)
+                throw new ProtocolException("Ancient hero lucky-box account owner is retired");
+            var frames=new List<byte[]>();
+            void Add(byte cls,ushort opcode,byte[] body)=>frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,cls,opcode,packet.Sequence,body));
+            if(outcome.Assets is {} assets)
+            {
+                // ACK1829 reads the source count from inventory while updating the UI.
+                // Publish committed absolute inventories first; no local grant is inferred.
+                Add(0,13,LocalAssetsModule.BagPacket(assets));
+                Add(0,13,LocalAssetsModule.CommonInventoryPacket(assets));
+                if(assets.Items.Any(row=>row.Location==7))
+                    Add(0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
+            }
+            bool opened=outcome.Result==LocalAncientHeroLuckyBoxStatus.Opened;
+            Add(1,1829,opened?LocalAncientHeroLuckyBoxPackets.Opened(request.Mode,request.SelectedBoxIndex,
+                checked((int)outcome.Assets!.TreasureGauge),outcome.Results.Select(row=>new LocalAncientHeroLuckyBoxReward(
+                    row.BoxType,row.ResultGrade,row.TemplateId,row.Count,row.LimitedTemplateId,row.LimitedCount)).ToArray())
+                :LocalAncientHeroLuckyBoxPackets.Rejected());
+            if(outcome.Assets is {} projected)
+                Add(0,1987,LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)projected.TreasureGauge)));
+            if(!opened)Add(0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(Failure(outcome.Reason)));
+            foreach(var frame in frames)await context.SendAsync(frame,token);
+            await context.RecordResultAsync("LocalAncientHeroLuckyBox"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+            {request.Mode,request.SourceSlot,request.SourceTemplateId,request.SelectedBoxIndex,outcome.Reason,
+                TreasureGauge=outcome.Assets?.TreasureGauge,ClientUI="NOT_OBSERVED"}));
+            return new("LocalAncientHeroLuckyBox"+outcome.Result,outcome.Reason);
+        }
+    }
+
+    private sealed class FinishHandler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            _=LocalAncientHeroLuckyBoxPackets.ReadFinish(packet.Body);
+            //1830 is the client's animation completion, never a second asset transaction.
+            var effect=await context.Session.SubmitAsync(new LocalHeartbeatCommand(),token);
+            if(effect.Outcome is not LocalEntryOutcome {Status:LocalEntryStatus.Heartbeat})
+                throw new ProtocolException("Ancient hero lucky-box finish from retired account");
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1830,packet.Sequence,
+                LocalAncientHeroLuckyBoxPackets.Finished()),token);
+            return new("LocalAncientHeroLuckyBoxFinished");
+        }
+    }
+
+    private sealed class GaugeProjectionHandler(IFrameHandler inner):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+            var run=context.Session.Snapshot.Get<LocalDungeonState>();
+            if(result.Outcome=="LocalPing"&&account is {Phase:LocalEntryPhase.TownReady,Selected:{}}
+                &&LocalEntryRules.Owns(account,context.Session.Id)&&assets?.Current(account)==true
+                &&!(run?.Current(account)==true&&run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready))
+                // N1987 safely ignores absent UI2066. Existing10-second heartbeats
+                // restore an opened window without adding timers or client changes.
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,1987,packet.Sequence,
+                    LocalAncientHeroLuckyBoxPackets.TreasureGauge(checked((int)assets.TreasureGauge))),token);
+            return result;
+        }
+    }
+
+    internal static string Failure(string? reason)=>"圣者遗物箱开启失败："+(reason switch
+    {
+        "Asset destination category is full"=>"物品栏对应分类空间不足，请整理背包后再开启。",
+        "Carried inventory weight would exceed the character limit"=>"获得奖励后会超过角色负重上限。",
+        "Complete lucky-box resources are unavailable"=>"圣者遗物箱奖池或奖励配置尚未准备完整。",
+        "Lucky-box opening requires Seria's resource-backed room"=>"请在赛丽亚房间开启。",
+        "Lucky-box source identity, quantity, expiry or qualification is unavailable"=>"箱子的数量、期限或使用资格不符合要求。",
+        "Lucky-box source is absent"=>"背包中没有对应的圣者遗物箱。",
+        "Lucky-box account gauge exceeds the PVF maximum"=>"账号宝物能量超出配置范围，请联系服主处理。",
+        "Lucky-box source, mode or selected index is invalid"=>"箱子来源、开启方式或所选位置不正确。",
+        "Commit rolled back"=>"保存失败，本次开启已回滚。",
+        null or ""=>"服务端未提供具体原因。",
+        // Business reasons only, never exception stacks, private paths or packet prefixes.
+        _=>new string(reason.Take(160).Select(c=>char.IsControl(c)?' ':c).ToArray())
+    });
+}

@@ -34,6 +34,7 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public uint RelativeLifetimeSeconds { get; init; }
     public bool DailyDeletion { get; init; }
     public byte? WeeklyDeletionDay { get; init; }
+    public bool FatigueTimeMonthlyDeletion { get; init; }
 }
 public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte Reinforcement=0,byte Forge=0,
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
@@ -82,6 +83,7 @@ public static class LocalItemRules
         && (!t.InitialSealed || t.PvfGiftItem && t.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
         && (t.RelativeLifetimeSeconds==0 || t.PvfGiftItem && t.RelativeLifetimeSeconds<=int.MaxValue)
         && (!t.DailyDeletion || t.PvfGiftItem)
+        && (!t.FatigueTimeMonthlyDeletion || t.PvfGiftItem && t.Kind==LocalItemKind.Stackable && !t.DailyDeletion && t.WeeklyDeletionDay is null)
         && (t.WeeklyDeletionDay is null || t.PvfGiftItem && t.WeeklyDeletionDay<=6)
         && (t.CashPackage || t.CashPackageReward || t.PvfGiftItem || t.ResourceExpiration is null)
         && t.WeaponQualification is {Valid:true} && (t.Kind==LocalItemKind.Weapon || t.WeaponQualification.Jobs.IsEmpty)
@@ -176,7 +178,7 @@ public static class LocalItemRules
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
-        && SameCashPurchases(a,b) && a.Premium==b.Premium
+        && SameCashPurchases(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
@@ -206,7 +208,7 @@ public static class LocalItemRules
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
         && (row.Template.CashPackage || row.Template.CashPackageReward || row.Template.PvfGiftItem
-            ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null
+            ? (row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null || row.Template.FatigueTimeMonthlyDeletion
                 ? row.Attributes.ExpiresAt is >0 and <=int.MaxValue && (row.Template.ResourceExpiration is null || row.Attributes.ExpiresAt<=row.Template.ResourceExpiration)
                 : row.Attributes.ExpiresAt==row.Template.ResourceExpiration)
                 && (row.Template.ResourceExpiration is >0 and <=int.MaxValue || row.Template.PvfGiftItem && row.Template.ResourceExpiration is null)

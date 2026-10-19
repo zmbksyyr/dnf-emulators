@@ -22,7 +22,7 @@ internal static class FateProtocolTests
         yield return("Fate list44 uses launcher119 while ground40 retains native153",EquipmentRows);
         yield return("Fate layered scene retains actor21 and object21 rows with native mode11",LayeredScene);
         yield return("Fate native NPC town21/24 preserve destination identity and previous area width",NpcTown);
-        yield return("Fate event108 projects only the native NPC visibility entry",EventVisibility);
+        yield return("Fate event108 preserves rows and one extras tail for BattlePass visibility",EventVisibility);
         yield return("Fate native9/reference16 empty reports preserve bodies and emit complete ACK18 success/failure",EmptyConsumption);
     }
     private static Task StateAndAuthorization()
@@ -374,6 +374,19 @@ internal static class FateProtocolTests
         // zero-length DSTRs/detail flag/extras count. No optional detail tail.
         byte[] expected=Convert.FromHexString("01004B10"+"00000000"+"00000000"+"00000000"+"00"+"00");
         Check.Equal(18,expected.Length);Check.Bytes(expected,LocalFatePackets.EventVisibility108());
+        byte[] both=Convert.FromHexString("0200"+"4B1000000000000000000000000000"+"D80900000000000000000000000000"+"00");
+        Check.Equal(33,both.Length);
+        Check.Bytes(both,LocalFatePackets.EventVisibility108(new ushort[]{4171,2520}));
+        byte[] withRelic=Convert.FromHexString("0300"+"4B1000000000000000000000000000"+"D80900000000000000000000000000"+"FA0900000000000000000000000000"+"00");
+        Check.Equal(48,withRelic.Length);
+        Check.Bytes(withRelic,LocalFatePackets.EventVisibility108(Serve100.Game.LocalServerActivities.Current));
+        // The unrelated BattlePass expiry extra remains after all three rows.
+        var timed=LocalFatePackets.EventVisibility108(Serve100.Game.LocalServerActivities.Current,1900000000);
+        Check.Bytes(withRelic[..^1],timed[..47]);Check.Equal((byte)1,timed[47]);
+        Check.Bytes(Convert.FromHexString("D80900B33F71"),timed[48..54]);Check.Equal(98,timed.Length);
+        Check.Throws<ProtocolException>(()=>LocalFatePackets.EventVisibility108(new ushort[]{4171,4171}));
+        Check.Throws<ProtocolException>(()=>LocalFatePackets.EventVisibility108(new ushort[]{4171,266}));
+        Check.Throws<ProtocolException>(()=>LocalFatePackets.EventVisibility108(Array.Empty<ushort>()));
         return Task.CompletedTask;
     }
     private static Task EmptyConsumption()

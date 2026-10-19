@@ -85,7 +85,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
         =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
         {
-            PvfGiftItem=false,ResourceExpiration=null,RelativeLifetimeSeconds=0,DailyDeletion=false,WeeklyDeletionDay=null,InitialSealed=false
+            PvfGiftItem=false,ResourceExpiration=null,RelativeLifetimeSeconds=0,DailyDeletion=false,WeeklyDeletionDay=null,FatigueTimeMonthlyDeletion=false,InitialSealed=false
         }==existing;
     public LocalMagicSealDefinition? GetMagicSeal(uint template)=>_magicSeal.GetMagicSeal(template);
     public IEnumerable<uint> PreparedTemplateIds=>_templates.Keys;
@@ -98,7 +98,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"active status recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"stat change").Length!=0)
-            &&Regex.IsMatch(definition,@"(?im)^\[(daily delete item|weekly delete item|usable period|expiration date)\][ \t]*$"))
+            &&Regex.IsMatch(definition,@"(?im)^\[(daily delete item|weekly delete item|fatiguetime monthly delete|usable period|expiration date)\][ \t]*$"))
             throw new InvalidDataException("Recovery item requires complete lifetime acquisition metadata");
         if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))
             return LocalPvfCashDisguiseTemplates.Parse(id,definition,hash);

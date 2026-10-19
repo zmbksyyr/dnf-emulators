@@ -18,6 +18,15 @@ public static class LocalPvfGiftItemTemplates
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
         bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
+        bool reinforcementTicket=!equipment&&script.Section("stackable type")=="`[etc]` 1"
+            &&(script.Fields.Any(f=>f.Name=="equipment reinforcement ticket")||script.Fields.Any(f=>f.Name=="equipment amplify reinforcement ticket"));
+        if(reinforcementTicket)
+        {
+            var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
+            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+100\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+                ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
+                throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
+        }
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
         bool calendar=script.Fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)daily delete|weekly delete|monthly delete"));
         string attach=script.Section("attach type");bool sealedItem=attach=="`[sealing]`" || equipment && attach=="`[sealing trade]`";
@@ -41,10 +50,11 @@ public static class LocalPvfGiftItemTemplates
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        // Their use effects remain outside this acquisition path.
         bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
-        bool keyedRandomBox=!equipment&&battlePassSource&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
-        bool ancientLuckyBox=!equipment&&battlePassSource&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
+        // Their use effects remain outside this acquisition path.
+        // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
+        bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
+        bool ancientLuckyBox=!equipment&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
         var couponMatch=Regex.Match(stackableType,@"^`\[coupon\]`\s+([1-9]\d*)\s+0$");
         bool couponSource=couponMatch.Success&&int.TryParse(couponMatch.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _);
         // Native kind9 uses the ordinary stackable constructor (039E8050 ->03B038E0).
@@ -64,7 +74,7 @@ public static class LocalPvfGiftItemTemplates
         foreach(var field in script.Fields.Where(f=>!f.Name.StartsWith('/')))
             if(Regex.IsMatch(field.Name,@"(?i)trade limit|spend trade|expiry|expiration|daily delete|weekly delete|monthly delete|create date|packagable|avatar|creature|artifact|socket|seal count")
                 && field.Name!="expiration date" && field.Name is not ("avatar" or "creature" or "special avatar"
-                    or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item")
+                    or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item" or "fatiguetime monthly delete")
                 && !(emblem && field.Name=="avatar emblem target type")
                 && !(avatarSource && field.Name is "avatar gift type" or "avatar select ability change" or "use only with period avatar")
                 && !((feed||creatureConsumable) && field.Name=="creature minimum level")
@@ -80,6 +90,9 @@ public static class LocalPvfGiftItemTemplates
         if(lifetime==0 && script.Fields.Any(f=>f.Name=="usable period" && f.Value.Length==0))
             throw new InvalidDataException("Gift relative lifetime is empty");
         bool daily=false;byte? weekly=null;
+        bool monthly=script.Fields.Any(f=>f.Name=="fatiguetime monthly delete");
+        if(monthly&&(equipment||script.Fields.Count(f=>f.Name=="fatiguetime monthly delete")!=1||script.Section("fatiguetime monthly delete").Length!=0))
+            throw new InvalidDataException("Monthly deletion requires the exact empty stackable marker");
         if(script.Fields.Any(f=>f.Name=="daily delete item"))
         {
             if(script.Section("daily delete item")!="1")throw new InvalidDataException("Gift daily deletion mode is unsupported");
@@ -88,6 +101,7 @@ public static class LocalPvfGiftItemTemplates
         if(script.Fields.Any(f=>f.Name=="weekly delete item"))
             weekly=LocalPvfDeletionCalendar.Weekly(script.Section("weekly delete item"));
         if(daily && weekly is not null)throw new InvalidDataException("Gift combines daily and weekly deletion calendars");
+        if(monthly&&(daily||weekly is not null))throw new InvalidDataException("Gift combines incompatible monthly deletion calendars");
         LocalItemTemplate result;
         if(equipment)
         {
@@ -106,7 +120,7 @@ public static class LocalPvfGiftItemTemplates
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
-                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox
+                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -142,8 +156,15 @@ public static class LocalPvfGiftItemTemplates
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
         if(feed||creatureConsumable)result=result with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271};
+        if(script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
+        {
+            if(equipment||script.Section("stackable type")!="`[material]` 0"||script.Section("attach type")!="`[account]`"
+                ||script.Fields.Count(f=>f.Name=="stack in account common item inventory")!=1||script.Section("stack in account common item inventory").Length!=0)
+                throw new InvalidDataException("Account common reward requires its complete native material marker");
+            result=result with {AccountCommonInventory=true};
+        }
         result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
-            DailyDeletion=daily,WeeklyDeletionDay=weekly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
+            DailyDeletion=daily,WeeklyDeletionDay=weekly,FatigueTimeMonthlyDeletion=monthly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");
         return result;
     }

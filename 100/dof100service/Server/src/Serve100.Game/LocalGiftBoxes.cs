@@ -208,6 +208,15 @@ public static partial class LocalGiftBoxRules
             }
             expires=expires is {} absolute?Math.Min(absolute,reset.ToUnixTimeSeconds()):reset.ToUnixTimeSeconds();
         }
+        if(template.FatigueTimeMonthlyDeletion)
+        {
+            // Matched PVF [fatiguetime monthly delete]: even a grant on day1
+            // before06:00 expires that morning (490709560's explicit explanation).
+            var local=now.ToOffset(TimeSpan.FromHours(8));
+            var reset=new DateTimeOffset(local.Year,local.Month,1,6,0,0,local.Offset);
+            if(reset<=local)reset=reset.AddMonths(1);
+            expires=expires is {} absolute?Math.Min(absolute,reset.ToUnixTimeSeconds()):reset.ToUnixTimeSeconds();
+        }
         if(expires is {} deadline && (deadline<=now.ToUnixTimeSeconds() || deadline>int.MaxValue))
             throw new InvalidDataException("Gift lifetime exceeds the native expiration range");
         if(expires is {} expiry)BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(56),checked((int)expiry));
