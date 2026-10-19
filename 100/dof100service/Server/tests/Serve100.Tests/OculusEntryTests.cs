@@ -11,6 +11,8 @@ internal static partial class OculusEntryTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in CountdownCases())yield return test;
+        yield return("Oculus audited offline daily credit preserves admission proofs rewards bindings and next native entry limits",OfflineCreditRoundTrip);
+        yield return("Oculus offline credit rejects duplicate source stale periods tampered admission and malformed maintenance facts",OfflineCreditRejected);
         yield return("Oculus C16 SQLite entry atomically saves fatigue shared counters and three receipts before loading replay and cold read",AdmissionAndReplay);
         yield return("Oculus C16 shared guide single day06 Thursday06 limits survive reconnect and clock rollback",PeriodBoundaries);
         yield return("Oculus C16 discarded prepare SQL ABORT and actual deferred COMMIT failure preserve every prior fact",Rollback);

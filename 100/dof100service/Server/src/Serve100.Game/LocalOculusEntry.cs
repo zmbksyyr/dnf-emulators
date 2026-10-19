@@ -27,7 +27,7 @@ public sealed record LocalOculusEntryEndPlan(LocalAssetsSnapshot Assets,LocalOcu
 
 /// <summary>Adopted official shared-entry policy with the current PVF limits.
 /// Run/day/week proofs and fatigue are planned for one existing asset transaction.</summary>
-public static class LocalOculusEntryRules
+public static partial class LocalOculusEntryRules
 {
     public const string Policy="OfficialSharedOculusEntryCnSchedule/v2";
     private const string LegacyPolicy="OfficialSharedOculusEntryCnSchedule/v1";
@@ -144,6 +144,8 @@ public static class LocalOculusEntryRules
     {
         public Dictionary<Guid,Source> Sources {get;}=[];
         public Dictionary<Guid,LocalOculusEntryEndReceipt> Ends {get;}=[];
+        public HashSet<Guid> DailyCredits {get;}=[];
+        public HashSet<Guid> WeeklyCredits {get;}=[];
         public Dictionary<long,long> DayTickets {get;}=[];
         public Dictionary<long,long> WeekTickets {get;}=[];
         public Dictionary<long,byte> Days {get;}=[];
@@ -169,12 +171,15 @@ public static class LocalOculusEntryRules
         var markers=new HashSet<string>(StringComparer.Ordinal);
         long revision=0;bool version2=false;
         foreach(var pair in assets.Receipts.Where(pair=>pair.Key.StartsWith(RunPrefix,StringComparison.Ordinal)
-            ||pair.Key.StartsWith(EndPrefix,StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
+            ||pair.Key.StartsWith(EndPrefix,StringComparison.Ordinal)
+            ||pair.Key.StartsWith(CreditPrefix,StringComparison.Ordinal)).OrderBy(pair=>pair.Value.Revision))
         {
             var receipt=pair.Value;
             if(receipt.Key!=pair.Key||receipt.Revision<=revision||receipt.Revision>assets.Revision||!receipt.Grants.IsEmpty)
                 throw new InvalidDataException("Oculus ledger facts lack distinct jointly committed revisions");
             revision=receipt.Revision;
+            if(pair.Key.StartsWith(CreditPrefix,StringComparison.Ordinal))
+            {ApplyCredit(ledger,assets,receipt);version2=true;continue;}
             if(pair.Key.StartsWith(EndPrefix,StringComparison.Ordinal))
             {
                 var end=Parse<LocalOculusEntryEndReceipt>(receipt.Input);
@@ -192,7 +197,8 @@ public static class LocalOculusEntryRules
                 LocalOculusRitualRules.ValidateProof(end.Proof);
                 if(end.Reason==LocalOculusEntryEndReason.Timeout)
                 {
-                    if(!end.Proof.Expired)throw new InvalidDataException("Oculus timeout proof has remaining ritual time");
+                    if(!end.Proof.Expired||ledger.DailyCredits.Contains(end.RunId)||ledger.WeeklyCredits.Contains(end.RunId))
+                        throw new InvalidDataException("Oculus timeout proof is unexpired or its allowance was already restored");
                     ledger.Release(source.Entry);
                 }
                 ledger.Ends.Add(end.RunId,end);ledger.LatestDay=end.Day;ledger.LatestWeek=end.Week;version2=true;
