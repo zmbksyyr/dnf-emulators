@@ -34,11 +34,15 @@ internal static class LocalPvfCashOrdinaryCatalog
                 uint Number(int field)=>uint.TryParse(row.Groups[field].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint value)
                     ?value:throw new InvalidDataException("Ordinary cash value exceeds its range");
                 uint sku=Number(1),id=Number(2),count=Number(3),price=Number(6);
+                // Only this verified account-once family is admitted. Other row buy
+                // codes can own event/returning-user gates and remain unsupported.
+                bool capsule=section=="creature"&&id==2683241&&Number(8)==70052&&Number(7)==0&&count==1
+                    &&!mileage.Contains(sku)&&!returning.Contains(sku)&&!returning.Contains(Number(8));
                 if(sku is 0 or uint.MaxValue||!seen.Add(sku))throw new InvalidDataException("Ordinary cash SKU is invalid or duplicated");
                 if(existing.Contains(sku))continue;
                 var originalPrices=Enumerable.Range(0,discounts.Length/2).Where(i=>discounts[i*2]==sku).ToArray();
                 if(id is 0 or uint.MaxValue||count is 0 or >ushort.MaxValue||price is 0 or >int.MaxValue
-                    ||Number(4)!=0||Number(5)!=0||Number(7)>2||Number(8)!=0
+                    ||Number(4)!=0||Number(5)!=0||Number(7)>2||Number(8)!=0&&!capsule
                     ||points.Contains(id)||bonuses.Contains(sku)
                     ||Enumerable.Range(0,restrictions.Length/5).Any(i=>restrictions[i*5+1]==sku)
                     ||originalPrices.Length>1||originalPrices.Any(i=>discounts[i*2+1]<price||discounts[i*2+1]>int.MaxValue)
@@ -49,11 +53,12 @@ internal static class LocalPvfCashOrdinaryCatalog
                 try
                 {
                     var script=new GiftResourceScript(text);string type=script.Section("stackable type");
+                    if(capsule&&type!="`[etc]` 0")continue;
                     bool avatarSource=LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
                     bool actionSource=LocalPvfActionSourceAcquisition.RequireMetadata(script);
                     if(actionSource&&(nonstackable.Contains(sku)||nonstackable.Contains(id)||mileage.Contains(sku)||returning.Contains(sku)))continue;
                     if(section is "item mod or ext" or "premium" && !avatarSource&&!actionSource)continue;
-                    bool ordinary=section=="creature"?type is "`[feed]` 1" or "`[creature]` 1"
+                    bool ordinary=section=="creature"?(type is "`[feed]` 1" or "`[creature]` 1"||capsule&&type=="`[etc]` 0")
                         :type is "`[etc]` 0" or "`[material]` 0" or "`[material]` 1" or "`[waste]` 0"
                             or "`[town and dungeon]` 0" or "`[equipment effect]` 0" || avatarSource||actionSource;
                     if(!ordinary)continue;
@@ -70,7 +75,8 @@ internal static class LocalPvfCashOrdinaryCatalog
                 gifts.Prepare([id]);
                 if(!gifts.Templates.TryGetValue(id,out var prepared)||!LocalItemRules.SameBoxSourceTemplate(template,prepared))
                     throw new InvalidDataException("Prepared ordinary cash source differs from its complete acquisition template");
-                yield return new(sku,id,count,price);
+                yield return capsule?new(sku,id,count,price){AccountRestriction=Number(8),AccountLimit=1,AccountPeriod=LocalCashPurchasePeriod.Lifetime}
+                    :new(sku,id,count,price);
             }
         }
     }

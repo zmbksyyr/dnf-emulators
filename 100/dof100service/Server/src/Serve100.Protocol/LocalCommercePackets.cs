@@ -25,6 +25,15 @@ public sealed record LocalGiftBoxUseRequest(ushort Slot,uint OpenCount,byte Cate
 /// <summary>Serve100 fd59e68 matched100 consumer grammar; inventory119 is not ACK21's native153.</summary>
 public static class LocalCommercePackets
 {
+    // N68 / matched 034245B0. Append preserves other modules' purchase histories.
+    public static byte[] PurchasedCodes(IReadOnlyList<uint> codes)
+    {
+        if(codes.Count is <1 or >4096||codes.Distinct().Count()!=codes.Count||codes.Any(code=>code is 0 or >int.MaxValue))
+            throw new ProtocolException("Invalid cash purchased codes");
+        var writer=new PacketWriter().U8(0).U16(checked((ushort)codes.Count));
+        foreach(uint code in codes)writer.U32(code);
+        return writer.Bytes();
+    }
     public static LocalGiftBoxUseRequest ReadGiftBoxUse(ReadOnlySpan<byte> body)
     {
         if(body.Length<6 || body.Length>2305)throw new ProtocolException("Gift use length is invalid");

@@ -86,7 +86,9 @@ public static class LocalCashCartRules
             if(cashOffer.AccountRestriction!=0)
             {
                 if(cashOffer.AccountRestriction>int.MaxValue || cashOffer.AccountLimit is 0 or >byte.MaxValue
-                    ||cashOffer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly))
+                    ||(cashOffer.AccountPeriod==LocalCashPurchasePeriod.Lifetime
+                        ?cashOffer.AccountLimit!=1||!catalog.AccountPurchaseCodes.Contains(cashOffer.AccountRestriction)
+                        :cashOffer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)))
                     throw new InvalidDataException("Cash account restriction definition is invalid");
                 var previousPurchase=purchases.GetValueOrDefault(cashOffer.AccountRestriction);
                 var window=LocalCashPurchaseLimits.Resolve(cashOffer.AccountPeriod,purchaseTime,previousPurchase);

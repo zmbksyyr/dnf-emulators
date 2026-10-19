@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using Serve100.Game;
 using Serve100.Protocol;
 
@@ -9,9 +10,15 @@ public static class LocalCommerceModule
 {
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithCatalog(
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalCommerceCatalog catalog)
-        =>routes.Select(route=>new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new CatalogHandler(route.Value,catalog,
-            route.Key is {Transport:TransportKind.Game,Class:1,Opcode:120 or 143 or 64})));
-    private sealed class CatalogHandler(IFrameHandler inner,ILocalCommerceCatalog catalog,bool reportUnknown) : IFrameHandler
+    {
+        var projections=new ConditionalWeakTable<GameSession,PurchaseProjection>();
+        return routes.Select(route=>new KeyValuePair<RouteKey,IFrameHandler>(route.Key,new CatalogHandler(route.Value,catalog,
+            route.Key is {Transport:TransportKind.Game,Class:1,Opcode:120 or 143 or 64},projections)));
+    }
+    private sealed class PurchaseProjection
+    {public Guid Owner;public long Epoch;public HashSet<uint> Sent=[];}
+    private sealed class CatalogHandler(IFrameHandler inner,ILocalCommerceCatalog catalog,bool reportUnknown,
+        ConditionalWeakTable<GameSession,PurchaseProjection> projections) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -21,9 +28,27 @@ public static class LocalCommerceModule
                     CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
-                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)).Order().ToArray();
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
                 if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
                     System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
+            }
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if(catalog.AccountPurchaseCodes.Count!=0&&account?.Selected is not null&&LocalEntryRules.Owns(account,context.Session.Id)
+                &&account.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} current&&current.Owner==account.OwnerGuid&&current.Epoch==account.Epoch
+                &&current.CharacterId==account.Selected.Id)
+            {
+                var projection=projections.GetOrCreateValue(context.Session);
+                if(projection.Owner!=account.OwnerGuid||projection.Epoch!=account.Epoch)
+                {projection.Owner=account.OwnerGuid;projection.Epoch=account.Epoch;projection.Sent.Clear();}
+                var codes=catalog.AccountPurchaseCodes.Where(code=>current.CashPurchases.TryGetValue(code,out var purchase)
+                    &&purchase.Count>0&&!projection.Sent.Contains(code)).Order().ToArray();
+                if(codes.Length!=0)
+                {
+                    await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,68,packet.Sequence,
+                        LocalCommercePackets.PurchasedCodes(codes)),token);
+                    projection.Sent.UnionWith(codes);
+                }
             }
             return result;
         }
