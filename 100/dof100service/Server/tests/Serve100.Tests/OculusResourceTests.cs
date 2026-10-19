@@ -144,7 +144,13 @@ internal static class OculusResourceTests
                 var layout=LocalOculusLayoutRules.Create(mode,new Guid(at,0,0,new byte[8]));
                 Check.Equal(10,layout.Cells.Length);Check.Equal(7,layout.Cells.Count(cell=>cell.Monster!=0));
                 foreach(var cell in layout.Cells.Where(cell=>cell.Monster!=0))
-                    Check.True(mode.EventSpawnMaps.Contains(layout.Dungeon.Rooms.Single(room=>room.X==cell.Position.X&&room.Y==cell.Position.Y).MapId));
+                {
+                    var room=layout.Dungeon.Rooms.Single(room=>room.X==cell.Position.X&&room.Y==cell.Position.Y);
+                    Check.True(mode.EventSpawnMaps.Contains(room.MapId));
+                    var source=mode.Dungeon.Rooms.Single(value=>value.MapId==room.MapId);
+                    Check.True(room.Monsters is [{NativeSpawnIndex:null,AiScriptIndex:null,Level:135}]);
+                    Check.Equal(source.Monsters[0].Level,room.Monsters[0].Level);
+                }
             }
             Check.Equal(2,mode.Rules.Imposters.Length);Check.Equal(2,mode.Rules.Kaiju.Length);Check.Equal(3,mode.Rules.SoryunMonsterIds.Length);
             Check.True(mode.SharedRules.WarningPrayerRates.SequenceEqual(new[]{50,70,90}));

@@ -50,6 +50,8 @@ internal static class OculusLayoutTests
     private static Task Materialization()
     {
         var catalog=new OculusPartyTests.Catalog();Enable(catalog);
+        catalog.Modes=catalog.Modes.Select(mode=>mode with {Dungeon=mode.Dungeon with
+            {Rooms=mode.Dungeon.Rooms.Select(room=>room with {Monsters=room.Monsters.Select(monster=>monster with {Level=135}).ToImmutableArray()}).ToImmutableArray()}}).ToImmutableArray();
         foreach(ushort id in new ushort[]{2,6})
         {
             var mode=catalog.Get(id)!;string original=System.Text.Json.JsonSerializer.Serialize(mode);
@@ -69,7 +71,13 @@ internal static class OculusLayoutTests
                     Check.True(!mode.StartMaps.Contains(cell.Position));
                     if(cell.Monster==0)continue;
                     var actor=layout.Dungeon.Rooms.Single(room=>room.X==cell.Position.X&&room.Y==cell.Position.Y).Monsters.Single();
-                    Check.Equal(cell.Monster,actor.Code);Check.Equal((uint?)10000,actor.NativeSpawnIndex);
+                    var source=mode.Dungeon.Rooms.Single(room=>room.X==cell.Position.X&&room.Y==cell.Position.Y);
+                    Check.Equal(cell.Monster,actor.Code);Check.True(actor.NativeSpawnIndex is null&&actor.AiScriptIndex is null);
+                    Check.Equal(source.Monsters[0].Level,actor.Level);
+                    byte[] spawn=LocalDungeonPackets.Start(new(layout.Dungeon.Id,0,8,4,cell.Position.X,cell.Position.Y,source.MapId,7,
+                        [new(actor.Code,actor.Level,actor.Type){AiScriptIndex=actor.AiScriptIndex,NativeSpawnIndex=actor.NativeSpawnIndex}]));
+                    Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(spawn.AsSpan(21)));
+                    Check.Equal(cell.Monster,BinaryPrimitives.ReadUInt32LittleEndian(spawn.AsSpan(27)));
                 }
                 var party=new LocalOculusState(Guid.NewGuid(),1,1,1,layout.RunId,1,id,LocalOculusPhase.Starting,0,[],0,mode.SourceHash){Layout=layout};
                 Check.True(ReferenceEquals(layout.Dungeon,LocalOculusLayoutRules.Resolve(catalog,party)!.Dungeon));
@@ -78,6 +86,9 @@ internal static class OculusLayoutTests
             }
             Check.Equal(original,System.Text.Json.JsonSerializer.Serialize(mode));
             Check.Throws<InvalidDataException>(()=>LocalOculusLayoutRules.Create(mode with {EventSpawnMaps=ImmutableHashSet<uint>.Empty},Guid.NewGuid()));
+            Check.Throws<InvalidDataException>(()=>LocalOculusLayoutRules.Create(mode with {Dungeon=mode.Dungeon with
+                {Rooms=mode.Dungeon.Rooms.Select(room=>new LocalOculusGridPosition(room.X,room.Y).Floor<3
+                    ?room with {Monsters=[]}:room).ToImmutableArray()}},Guid.NewGuid()));
         }
         return Task.CompletedTask;
     }

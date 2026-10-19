@@ -31,7 +31,14 @@ internal static class LocalDungeonFlow
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
+                await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
             case LocalDungeonStatus.EntryResumed:
+                // NPC continuation sends C15/C16 directly from the town scene;
+                // unlike the normal selector, it has not activated scene2.
+                // Reset the loader before the resumed N28/N29, once only after
+                // a real resume. EntryReplay must remain ACK16-only.
+                if(outcome.Oculus is not null)
+                    await Notice(27,LocalDungeonPackets.SelectorPreparation47());
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
             case LocalDungeonStatus.RoomStarted:
                 var next=outcome.Run.Scene!;var dungeon=outcome.Run.Definition!;

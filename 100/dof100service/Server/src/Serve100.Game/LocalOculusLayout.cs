@@ -16,7 +16,7 @@ public sealed record LocalOculusCellStatus(LocalOculusLayoutCell Cell,bool Defea
 /// it does not assign meanings to the five undocumented PVF spawn-plan columns.</summary>
 public static class LocalOculusLayoutRules
 {
-    public const string Policy="PublishedCnOculusLayout/v1";
+    public const string Policy="PublishedCnOculusLayout/v2";
 
     public static LocalOculusModeDefinition? Resolve(ILocalOculusCatalog catalog,LocalOculusState? party)
     {
@@ -83,16 +83,19 @@ public static class LocalOculusLayoutRules
         void Place(byte floor,LocalOculusCellKind kind,uint monster)
         {
             var choices=rooms.Keys.Where(position=>position.Floor==floor&&!occupied.Contains(position)
-                    &&(kind==LocalOculusCellKind.Stairs||mode.EventSpawnMaps.Contains(rooms[position].MapId)))
+                    &&(kind==LocalOculusCellKind.Stairs||mode.EventSpawnMaps.Contains(rooms[position].MapId)
+                        &&rooms[position].Monsters is [{AiScriptIndex:null,NativeSpawnIndex:null,Level:>0,BlocksRoom:true,Dummy:false},..]))
                 .OrderBy(position=>position.Y).ThenBy(position=>position.X).ToArray();
             if(choices.Length==0)throw new InvalidDataException("Oculus floor has no unoccupied encounter room");
             var position=choices[draw.Next(choices.Length)];occupied.Add(position);cells.Add(new(position,kind,monster));
             if(kind==LocalOculusCellKind.Stairs)return;
             var room=rooms[position];
-            // N29's event-source branch creates the explicit supplied template.
-            // The map's ordinary list is replaced in an encounter room. Index
-            // 10000 selects that native event branch, not an ordinary map row.
-            rooms[position]=room with {Monsters=[new(monster,100,3){NativeSpawnIndex=10000}]};
+            // N29's ordinary source0 also creates the supplied code/level, then
+            // initializes it through the real map row (position, AI and combat
+            // participation). Source10000 instead marks an event actor and
+            // skips that ordinary initialization; it is not a Boss spawn slot.
+            // Keep the source row's PVF level rather than the player's level.
+            rooms[position]=room with {Monsters=[new(monster,room.Monsters[0].Level,3)]};
         }
     }
 

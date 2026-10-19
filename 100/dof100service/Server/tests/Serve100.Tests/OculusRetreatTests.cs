@@ -261,7 +261,9 @@ internal static class OculusRetreatTests
     {
         var expected=new List<(byte,ushort)>{(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,120),(0,1771)};
         if(admission)expected.Add((0,1769));
+        else expected.Insert(0,(0,27));
         Check.True(frames.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(expected));
+        if(!admission)Check.Bytes(new byte[47],Only(frames,0,27).Body);
         if(admission)Check.Bytes([1,0,1,0,0,0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0],Only(frames,0,1769).Body);
         Check.Bytes([1,3,checked((byte)character),0],Only(frames,1,16).Body);
         var state=Only(frames,0,1771).Body;Check.Equal(15,state.Length);
