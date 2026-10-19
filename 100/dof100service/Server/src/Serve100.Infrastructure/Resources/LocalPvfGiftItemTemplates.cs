@@ -43,8 +43,8 @@ public static class LocalPvfGiftItemTemplates
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         // Their use effects remain outside this acquisition path.
         bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
-        bool keyedRandomBox=!equipment&&battlePassSource&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
-        bool ancientLuckyBox=!equipment&&battlePassSource&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
+        bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
+        bool ancientLuckyBox=!equipment&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
         var couponMatch=Regex.Match(stackableType,@"^`\[coupon\]`\s+([1-9]\d*)\s+0$");
         bool couponSource=couponMatch.Success&&int.TryParse(couponMatch.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _);
         // Native kind9 uses the ordinary stackable constructor (039E8050 ->03B038E0).
