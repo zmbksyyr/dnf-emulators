@@ -197,6 +197,15 @@ internal static partial class CommerceIntegrationTests
         string selection=ordinary.Replace("`[waste]`","`[booster selection]`");
         var intact=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection,Hash);
         Check.True(intact.PvfGiftItem);Check.True(intact.ResourceExpiration is null);Check.Equal((ushort)65,intact.FirstBagSlot);
+        string recipe=ordinary.Replace("`[waste]` 0","`[recipe]` 1",StringComparison.Ordinal)
+            .Replace("`[account]`","`[free]`",StringComparison.Ordinal)+"[input item]\n10 2\n[/input item]\n[output item]\n20 1\n[/output item]\n";
+        var blueprint=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe,Hash);
+        Check.True(blueprint.PvfGiftItem);Check.Equal((ushort)65,blueprint.FirstBagSlot);Check.Equal((ushort)120,blueprint.LastBagSlot);
+        Check.Equal(Hash,blueprint.ResourceHash);Check.Equal(LocalItemKind.Stackable,blueprint.Kind);
+        var granted=LocalGiftBoxRules.Grant(blueprint,1,GiftNow);
+        Check.Equal(1U,granted.Count);Check.Equal(119,granted.Raw119.Length);Check.Equal((byte)0,granted.Attributes.Binding);
+        foreach(string unsupported in new[]{"`[recipe]` 0","`[recipe]` 6"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe.Replace("`[recipe]` 1",unsupported,StringComparison.Ordinal),Hash));
         foreach(string attach in new[]{"`[trade limit]`","`[trade limit account]`"})
         {
             var noTrade=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection.Replace("`[account]`",attach)+"[trade limit max]\n0\n",Hash);

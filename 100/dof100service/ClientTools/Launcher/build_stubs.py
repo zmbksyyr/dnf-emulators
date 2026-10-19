@@ -59,10 +59,48 @@ movzx eax,word ptr [rsi+rbx*2]
 or eax,0x20
 movzx r11d,byte ptr [r10+rbx]
 cmp eax,r11d
-jne advance
+jne third
 inc ebx
 cmp ebx,12
 jb check2
+mov eax,1
+ret
+third:
+test edi,edi
+jz installer
+movzx eax,word ptr [rsi-2]
+cmp eax,92
+je installer
+cmp eax,47
+je installer
+cmp eax,34
+je installer
+cmp eax,32
+je installer
+cmp eax,9
+jne advance
+installer:
+xor ebx,ebx
+lea r10,[rip+pattern3]
+check3:
+movzx eax,word ptr [rsi+rbx*2]
+or eax,0x20
+movzx r11d,byte ptr [r10+rbx]
+cmp eax,r11d
+jne advance
+inc ebx
+cmp ebx,22
+jb check3
+movzx eax,word ptr [rsi+rbx*2]
+test eax,eax
+jz found
+cmp eax,34
+je found
+cmp eax,32
+je found
+cmp eax,9
+jne advance
+found:
 mov eax,1
 ret
 advance:
@@ -80,6 +118,8 @@ pattern:
 .byte 116,112,51,104,101,108,112,101,114,46,101,120,101
 pattern2:
 .byte 116,112,104,101,108,112,101,114,46,101,120,101
+pattern3:
+.byte 116,112,104,101,108,112,101,114,46,105,110,115,116,97,108,108,101,114,46,101,120,101
 counter:
 .long 0
 '''

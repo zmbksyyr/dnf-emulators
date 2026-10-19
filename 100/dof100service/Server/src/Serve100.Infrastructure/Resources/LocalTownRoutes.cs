@@ -41,8 +41,9 @@ public sealed class LocalTownRoutes : ILocalTownRoutes
     public int? DungeonGate(ushort town, ushort area) => _routes.DungeonGate(town, area);
     /// <summary>Synthetic texts exercise the same catalog parser as production.</summary>
     public static LocalTownRoutes ParseCatalog(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null) =>
-        new(TownRouteCatalog.Parse(townDefinitions, maps, xui,npcDefinitions));
+        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null,
+        string? dock=null,string? board=null) =>
+        new(TownRouteCatalog.Parse(townDefinitions, maps, xui,npcDefinitions,dock,board));
     /// <summary>Compatibility parser for historical focused synthetic fixtures.</summary>
     public static LocalTownRoutes Parse(string townDefinition, string outdoorMap, string roomMap, string? entranceMap = null,
         string? bridgeMap = null, string? hendonTownDefinition = null, string? hendonMap = null,

@@ -5,7 +5,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class TownRouteCatalogTests
+internal static partial class TownRouteCatalogTests
 {
     // Independent, asset-free PVF grammar fixtures. They do not assert collision
     // geometry or observed client UI, and do not load production/player data.
@@ -20,6 +20,9 @@ internal static class TownRouteCatalogTests
         yield return ("Town catalog completed phase selects last sorted quest and falls back for missing slots", CompletedPhases);
         yield return ("Town catalog event phases retain only stable roads and completed phase takes priority", EventPhases);
         yield return ("Town catalog menu warp composes ordinary area AND OR and levels without route-kind fallback", CatalogMenuQualifications);
+        yield return ("Town catalog airship room return menu requires its source resource destination and qualifications", AirshipRoomQualifications);
+        yield return ("Town transport dock phases and board variants enforce destination level quest and source permissions", TransportQualifications);
+        yield return ("Town transport malformed missing and unknown menu conditions close only the affected menu", TransportInvalidResources);
         yield return ("Town catalog dungeon selectors follow readable PVF areas while area levels and quest permissions remain enforced", DungeonSelectors);
     }
 
@@ -66,7 +69,7 @@ internal static class TownRouteCatalogTests
             if (map is not null) Maps[Path(name)] = map;
         }
         internal void Rules(ushort town, string rules) => Towns[town] = rules + Towns[town];
-        internal LocalTownRoutes Parse(string? xui = null) => LocalTownRoutes.ParseCatalog(Towns, Maps, xui: xui);
+        internal LocalTownRoutes Parse(string? xui = null,string? dock=null,string? board=null) => LocalTownRoutes.ParseCatalog(Towns, Maps, xui: xui,dock:dock,board:board);
     }
 
     private static void Gap(LocalTownRoutes routes, ushort town, ushort area, string name) =>
@@ -290,6 +293,10 @@ internal static class TownRouteCatalogTests
 
     private const string CatalogWarpXui = """
         <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn0" townIndex="NUM:38" areaIndex="NUM:5" requireLevel="NUM:60" clearQuest="NUM:0" townXPos="NUM:530" townYPos="NUM:237" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn1" townIndex="NUM:40" areaIndex="NUM:4" requireLevel="NUM:50" clearQuest="NUM:0" townXPos="NUM:506" townYPos="NUM:268" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn5" townIndex="NUM:76" areaIndex="NUM:0" requireLevel="NUM:95" clearQuest="NUM:12121" townXPos="NUM:1040" townYPos="NUM:320" townAreaWidth="NUM:20" townAreaHeight="NUM:20" />
+        <CNButton ID="STR:TeleportBtn7" townIndex="NUM:125" areaIndex="NUM:0" requireLevel="NUM:100" clearQuest="NUM:8717" townXPos="NUM:500" townYPos="NUM:330" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
         <CNButton ID="STR:TeleportBtn3" townIndex="NUM:39" areaIndex="NUM:2" requireLevel="NUM:40" clearQuest="NUM:0" townXPos="NUM:355" townYPos="NUM:204" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:23" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
@@ -310,6 +317,10 @@ internal static class TownRouteCatalogTests
         f.Add(117, 1, "menu_teaching", Ordinary("340 341 100 50 117 2", "1045 163 50 100 38 1"), Permission("[need level]\n17\n"));
         f.Add(117, 2, "menu_teaching_inner", Ordinary("0 0 1 1 117 1"), Permission("[need level]\n17\n"));
         f.Add(117, 3, "menu_teaching_dungeon", Ordinary(), Permission("[need level]\n95\n"), "`[dungeon gate]` 202");
+        f.Add(38, 5, "menu_death_valley", Ordinary(), Permission("[need level]\n1\n"+Quests("need quest",3280)));
+        f.Add(40, 4, "menu_harbor", Ordinary(), Permission("[need level]\n24\n"+Quests("need quest",3194)));
+        f.Add(76, 0, "menu_airship", Ordinary(), Permission("[need level]\n95\n"+Quests("need quest",12121)));
+        f.Add(125, 0, "menu_miang", Ordinary(), Permission("[need level]\n100\n"+Quests("need quest",8717)));
         return f.Parse(menu ? CatalogWarpXui : null);
     }
 
@@ -351,7 +362,7 @@ internal static class TownRouteCatalogTests
     internal static Task ValidateActualResources(LocalTownRoutes routes)
     {
         Check.Equal(92, routes.TownCount); Check.Equal(462, routes.DeclaredAreaCount); Check.Equal(457, routes.Prepare());
-        Check.Equal(604, routes.ResourceProbes.Length);
+        Check.Equal(606, routes.ResourceProbes.Length);
         Check.Equal(507, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".map", StringComparison.OrdinalIgnoreCase)));
         Check.Equal(92, routes.ResourceProbes.Count(probe => probe.Path.EndsWith(".twn", StringComparison.OrdinalIgnoreCase)));
         Check.True(routes.DeclaredRouteCount > 800, "Whole catalog retains ordinary, animated and phase declarations");

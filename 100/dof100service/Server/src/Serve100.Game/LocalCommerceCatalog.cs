@@ -31,6 +31,7 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    LocalDungeonRepairSource? DungeonRepairSource=>null;
     LocalAccountCargoDefinition? AccountCargo=>null;
     // Original row buy codes use N68 membership, independently of N851 period counters.
     IReadOnlySet<uint> AccountPurchaseCodes=>System.Collections.Immutable.ImmutableHashSet<uint>.Empty;

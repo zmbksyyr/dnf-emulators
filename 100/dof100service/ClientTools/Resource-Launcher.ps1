@@ -1,5 +1,99 @@
 ﻿# Shared file validation and arguments only; dot-sourcing never accesses a process.
 Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
+function Split-ClientServerCommandLine {
+    param([Parameter(Mandatory=$true)][string]$CommandLine)
+    if (!('Serve100.ClientStart.NativeArguments' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace Serve100.ClientStart {
+    public static class NativeArguments {
+        [DllImport("shell32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+        private static extern IntPtr CommandLineToArgvW(string commandLine,out int count);
+        [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr pointer);
+        public static string[] Split(string text) {
+            int count; IntPtr pointer=CommandLineToArgvW(text,out count);
+            if(pointer==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                if(count<1||count>128)throw new InvalidOperationException("Server command line exceeds its bound.");
+                var result=new string[count];
+                for(int i=0;i<count;i++)result[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer,i*IntPtr.Size));
+                return result;
+            } finally { LocalFree(pointer); }
+        }
+    }
+}
+'@
+    }
+    return [Serve100.ClientStart.NativeArguments]::Split($CommandLine)
+}
+function Resolve-ClientNativeServerReady {
+    param([Parameter(Mandatory=$true)]$Process,[Parameter(Mandatory=$true)][long]$StartedUtcTicks,[string]$ServerRoot='')
+    if (!$Process.ExecutablePath -or !$Process.CommandLine -or $Process.ProcessId -le 0 -or $StartedUtcTicks -le 0) {
+        throw 'Cannot verify the running local server identity.'
+    }
+    $arguments=Split-ClientServerCommandLine -CommandLine $Process.CommandLine
+    $image=[IO.Path]::GetFullPath([string]$Process.ExecutablePath)
+    $hostPath=$null;$hostIndex=-1
+    if ([IO.Path]::GetFileName($image) -ieq 'dotnet.exe') {
+        for($index=1;$index -lt $arguments.Count;$index++) {
+            if([IO.Path]::GetFileName($arguments[$index]) -ieq 'Serve100.Host.dll') {
+                if($hostPath -or ![IO.Path]::IsPathRooted($arguments[$index])){throw 'Local server Host path is ambiguous or relative.'}
+                $hostPath=[IO.Path]::GetFullPath($arguments[$index]);$hostIndex=$index
+            }
+        }
+    } elseif ([IO.Path]::GetFileName($image) -ieq 'Serve100.Host.exe') {
+        $hostPath=[IO.Path]::ChangeExtension($image,'.dll');$hostIndex=0
+    }
+    if(!$hostPath){throw 'The channel listener is not the matching Serve100.Host process.'}
+    $argumentRoot=$null
+    for($index=$hostIndex+1;$index -lt $arguments.Count;$index++) {
+        if($arguments[$index] -ceq '--root') {
+            if($index+1 -ge $arguments.Count -or ![IO.Path]::IsPathRooted($arguments[$index+1])){throw 'Local server root is absent or relative.'}
+            $argumentRoot=[IO.Path]::GetFullPath($arguments[++$index]).TrimEnd('\','/')
+        }
+    }
+    if($ServerRoot) {
+        if(![IO.Path]::IsPathRooted($ServerRoot)){throw 'ServerRoot must be an absolute path.'}
+        $ServerRoot=[IO.Path]::GetFullPath($ServerRoot).TrimEnd('\','/')
+        if($argumentRoot -and ![string]::Equals($argumentRoot,$ServerRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'ServerRoot differs from the actual channel listener.'}
+    } else { $ServerRoot=$argumentRoot }
+    if(!$ServerRoot){throw 'Cannot resolve the running server root; set ServerRoot in client-launch.local.json when starting Host without --root.'}
+    $path=Join-Path $ServerRoot 'runtime/next-ready.json'
+    if(![IO.File]::Exists($path) -or (Get-Item -LiteralPath $path).Length -gt 65536){throw 'The running server readiness receipt is absent or too large.'}
+    $ready=[IO.File]::ReadAllText($path) | ConvertFrom-Json
+    if($ready.Schema -ne 1 -or $ready.ProcessId -ne $Process.ProcessId -or $ready.StartedUtcTicks -ne $StartedUtcTicks -or
+        $ready.LocalEntry -isnot [bool] -or !$ready.LocalEntry -or $ready.NativePartyNotices -isnot [bool] -or !$ready.NativePartyNotices -or
+        $ready.ChannelPort -ne 7001 -or $ready.GamePort -ne 10019 -or !$ready.HostPath -or
+        ![string]::Equals([IO.Path]::GetFullPath([string]$ready.HostPath),$hostPath,[StringComparison]::OrdinalIgnoreCase) -or
+        ![IO.File]::Exists($hostPath) -or [string]$ready.HostSha256 -cnotmatch '^[A-F0-9]{64}$' -or
+        (Get-FileHash -LiteralPath $hostPath -Algorithm SHA256).Hash -cne $ready.HostSha256) {
+        throw 'The channel listener and native-party readiness receipt do not match; update and start the matching server.'
+    }
+    return [pscustomobject]@{Path=$path;ProcessId=[int]$Process.ProcessId;StartedUtcTicks=$StartedUtcTicks}
+}
+function Get-ClientNativeServerReady {
+    param([string]$ServerRoot='')
+    $listeners=@(Get-NetTCPConnection -State Listen -LocalPort 7001 -ErrorAction Stop |
+        Where-Object { $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::') } |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    if($listeners.Count -ne 1){throw 'Cannot identify one local channel listener on port7001.'}
+    $serverPid=[int]$listeners[0]
+    $snapshot=Get-CimInstance Win32_Process -Filter ('ProcessId='+$serverPid) -ErrorAction Stop
+    $process=Get-Process -Id $serverPid -ErrorAction Stop
+    if(!$snapshot -or !$process.Path -or ![string]::Equals($process.Path,$snapshot.ExecutablePath,[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The channel listener process path cannot be verified.'
+    }
+    $started=$process.StartTime.ToUniversalTime().Ticks
+    $result=Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks $started -ServerRoot $ServerRoot
+    $process.Refresh()
+    $current=@(Get-NetTCPConnection -State Listen -LocalPort 7001 -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)
+    if($process.HasExited -or $process.StartTime.ToUniversalTime().Ticks -ne $started -or $current.Count -ne 1 -or $current[0] -ne $serverPid) {
+        throw 'The local server changed during client readiness verification.'
+    }
+    return $result
+}
 function Get-ClientSourceBuildPackage {
     param([Parameter(Mandatory=$true)][string]$ClientRoot)
     $tools=Join-Path ([IO.Path]::GetFullPath($ClientRoot)) 'LocalTools'

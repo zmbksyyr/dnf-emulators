@@ -120,7 +120,7 @@ internal static class CommonInventoryTests
         string path=await V8();string before;using(var db=Open(path))before=Rows(db,"SELECT rowid,* FROM local_item_assets");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using var after=Open(path);Check.Equal(before,Rows(after,"SELECT rowid,* FROM local_item_assets"));
-        Check.Equal(17L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry)[^1].Version,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal(17L,Scalar(after,"SELECT next FROM local_asset_sequences"));Check.Equal(9L,Scalar(after,"SELECT revision FROM local_entry_characters"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM common_dependent_view"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('common_retained_trigger','common_retained_view','common_retained_index') AND sql NOT LIKE '%next_item_assets_v8%'"));

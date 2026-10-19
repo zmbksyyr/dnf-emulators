@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Root = '',
     [Parameter(Mandatory=$true)][string]$PackagePath,
@@ -338,6 +338,64 @@ try {
         $outcome = $prepared.Stdout.Trim().Split([char]10)[-1] | ConvertFrom-Json
         Assert-TestCondition ($outcome.Outcome -eq 'ClientBridgePreparedOnly' -and !$outcome.ClientStarted -and !$outcome.ServerStarted -and !$outcome.ServerFilesRead) 'PrepareOnly did not report a client-only preparation.'
         Assert-TestCondition ([IO.File]::Exists((Join-Path $bridge 'runtime/config/instance.json'))) 'PrepareOnly did not write its synthetic bridge configuration.'
+        $instance = [IO.File]::ReadAllText((Join-Path $bridge 'runtime/config/instance.json')) | ConvertFrom-Json
+        Assert-TestCondition ($instance.client.localGmCommands -eq $false) 'The client-only GM bridge must default to disabled.'
+        Assert-TestCondition ($instance.client.nativePartyNotices -is [bool] -and $instance.client.nativePartyNotices) 'The standalone bridge must request the complete native N9 profile.'
+    }
+    Invoke-TestStep 'standalone-native-server-receipt' {
+        # Synthetic process metadata exercises the production argument/file
+        # validator; this step does not claim a live listener or start Host.
+        $serverRoot=Join-Path $fixture 'server root with spaces'
+        $null=[IO.Directory]::CreateDirectory((Join-Path $serverRoot 'runtime'))
+        $serverHost=Join-Path $serverRoot 'Serve100.Host.dll'
+        [IO.File]::WriteAllText($serverHost,'synthetic host identity',$utf8)
+        $image=Join-Path $serverRoot 'dotnet.exe'
+        $snapshot=[pscustomobject]@{ProcessId=17;ExecutablePath=$image;CommandLine=('"'+$image+'" "'+$serverHost+'" --root "'+$serverRoot+'"')}
+        $readyPath=Join-Path $serverRoot 'runtime/next-ready.json'
+        $valid=[ordered]@{Schema=1;ProcessId=17;StartedUtcTicks=123456789;LocalEntry=$true;NativePartyNotices=$true;
+            ChannelPort=7001;GamePort=10019;HostPath=$serverHost;HostSha256=(Get-FileHash -LiteralPath $serverHost -Algorithm SHA256).Hash}
+        Write-TestJson $readyPath $valid
+        $resolved=Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks 123456789
+        Assert-TestCondition ($resolved.Path -eq $readyPath -and $resolved.ProcessId -eq 17) 'The running Host root with spaces did not resolve to its receipt.'
+        foreach($fault in @('pid','created','profile','port','hash','host','missing','oversize')){
+            Write-TestJson $readyPath $valid
+            $body=[IO.File]::ReadAllText($readyPath)|ConvertFrom-Json
+            switch($fault){
+                'pid'{$body.ProcessId=18}
+                'created'{$body.StartedUtcTicks=123456788}
+                'profile'{$body.NativePartyNotices=$false}
+                'port'{$body.ChannelPort=7002}
+                'hash'{$body.HostSha256=('0'*64)}
+                'host'{$body.HostPath=Join-Path $serverRoot 'unrelated.dll'}
+            }
+            Write-TestJson $readyPath $body
+            if($fault -eq 'missing'){[IO.File]::Delete($readyPath)}
+            if($fault -eq 'oversize'){[IO.File]::WriteAllText($readyPath,(' '*65537),$utf8)}
+            $rejected=$false
+            try{Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks 123456789|Out-Null}catch{$rejected=$true}
+            Assert-TestCondition $rejected ('An invalid standalone server receipt was accepted: '+$fault)
+        }
+        Write-TestJson $readyPath $valid
+        $rejected=$false
+        try{Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks 123456789 -ServerRoot (Join-Path $fixture 'other server')|Out-Null}catch{$rejected=$true}
+        Assert-TestCondition $rejected 'A configured root unrelated to the listener was accepted.'
+    }
+    Invoke-TestStep 'windows-powershell-explicit-gm-bridge' {
+        $localPath = Join-Path $client 'client-launch.local.json'
+        $original = [IO.File]::ReadAllBytes($localPath)
+        try {
+            $local = [Text.Encoding]::UTF8.GetString($original) | ConvertFrom-Json
+            $local.LocalGmCommands = $true
+            Write-TestJson $localPath $local
+            $enabled = Invoke-TestProcess 'prepare-gm' $windowsPowerShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $client 'Start-Client.ps1'),'-ClientRoot',$client,'-PrepareOnly')
+            Assert-TestCondition ($enabled.ExitCode -eq 0) ('Explicit GM PrepareOnly failed: ' + $enabled.Stderr)
+            $instance = [IO.File]::ReadAllText((Join-Path $bridge 'runtime/config/instance.json')) | ConvertFrom-Json
+            Assert-TestCondition ($instance.client.localGmCommands -eq $true) 'The explicit GM flag was lost before launcher configuration.'
+            $local.LocalGmCommands = 'false'
+            Write-TestJson $localPath $local
+            $invalid = Invoke-TestProcess 'prepare-invalid-gm' $windowsPowerShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $client 'Start-Client.ps1'),'-ClientRoot',$client,'-PrepareOnly')
+            Assert-TestCondition ($invalid.ExitCode -ne 0 -and ($invalid.Stderr+$invalid.Stdout).Contains('LocalGmCommands must be a JSON boolean')) 'A string must not be treated as an enabled GM flag.'
+        } finally { [IO.File]::WriteAllBytes($localPath,$original) }
     }
     Invoke-TestStep 'repository-noninteractive-source-selection' {
         $configured = Get-StartupClientConfig -Root $isolatedRoot -ClientDirectory $client -NonInteractive

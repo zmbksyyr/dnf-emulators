@@ -9,7 +9,8 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
- static bool LocalGmCommands;
+ static string? NativePartyServerReadyFile;
+ static bool LocalGmCommands,NativePartyNotices;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -40,11 +41,21 @@ internal static partial class Program
  }
  static int Main(string[] args)
  {
+  if(args.Length==2 && args[0]=="--check-native-party-config")return NativePartyNoticeCompatibility.CheckProject(args[1]);
   if(args.Length==1 && args[0]=="--self-test-local-telemetry")return LocalTelemetrySelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-monster-death-visibility")return MonsterDeathVisibilitySelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-quest-dungeon-completion")return QuestDungeonCompletionSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-client-scope")return ClientLaunchScopeSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-helper-filter")return HelperFilterSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-video-path")return VideoAbsolutePathSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-party-vitals")return PartyVitalsSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-oculus-movie")return OculusMovieSettlementSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-oculus-exit")return OculusExitCompatibility.SelfTest();
+  if(args.Length==1 && args[0]=="--self-test-native-party-notices")return NativePartyNoticeCompatibility.SelfTest();
+  if(args.Length==1 && args[0]=="--self-test-native-oculus-map")return NativeOculusMapCompatibility.SelfTest();
+  if(args.Length==1 && args[0]=="--self-test-native-oculus-rescue")return NativeOculusRescueCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-enter")return ChatEnterSelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
@@ -124,6 +135,9 @@ internal static partial class Program
      target.Process.Refresh();if(target.Process.HasExited)continue;
      if(target.Base==0){try{target.Base=target.Process.MainModule!.BaseAddress.ToInt64();}catch{continue;}}
      ResourcePathOwnership.TryInstall(ResourcePathsExternal,target,TryPatchNpkAbsolutePath,TryPatchMusicAbsolutePath);
+     TryPatchVideoAbsolutePath(target);
+     CheckNativeOculusMovie(target);
+     CheckNativePartyVitals(target);
      TryInstallImageLoadObserver(target);
      PollImageLoadObserver(target);
      TryPatchLocalBackgroundFromNotification(target);
@@ -174,7 +188,8 @@ internal static partial class Program
      // This exact client excludes 127.0.0.1 before checking channel eligibility.
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
-     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&OculusMovieReady(target)&&PartyVitalsReady(target)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+      PublishResourceHandoff(target);
       Log(ResourcePathsExternal
        ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
        : $"STARTUP PATCHES APPLIED PID={target.Process.Id}; game window open; login continues in client");
@@ -187,7 +202,8 @@ internal static partial class Program
     if(owned.Values.All(target=>target.Process.HasExited))throw new Exception("客户端在完成启动前退出，请查看启动日志。");
     Thread.Sleep(2);
    }
-   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&OculusMovieReady(target)&&PartyVitalsReady(target)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.Seen.Contains("CHAT_ENTER_RELEASE_GUARD")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+    PublishResourceHandoff(target);
     complete=true;Log(ResourcePathsExternal
      ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
      : "CLIENT_STARTUP_READY; companion runtime signatures still unverified; native companion unavailable");return 0;
@@ -204,6 +220,12 @@ internal static partial class Program
    }
    if(locked)mutex.ReleaseMutex();
   }
+ }
+ static void PublishResourceHandoff(Target target){
+  if(!ResourcePathsExternal)return;
+  using var launcher=Process.GetCurrentProcess();
+  LauncherStartupReadiness.Publish(Project,new(1,launcher.Id,launcher.StartTime.ToUniversalTime().ToFileTimeUtc(),
+   target.Process.Id,target.Process.StartTime.ToUniversalTime().ToFileTimeUtc(),Path.Combine(Client,"DNF.exe")));
  }
  static string FindProject(string? explicitRoot){
   bool IsProject(string root)=>File.Exists(Path.Combine(root,"runtime","config","instance.json")) || File.Exists(Path.Combine(root,"Config","instance.example.json"));
@@ -229,6 +251,8 @@ internal static partial class Program
   var root=document.RootElement;var server=root.GetProperty("server");var protocol=root.GetProperty("protocol");var client=root.GetProperty("client");
   Client=Path.GetFullPath(client.GetProperty("directory").GetString()??"",Project);
   LocalGmCommands=client.TryGetProperty("localGmCommands",out var gm)&&gm.ValueKind==JsonValueKind.True;
+  NativePartyNotices=NativePartyNoticeCompatibility.ReadConfigured(client);
+  NativePartyServerReadyFile=NativePartyNoticeCompatibility.ReadServerReadyFile(client,Project,Client);
   if(!Directory.Exists(Client))throw new Exception("客户端目录不存在："+Client);
   // The validated native TCLS stubs have fixed field lengths for this local profile.
   if(server.GetProperty("channelListen").GetString()!="127.0.0.1:7001"||server.GetProperty("advertiseIp").GetString()!="127.0.0.1"||client.GetProperty("initialGamePort").GetInt32()!=0||protocol.GetProperty("gameOuterToken").GetString()!="de509f65e9ccaae621cb7278fc2b8e6c")throw new Exception("此启动器适用于已验证的本地配置：127.0.0.1:7001，initialGamePort=0。");
@@ -243,8 +267,9 @@ internal static partial class Program
   // second controller process only adds startup latency and can race the
   // first client connection, so trust that handoff and let the game socket
   // be the final readiness check.
-  if(ServerVerified){Log("Serve100 startup handoff already verified; skipped duplicate status probe");return;}
-  if(RunServerController("startup-check --fast --start")!=0)throw new Exception("服务端未能就绪，请查看启动日志。");
+  if(ServerVerified)Log("Serve100 startup handoff already verified; skipped duplicate status probe");
+  else if(RunServerController("startup-check --fast --start")!=0)throw new Exception("服务端未能就绪，请查看启动日志。");
+  NativePartyNoticeCompatibility.ValidateReadyFile(Project,NativePartyNotices,NativePartyServerReadyFile);
  }
  static int RunServerController(string command){
   var start=new ProcessStartInfo(Path.Combine(Project,"runtime","bin","Serve100.exe"),command){WorkingDirectory=Project,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -312,21 +337,29 @@ internal static partial class Program
  static void PatchSceneCompat(Target target){
   Suspend(target);var changed=new List<(long At,byte[] Old)>();
   try{
+   SceneCompatLayout.Validate(SceneCompatSites.Values);
    foreach(var site in SceneCompatSites.Values)if(Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(Convert.FromHexString(site.Expected))!=true)throw new Exception("场景协议入口版本不匹配。");
    long block=0;
    for(long at=target.Base+0x1A000000;at<target.Base+0x70000000;at+=0x10000){block=VirtualAllocEx(target.Handle,(IntPtr)at,0x10000,0x3000,0x04).ToInt64();if(block!=0)break;}
    if(block==0)throw new Win32Exception();
-   var payload=new byte[0x10000];int offset=0;
+   const int sceneSlotBytes=SceneCompatLayout.SlotBytes;
+   var payload=new byte[SceneCompatLayout.AllocationBytes];int offset=0;
    foreach(var site in SceneCompatSites.Values){
+    if(site.Stub.Length==0){offset+=sceneSlotBytes;continue;}
     var code=Bind(Bind(Bind(Convert.FromHexString(site.Stub),0x1111111111111111,target.Base+site.Target),0x2222222222222222,target.Base+0xA5FE7B4),0x3333333333333333,target.Base+0xA5FE7C0);
-    if(code.Length>0x100||offset+code.Length>payload.Length)throw new Exception("场景兼容代码大小超限。");
-    code.CopyTo(payload,offset);offset+=0x100;
+    if(code.Length>sceneSlotBytes||offset+code.Length>payload.Length)throw new Exception("场景兼容代码大小超限。");
+    code.CopyTo(payload,offset);offset+=sceneSlotBytes;
    }
    Write(target.Handle,block,payload);Protect(target.Handle,block,payload.Length,0x20);offset=0;
    foreach(var site in SceneCompatSites.Values){
+    if(site.Stub.Length==0){offset+=sceneSlotBytes;continue;}
     long at=target.Base+site.Rva;changed.Add((at,Convert.FromHexString(site.Expected)));
-    WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=0x100;
+    WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=sceneSlotBytes;
    }
+   {OculusExitCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("OCULUS_NATIVE_EXIT_VERIFIED: three original return display/input calls verified; fallback bridges disabled; UI=NOT_OBSERVED");}
+   if(NativePartyNotices){NativePartyNoticeCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_PARTY_NOTICES_VERIFIED: all 21 original N9 readers retained; no party-type bridge installed; UI=NOT_OBSERVED");}
+   NativeOculusMapCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_OCULUS_MAP_VERIFIED: original N1770 tail cookie retained; map-default bridge removed; rescue bridge removed; UI=NOT_OBSERVED");
+   NativeOculusRescueCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_OCULUS_RESCUE_VERIFIED: original N1770 cell-state call retained; rescue NPC creation bridge disabled; no replacement call installed; UI=NOT_OBSERVED");
    target.SceneCompat=true;Log("Scene, dungeon, inventory and equipment field compatibility applied");
   }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
   finally{Resume(target);}
@@ -410,7 +443,7 @@ internal static partial class Program
  static void Suspend(Target t){if(NtSuspendProcess(t.Handle)!=0)throw new Exception("Cannot suspend owned process");}
  static void Resume(Target t){if(NtResumeProcess(t.Handle)!=0)throw new Exception("Cannot resume owned process");}
  sealed class Target {
- public bool NpkAbsolutePath,MusicAbsolutePath;
+ public bool NpkAbsolutePath,MusicAbsolutePath,VideoAbsolutePath,NativePartyVitalsVerified,NativeOculusMovieVerified;
  public bool ImageLoadObserverChecked,ImageLoadObserverFinished;public long ImageLoadObserverDeadline,ImageLoadObserverNextPoll;public string ImageLoadObserverOutput="";public List<ImageLoadObservation> ImageLoadObservers=[];
  public bool DamageObserverChecked,DamageObserverFinished;public long DamageObserverContext,DamageObserverNextPoll;public ulong DamageObserverRead,DamageObserverLost;public string DamageObserverOutput="";
  public bool ChainObserverChecked;public long ChainObserverNextPoll,ChainObserverStatusErrors;public string ChainObserverOutput="";public StreamWriter? ChainObserverWriter;

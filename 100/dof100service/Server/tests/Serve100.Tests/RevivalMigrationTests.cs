@@ -168,9 +168,7 @@ internal static class RevivalMigrationTests
         Check.Bytes([1,0,1,0],(await LocalEntryTests.ReadExpected(socket,0,32,51)).Body);
         Check.Bytes(LocalRevivalPackets.Coin(9),(await LocalEntryTests.ReadExpected(socket,0,14,51)).Body);
         await LocalEntryTests.Send(socket,41,[1,0],52);
-        Check.Bytes([1,1,0,0],(await LocalEntryTests.ReadExpected(socket,1,41,52)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,32,52);
-        Check.Bytes(LocalRevivalPackets.Coin(9),(await LocalEntryTests.ReadExpected(socket,0,14,52)).Body);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,41,52)).Body);
         var watch=Stopwatch.StartNew();await LocalEntryTests.Send(socket,40,Convert.FromHexString("BC021C010000"),53);
         await LocalEntryTests.ReadExpected(socket,0,32,53);
         // No client42, heartbeat or synthetic tick is sent. Read waits for the

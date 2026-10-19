@@ -10,7 +10,7 @@ public static class LocalDungeonCommerceRules
             || recovery?.Current(account)==true || run is null || !run.Current(account)
             || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty || !run.DungeonCleared
             || run.Death is not null || !character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0
-            || run.Definition is not {} definition || string.IsNullOrWhiteSpace(definition.ResourceHash)
+            || run.Definition is not {} definition || LocalOculusCommerceRules.IsDungeon(run) || string.IsNullOrWhiteSpace(definition.ResourceHash)
             || run.Room is not {} room || !run.InitializedRooms.Contains((room.X,room.Y))
             || !run.ClearedRooms.Contains((room.X,room.Y)))return null;
         var declared=LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y);

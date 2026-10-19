@@ -26,6 +26,12 @@ try {
         Write-Host 'Created client-launch.local.json beside DNF.exe; existing configurations are kept.'
     }
     $clientConfig=Get-Content -LiteralPath $clientConfigPath -Raw | ConvertFrom-Json
+    $clientLocalGmCommands=$false
+    $clientGmSetting=$clientConfig.PSObject.Properties['LocalGmCommands']
+    if($clientGmSetting){
+        if($clientGmSetting.Value -isnot [bool]){throw 'LocalGmCommands must be a JSON boolean.'}
+        $clientLocalGmCommands=$clientGmSetting.Value
+    }
     if($clientConfig.ServerAddress -ne '127.0.0.1' -or $clientConfig.ChannelPort -ne 7001 -or $clientConfig.GamePort -ne 10019){
         throw 'The existing matching launcher supports only 127.0.0.1:7001/10019. Remote addresses require a separately implemented and verified client launcher.'
     }
@@ -61,7 +67,7 @@ try {
     $clientInstance=@{
         server=@{channelListen='127.0.0.1:7001';advertiseIp='127.0.0.1'};
         protocol=@{showBootstrapChannel=$true;gameOuterToken='de509f65e9ccaae621cb7278fc2b8e6c';gameUpperHeader='server16';gameUpperBodyCodec='plaintext';gameUpperClientBodyCodec='plaintext'};
-        client=@{directory=$clientRootPath;initialGamePort=0}
+        client=@{directory=$clientRootPath;initialGamePort=0;localGmCommands=$clientLocalGmCommands;nativePartyNotices=$true}
     }
     [IO.File]::WriteAllText((Join-Path $clientBridgeConfig 'instance.json'),($clientInstance | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     if($CheckOnly -or $PrepareOnly){
@@ -78,6 +84,14 @@ try {
         if(!$clientConnect.Wait(3000)){throw 'Server connection timed out. Start the server first.'}
         if(!$clientSocket.Connected){throw 'Server channel port is not listening. Start the server first.'}
     } finally {$clientSocket.Dispose()}
+    $clientServerRoot=''
+    if($clientConfig.PSObject.Properties['ServerRoot']){
+        if($null -ne $clientConfig.ServerRoot -and $clientConfig.ServerRoot -isnot [string]){throw 'ServerRoot must be a path string.'}
+        $clientServerRoot=[string]$clientConfig.ServerRoot
+    }
+    $clientServerReady=Get-ClientNativeServerReady -ServerRoot $clientServerRoot
+    $clientInstance.client.nativePartyServerReadyFile=$clientServerReady.Path
+    [IO.File]::WriteAllText((Join-Path $clientBridgeConfig 'instance.json'),($clientInstance | ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
     Write-Host 'Connecting to the independently running server at 127.0.0.1:7001/10019.'
     Write-Host 'The external client launcher requires administrator permission; canceling that dialog cancels client startup.'
     # This flag skips the old launcher server controller; the channel connection above is the client-side readiness check.
