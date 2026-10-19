@@ -6,6 +6,16 @@ internal static class OculusMovieSettlementSelfTests
         void Check(bool value){if(!value)throw new InvalidDataException("Oculus movie settlement contract failed");count++;}
         try
         {
+            foreach(string? value in new string?[]{null,"","0","1"})
+                Check(OculusMovieSettlementCompatibility.NativeRequested(value)==(value=="1"));
+            foreach(string invalid in new[]{"true","01","2"})
+            {
+                bool rejected=false;
+                try{OculusMovieSettlementCompatibility.NativeRequested(invalid);}catch(InvalidDataException){rejected=true;}
+                Check(rejected);
+            }
+            foreach(bool native in new[]{false,true})foreach(bool patched in new[]{false,true})foreach(bool verified in new[]{false,true})
+                Check(OculusMovieSettlementCompatibility.Ready(native,patched,verified)==(native?verified&&!patched:patched));
             var entries=OculusMovieSettlementCompatibility.Entries;
             byte[][] originals=entries.Select(e=>Convert.FromHexString(e.Bytes)).ToArray();
             OculusMovieSettlementCompatibility.Validate((rva,_)=>originals[Array.FindIndex(entries,e=>e.Rva==rva)]);

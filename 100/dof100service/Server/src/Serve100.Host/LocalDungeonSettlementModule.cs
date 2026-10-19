@@ -11,8 +11,8 @@ public static class LocalDungeonSettlementModule
     {
         foreach(var route in inner)
             if(route.Key.Transport!=TransportKind.Game || route.Key.Direction!=PacketDirection.ClientToServer
-                || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72))yield return route;
-        foreach(ushort opcode in new ushort[]{117,46,69,70,71,72})
+                || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72 or 1645))yield return route;
+        foreach(ushort opcode in new ushort[]{117,46,69,70,71,72,1645})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
     }
     public static async ValueTask ProjectConfirmationAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
@@ -30,7 +30,7 @@ public static class LocalDungeonSettlementModule
                     await Notice(1771,LocalOculusPackets.State(3,1,oculus.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
                 }
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
-                await Notice(31,LocalDungeonSettlementPackets.Entry());break;
+                if(outcome.Oculus is null)await Notice(31,LocalDungeonSettlementPackets.Entry());break;
             case LocalDungeonSettlementStatus.EntryReplay:
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
             case LocalDungeonSettlementStatus.Rejected:
@@ -49,6 +49,7 @@ public static class LocalDungeonSettlementModule
                 {
                     case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);break;
                     case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
+                    case 1645:LocalOculusPackets.ReadMovieCompleted(packet.Body);command=new LocalOculusMovieCompletedCommand();break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
                     case 71:var card=LocalDungeonSettlementPackets.ReadCard(packet.Body);command=card.Paid
@@ -58,6 +59,15 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 var response=await context.Session.SubmitAsync(command,token);
+                if(command is LocalOculusMovieCompletedCommand)
+                {
+                    var movie=response.Outcome as LocalDungeonSettlementOutcome
+                        ??throw new ProtocolException("Unexpected Oculus movie owner result");
+                    if(movie.Result==LocalDungeonSettlementStatus.MovieCompleted)
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,31,packet.Sequence,
+                            LocalDungeonSettlementPackets.Entry()),token);
+                    return new("LocalOculusMovie"+movie.Result,movie.Reason);
+                }
                 if(response.Outcome is LocalOculusOutcome oculus&&command is LocalDungeonSettlementExitCommand retreat)
                 {
                     await LocalOculusModule.SendRetreatAsync(oculus,context,packet.Sequence,retreat.Option,token);

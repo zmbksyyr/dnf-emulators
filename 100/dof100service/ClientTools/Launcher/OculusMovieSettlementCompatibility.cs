@@ -5,6 +5,9 @@ using static Native;
 
 internal static class OculusMovieSettlementCompatibility
 {
+    internal static bool NativeRequested(string? value)=>value switch
+    {null or "" or "0"=>false,"1"=>true,_=>throw new InvalidDataException("SERVE100_NATIVE_OCULUS_MOVIE must be 0 or 1.")};
+    internal static bool Ready(bool native,bool patched,bool verified)=>native?verified&&!patched:patched;
     internal static readonly (int Rva,string Bytes)[] Entries =
     [
         (0x33D9D10,"488BC4574881EC00010000"),
@@ -58,6 +61,21 @@ internal static class OculusMovieSettlementCompatibility
 
 internal static partial class Program
 {
+    static bool OculusMovieReady(Target target)=>OculusMovieSettlementCompatibility.Ready(NativeOculusMovie,target.OculusMovieSettlement,target.NativeOculusMovieVerified);
+    static void CheckNativeOculusMovie(Target target)
+    {
+        if(!target.SceneCompat)return;
+        foreach(var (rva,bytes) in OculusMovieSettlementCompatibility.Entries)
+        {
+            var actual=Read(target.Handle,target.Base+rva,bytes.Length/2);
+            if(actual is null)return;
+            if(!actual.SequenceEqual(Convert.FromHexString(bytes)))
+                throw new InvalidDataException("Native Oculus movie verification requires the original unpatched entries.");
+        }
+        if(target.NativeOculusMovieVerified)return;
+        target.NativeOculusMovieVerified=true;
+        Log("OCULUS_NATIVE_MOVIE_VERIFIED pid="+target.Process.Id+"; original N31 and movie-update bytes verified; movie settlement memory patch disabled; UI=NOT_OBSERVED");
+    }
     static void TryPatchOculusMovieSettlement(Target target)
     {
         const string ready="OCULUS_MOVIE_SETTLEMENT_READY";

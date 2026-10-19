@@ -15,6 +15,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public int ExitGate { get; init; }
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
+    public bool OculusMovieCompleted {get;init;}
     public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
@@ -36,12 +37,13 @@ public sealed record LocalDungeonPendingConfirmationState(Guid Owner,long Epoch,
         && room.X==RoomX && room.Y==RoomY && room.MapId==MapId;
 }
 public sealed record LocalDungeonPlayResultCommand(byte RankPoint,ImmutableArray<byte> CompleteBody) : SessionCommand;
+public sealed record LocalOculusMovieCompletedCommand : SessionCommand;
 public sealed record LocalDungeonCardScrollCommand : SessionCommand;
 public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body)
@@ -400,7 +402,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ||draft.Qualification.RunId!=run.RunId||party?.Phase!=LocalOculusPhase.Cleared
             ||old?.Current(account,run)==true&&old.ResultSent))_pendingReward=null;
         bool tryPending=command is LocalDungeonTryConfirmPendingCommand;
-        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
+        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
         {
             // The native retry path sends a real15 then16 for the old dungeon.
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
@@ -493,6 +495,19 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 var entry=LocalDungeonSettlementRules.ReadEntry(account,assets,run,scope);
                 state=old?.Current(account,run)==true?old:new(run.Owner,run.Epoch,run.CharacterId,run.RunId,entry.BossActor);
                 key=LocalDungeonSettlementRules.ResultKey(run);
+                if(command is LocalOculusMovieCompletedCommand)
+                {
+                    // C1645/01 is the native kind3 movie-close signal, including
+                    // a user skip. It authorizes only this UI handoff, never a
+                    // death, clear, reward, or a recovered/new challenge.
+                    if(scope is not {Mode:0 or 2 or 6} || old?.Current(account,run)!=true)
+                        throw new InvalidDataException("Movie completion requires the current committed Oculus result entry");
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                        state.OculusMovieCompleted?LocalDungeonSettlementStatus.MovieReplay:LocalDungeonSettlementStatus.MovieCompleted,
+                        account,run,state with {OculusMovieCompleted=true},Apply:!state.OculusMovieCompleted));
+                }
+                if(scope is not null&&!state.OculusMovieCompleted)
+                    throw new InvalidDataException("Oculus result must follow its native movie-close request");
                 if(command is LocalDungeonPlayResultCommand play)
                 {
                     if(play.CompleteBody.IsDefaultOrEmpty || play.CompleteBody.Length>4096)throw new InvalidDataException("Missing complete play result body");

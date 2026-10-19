@@ -63,6 +63,12 @@ public static class LocalOculusPackets
     public static void ReadStart(ReadOnlySpan<byte> body)
     {if(!body.IsEmpty)throw new ProtocolException("Oculus1736 has an empty decoded body");}
 
+    // Native kind3 UI514 close:038AE513..038AE538 ->02B563B0.
+    // Builder02B563CB..02B563EF writes exactly one U8(1). No native ACK
+    // consumer is required; the next server notification is the result entry.
+    public static void ReadMovieCompleted(ReadOnlySpan<byte> body)
+    {if(body.Length!=1||body[0]!=1)throw new ProtocolException("Oculus1645 requires the native movie-close byte1");}
+
     // Native class1 registrations03393262/03393279 bind1736/1735.
     // Their consumers take only the common result/error envelope;1735 also
     // clears the native send-once lock even when the result is a rejection.

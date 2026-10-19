@@ -11,10 +11,11 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class OculusSettlementTests
+internal static partial class OculusSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
@@ -183,6 +184,7 @@ internal static class OculusSettlementTests
     private static async Task<LocalOculusClearRewardPlan> FreezeResult(OculusPartyTests.Fixture f)
     {
         Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+        Check.Equal(LocalDungeonSettlementStatus.MovieCompleted,(await Send(f,new LocalOculusMovieCompletedCommand())).Result);
         var result=await Send(f,Play());Check.Equal(LocalDungeonSettlementStatus.Completed,result.Result);
         Check.True(State(f)?.EmptyCardRevealed==false);return result.Receipt!.OculusReward!;
     }
@@ -337,6 +339,7 @@ internal static class OculusSettlementTests
             await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
             var rewards=Configure(f);await f.EnterOwner();await Clear(f);
             if(stage!="entry")Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+            if(stage!="entry")Check.Equal(LocalDungeonSettlementStatus.MovieCompleted,(await Send(f,new LocalOculusMovieCompletedCommand())).Result);
             if(stage=="claim"){Check.Equal(LocalDungeonSettlementStatus.Completed,(await Send(f,Play())).Result);await Layout(f);}
             if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_oculus_settlement BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'synthetic settlement rollback'); END");
             else Sql(f.Database,"CREATE TABLE reward_fault_parent(id INTEGER PRIMARY KEY); CREATE TABLE reward_fault_child(id INTEGER REFERENCES reward_fault_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER reject_oculus_settlement AFTER UPDATE OF gameplay_json ON local_entry_characters BEGIN INSERT INTO reward_fault_child VALUES(999); END;");
@@ -376,6 +379,7 @@ internal static class OculusSettlementTests
             await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
             var rewards=Configure(f);var faults=new FaultStore(f.Store);f.SettlementStore=faults;await f.EnterOwner();await Clear(f);
             Check.Equal(LocalDungeonSettlementStatus.Entered,(await Send(f,Boss(f))).Result);
+            Check.Equal(LocalDungeonSettlementStatus.MovieCompleted,(await Send(f,new LocalOculusMovieCompletedCommand())).Result);
             if(stage=="claim"){await Send(f,Play());await Layout(f);}
             var prior=await Capture(f);faults.Calls=0;faults.Disposals=0;faults.Next=fault;Exception? observed=null;
             try{await Send(f,Request(f,stage));}catch(Exception error){observed=error;}
@@ -433,7 +437,9 @@ internal static class OculusSettlementTests
         var move=new byte[64];move[0]=1;await client.Request(45,move);await client.Request(37,new byte[8]);
         await client.Request(39,DeathBody(Actor(Run(f)),f.Account.Selected!.Id));Check.True(Run(f).DungeonCleared);
         var entered=await client.Request(117,BossBody(Run(f),f.Account.Selected!.Id));
-        Check.True(entered.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,1771),(0,115),(0,31)}));Check.Bytes([0],Only(entered,0,31).Body);
+        Check.True(entered.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,1771),(0,115)}));
+        var movie=await client.Request(1645,[1]);Check.Bytes([0],Only(movie,0,31).Body);Check.Equal(1,movie.Count);
+        Check.Equal(0,(await client.Request(1645,[1])).Count);
         var result=await client.Request(46,PlayBody());Check.True(result.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,34),(0,37),(0,35),(0,36)}));
         var reward=Only(result,0,35).Body;Check.Equal(spent?261:277,reward.Length);Check.Equal(spent?(byte)0:(byte)2,reward[159]);
         if(!spent)

@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -9,7 +9,7 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
- static bool LocalGmCommands,NativePartyVitals;
+ static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -59,6 +59,7 @@ internal static partial class Program
    bool selectClient=args.Contains("--select-client"), configureOnly=args.Contains("--configure");
    CompanionEnabled=args.Contains("--companion") || string.Equals(Environment.GetEnvironmentVariable("SERVE100_NATIVE_COMPANION"),"1",StringComparison.Ordinal);
    NativePartyVitals=PartyVitalsCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_PARTY_VITALS"));
+   NativeOculusMovie=OculusMovieSettlementCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_MOVIE"));
    string? imageLoadEnvironment=Environment.GetEnvironmentVariable("SERVE100_IMAGE_LOAD_PROBE_REQUEST");
    if(!string.IsNullOrWhiteSpace(imageLoadEnvironment))ImageLoadProbeRequest=Path.GetFullPath(imageLoadEnvironment);
    for(int i=0;i<args.Length;i++){
@@ -130,7 +131,7 @@ internal static partial class Program
      if(target.Base==0){try{target.Base=target.Process.MainModule!.BaseAddress.ToInt64();}catch{continue;}}
      ResourcePathOwnership.TryInstall(ResourcePathsExternal,target,TryPatchNpkAbsolutePath,TryPatchMusicAbsolutePath);
      TryPatchVideoAbsolutePath(target);
-     TryPatchOculusMovieSettlement(target);
+     if(NativeOculusMovie)CheckNativeOculusMovie(target);else TryPatchOculusMovieSettlement(target);
      if(NativePartyVitals)CheckNativePartyVitals(target);else TryPatchPartyVitals(target);
      TryInstallImageLoadObserver(target);
      PollImageLoadObserver(target);
@@ -181,7 +182,7 @@ internal static partial class Program
      // This exact client excludes 127.0.0.1 before checking channel eligibility.
      // Keep the normal capacity, group and connection checks intact.
      if(target.Tcls&&!target.LocalChannels&&Read(target.Handle,target.Base+0x362A6DF,6)?.SequenceEqual(Convert.FromHexString("0F85EB010000"))==true){Suspend(target);try{WriteCode(target.Handle,target.Base+0x362A6DF,Convert.FromHexString("909090909090"));target.LocalChannels=true;Log("Loopback channel selection enabled");}finally{Resume(target);}}
-     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&target.OculusMovieSettlement&&PartyVitalsReady(target)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
+     if(ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&OculusMovieReady(target)&&PartyVitalsReady(target)&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&target.CompanionChecked&&(!UnwrappedPvf||target.PvfRaw)&&target.Process.MainWindowHandle!=IntPtr.Zero){
       PublishResourceHandoff(target);
       Log(ResourcePathsExternal
        ? $"LAUNCHER_STARTUP_PATCHES_APPLIED PID={target.Process.Id}; game window open; resource path installation and readiness remain owned by resource tool"
@@ -195,7 +196,7 @@ internal static partial class Program
     if(owned.Values.All(target=>target.Process.HasExited))throw new Exception("客户端在完成启动前退出，请查看启动日志。");
     Thread.Sleep(2);
    }
-   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&target.OculusMovieSettlement&&PartyVitalsReady(target)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
+   foreach(var target in owned.Values) if(!target.Process.HasExited&&ResourcePathOwnership.IsReady(ResourcePathsExternal,target.NpkAbsolutePath,target.MusicAbsolutePath)&&target.VideoAbsolutePath&&OculusMovieReady(target)&&PartyVitalsReady(target)&&target.Process.MainWindowHandle!=IntPtr.Zero&&target.StartupBuffered&&target.Tcls&&target.HelperHook&&target.Channel&&target.LocalChannels&&target.LocalDisconnectNotice&&target.GameCodec&&target.AttackPanel&&target.SceneCompat&&(!LocalGmCommands||target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))&&target.Seen.Contains("CHAT_PASTE_ENABLED")&&target.QuestNavigation&&target.QuestDungeonCompletion&&target.DungeonVisibility&&target.MonsterDeathVisibility&&(!UnwrappedPvf||target.PvfRaw)){
     PublishResourceHandoff(target);
     complete=true;Log(ResourcePathsExternal
      ? "LAUNCHER_STARTUP_READY; resource path installation and readiness remain owned by resource tool; companion runtime signatures still unverified; native companion unavailable"
@@ -427,7 +428,7 @@ internal static partial class Program
  static void Suspend(Target t){if(NtSuspendProcess(t.Handle)!=0)throw new Exception("Cannot suspend owned process");}
  static void Resume(Target t){if(NtResumeProcess(t.Handle)!=0)throw new Exception("Cannot resume owned process");}
  sealed class Target {
- public bool NpkAbsolutePath,MusicAbsolutePath,VideoAbsolutePath,OculusMovieSettlement,PartyVitals,NativePartyVitalsVerified;
+ public bool NpkAbsolutePath,MusicAbsolutePath,VideoAbsolutePath,OculusMovieSettlement,PartyVitals,NativePartyVitalsVerified,NativeOculusMovieVerified;
  public bool ImageLoadObserverChecked,ImageLoadObserverFinished;public long ImageLoadObserverDeadline,ImageLoadObserverNextPoll;public string ImageLoadObserverOutput="";public List<ImageLoadObservation> ImageLoadObservers=[];
  public bool DamageObserverChecked,DamageObserverFinished;public long DamageObserverContext,DamageObserverNextPoll;public ulong DamageObserverRead,DamageObserverLost;public string DamageObserverOutput="";
  public bool ChainObserverChecked;public long ChainObserverNextPoll,ChainObserverStatusErrors;public string ChainObserverOutput="";public StreamWriter? ChainObserverWriter;

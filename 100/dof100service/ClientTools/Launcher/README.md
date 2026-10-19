@@ -88,4 +88,6 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 仓库不包含客户端 EXE/DLL、历史编译输出、私有运行配置或玩家数据。本目录的 `Work`、`artifacts`、`bin`、`obj` 和 Python 缓存均为本机产物，不随源码交付。
 
+`SERVE100_NATIVE_OCULUS_MOVIE=1`用于服务端原生C1645交接的对照验证：不安装剧情结算桥，待场景兼容就绪后核对N31和影片更新入口原字节，记录`OCULUS_NATIVE_MOVIE_VERIFIED`并持续检查。默认保留剧情桥；此开关不关闭视频路径或返回按钮修正。关闭补丁后的完整剧情及翻牌待用户验收后再移除旧桥，协议与静态证据见[洞察原生剧情交接](../../Docs/Protocols/Oculus.md#服务端原生剧情交接)。
+
 剧情视频兼容只覆盖已核对原映像的视频读取器RVA `0511C433`，保留原 CreateFileW 实时IAT、七个参数、返回值与LastError；大小写不敏感匹配相对Video目录，其他路径及长度越界退回原调用。安装核对原始代码，暂停本次所属客户端并避开活动视频读取帧，失败恢复入口与页面保护，无法确认回滚时停止本次客户端；外层资源工具不拥有此入口。`--self-test-video-path` 检查签名拒绝、活动帧和回滚，`Test-VideoAbsolutePath.py` 在独立本进程验证生产包装字节的Win64调用、Unicode、路径边界、实时IAT、LastError以及工作目录变化后的真实文件读取；不启动游戏。该改动修正视频相对路径缺口，不以独立文件读取通过代替完整CG验收。
