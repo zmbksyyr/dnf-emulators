@@ -71,8 +71,9 @@ public static class LocalDungeonSpecialRewardsModule
         foreach(var row in count.OculusRows)
             await context.RecordResultAsync("LocalOculusSpecialRewardCount",
                 $"Dungeon={row.Dungeon}; Period=Weekly; Used={row.Used}; Remaining={row.Remaining}; Limit={row.Limit}; UI=NOT_OBSERVED");
-        if(announcement!=0&&LocalDungeonSpecialRewardRules.Supported(announcement)
-            &&count.Rows.SingleOrDefault(row=>row.Dungeon==LocalDungeonSpecialRewardRules.CounterDungeon(announcement)) is {} current)
+        uint messageDungeon=LocalOculusRewardRules.Supported(announcement)?announcement
+            :LocalDungeonSpecialRewardRules.Supported(announcement)?LocalDungeonSpecialRewardRules.CounterDungeon(announcement):0;
+        if(messageDungeon!=0&&rows.SingleOrDefault(row=>row.Dungeon==messageDungeon) is {} current)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,
                 LocalDungeonSpecialRewardPackets.MessageNotification,sequence,
                 LocalDungeonSpecialRewardPackets.RemainingMessage(current.Dungeon,current.Remaining)),token);

@@ -20,6 +20,7 @@ public static class LocalDungeonSpecialRewardPackets
     {
         string name=dungeon switch {100000002=>"根特皇宫",100000176=>"无底坑道",100000177=>"记忆之地",100000178=>"痛苦地下室",
             100000179 or 100000180 or 100000181=>"暗黑神殿",
+            100000007=>"复活圣殿",400000389=>"复活圣殿（引导）",100002669=>"复活圣殿（单人）",
             _=>throw new ProtocolException("Special reward message has no supported dungeon")};
         if(remaining>32)throw new ProtocolException("Special reward message exceeds its supported count");
         byte[] text=TextEncoding.GetBytes(name+"地下城奖励还剩"+remaining.ToString(CultureInfo.InvariantCulture)+"次。");

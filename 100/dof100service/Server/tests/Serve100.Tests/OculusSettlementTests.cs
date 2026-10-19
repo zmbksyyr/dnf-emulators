@@ -16,6 +16,7 @@ internal static class OculusSettlementTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
+        yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
         yield return("Oculus reward history rejects orphan mirrors altered grants null shapes and a settlement entry before admission",Tampering);
@@ -71,6 +72,42 @@ internal static class OculusSettlementTests
         f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0,nextDay);
     }
     private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
+    private static async Task WeeklyClaimAnnouncement()
+    {
+        foreach(ushort mode in new ushort[]{0,2,6})
+        {
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+            Configure(f);f.WrapGameplay=inner=>new LocalDungeonSpecialRewardCountExecutor(f.Store,new DisplayDaily(),inner,
+                new DisplayClock(f),oculusRewards:f.Rewards);
+            await f.EnterOwner();await Clear(f,mode);await FreezeResult(f);
+            var handler=LocalDungeonSpecialRewardsModule.Routes(LocalDungeonSettlementModule.Routes([]))
+                .Single(route=>route.Key.Opcode==71).Value;
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(f.Owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},
+                (_,_)=>ValueTask.CompletedTask);
+            for(int attempt=0;attempt<2;attempt++)
+            {
+                frames.Clear();long revision=f.Account.Selected!.Revision;
+                await handler.HandleAsync(new(TransportKind.Game,PacketDirection.ClientToServer,1,71,77,false,[0,0],[]),context,f.Token);
+                Check.Equal((byte)1,LocalOculusRewardEntitlements.Used((await Capture(f)).Assets,f.Clock));
+                var counts=Only(frames,0,1734).Body;
+                foreach(uint dungeon in new uint[]{100000007,400000389,100002669})
+                {
+                    int row=Enumerable.Range(0,counts[0]).Single(i=>BinaryPrimitives.ReadUInt32LittleEndian(counts.AsSpan(1+i*5))==dungeon);
+                    Check.Equal((byte)0,counts[5+row*5]);
+                }
+                var messages=frames.Where(frame=>frame.Class==0&&frame.Opcode==12).ToArray();
+                Check.Equal(attempt==0?1:0,messages.Length);
+                if(attempt==0)
+                {
+                    var reader=new PacketReader(messages[0].Body);Check.Equal((byte)0,reader.U8());Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());
+                    string expected=mode switch {0=>"复活圣殿地下城奖励还剩0次。",2=>"复活圣殿（引导）地下城奖励还剩0次。",_=>"复活圣殿（单人）地下城奖励还剩0次。"};
+                    Check.Equal(expected,System.Text.Encoding.GetEncoding(936).GetString(reader.Block(200)));Check.Equal(0U,reader.U32());reader.End();
+                }
+                else Check.Equal(revision,f.Account.Selected.Revision);
+            }
+        }
+    }
     private static uint Dungeon(ushort mode)=>mode switch {0=>100000007,2=>400000389,6=>100002669,_=>0};
     private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
     private static LocalDungeonSettlementState? State(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonSettlementState>();

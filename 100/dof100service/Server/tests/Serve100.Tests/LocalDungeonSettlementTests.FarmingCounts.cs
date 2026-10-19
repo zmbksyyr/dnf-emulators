@@ -148,6 +148,15 @@ internal static partial class LocalDungeonSettlementTests
         foreach(uint dungeon in new uint[]{100000179,100000180,100000181})
             Check.Bytes(Convert.FromHexString("000000001B000000B0B5BADAC9F1B5EEB5D8CFC2B3C7BDB1C0F8BBB9CAA332B4CEA1A300000000"),
                 LocalDungeonSpecialRewardPackets.RemainingMessage(dungeon,2));
+        foreach(var (dungeon,name) in new (uint,string)[]{(100000002,"根特皇宫"),(100000176,"无底坑道"),
+            (100000177,"记忆之地"),(100000178,"痛苦地下室"),(100000179,"暗黑神殿"),(100000180,"暗黑神殿"),(100000181,"暗黑神殿")})
+            foreach(byte remaining in new byte[]{1,0})
+            {
+                var reader=new PacketReader(LocalDungeonSpecialRewardPackets.RemainingMessage(dungeon,remaining));
+                Check.Equal((byte)0,reader.U8());Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());
+                Check.Equal($"{name}地下城奖励还剩{remaining}次。",System.Text.Encoding.GetEncoding(936).GetString(reader.Block(200)));
+                Check.Equal(0U,reader.U32());reader.End();
+            }
         foreach(var invalid in new (uint Dungeon,byte Remaining)[][]
         {
             [],[(100000180,2)],[(100000181,2)],[(100000179,2),(100000179,1)],[(100000176,33)],
