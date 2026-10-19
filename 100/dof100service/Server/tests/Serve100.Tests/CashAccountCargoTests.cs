@@ -8,7 +8,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class CashAccountCargoTests
+internal static partial class CashAccountCargoTests
 {
     private const string Definition="[name]\n`account cargo display`\n[explain]\n`display`\n[flavor text]\n`display`\n[grade]\n1\n[rarity]\n2\n[stackable type]\n`[etc]` 0\n[attach type]\n`[trade]`\n[usable job]\n`[all]`\n[/usable job]\n[minimum level]\n1\n[impossible contents]\n`gift`\n[/impossible contents]\n";
     private const string UpgradeTable="[required level]\n60\n[upgrade info]\n"
@@ -31,6 +31,8 @@ internal static class CashAccountCargoTests
     internal static ImmutableArray<LocalCashOffer> Offers=>LocalCashAccountCargoCatalog.Parse(CatalogText,Definitions(),UpgradeTable);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Account cargo native opening and resource upgrades atomic rollback reconnect",OpeningStorage);
+        yield return ("Account cargo native305/306 TCP empty requests ACK before capacity",CommerceIntegrationTests.AccountCargoOpeningTcp);
         yield return("Account cargo27 services retain native six-field adjacency reject policy changes and project list12 absolute capacity",ResourcesAndWire);
         yield return("Account cargo SQLite next-stage CERA rollback replay cross-character shared capacity and maximum240",Storage);
         yield return("Account cargo real TCP64 immediate shared expansion projects list12 and cannot grant its display item",CommerceIntegrationTests.AccountCargoTcp);
@@ -73,6 +75,7 @@ internal static class CashAccountCargoTests
 
     internal sealed class Catalog:ILocalCommerceCatalog
     {
+        public LocalAccountCargoDefinition AccountCargo=>LocalAccountCargoUpgradeCatalog.Parse(UpgradeTable);
         public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>Offers.SingleOrDefault(offer=>offer.Commodity==commodity)
             ??throw new InvalidDataException("Unknown synthetic account cargo service");
         public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)=>throw new InvalidDataException();
@@ -167,6 +170,9 @@ internal static class CashAccountCargoTests
         var offers=LocalCashAccountCargoCatalog.Parse(provider.ReadCommerceText("etc/(r)cerashop.etc"),definitions,
             provider.ReadText("etc/accountcargo.etc",1024*1024),provider.ReadText("etc/chn_cerashop_multibonus.etc",1024*1024),
             provider.ReadText("etc/chn_coupon.etc",1024*1024));
+        var opening=LocalAccountCargoUpgradeCatalog.Parse(provider.ReadText("etc/accountcargo.etc",1024*1024));
+        Check.Equal((byte)60,opening.RequiredLevel);Check.Equal((ushort)1,opening.Stages[0].Capacity);Check.Equal(100000u,opening.Stages[0].Gold);
+        Check.Equal(2000000u,opening.Stages[1].Gold);Check.Equal(3037u,opening.Stages[3].Material);Check.Equal(4000u,opening.Stages[3].MaterialCount);
         Check.Equal(27,offers.Length);
         foreach(var pair in offers.Select((offer,i)=>(offer,i)))
         {Check.Equal(Prices[pair.i],pair.offer.Cera);Check.Equal(LocalCashAccountCargoRules.Stages[pair.i].Capacity,pair.offer.TargetAccountCargoCapacity);}
