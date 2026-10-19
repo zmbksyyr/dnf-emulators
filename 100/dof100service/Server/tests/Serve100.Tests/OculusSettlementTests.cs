@@ -19,6 +19,7 @@ internal static partial class OculusSettlementTests
         yield return("Oculus automatic free-card projection opens native exit UI after committed rewards and preserves the clear",AutomaticExitProjection);
         yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
+        yield return("Oculus legacy reward templates without the false pet-consumable field retain weekly counts and reject incomplete or altered history",LegacyRewardTemplateHistory);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
@@ -73,6 +74,35 @@ internal static partial class OculusSettlementTests
         f.Clock=f.Clock.AddDays(1);await Verify(0,nextDay); // Daily entry and weekly card have distinct periods.
         f.Clock=new(2026,10,22,0,0,0,TimeSpan.Zero);await Verify(1,unused);
         f.Clock=new(2026,10,19,0,0,0,TimeSpan.Zero);await Verify(0,nextDay);
+    }
+    private static async Task LegacyRewardTemplateHistory()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        Configure(f);f.WrapGameplay=inner=>new LocalDungeonSpecialRewardCountExecutor(f.Store,new DisplayDaily(),inner,
+            new DisplayClock(f),oculusRewards:f.Rewards);
+        await f.EnterOwner();await Clear(f);var plan=await FreezeResult(f);await Layout(f);await Send(f,Free());
+        var good=(await Cold(f)).Assets;var run=Run(f);
+        string result=LocalDungeonSettlementRules.ResultKey(run),free=LocalDungeonSettlementRules.FreeCardKey(run),
+            counter=LocalOculusRewardEntitlements.Key(plan.Week,1);
+        const string field=",\"PetConsumable\":false";
+        Check.True(good.Receipts[result].Result.Contains(field)&&good.Receipts[free].Input.Contains(field));
+        var legacy=good.Receipts.SetItem(result,good.Receipts[result] with {Result=good.Receipts[result].Result.Replace(field,"")});
+        foreach(string key in new[]{free,counter})legacy=legacy.SetItem(key,legacy[key] with {Input=legacy[key].Input.Replace(field,"")});
+        SaveReceipts(f.Database,legacy);string before=Image(f.Database);var cold=(await Cold(f)).Assets;
+        Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(cold,f.Clock));
+        Check.True(LocalOculusRewardEntitlements.HasClaim(cold,run,plan));
+        Check.True(ReferenceEquals(cold,LocalOculusRewardEntitlements.Claim(f.Account,cold,run,plan)));
+        var count=await f.Owner.SubmitAsync(new LocalDungeonSpecialRewardCountCommand(),f.Token);
+        var projected=(LocalDungeonSpecialRewardCountOutcome)count.Outcome!;
+        Check.Equal(3,projected.OculusRows.Length);Check.True(projected.OculusRows.All(row=>row.Remaining==0));
+        Check.Equal(before,Image(f.Database));
+        void RejectResult(string value)=>Check.Throws<InvalidDataException>(()=>LocalOculusRewardEntitlements.Used(
+            cold with {Receipts=legacy.SetItem(result,legacy[result] with {Result=value})},f.Clock));
+        RejectResult(legacy[result].Result.Replace("\"CashPackage\":false,",""));
+        RejectResult(legacy[result].Result.Replace("\"AccountCommonInventory\":false","\"AccountCommonInventory\":false,\"UnknownFlag\":false"));
+        RejectResult(legacy[result].Result.Replace("\"Count\":3","\"Count\":4"));
+        Check.Equal(before,Image(f.Database));
+        Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(good,f.Clock));
     }
     private const string Hash="EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE";
     private static async Task WeeklyClaimAnnouncement()
