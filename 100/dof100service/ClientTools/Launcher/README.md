@@ -34,13 +34,11 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 
 已领取的单人洞察结果显示两个原生控件：“再次挑战”显示但禁用，位于(540,76)；“返回城镇”显示并启用，位于(540,106)。“选择其他地下城”和“下一任务”隐藏。位置转换与布局通知仍由原生0507EB10执行，避免上一版误恢复选择器按钮及两个按钮重叠。该补偿只处理已正式领取后的窗口，实际显示和点击回城仍需验收。
 
-`OculusRescueCell`补齐[具名死亡地图刷新](../../Docs/Protocols/Oculus.md)后的当前房间救援显示。025CAD46先原样执行五参数格状态写入，再仅对活动Running的mode2／6、内部状态8且坐标等于当前房间的格调用原生025D4020；原生函数保留同模板NPC去重。包装不创建服务端交易资格，不调用整段场景加载／清理回调。`python ClientTools/Launcher/Test-OculusRescueCell.py`验证生成代码的原参数、第五栈参数、返回值、ASLR、完整60格重复通知、拒绝条件和Win64 ABI；NPC与菜单仍需游戏内验收。场景兼容代码每槽512B，总区64KiB，超出任一边界仍拒绝安装。
+建队、地图和救援商人已改走[洞察原生协议](../../Docs/Protocols/Oculus.md)。正式本地账号默认并要求`Gameplay:NativePartyNotices=true`，Host发送完整N9；启动器要求启动桥与本次服务端就绪记录一致，并保留全部21处原始字段读取。缺失、false、失效或不一致的配置会拒绝启动，不能与旧跳读格式混用。
 
-洞察N9默认使用[配套队伍通知投影](../../Docs/Protocols/Oculus.md#n9队伍与身份)。`OculusPartyType`替代034083D0处的旧补零处理，仅保留已从队伍主体读取的type6，其他类型维持旧默认0；不增加读取、不生成队伍或赋予入场资格。对应机器码与调用点表由`protocol_stubs.py`、`build_stubs.py`共同生成，修改后须成对更新服务端通知和启动工具。可用`python ClientTools/Launcher/Test-OculusParty.py`在Unicorn中验证生成代码，不附加游戏；普通编译仍不依赖Python。
+旧`OculusPartyType`、`OculusRoomDefaults`和`OculusRescueCell`机器码已删除。N9的21处调用、N1770的025CAD76原cookie调用及025CAD46原格状态调用固定保持原字节，不再由环境开关恢复旧包装。历史槽保留为空位，使其他场景兼容及经验锚点不移动；布局检查拒绝重新填入这些槽或清空其他槽。`--self-test-native-party-notices`、`--self-test-native-oculus-map`、`--self-test-native-oculus-rescue`核对实际生成表、原始调用与拒绝条件，不启动游戏。
 
-启用服务端`Gameplay:NativePartyNotices`并重新准备启动桥后，`client.nativePartyNotices`改为true；启动器核对本次服务端就绪身份和相同配置，再跳过N9全部21处跳读／类型保留兼容，保留原始字段读取。普通自身队伍、洞察队伍和kind3删除均由服务端发送匹配的完整原生体。原生配置不安装新队伍shim，其他场景兼容槽与资源经验锚点不移动。`--self-test-native-party-notices`验证实际21处生成表、拒绝非原始入口、两端配置不一致和失效身份；它不启动游戏。该原生配置的界面及入场仍待验收，默认兼容回退继续保留。
-
-洞察N1770的完整快照不能编码原生起点1／终点3。`OculusRoomDefaults`在025CAD76保留原始栈cookie检查，仅当活动场景的虚表为07A3C458、挑战为Running且mode2／6时，随后调用原生025CF950(DL0)重建默认标记。初始加载、城镇、其他模式和已结束状态保留原路径；其他具名／楼梯／救援格沿同一快照保留。该配套显示策略不改入场、击杀或商店权限。`python ClientTools/Launcher/Test-OculusRoomDefaults.py`验证生成机器码的门槛、ASLR绑定、调用顺序、栈和无额外网络读取；完整原生地图重建及游戏内像素另行验收。
+用户已在上述补偿关闭的引导模式确认建队、城镇血蓝条、四层地图／Boss／楼梯标记、清怪过门、下楼和救援商人的显示、商品及修理功能正常。普通单人和多人流程未据此登记通过；引导副本内队伍栏原生隐藏。
 
 `OculusClaimReturn`在共同卡窗事件末尾04D3302A保留原始栈cookie检查，再根据已收到的免费牌归属检查出口。仅当活动场景为洞察、mode2／6已通关、卡窗state10且八个视觉牌位之一已分配给本地成员0时，按上述策略恢复原生控件。控件表是+1208起、每项16B；返回城镇为index2／+1228／C72 option2，不能把index1／+1218的选择器控件称为返回城镇。免费牌会映射到实际点击的视觉位置，不能只检查第0张。控件状态与坐标已匹配时不重复调用；复用原生点击及确认请求，服务器继续独立复验资格。`python ClientTools/Launcher/Test-OculusClaimReturn.py`验证四控件组合、已观测的视觉牌位1、后续隐藏、重复事件、拒绝条件、原cookie调用、RAX／XMM0、非易失寄存器、栈与无额外网络读取；完整窗口及实际回城仍需游戏内验收。
 

@@ -11,7 +11,7 @@ internal static class SceneCompatLayoutSelfTests
                 ||sites[64].Target!=0x5078CC0||sites[67].Target!=0x5078CA0)
                 throw new InvalidDataException("Actual generated scene registry differs from paired experience anchors");
             int passed=1;
-            foreach(string fault in new[]{"reordered","missing","oversize","capacity","duplicate"})
+            foreach(string fault in new[]{"reordered","missing","oversize","capacity","duplicate","restored-native-patch","foreign-empty"})
             {
                 var bad=sites.ToList();
                 switch(fault)
@@ -21,6 +21,10 @@ internal static class SceneCompatLayoutSelfTests
                     case "oversize": bad[0]=(bad[0].Rva,bad[0].Expected,new string('0',2*(SceneCompatLayout.SlotBytes+1)),bad[0].Target);break;
                     case "capacity": while(bad.Count<=SceneCompatLayout.AllocationBytes/SceneCompatLayout.SlotBytes)bad.Add((bad.Count,"E800000000","C3",0));break;
                     case "duplicate": bad.Add(bad[0]);break;
+                    case "restored-native-patch":
+                        int native=bad.FindIndex(site=>site.Rva==0x25CAD46);
+                        bad[native]=(bad[native].Rva,bad[native].Expected,"C3",bad[native].Target);break;
+                    case "foreign-empty": bad[0]=(bad[0].Rva,bad[0].Expected,"",bad[0].Target);break;
                 }
                 bool rejected=false;
                 try{SceneCompatLayout.Validate(bad);}catch(InvalidDataException){rejected=true;}
