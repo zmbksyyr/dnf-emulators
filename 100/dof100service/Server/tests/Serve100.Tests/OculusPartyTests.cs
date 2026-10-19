@@ -33,6 +33,7 @@ internal static partial class OculusPartyTests
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
         yield return("Oculus real TCP single mode6 accepts one-slot creation and N9 then arms without admitting or charging",NativeSoloCreate);
+        yield return("Oculus native party profile real TCP uses complete N9 and native town removals across replay cancel and reselection",NativePartyProfileTcp);
         yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
         yield return("Oculus real TCP native C15 C16 commits one admission and replays only its entry ACK",NativeEntryTcp);
         yield return("Oculus real TCP first120 and143 restore completed quests skills bags and native profile once",CharacterBootstrap);
@@ -386,7 +387,7 @@ internal static partial class OculusPartyTests
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
             TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=0,
             bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
-            ImmutableDictionary<string,long>? potionCooldowns=null)
+            ImmutableDictionary<string,long>? potionCooldowns=null,bool nativePartyNotices=false)
         {
             string folder=Path.Combine(Program.Work,"oculus-party-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"party.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -441,7 +442,7 @@ internal static partial class OculusPartyTests
             routes=LocalRevivalModule.Routes(routes,oculus:f.Catalog);
             f.Server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0,[63]=0}},
                 RouteRegistry.Foundation(routes,false),f.Sink,NullLogger.Instance,
-                f.NewOwner,ritualClock?new LocalDeathLifecycle(f.Module,f.Catalog,f.MonotonicClock):f.Module);
+                f.NewOwner,ritualClock?new LocalDeathLifecycle(f.Module,f.Catalog,f.MonotonicClock):f.Module,nativePartyNotices:nativePartyNotices);
             try{await f.Server.StartAsync(f.Token);return f;}catch{await f.DisposeAsync();throw;}
         }
         private GameSession NewOwner()
@@ -506,6 +507,8 @@ internal static partial class OculusPartyTests
             foreach(ushort opcode in new ushort[]{376,2,2,124,9,120,22,23,53,24})
             {
                 var packet=await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
+                if(opcode==9&&Server!.NativePartyNotices)
+                    Check.Bytes(Convert.FromHexString("01000F270100000000030000"),packet.Body);
                 if(opcode==24){Check.Equal((byte)81,packet.Body[0]);Check.Equal((byte)1,packet.Body[1]);}
             }
             await LocalEntryTests.Send(socket,120,[],++sequence);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);

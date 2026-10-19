@@ -97,7 +97,7 @@ internal static class LocalDungeonFlow
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor));
+        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor,context.NativePartyNotices));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
@@ -120,7 +120,7 @@ internal static class LocalDungeonFlow
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
         await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor));
+        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor,context.NativePartyNotices));
         await Notice(120,LocalEntryPackets.TownScene());
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

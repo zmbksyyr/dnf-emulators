@@ -216,7 +216,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalEntryPackets.Mode0(duel));await Notice(2,LocalEntryPackets.Mode1(duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
@@ -229,7 +229,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalEntryPackets.Mode0(loading));await Notice(2,LocalEntryPackets.Mode1(loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();

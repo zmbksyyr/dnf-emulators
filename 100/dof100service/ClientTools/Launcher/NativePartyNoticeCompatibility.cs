@@ -1,0 +1,95 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+// Native mode removes these read-suppression calls. It installs no replacement
+// party-type shim; all original N9 reads consume the complete server body.
+internal static class NativePartyNoticeCompatibility
+{
+    internal static readonly (int Rva,string Bytes)[] Entries=
+    [
+        (0x34071BD,"E84E19C701"),(0x34071CD,"E83E19C701"),
+        (0x34075A8,"E86315C701"),(0x34075C7,"E84415C701"),(0x34075E6,"E82515C701"),
+        (0x3407605,"E80615C701"),(0x3407627,"E87416C701"),(0x3407648,"E8C314C701"),
+        (0x340766A,"E8A114C701"),(0x340768C,"E87F14C701"),(0x34076AE,"E85D14C701"),
+        (0x34076D0,"E83B14C701"),(0x3408354,"E8B707C701"),(0x3408373,"E89807C701"),
+        (0x3408392,"E87907C701"),(0x34083B1,"E85A07C701"),(0x34083D0,"E83B07C701"),
+        (0x34083F6,"E81507C701"),(0x3408418,"E8F306C701"),(0x34080F6,"E8150AC701"),
+        (0x34088B0,"E8EB03C701")
+    ];
+    internal static bool ShouldPatch(bool native,int rva)=>!native||!Entries.Any(entry=>entry.Rva==rva);
+    internal static bool ReadConfigured(JsonElement client)
+        =>ReadBoolean(client,"nativePartyNotices");
+    private static bool ReadBoolean(JsonElement value,string name)
+    {
+        if(!value.TryGetProperty(name,out var item))return false;
+        if(item.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new InvalidDataException("Native party profile must be a JSON boolean");
+        return item.GetBoolean();
+    }
+    internal static void ValidateOriginal(Func<int,int,byte[]?> read)
+    {
+        foreach(var entry in Entries)
+            if(read(entry.Rva,5)?.SequenceEqual(Convert.FromHexString(entry.Bytes))!=true)
+                throw new InvalidDataException("Native party notices require all original N9 field readers");
+    }
+    internal static void ValidateReady(JsonElement ready,bool configured,Func<int,long,string,string,bool> identity)
+    {
+        if(ReadBoolean(ready,"NativePartyNotices")!=configured)
+            throw new InvalidDataException("Server and launcher party notice profiles differ; prepare the current server's launcher bridge again");
+        if(!configured)return;
+        if(ready.GetProperty("Schema").GetInt32()!=1||!ready.GetProperty("LocalEntry").GetBoolean()
+            ||ready.GetProperty("ChannelPort").GetInt32()!=7001||ready.GetProperty("GamePort").GetInt32()!=10019)
+            throw new InvalidDataException("Native party profile requires the current local server readiness receipt");
+        int pid=ready.GetProperty("ProcessId").GetInt32();long ticks=ready.GetProperty("StartedUtcTicks").GetInt64();
+        string path=ready.GetProperty("HostPath").GetString()??"",hash=ready.GetProperty("HostSha256").GetString()??"";
+        if(pid<=0||ticks<=0||!Path.IsPathFullyQualified(path)||hash.Length!=64||!hash.All(Uri.IsHexDigit)
+            ||!identity(pid,ticks,path,hash))
+            throw new InvalidDataException("Native party profile server identity is no longer current");
+    }
+    internal static void ValidateReadyFile(string project,bool configured)
+    {
+        string path=Path.Combine(project,"runtime","next-ready.json");
+        if(!File.Exists(path))
+        {
+            if(configured)throw new InvalidDataException("Native party profile server readiness receipt is absent");
+            return;
+        }
+        if(new FileInfo(path).Length>65536)throw new InvalidDataException("Server readiness receipt exceeds its bound");
+        using var ready=JsonDocument.Parse(File.ReadAllText(path));
+        ValidateReady(ready.RootElement,configured,(pid,ticks,host,hash)=>
+        {
+            using var process=Process.GetProcessById(pid);
+            return !process.HasExited&&process.StartTime.ToUniversalTime().Ticks==ticks&&File.Exists(host)
+                &&Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host)))==hash;
+        });
+    }
+    internal static int SelfTest()
+    {
+        var sites=SceneCompatSites.Values.Where(site=>site.Rva>=0x3407020&&site.Rva<0x340BD00).ToArray();
+        if(sites.Length!=21||Entries.Length!=21||Entries.Select(entry=>entry.Rva).Distinct().Count()!=21)
+            throw new Exception("Native N9 reader coverage differs");
+        foreach(var site in sites)
+            if(Entries.Single(entry=>entry.Rva==site.Rva).Bytes!=site.Expected||ShouldPatch(true,site.Rva)||!ShouldPatch(false,site.Rva))
+                throw new Exception("Native N9 reader selection differs");
+        if(!ShouldPatch(true,0x3426C13)||!ShouldPatch(true,0x34022A7))throw new Exception("Unrelated readers were removed");
+        ValidateOriginal((rva,_)=>Convert.FromHexString(Entries.Single(entry=>entry.Rva==rva).Bytes));
+        foreach(bool absent in new[]{false,true})Reject(()=>ValidateOriginal((_,_)=>absent?null:new byte[5]));
+        using var legacy=JsonDocument.Parse("{}");using var native=JsonDocument.Parse("{\"nativePartyNotices\":true}");
+        using var invalid=JsonDocument.Parse("{\"nativePartyNotices\":1}");
+        if(ReadConfigured(legacy.RootElement)||!ReadConfigured(native.RootElement))throw new Exception("Party profile configuration differs");
+        Reject(()=>ReadConfigured(invalid.RootElement));
+        string host=Path.GetFullPath("native-party-test-host.dll");
+        using var ready=JsonDocument.Parse(JsonSerializer.Serialize(new{Schema=1,NativePartyNotices=true,LocalEntry=true,
+            ChannelPort=7001,GamePort=10019,ProcessId=123,StartedUtcTicks=456L,HostPath=host,HostSha256=new string('A',64)}));
+        ValidateReady(ready.RootElement,true,(pid,ticks,path,hash)=>pid==123&&ticks==456&&path==host&&hash==new string('A',64));
+        Reject(()=>ValidateReady(ready.RootElement,false,(_,_,_,_)=>true));
+        Reject(()=>ValidateReady(ready.RootElement,true,(_,_,_,_)=>false));
+        Reject(()=>ValidateReady(legacy.RootElement,true,(_,_,_,_)=>true));
+        ValidateReady(legacy.RootElement,false,(_,_,_,_)=>throw new Exception("Legacy profile does not require native identity"));
+        Console.WriteLine("PASS Native party profile preserves 21 original N9 readers, rejects mismatched server profiles and keeps other compatibility; no game process used.");
+        return 0;
+    }
+    private static void Reject(Action action)
+    {try{action();}catch(InvalidDataException){return;}throw new Exception("Invalid native party profile accepted");}
+}

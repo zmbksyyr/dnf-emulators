@@ -262,16 +262,18 @@ public static class LocalEntryPackets
     // notice. The matched launcher synthesizes the native state U32 at its
     // read call without consuming wire bytes. Preserve the empty wire body.
     public static byte[] SceneComplete()=>[];
-    public static byte[] ActorDisplayRemove(LocalCharacterView character)
+    public static byte[] ActorDisplayRemove(LocalCharacterView character,bool nativePartyNotices=false)
     {
         Validate(character);
+        if(nativePartyNotices)return LocalPartyPackets.Remove(character.Id);
         // Fixed CharacterPackets.Display(c,true), action3. The fixed9999
         // field is preserved without assigning an unconfirmed gameplay name.
         return new PacketWriter(10).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(3).Bytes();
     }
-    public static byte[] ActorDisplayAdd(LocalCharacterView character)
+    public static byte[] ActorDisplayAdd(LocalCharacterView character,bool nativePartyNotices=false)
     {
         Validate(character);
+        if(nativePartyNotices)return LocalPartyPackets.Self(character.Id);
         var writer=new PacketWriter(128).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(0).Raw(new byte[2]);
         return String(writer,character.Name).U8(character.Job).U8(character.Level).U32(0).U8(character.GrowType)
             .U16(0).Raw(new byte[2]).U16(0).Raw(new byte[5]).Bytes();

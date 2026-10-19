@@ -29,6 +29,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay new character ten revival coins TCP projection reconnect and existing balance preservation",NewCharacterRevivalCoins);
         yield return("Tournament native TCP four rounds fixed material claim rollback replay and reconnect",TournamentTcp);
         yield return("Gameplay synthetic real TCP create quest room clears settlement town reward reconnect coin replay and idle return",FullFlow);
+        yield return("Gameplay native N9 profile preserves town removal ordinary dungeon self party settlement reconnect and idle return",()=>FullFlow(true));
         yield return("Gameplay synthetic real TCP settlement retry and select-other without town35 consume previous run",ExitTransitions);
         yield return("Gameplay synthetic real TCP in-room level-up sends only native EXP delta before upper door and restores saved level skills",RoomLevelTransition);
         yield return("Gameplay synthetic real TCP dungeon quest callback claim rollback replay and reconnect preserve run and reward UID",DungeonQuestClaim);
@@ -392,9 +393,10 @@ internal static partial class GameplayFullFlowTests
         Check.Equal((byte)2,f.Character.Level);Check.Equal((ushort)17,f.Character.Gameplay.Progression.Sp);
         Check.Equal((ushort)3,f.Character.Gameplay.Progression.Tp);Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);
     }
-    private static async Task FullFlow()
+    private static Task FullFlow()=>FullFlow(false);
+    private static async Task FullFlow(bool nativePartyNotices)
     {
-        await using var f=await Fixture.Create();using var created=await f.Open();
+        await using var f=await Fixture.Create(nativePartyNotices:nativePartyNotices);using var created=await f.Open();
         await LocalEntryTests.List(created);ushort id=await LocalEntryTests.Create(created,"FLOWTCP",2);
         await SelectTown(f,created,id,3);
         Check.Equal((ushort)38,f.Character.Town);Check.Equal((ushort)1,f.Character.Area);
@@ -585,6 +587,7 @@ internal static partial class GameplayFullFlowTests
         var replacementState=await LocalEntryTests.ReadExpected(socket,0,1141,seq);initialized.Add(replacementState);
         Check.Bytes([f.Character.Gameplay.ClassReplacementCount,f.Character.Gameplay.Progression.GrowType>5?(byte)50:(byte)0,0,0,0,0],replacementState.Body);
         var town=initialized.Single(p=>p.Opcode==24);Check.Equal((byte)38,town.Body[0]);Check.Equal((byte)1,town.Body[1]);
+        if(f.Server.NativePartyNotices)NativePartyFacts(initialized.Single(p=>p.Opcode==9).Body,id,remove:true);
         Check.Equal((ushort)450,BinaryPrimitives.ReadUInt16LittleEndian(town.Body.AsSpan(6)));
         AssertBag(initialized.First(p=>p.Opcode==13).Body,expectedGold,checked((uint)f.Assets.Coin));
         Check.True(initialized.Any(p=>p.Opcode==561));Check.True(initialized.Any(p=>p.Opcode==21));
@@ -604,13 +607,29 @@ internal static partial class GameplayFullFlowTests
         await LocalEntryTests.Send(socket,36,b,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
         Check.Equal((ushort)2,f.Character.Area);
     }
+    private static void NativePartyFacts(byte[] body,ushort id,bool remove)
+    {
+        Check.Equal(remove?12:74,body.Length);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(body));
+        Check.Equal((ushort)9999,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(2)));
+        Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(4)));
+        Check.Equal(remove?(byte)3:(byte)0,body[9]);Check.Bytes([0,0],body[10..12]);
+        if(remove)return;
+        Check.Equal((byte)4,body[19]);Check.Equal((byte)0,body[28]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(29)));
+        Check.Equal((byte)1,body[44]);Check.Equal((byte)0,body[45]);Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(46)));
+        Check.Equal((byte)0,body[66]);Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(69)));Check.Equal((byte)0,body[73]);
+    }
     private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq,uint dungeon=3,uint startMap=58548,uint selector=0)
     {
         await LocalEntryTests.Send(socket,15,new PacketWriter(4).U32(selector).Bytes(),seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         await LocalEntryTests.Send(socket,16,EnterBody(dungeon),++seq);
         foreach(var (cls,op) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
-        {var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);if(op==29)AssertMap(p.Body,true,startMap,2);if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);}
+        {
+            var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);
+            if(op==29)AssertMap(p.Body,true,startMap,2);
+            if(op==9&&f.Server.NativePartyNotices)NativePartyFacts(p.Body,id,remove:p.Body[9]==3);
+            if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);
+        }
         await Loaded(socket,++seq);Check.Equal(LocalDungeonPhase.Ready,f.Run.Phase);
     }
     private static async Task Loaded(Socket socket,ushort seq,bool emptyRoom=false)
@@ -823,7 +842,7 @@ internal static partial class GameplayFullFlowTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;
         public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>Deadline.Token;
-        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false)
+        public static async Task<Fixture> Create(ulong initialExperience=0,ushort initialTp=0,bool upperExit=false,ILocalSkillCatalog? skillCatalog=null,ILocalProgressionCatalog? progressionCatalog=null,ILocalQuestCatalog? questCatalog=null,bool tournament=false,bool unboundSkills=false,bool duelChannels=false,bool nativePartyNotices=false)
         {
             string folder=Path.Combine(Program.Work,"gameplay-full-flow-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -859,7 +878,7 @@ internal static partial class GameplayFullFlowTests
                     executor=new LocalRevivalExecutor(store,executor);executor=new LocalDungeonSettlementExecutor(store,store,executor);
                     executor=new LocalTournamentExitExecutor(store,new LocalTournamentExecutor(store,new TournamentItems(),executor));
                     var session=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));fixture!.Sessions.Add(session);return session;
-                },new LocalDeathLifecycle(entry));
+                },new LocalDeathLifecycle(entry),nativePartyNotices:nativePartyNotices);
             fixture=new(){Store=store,Database=path,Server=server,Entry=entry,Sink=sink};
             try{await server.StartAsync(fixture.Token);return fixture;}catch{await fixture.DisposeAsync();throw;}
         }

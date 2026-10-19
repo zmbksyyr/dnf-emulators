@@ -18,7 +18,7 @@ public static class ClientLaunchPreparation
         await File.WriteAllTextAsync(ReadyPath(root),JsonSerializer.Serialize(new
         {Schema=1,ProcessId=process.Id,StartedUtcTicks=process.StartTime.ToUniversalTime().Ticks,HostPath=host,
             HostSha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host))),RunId=runId,ServerEventsPath=eventsPath,LocalEntry=localEntry,
-            LocalGmCommands=localEntry&&localGmCommands,server.ChannelPort,server.GamePort}),token);
+            LocalGmCommands=localEntry&&localGmCommands,server.NativePartyNotices,server.ChannelPort,server.GamePort}),token);
     }
     public static async Task PrepareAsync(EffectiveConfiguration effective,CancellationToken token=default)
     {
@@ -39,16 +39,18 @@ public static class ClientLaunchPreparation
         string host=typeof(Program).Assembly.Location;
         if(!row.GetProperty("LocalEntry").GetBoolean() || process.HasExited || process.StartTime.ToUniversalTime().Ticks!=row.GetProperty("StartedUtcTicks").GetInt64()
             || row.GetProperty("ChannelPort").GetInt32()!=options.ChannelPort || row.GetProperty("GamePort").GetInt32()!=options.GamePort
+            || (row.TryGetProperty("NativePartyNotices",out var nativeParty)&&nativeParty.GetBoolean())!=gameplay.NativePartyNotices
             || !string.Equals(Path.GetFullPath(row.GetProperty("HostPath").GetString()!),Path.GetFullPath(host),StringComparison.OrdinalIgnoreCase)
             || row.GetProperty("HostSha256").GetString()!=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host))))
-            throw new InvalidOperationException("Start the current candidate Next server first; its process/build/ports do not match the readiness receipt");
+            throw new InvalidOperationException("Start the current candidate Next server first; its process/build/ports/party profile do not match the readiness receipt");
         string bridge=Path.Combine(effective.Root,"runtime","client-launch"),config=Path.Combine(bridge,"runtime","config");
         Directory.CreateDirectory(config);
         await File.WriteAllTextAsync(Path.Combine(config,"instance.json"),JsonSerializer.Serialize(new
         {
             server=new {channelListen="127.0.0.1:7001",advertiseIp="127.0.0.1"},
             protocol=new {showBootstrapChannel=true,gameOuterToken="de509f65e9ccaae621cb7278fc2b8e6c",gameUpperHeader="server16",gameUpperBodyCodec="plaintext",gameUpperClientBodyCodec="plaintext"},
-            client=new {directory=client,initialGamePort=0,localGmCommands=gameplay.GmAccounts.Contains(Serve100.Game.LocalAccountSnapshot.LocalAccount,StringComparer.Ordinal)}
+            client=new {directory=client,initialGamePort=0,localGmCommands=gameplay.GmAccounts.Contains(Serve100.Game.LocalAccountSnapshot.LocalAccount,StringComparer.Ordinal),
+                nativePartyNotices=gameplay.NativePartyNotices}
         }),token);
         Console.WriteLine(JsonSerializer.Serialize(new {Outcome="ClientLaunchPrepared",Launcher=launcher,Project=bridge,Client=client,ProcessId=process.Id,ClientUI="NOT_OBSERVED"}));
     }

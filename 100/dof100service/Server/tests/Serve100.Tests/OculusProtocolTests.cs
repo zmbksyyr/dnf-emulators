@@ -17,6 +17,7 @@ internal static class OculusProtocolTests
         yield return("Oculus N1771 preserves status, ritual, coins and raw result in fifteen bytes",StateVector);
         yield return("Oculus N9 preserves both title-style branches including the default name length",PartyVector);
         yield return("Oculus N9 paired launcher projection omits skipped extensions without losing type or member identity",PartyLauncherVector);
+        yield return("Native N9 ordinary self party and common kind3 removal retain complete original fields",NativeOrdinaryParty);
     }
 
     private static Task CreateVector()
@@ -182,6 +183,22 @@ internal static class OculusProtocolTests
             view with {PostRaw=view.PostRaw with {Raw64=1}},
             view with {PostRaw=view.PostRaw with {Raw239=1}}})
             Check.Throws<ProtocolException>(()=>LocalOculusPackets.PartySelfLauncher(unsupported));
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeOrdinaryParty()
+    {
+        byte[] expected=Convert.FromHexString("01000F2701000000000000000000000000000004000000000000000000000000000000000000000000000000010001000000000000000000000000000000000000000000000000000000");
+        foreach(ushort id in new ushort[]{1,255,256,65535})
+        {
+            var body=expected.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),id);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(46),id);
+            Check.Bytes(body,LocalPartyPackets.Self(id));
+            byte[] remove=Convert.FromHexString("01000F270100000000030000");
+            BinaryPrimitives.WriteUInt16LittleEndian(remove.AsSpan(4),id);Check.Bytes(remove,LocalPartyPackets.Remove(id));
+        }
+        Check.Throws<ProtocolException>(()=>LocalPartyPackets.Self((ushort)0));
+        Check.Throws<ProtocolException>(()=>LocalPartyPackets.Remove(0));
         return Task.CompletedTask;
     }
 

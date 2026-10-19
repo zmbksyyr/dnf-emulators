@@ -9,6 +9,7 @@ public sealed class LocalEntryOptions
     public string ChannelScript { get; set; } = "";
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";
+    public bool NativePartyNotices { get; set; }
     public string[] GmAccounts { get; set; } = [];
     public uint OculusEpicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceEpic;
     public uint OculusMythicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceMythic;
@@ -24,6 +25,8 @@ public sealed class LocalEntryOptions
     public void Validate(bool testModulesEnabled,ServerOptions server)
     {
         _=BattlePassSchedule();
+        if(NativePartyNotices&&!LocalAccountEnabled)
+            throw new InvalidOperationException("Native party notices require the formal local account mode");
         if((ulong)OculusEpicChancePerMillion+OculusMythicChancePerMillion>Serve100.Game.LocalOculusBossEquipmentRules.Denominator)
             throw new InvalidOperationException("Oculus epic and mythic exclusive probabilities must sum to at most one million");
         if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount))

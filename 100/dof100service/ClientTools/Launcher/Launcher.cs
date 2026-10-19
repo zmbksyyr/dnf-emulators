@@ -9,7 +9,7 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
- static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie,NativeOculusExit;
+ static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie,NativeOculusExit,NativePartyNotices;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -49,6 +49,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-party-vitals")return PartyVitalsSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-oculus-movie")return OculusMovieSettlementSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-oculus-exit")return OculusExitCompatibility.SelfTest();
+  if(args.Length==1 && args[0]=="--self-test-native-party-notices")return NativePartyNoticeCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-enter")return ChatEnterSelfTests.Run();
@@ -249,6 +250,7 @@ internal static partial class Program
   var root=document.RootElement;var server=root.GetProperty("server");var protocol=root.GetProperty("protocol");var client=root.GetProperty("client");
   Client=Path.GetFullPath(client.GetProperty("directory").GetString()??"",Project);
   LocalGmCommands=client.TryGetProperty("localGmCommands",out var gm)&&gm.ValueKind==JsonValueKind.True;
+  NativePartyNotices=NativePartyNoticeCompatibility.ReadConfigured(client);
   if(!Directory.Exists(Client))throw new Exception("客户端目录不存在："+Client);
   // The validated native TCLS stubs have fixed field lengths for this local profile.
   if(server.GetProperty("channelListen").GetString()!="127.0.0.1:7001"||server.GetProperty("advertiseIp").GetString()!="127.0.0.1"||client.GetProperty("initialGamePort").GetInt32()!=0||protocol.GetProperty("gameOuterToken").GetString()!="de509f65e9ccaae621cb7278fc2b8e6c")throw new Exception("此启动器适用于已验证的本地配置：127.0.0.1:7001，initialGamePort=0。");
@@ -263,8 +265,9 @@ internal static partial class Program
   // second controller process only adds startup latency and can race the
   // first client connection, so trust that handoff and let the game socket
   // be the final readiness check.
-  if(ServerVerified){Log("Serve100 startup handoff already verified; skipped duplicate status probe");return;}
-  if(RunServerController("startup-check --fast --start")!=0)throw new Exception("服务端未能就绪，请查看启动日志。");
+  if(ServerVerified)Log("Serve100 startup handoff already verified; skipped duplicate status probe");
+  else if(RunServerController("startup-check --fast --start")!=0)throw new Exception("服务端未能就绪，请查看启动日志。");
+  NativePartyNoticeCompatibility.ValidateReadyFile(Project,NativePartyNotices);
  }
  static int RunServerController(string command){
   var start=new ProcessStartInfo(Path.Combine(Project,"runtime","bin","Serve100.exe"),command){WorkingDirectory=Project,UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
@@ -346,11 +349,12 @@ internal static partial class Program
    }
    Write(target.Handle,block,payload);Protect(target.Handle,block,payload.Length,0x20);offset=0;
    foreach(var site in SceneCompatSites.Values){
-    if(!OculusExitCompatibility.ShouldPatch(NativeOculusExit,site.Rva)){offset+=sceneSlotBytes;continue;}
+    if(!OculusExitCompatibility.ShouldPatch(NativeOculusExit,site.Rva)||!NativePartyNoticeCompatibility.ShouldPatch(NativePartyNotices,site.Rva)){offset+=sceneSlotBytes;continue;}
     long at=target.Base+site.Rva;changed.Add((at,Convert.FromHexString(site.Expected)));
     WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=sceneSlotBytes;
    }
    if(NativeOculusExit){OculusExitCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("OCULUS_NATIVE_EXIT_VERIFIED: three original return display/input calls verified; fallback bridges disabled; UI=NOT_OBSERVED");}
+   if(NativePartyNotices){NativePartyNoticeCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_PARTY_NOTICES_VERIFIED: all 21 original N9 readers retained; no party-type bridge installed; UI=NOT_OBSERVED");}
    target.SceneCompat=true;Log("Scene, dungeon, inventory and equipment field compatibility applied");
   }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
   finally{Resume(target);}
