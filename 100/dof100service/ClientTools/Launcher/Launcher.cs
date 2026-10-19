@@ -9,7 +9,7 @@ using static Native;
 internal static partial class Program
 {
  static string Client="", Project="", LogPath="";
- static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie,NativeOculusExit,NativePartyNotices,NativeOculusMap;
+ static bool LocalGmCommands,NativePartyVitals,NativeOculusMovie,NativeOculusExit,NativePartyNotices,NativeOculusMap,NativeOculusRescue;
  static bool UnwrappedPvf, ServerVerified, CompanionEnabled;
  static bool ResourcePathsExternal=ResourcePathOwnership.DefaultExternallyManaged;
  static long DiagnosticStartedTicks;
@@ -51,6 +51,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-oculus-exit")return OculusExitCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-native-party-notices")return NativePartyNoticeCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-native-oculus-map")return NativeOculusMapCompatibility.SelfTest();
+  if(args.Length==1 && args[0]=="--self-test-native-oculus-rescue")return NativeOculusRescueCompatibility.SelfTest();
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-enter")return ChatEnterSelfTests.Run();
@@ -66,6 +67,7 @@ internal static partial class Program
    NativeOculusMovie=OculusMovieSettlementCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_MOVIE"));
    NativeOculusExit=OculusExitCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_EXIT"));
    NativeOculusMap=NativeOculusMapCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_MAP"));
+   NativeOculusRescue=NativeOculusRescueCompatibility.NativeRequested(Environment.GetEnvironmentVariable("SERVE100_NATIVE_OCULUS_RESCUE"));
    string? imageLoadEnvironment=Environment.GetEnvironmentVariable("SERVE100_IMAGE_LOAD_PROBE_REQUEST");
    if(!string.IsNullOrWhiteSpace(imageLoadEnvironment))ImageLoadProbeRequest=Path.GetFullPath(imageLoadEnvironment);
    for(int i=0;i<args.Length;i++){
@@ -352,13 +354,15 @@ internal static partial class Program
    Write(target.Handle,block,payload);Protect(target.Handle,block,payload.Length,0x20);offset=0;
    foreach(var site in SceneCompatSites.Values){
     if(!OculusExitCompatibility.ShouldPatch(NativeOculusExit,site.Rva)||!NativePartyNoticeCompatibility.ShouldPatch(NativePartyNotices,site.Rva)
-       ||!NativeOculusMapCompatibility.ShouldPatch(NativeOculusMap,site.Rva)){offset+=sceneSlotBytes;continue;}
+       ||!NativeOculusMapCompatibility.ShouldPatch(NativeOculusMap,site.Rva)
+       ||!NativeOculusRescueCompatibility.ShouldPatch(NativeOculusRescue,site.Rva)){offset+=sceneSlotBytes;continue;}
     long at=target.Base+site.Rva;changed.Add((at,Convert.FromHexString(site.Expected)));
     WriteCode(target.Handle,at,RelativeCall(at,block+offset));offset+=sceneSlotBytes;
    }
    if(NativeOculusExit){OculusExitCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("OCULUS_NATIVE_EXIT_VERIFIED: three original return display/input calls verified; fallback bridges disabled; UI=NOT_OBSERVED");}
    if(NativePartyNotices){NativePartyNoticeCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_PARTY_NOTICES_VERIFIED: all 21 original N9 readers retained; no party-type bridge installed; UI=NOT_OBSERVED");}
-   if(NativeOculusMap){NativeOculusMapCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_OCULUS_MAP_VERIFIED: original N1770 tail cookie retained; map-default bridge disabled; rescue bridge retained; UI=NOT_OBSERVED");}
+   if(NativeOculusMap){NativeOculusMapCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_OCULUS_MAP_VERIFIED: original N1770 tail cookie retained; map-default bridge disabled; rescue bridge "+(NativeOculusRescue?"disabled":"retained")+"; UI=NOT_OBSERVED");}
+   if(NativeOculusRescue){NativeOculusRescueCompatibility.ValidateOriginal((rva,count)=>Read(target.Handle,target.Base+rva,count));Log("NATIVE_OCULUS_RESCUE_VERIFIED: original N1770 cell-state call retained; rescue NPC creation bridge disabled; no replacement call installed; UI=NOT_OBSERVED");}
    target.SceneCompat=true;Log("Scene, dungeon, inventory and equipment field compatibility applied");
   }catch{foreach(var change in changed)WriteCode(target.Handle,change.At,change.Old);throw;}
   finally{Resume(target);}
