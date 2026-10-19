@@ -2,12 +2,58 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds);
+public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint DurationMilliseconds)
+{
+    // Native built-in item8 multiplies signed maximum HP/MP by single-precision 0.3.
+    // Ordinary PVF recovery keeps its existing decimal resource calculation.
+    public bool NativeFloatPercent {get;init;}
+    public bool NativeWideMaximum {get;init;}
+}
 // Raw PVF values executed by the delegated native client, never permanent Stats.
 public sealed record LocalPotionNativeSelfStats(int JumpPower,int AttackSpeed,int MoveSpeed,uint DurationMilliseconds);
+// Native0522C1D0 values. Only the nine single-status self-cure branches
+// verified against ordinary waste0 resources are admitted here.
+public enum LocalPotionNativeAbnormalStatus : byte
+{Freeze=1,Poison=2,Stun=3,Blind=5,Stone=7,Sleep=8,Burn=9,Bleeding=11,Confuse=15}
+public sealed record LocalPotionSpecificStatusRecovery(LocalPotionNativeAbnormalStatus Status,uint MaximumLevel);
+// The matched ordinary-item callback consumes all five native summon fields.
+// Only the observed fixed-level No.28 contract is currently qualified.
+public sealed record LocalPotionNativeApcSummon(uint ActorCode,byte Level,uint DurationMilliseconds,int NativeFlag)
+{
+    public bool Supported=>ActorCode==5409&&Level==60&&DurationMilliseconds==900000&&NativeFlag==1;
+}
+// These names identify verified PVF properties, not protocol enum values or
+// server stat units. The native effect63 keeps the raw signed amount itself.
+public enum LocalPotionNativeStat : byte
+{AllActiveStatusResistance=1,PhysicalAttack,MagicalAttack,HpMaximum,MpMaximum,MoveSpeed,CastSpeed,AttackSpeed,
+    PhysicalDefense,MagicalDefense,PhysicalCriticalHit,MagicalCriticalHit}
+public readonly record struct LocalPotionNativeStatChange(LocalPotionNativeStat Stat,int Amount);
+public sealed record LocalPotionNativeSelfStatChanges(uint DurationMilliseconds,ImmutableArray<LocalPotionNativeStatChange> Changes)
+{
+    // Catalog preparation can encounter an identical resource through several
+    // acquisition paths. Array storage identity must not make it look changed.
+    public bool Equals(LocalPotionNativeSelfStatChanges? other)=>other is not null
+        &&DurationMilliseconds==other.DurationMilliseconds&&Changes.AsSpan().SequenceEqual(other.Changes.AsSpan());
+    public override int GetHashCode()
+    {
+        var hash=new HashCode();hash.Add(DurationMilliseconds);
+        if(!Changes.IsDefault)foreach(var change in Changes)hash.Add(change);
+        return hash.ToHashCode();
+    }
+}
 public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,byte MinimumLevel,byte MaximumLevel,
     ushort UsableJobs,LocalPotionRecovery? Hp,LocalPotionRecovery? Mp,uint CooldownMilliseconds,uint? CooldownGroup)
 {
+    public LocalItemTemplate? AcquisitionTemplate {get;init;}
+    // The matching client's ordinary use callback owns transient abnormal states
+    // in local delegated combat. This is a qualified native effect, not a saved
+    // server status list or a promise that every abnormal state can be removed.
+    public uint? NativeAnyStatusRecoveryLevel {get;init;}
+    public LocalPotionSpecificStatusRecovery? NativeSelfStatusRecovery {get;init;}
+    // Transient self attributes and their native timer remain client-owned in
+    // delegated combat. Never convert these raw values into saved base Stats.
+    public LocalPotionNativeSelfStatChanges? NativeSelfStatChanges {get;init;}
+    public LocalPotionNativeApcSummon? NativeApcSummon {get;init;}
     public ImmutableHashSet<uint> Dungeons { get; init; }=ImmutableHashSet<uint>.Empty;
     public byte? WeeklyDeletionDay { get; init; }
     public LocalPotionNativeSelfStats? NativeSelfStats { get; init; }
@@ -25,7 +71,9 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
     string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
-    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
+    public LocalDungeonState? SummonRun {get;init;}
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null
+        ?SummonRun is null?[Account,Assets,Replay]:[Account,Assets,Replay,SummonRun]:[];
 }
 public sealed record LocalPotionPlan(LocalCharacter Character,LocalAssetsSnapshot Assets);
 
@@ -70,7 +118,18 @@ public static class LocalPotionRules
                 ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
             throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
+            ||definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
+                &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null
+            ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
+                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
+            ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
+            ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
+            ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
+            ||definition.NativeSelfStatusRecovery is {} cure&&(cure.MaximumLevel>int.MaxValue||cure.Status is not
+                (LocalPotionNativeAbnormalStatus.Freeze or LocalPotionNativeAbnormalStatus.Poison or LocalPotionNativeAbnormalStatus.Stun
+                    or LocalPotionNativeAbnormalStatus.Blind or LocalPotionNativeAbnormalStatus.Stone or LocalPotionNativeAbnormalStatus.Sleep
+                    or LocalPotionNativeAbnormalStatus.Burn or LocalPotionNativeAbnormalStatus.Bleeding or LocalPotionNativeAbnormalStatus.Confuse))
+            ||definition.MinimumLevel==0||definition.MaximumLevel<definition.MinimumLevel
             ||definition.ResourceHash is not {Length:64}||!definition.ResourceHash.All(Uri.IsHexDigit)||definition.CooldownMilliseconds>int.MaxValue
             ||character.Job>15||character.Level<definition.MinimumLevel||character.Level>definition.MaximumLevel
             ||(definition.UsableJobs&(1<<character.Job))==0||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0)
@@ -92,6 +151,12 @@ public static class LocalPotionRules
             ||source.Template.ResourceExpiration is {} resourceExpiry&&resourceExpiry<=now/1000
             ||!source.Detail.IsEmpty||!LocalItemRules.OrdinaryNew(source))
             throw new InvalidDataException("Potion source, resource identity, expiry, lock or core is not qualified");
+        if(definition.AcquisitionTemplate is {} acquired
+            &&(source.Template.ResourceExpiration!=acquired.ResourceExpiration||source.Template.RelativeLifetimeSeconds!=acquired.RelativeLifetimeSeconds
+                ||source.Template.DailyDeletion!=acquired.DailyDeletion||!LocalItemRules.SameAcquisitionWeekday(source.Template,acquired)
+                ||(acquired.ResourceExpiration is not null||acquired.RelativeLifetimeSeconds!=0||acquired.DailyDeletion||acquired.WeeklyDeletionDay is not null)
+                    &&source.Attributes.ExpiresAt is null))
+            throw new InvalidDataException("Potion source lacks its frozen acquisition lifetime");
         string key=definition.CooldownGroup is {} group?$"group:{group}":$"item:{definition.TemplateId}";
         var cooldowns=character.Gameplay.PotionCooldowns;
         if(cooldowns is null||cooldowns.Count>4096||cooldowns.Any(p=>p.Value<0||p.Key.Length>32||!ValidKey(p.Key)))
@@ -114,6 +179,14 @@ public static class LocalPotionRules
         var assets=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:next);
         return new(next,assets);
     }
+    private static bool ValidNativeSelfStats(LocalPotionNativeSelfStatChanges effect)=>effect.DurationMilliseconds is >0 and <=int.MaxValue
+        &&!effect.Changes.IsDefaultOrEmpty&&effect.Changes.Length<=12
+        &&effect.Changes.Select(c=>c.Stat).Distinct().Count()==effect.Changes.Length
+        &&effect.Changes.All(c=>c.Amount>0&&c.Stat is LocalPotionNativeStat.AllActiveStatusResistance
+            or LocalPotionNativeStat.PhysicalAttack or LocalPotionNativeStat.MagicalAttack or LocalPotionNativeStat.HpMaximum
+            or LocalPotionNativeStat.MpMaximum or LocalPotionNativeStat.MoveSpeed or LocalPotionNativeStat.CastSpeed or LocalPotionNativeStat.AttackSpeed
+            or LocalPotionNativeStat.PhysicalDefense or LocalPotionNativeStat.MagicalDefense
+            or LocalPotionNativeStat.PhysicalCriticalHit or LocalPotionNativeStat.MagicalCriticalHit);
     private static bool ValidKey(string key)
     {
         int at=key.StartsWith("group:",StringComparison.Ordinal)?6:key.StartsWith("item:",StringComparison.Ordinal)?5:-1;
@@ -126,12 +199,20 @@ public static class LocalPotionRules
         if(effect.Amount<=0||effect.Percent&&effect.Amount>100||effect.DurationMilliseconds>int.MaxValue)
             throw new InvalidDataException("Potion recovery definition is invalid");
         decimal amount=effect.Percent?maximum*effect.Amount/100:effect.Amount*HealthUnitsPerPoint;
+        if(effect.NativeFloatPercent)
+        {
+            if(!effect.Percent||!effect.NativeWideMaximum&&maximum>int.MaxValue)
+                throw new InvalidDataException("Native recovery requires a signed maximum and percentage effect");
+            float nativeAmount=MathF.Truncate((float)maximum*((float)effect.Amount/100f));
+            if(nativeAmount>=2147483648f)throw new InvalidDataException("Native recovery amount exceeds signed I32");
+            amount=checked((uint)nativeAmount);
+        }
         return checked((uint)Math.Min(maximum,current+decimal.Floor(amount)));
     }
 }
 
 public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCatalog catalog,ICommandExecutor inner,
-    Func<long>? clock=null) : ICommandExecutor
+    Func<long>? clock=null,bool clientDelegatedCombatEnabled=false) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -149,19 +230,23 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
             string scene=LocalPotionRules.Scene(account,run);
             if(context.Snapshot.Get<LocalPotionReplay>() is {} replay&&replay.Scene==scene&&replay.Request==use
                 &&replay.Revision==assets.Revision&&replay.AccountRevision==assets.AccountRevision)
-                return Reject(LocalPotionStatus.Replay,"Already applied; do not repeat the native use callback");
-            // These waste1 resources may execute through the native sending
-            // tail before ACK. A refusal never adds a success callback, but
-            // cannot promise to undo a client's already displayed local buff.
+                return Reject(LocalPotionStatus.Replay,"Already applied; do not execute the native potion callback twice");
             var definition=catalog.GetPotion(use.TemplateId)??throw new InvalidDataException("Potion resource is unavailable or requires unsupported effects");
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))(),run);
+            if(definition.NativeApcSummon is not null&&(!clientDelegatedCombatEnabled||run is null
+                ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
+                return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
+            long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run);
+            LocalDungeonState? summonRun=null;
+            if(definition.NativeApcSummon is not null)
+                (plan,summonRun)=LocalDungeonSummonRules.Authorize(account,assets,plan,run!,use,definition,now);
             var write=await store.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);
             try
             {
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character,plan.Assets);
                 var next=write.ProposedAccount;var items=write.ProposedAssets;
                 var saved=new LocalPotionReplay(scene,use,items.Revision,items.AccountRevision);
-                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved));
+                var success=new CommandEffect("LocalPotion",new LocalPotionOutcome(LocalPotionStatus.Used,next,items,Apply:true,Replay:saved){SummonRun=summonRun});
                 return new("LocalPotion",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalPotionStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

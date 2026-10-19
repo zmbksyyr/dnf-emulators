@@ -80,7 +80,7 @@ internal static partial class Program
         try
         {
             ChatPasteCompatibility.Validate((rva,size)=>Read(target.Handle,target.Base+rva,size));
-            if(!IsChatPasteIdle(target))return;
+            if(!IsChatCompatibilityIdle(target,(image,ip,stack)=>ChatPasteCompatibility.HasActiveFrame(image,ip,stack)))return;
             byte[] code=Bind(Convert.FromHexString(ChatPasteStub.Code),0x1111111111111111,target.Base+ChatPasteCompatibility.NativePaste);
             for(long near=target.Base+0x1B000000;near<target.Base+0x70000000;near+=0x10000)
             {
@@ -137,7 +137,7 @@ internal static partial class Program
         }
     }
 
-    static bool IsChatPasteIdle(Target target)
+    static bool IsChatCompatibilityIdle(Target target,Func<long,long,byte[],bool> hasActiveFrame)
     {
         foreach(ProcessThread thread in target.Process.Threads)
         {
@@ -168,7 +168,7 @@ internal static partial class Program
                     long top=BitConverter.ToInt64(bounds),bottom=BitConverter.ToInt64(bounds,8);
                     if(sp<bottom||sp>top||top-sp>int.MaxValue)throw new InvalidDataException("聊天粘贴线程栈指针越界。");
                     byte[] stack=Read(target.Handle,sp,checked((int)(top-sp)))??throw new InvalidDataException("无法读取聊天粘贴活动帧。");
-                    return ChatPasteCompatibility.HasActiveFrame(target.Base,ip,stack);
+                    return hasActiveFrame(target.Base,ip,stack);
                     });
                     if(active)return false;
                 }

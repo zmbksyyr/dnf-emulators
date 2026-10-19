@@ -117,11 +117,11 @@ public static partial class LocalGiftBoxRules
                     throw CapacityError("Gift random inventory weight would exceed the character limit",LocalAssetLimitKind.Weight);
             }
             var state=account.Selected!.Gameplay.SpecialAssets;
-            if(specialCount>255 || checked((ulong)state.Items.Length+specialCount)>315)
+            if(specialCount>255 || checked((ulong)state.Items.Length+specialCount)>585)
                 throw CapacityError("Gift random special grant batch is full");
             foreach(var pair in specialUpper)
             {
-                var bag=LocalSpecialAssetsRules.Bag(pair.Key);
+                var bag=LocalSpecialAssetsRules.Bag(pair.Key,state.AvatarExpansion);
                 int occupied=state.Items.Count(row=>row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last);
                 if(pair.Value>(ulong)(bag.Last-bag.First+1-occupied))throw CapacityError("Gift random special destination category is full");
             }

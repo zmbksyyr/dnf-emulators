@@ -118,11 +118,11 @@ class Replay:
 
 
 class GmBridgeTests(unittest.TestCase):
-    def forward(self, text):
+    def forward(self, text, expected=None):
         replay = Replay(text).run()
         self.assertFalse(replay.fallback)
         self.assertEqual([name for name, *_ in replay.calls], ["getter", "begin", "u32", "raw", "send"])
-        raw = text.encode("ascii")
+        raw = (text if expected is None else expected).encode("ascii")
         self.assertEqual(bytes(replay.body), struct.pack("<I", len(raw)) + raw)
         self.assertEqual(replay.uc.reg_read(UC_X86_REG_RSP), replay.initial_rsp + 8)
         self.assertEqual(replay.uc.reg_read(UC_X86_REG_EFLAGS), 0x246)
@@ -149,8 +149,8 @@ class GmBridgeTests(unittest.TestCase):
         self.assertEqual(struct.unpack("<Q", replay.uc.mem_read(replay.initial_rsp - 24, 8))[0], replay.initial[UC_X86_REG_R15])
         return replay
 
-    def test_four_commands_and_spaces(self):
-        for name in ("//item", "//quest", "//questclear2", "//kill"):
+    def test_five_commands_and_spaces(self):
+        for name in ("//item", "//quest", "//questclear2", "//kill", "//apc"):
             for suffix in ("", " ", " 1", " 123 4", "   999  "):
                 with self.subTest(text=name + suffix):
                     self.forward(name + suffix)
@@ -164,11 +164,17 @@ class GmBridgeTests(unittest.TestCase):
                 self.assertEqual(replay.calls, [])
 
     def test_limit_and_unicode(self):
-        for name in ("//item", "//quest", "//questclear2", "//kill"):
+        for name in ("//item", "//quest", "//questclear2", "//kill", "//apc"):
             with self.subTest(command=name):
                 self.forward(name + " " + "1" * (256 - len(name) - 1))
                 self.assertEqual(self.fallback(name + " " + "1" * (257 - len(name) - 1)).calls, [])
                 self.assertEqual(self.fallback(name + " 中文").calls, [])
+
+    def test_apc_chinese_factions(self):
+        for name, number in (("友方", "0"), ("中立", "1"), ("敌方", "2")):
+            self.forward("//apc 5409 -1 " + name, "//apc 5409 -1 " + number)
+            self.assertEqual(self.fallback("//item 1 " + name).calls, [])
+        self.assertEqual(self.fallback("//apcx 5409").calls, [])
 
     def test_native_getter_unavailable(self):
         replay = self.fallback("//item 1", getter=0)

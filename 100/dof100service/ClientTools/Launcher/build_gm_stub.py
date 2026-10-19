@@ -1,6 +1,6 @@
 """Build the explicitly local LocalGMText/v1 chat bridge, never a native GM claim.
 
-The caller is native wchar_t* parser RVA040455A0. Only four exact ASCII
+The caller is native wchar_t* parser RVA040455A0. Only five exact ASCII
 command names are forwarded; server account authorization remains mandatory.
 Native API original-byte evidence: gm-commands-20261014 outside the repository.
 """
@@ -46,17 +46,51 @@ test rsi,rsi
 jz fallback
 xor edi,edi
 scan:
-movzx edx,word ptr [rsi+rdi*2]
+movzx edx,word ptr [rsi]
 test edx,edx
 jz match
 cmp edi,256
 jae fallback
 cmp edx,127
-ja fallback
+jbe ascii
+# Only //apc accepts the three exact Chinese faction tokens; normalize them
+# to the existing printable-ASCII wire grammar, without widening opcode176.
+cmp edi,6
+jb fallback
+cmp dword ptr [rsp+32],0x70612f2f
+jne fallback
+cmp word ptr [rsp+36],0x2063
+jne fallback
+cmp dword ptr [rsi],0x65b953cb
+je friendly
+cmp dword ptr [rsi],0x7acb4e2d
+je neutral
+cmp dword ptr [rsi],0x65b9654c
+jne fallback
+mov edx,50
+jmp faction
+friendly:
+mov edx,48
+jmp faction
+neutral:
+mov edx,49
+faction:
+add rsi,2
+ascii:
 mov byte ptr [rsp+rdi+32],dl
+add rsi,2
 inc edi
 jmp scan
 match:
+cmp edi,5
+jb fallback
+cmp dword ptr [rsp+32],0x70612f2f
+jne item
+cmp byte ptr [rsp+36],0x63
+jne fallback
+mov ecx,5
+jmp boundary
+item:
 cmp edi,6
 jb fallback
 cmp dword ptr [rsp+32],0x74692f2f

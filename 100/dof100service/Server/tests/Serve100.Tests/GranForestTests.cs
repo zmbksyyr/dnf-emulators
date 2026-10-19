@@ -48,6 +48,7 @@ internal static partial class GranForestTests
         yield return("Gran native dungeon fields independently consume entry info map actors and display",WireFields);
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);
         yield return("Gran real TCP target confirmation preserves the open selector before settings and entry",SelectorContinuation);
+        yield return("Gran real TCP fatigue rejection is explicit repeatable read only and refresh permits entry",FatigueRejection);
         yield return("Gran real TCP independent native C16 quest hint enters ordinary maze after rejected entry and durable town motion",OrdinaryQuestHintLoop);
         yield return("Gran real SQLite quest hints preserve eligible preference and cannot grant unqualified maze branches",QuestHintQualification);
         yield return("Gran replacement owner cannot inherit an earlier selector or dungeon run",Replacement);
@@ -97,6 +98,7 @@ internal static partial class GranForestTests
         Check.Equal((ushort)403,BinaryPrimitives.ReadUInt16LittleEndian(map.AsSpan(46)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(map.AsSpan(48)));
         Check.Equal((byte)3,map[53]);Check.Bytes([0,0,0,255],map[61..]);
         Check.Bytes([1,3,7,0],LocalDungeonPackets.EntryAccepted(7));Check.Bytes([0,4,0,0],LocalDungeonPackets.EntryRejected());
+        Check.Bytes([0,22,0,0],LocalDungeonPackets.EntryFatigueRejected());
         Check.Equal(91,LocalDungeonPackets.Loaded(1,0).Length);
         Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(EntryBody())));
         var special=EntryBody();special[4]=1;Check.True(!LocalDungeonPackets.NormalOptions(RequestParser.Enter(special)));
@@ -330,11 +332,11 @@ internal static partial class GranForestTests
         Check.Equal(406,f.Owner.Snapshot.Get<LocalDungeonActorSpace>()!.NextActor);
         Check.Equal((ushort)154,f.Account.Selected!.Gameplay.Progression.Fatigue);
     }
-    private sealed class InitializedTemplates : ILocalCharacterTemplates
+    private sealed class InitializedTemplates(ushort fatigue=156,long fatigueDay=0) : ILocalCharacterTemplates
     {
         public LocalCharacterTemplate? Get(byte job)=>new LocalEntryTests.SyntheticTemplates().Get(job) is {} template
             ? template with {Gameplay=LocalGameplayProfile.Empty with {Initialized=true,
-                Progression=LocalProgressionState.Empty with {Hp=100,Mp=80}}} : null;
+                Progression=LocalProgressionState.Empty with {Hp=100,Mp=80,Fatigue=fatigue,FatigueDay=fatigueDay}}} : null;
     }
     private sealed class RollbackAssetsStore(SqliteStateStore store) : ILocalAssetsStore
     {
@@ -387,6 +389,42 @@ internal static partial class GranForestTests
         Check.True(before.Selected.Stats.Values.OrderBy(x=>x.Key).SequenceEqual(durable.Selected.Stats.Values.OrderBy(x=>x.Key)));
         Check.Equal((ushort)2,durable.Selected.Area);
     }
+    private static async Task FatigueRejection()
+    {
+        // Day0 is an exhausted uninitialized day, not a daily reset grant.
+        foreach(long day in new[]{0L,LocalProgressionRules.DayKey(DateTimeOffset.UtcNow.AddDays(-1))})
+        {
+            await using var f=await Fixture.Create(templates:new InitializedTemplates(0,day),assetsFactory:s=>s);
+            using var socket=await f.Open();await LocalEntryTests.List(socket);
+            ushort id=await LocalEntryTests.Create(socket,"GRANFATIGUE",2);
+            await Ready(socket,3);await EntranceReady(socket,id);await Selector(socket,20);
+            var before=f.Account;var selector=f.Owner.Snapshot.Get<LocalDungeonState>()!;
+            if(day!=0)
+            {
+                await LocalEntryTests.Send(socket,16,EntryBody(),21);await EntryReplies(socket,21,id);
+                Check.Equal((ushort)155,f.Account.Selected!.Gameplay.Progression.Fatigue);
+                Check.Equal(LocalDungeonPhase.Loading,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
+                continue;
+            }
+            for(ushort sequence=21;sequence<=22;sequence++)
+            {
+                await LocalEntryTests.Send(socket,16,EntryBody(),sequence);
+                Check.Bytes([0,22,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,sequence)).Body);
+                Check.Equal(selector,f.Owner.Snapshot.Get<LocalDungeonState>()!);
+                Check.True(f.Owner.Snapshot.Get<LocalDungeonActorSpace>() is null);
+            }
+            // Another rejection must not be mislabeled as fatigue exhaustion.
+            byte[] invalid=EntryBody();invalid[5]=1;
+            await LocalEntryTests.Send(socket,16,invalid,23);
+            Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,23)).Body);
+            await LocalEntryTests.Send(socket,15,[3,0,0,0],24);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,24)).Body);
+            Check.True(LocalAssetsRules.SameAccountFacts(before,f.Account));
+            var durable=await f.Store.ReadLocalEntryAsync(before.OwnerGuid,before.Epoch,default);
+            Check.Equal(before.Selected!.Revision,durable.Selected!.Revision);
+            Check.Equal((ushort)0,durable.Selected.Gameplay.Progression.Fatigue);
+        }
+    }
     private static async Task SelectorContinuation()
     {
         await using var f=await Fixture.Create();using var socket=await f.Open();
@@ -407,13 +445,12 @@ internal static partial class GranForestTests
         // Exact next-frame order proves no second fatigue/permission/selector
         // notification or synthetic settings ACK precedes the true entry.
         await EntryReplies(socket,24,id);
-        // C197 saves its complete settings without changing the character or
-        // reopening the selector. Compare complete facts across the store's
-        // rehydrated immutable collections, including the legitimate settings save.
-        Check.Bytes(new byte[372],f.Account.GameOptions.ToArray());
-        Check.True(LocalAssetsRules.SameAccountFacts(account with {GameOptions=f.Account.GameOptions},f.Account));
+        // Settings197 commits its 372-byte snapshot before entry16. Entry must
+        // preserve every other account/character fact, including revisions.
+        Check.True(LocalAssetsRules.SameAccountFacts(account with
+            {GameOptions=ImmutableArray.CreateRange(settings.AsSpan(4).ToArray())},f.Account));
         var stored=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
-        Check.Bytes(new byte[372],stored.GameOptions.ToArray());
+        Check.Bytes(settings.AsSpan(4).ToArray(),stored.GameOptions.ToArray());
         Check.Equal(LocalDungeonPhase.Loading,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[8],25);await Until(socket,0,3);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);

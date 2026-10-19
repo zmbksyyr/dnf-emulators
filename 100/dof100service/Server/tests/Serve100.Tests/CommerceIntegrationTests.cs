@@ -70,7 +70,8 @@ internal static partial class CommerceIntegrationTests
         using(var create=await store.PrepareCreateAsync(account,"COMMERCE",new Characters().Get(0)!,1,default)){create.Commit();account=create.Proposed;}
         var selected=account.Characters.Single();
         using(var select=await store.PrepareSaveAsync(account,account with {Selected=selected,Characters=[selected],Phase=LocalEntryPhase.TownReady},false,default)){select.Commit();account=select.Proposed;}
-        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Cera:50));
+        // Commerce scenarios seed their own wallet, independently of new-character gifts.
+        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Coin:-before.Coin,Cera:50));
         using(var change=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default)){change.Commit();account=change.ProposedAccount;}
         using(var exit=await store.PrepareSaveAsync(account,account with {Selected=null,OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
         // Offline synthetic fixture placement; no running owner or player database is modified.
@@ -287,10 +288,18 @@ internal static partial class CommerceIntegrationTests
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
         if(cashLimits)AssertCashLimitSnapshot((await Expected(socket,0,851,11)).Body);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
-        if(quests){await ReadQuestProjection(socket,11,null);await Expected(socket,0,19,11);}
+        if(quests)
+        {
+            await ReadQuestProjection(socket,11,null);
+            // Initial skill projection includes the native 512-byte command-lock
+            // configuration before NOTI19; assert it instead of skipping a frame.
+            var locks=new byte[516];locks[1]=2;locks.AsSpan(4).Fill(255);locks[190]=locks[191]=0;
+            Check.Bytes(locks,(await Expected(socket,0,376,11)).Body);
+            await Expected(socket,0,19,11);
+        }
         if(townMail)
         {
-            foreach(ushort opcode in new ushort[]{13,13,105,14,14})await Expected(socket,0,opcode,11);
+            foreach(ushort opcode in new ushort[]{13,13,105,14,14,14})await Expected(socket,0,opcode,11);
             Check.Equal((byte)3,(await Expected(socket,0,97,11)).Body[0]);
             Check.Bytes([2,0],(await Expected(socket,0,99,11)).Body);
         }
@@ -300,17 +309,20 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
             var routes=LocalAssetsModule.Routes(entry.Routes());
             if(townMail)routes=LocalSpecialAssetsModule.Routes(routes);
             if(quests is not null)routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(routes));
-            routes=routes.Concat(LocalCommerceModule.Routes()).Concat(potions is null?[]:LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes());
+            routes=routes.Concat(LocalCommerceModule.Routes()).Concat(potions is null&&experienceCatalog is null?[]:LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes());
+            if(experienceCatalog is not null)routes=new LocalExperienceItemModule(experienceCatalog,quests??new LocalGameplayRulesTests.QuestCatalog()).Routes(routes);
             if(craft is not null)routes=routes.Concat(LocalEquipmentCraftModule.Routes());
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalFateBoxModule.Routes(routes),false),sink,NullLogger.Instance,
+            routes=LocalFateBoxModule.Routes(routes);
+            if(cashPolicies)routes=LocalCommerceModule.WithCatalog(routes,commerce??CommerceTests.FixtureCatalog());
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Characters()));
@@ -322,7 +334,10 @@ internal static partial class CommerceIntegrationTests
                     }
                     executor=new LocalCommerceExecutor(store,commerce??CommerceTests.FixtureCatalog(),items??new Items(),executor,avatars);
                     if(craft is not null)executor=new LocalEquipmentCraftExecutor(store,craft,items??new Items(),executor);
-                    if(potions is not null)executor=new LocalPotionExecutor(store,potions,executor,()=>1_000_000);
+                    if(potions is not null||experienceCatalog is not null)executor=new LocalPotionExecutor(store,potions??new LocalPvfPotionCatalog(),executor,()=>1_000_000);
+                    if(experienceCatalog is not null)executor=new LocalExperienceItemExecutor(store,experienceCatalog,
+                        new ExperienceItemProtocolTests.Progression(),new ExperienceItemProtocolTests.Skills(),
+                        new ExperienceItemProtocolTests.Towns(),executor,()=>1_000_000);
                     if(mailPolicy is not null)executor=new LocalPlayerMailExecutor(store,mailPolicy,executor);
                     var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor)));
                     fixture!.Sessions.Add(owner);return owner;

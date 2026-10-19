@@ -69,14 +69,15 @@ public sealed partial class SqliteStateStore
             // inventory, quest progress or later business implementation is copied.
             command.CommandText="""
                 INSERT INTO local_entry_characters(account,storage_slot,name,name_key,job,level,created,revision,
-                    stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion)
-                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,38,1,450,234,5,3,100,$gameplay,0
+                    stats_json,resource_hash,town,area,x,y,direction,state,wire_tail,gameplay_json,bag_expansion,coin)
+                SELECT 'local',$slot,$name,$nameKey,$job,1,$created,0,$stats,$hash,38,1,450,234,5,3,100,$gameplay,0,$coin
                 WHERE EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase);
                 """;
             command.Parameters.AddWithValue("$slot",slot);command.Parameters.AddWithValue("$name",name);command.Parameters.AddWithValue("$nameKey",key);
             command.Parameters.AddWithValue("$job",template.Job);command.Parameters.AddWithValue("$created",(long)created);
             command.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(template.Stats));command.Parameters.AddWithValue("$hash",template.SourceHash);
             command.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(template.Gameplay));
+            command.Parameters.AddWithValue("$coin",LocalEntryRules.InitialRevivalCoins);
             LocalExpected(command,expected);
             if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             var proposed=await ReadLocalSnapshot(db,transaction,token);
@@ -315,7 +316,8 @@ public sealed partial class SqliteStateStore
         }
         var entries=characters.ToImmutable();LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions};
+        var premium=await ReadPremium(db,transaction,token);
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite

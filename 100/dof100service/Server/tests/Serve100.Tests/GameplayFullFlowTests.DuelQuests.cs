@@ -39,6 +39,7 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.ReadExpected(duel,1,bootstrap,3);var initial=await Until(duel,3,41);
             Check.Equal((byte)10,initial.Single(p=>p.Opcode==24).Body[0]);
             await QuestProjection(duel,3,FirstQuest,1,false);
+            await LocalEntryTests.ReadExpected(duel,0,376,3);
             await LocalEntryTests.ReadExpected(duel,0,19,3);
             Check.True(f.Character.Gameplay.DuelSkills is not null);
             if(channel==501)saved=CharacterFacts(f.Database); // One-time build copy, not a quest mutation.

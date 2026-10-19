@@ -56,8 +56,9 @@ public static class LocalDungeonCombatModule
             return new("LocalDungeonCombat"+outcome.Result,outcome.Reason);
         }
     }
-    public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token)
+    public static async ValueTask ProjectDeathAsync(LocalDungeonCombatOutcome outcome,ILocalQuestCatalog quests,RouteContext context,ushort sequence,CancellationToken token,bool drainPending=true)
     {
+                if(outcome.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))return;
                 // Quest3205/3210 scripts already emitted C39 followed by C33.
                 // Their U32 templates are not U16 instance keys;
                 // never truncate it into NOTI38 and delete an unrelated actor.
@@ -94,6 +95,16 @@ public static class LocalDungeonCombatModule
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
+                    foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
+                    {
+                        var drained=await context.Session.SubmitAsync(new LocalDungeonDrainCleanupCommand(queued.RunId,actor),token);
+                        var cleanup=drained.Outcome as LocalDungeonCombatOutcome??throw new ProtocolException("Unexpected deferred cleanup result");
+                        await context.RecordResultAsync("LocalDungeonDeferredCleanup"+cleanup.Result,
+                            $"run={cleanup.Run.RunId}; actor={actor}; reason={cleanup.Reason}; UI=NOT_OBSERVED");
+                        if(cleanup.Result is not (LocalDungeonCombatStatus.Accepted or LocalDungeonCombatStatus.Replay))break;
+                        await ProjectDeathAsync(cleanup,quests,context,sequence,token,drainPending:false);
+                    }
                 // Native117 can arrive before39. Re-enter the same serial owner
                 // after the death COMMIT; never wait inside117 for a future kill.
                 // The settlement executor consumes only a current bounded pending

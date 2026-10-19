@@ -80,9 +80,8 @@ internal static partial class LocalDungeonSettlementTests
         CombatRejected(await Combat(f,report,enabled:false),"Delegation disabled");
         foreach(var changed in new[]{run with {Phase=LocalDungeonPhase.Loading},run with {Owner=Guid.NewGuid()},
             run with {Epoch=run.Epoch+1},run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},
-            run with {Definition=run.Definition! with {Id=3}},run with {Definition=run.Definition! with {QuestConnections=[12121]}},
-            run with {Definition=run.Definition! with {BossX=0}},run with {Room=run.Room! with {CinematicLayer=run.Room}}})
-        {f.Run=changed;CombatRejected(await Combat(f,report),"Outside ordinary Ghent loaded room");}
+            run with {Definition=run.Definition! with {BossX=0}}})
+        {f.Run=changed;CombatRejected(await Combat(f,report),"Invalid ordinary loaded room or owner");}
         foreach(var monster in new[]{new LocalDungeonMonster(109009959,135,3),new(109009959,135,0){Dummy=true},new(109009959,135,0){AiScriptIndex=0}})
         {
             f.Run=run with {Room=run.Room! with {Monsters=run.Room!.Monsters.SetItem(0,monster)}};

@@ -7,7 +7,8 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
-    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null)
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
+        bool battlePassSource=false)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -16,7 +17,11 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
+        bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
+        bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
+        bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
         bool calendar=script.Fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)daily delete|weekly delete|monthly delete"));
         string attach=script.Section("attach type");bool sealedItem=attach=="`[sealing]`" || equipment && attach=="`[sealing trade]`";
@@ -41,6 +46,19 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        // These intact ordinary reward sources occur in the Battle Pass reward table.
+        // Their use effects remain outside this acquisition path.
+        bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
+        bool keyedRandomBox=!equipment&&battlePassSource&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
+        bool ancientLuckyBox=!equipment&&battlePassSource&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
+        var couponMatch=Regex.Match(stackableType,@"^`\[coupon\]`\s+([1-9]\d*)\s+0$");
+        bool couponSource=couponMatch.Success&&int.TryParse(couponMatch.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _);
+        // Native kind9 uses the ordinary stackable constructor (039E8050 ->03B038E0).
+        // Its creature level is a use qualification, not a Pet/detail acquisition field.
+        bool creatureConsumable=!equipment&&stackableType=="`[creature]` 1";
+        if(creatureConsumable && script.Fields.Any(f=>f.Name=="creature minimum level")
+            && !int.TryParse(script.Section("creature minimum level"),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+            throw new InvalidDataException("Gift creature use qualification is malformed");
         bool accountAfterFirstTrade=tradeLimit.Length!=0;
         if(accountAfterFirstTrade && (!Regex.IsMatch(tradeLimit,@"^1\s+`\[account\]`$")
             || attach is not ("" or "`[free]`")))
@@ -54,7 +72,8 @@ public static class LocalPvfGiftItemTemplates
                 && field.Name!="expiration date" && field.Name is not ("avatar" or "creature" or "special avatar"
                     or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item")
                 && !(emblem && field.Name=="avatar emblem target type")
-                && !(feed && field.Name=="creature minimum level")
+                && !(avatarSource && field.Name is "avatar gift type" or "avatar select ability change" or "use only with period avatar")
+                && !((feed||creatureConsumable) && field.Name=="creature minimum level")
                 && !(field.Name=="trade limit" && accountAfterFirstTrade))
                 throw new InvalidDataException("Gift acquisition requires unsupported instance metadata: "+field.Name);
         if(attach is not ("" or "`[free]`" or "`[account]`" or "`[trade]`" or "`[trade delete]`" or "`[sealing]`")
@@ -73,8 +92,7 @@ public static class LocalPvfGiftItemTemplates
             daily=true;
         }
         if(script.Fields.Any(f=>f.Name=="weekly delete item"))
-            weekly=script.Section("weekly delete item") switch
-            {"0"=>(byte)4,"4"=>(byte)4,"6"=>(byte)6,_=>throw new InvalidDataException("Gift weekly deletion day requires its verified calendar mapping")};
+            weekly=LocalPvfDeletionCalendar.Weekly(script.Section("weekly delete item"));
         if(daily && weekly is not null)throw new InvalidDataException("Gift combines daily and weekly deletion calendars");
         LocalItemTemplate result;
         if(equipment)
@@ -86,13 +104,20 @@ public static class LocalPvfGiftItemTemplates
         }
         else
         {
-            string type=stackableType;
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|6)$");
+            // Native kind45 carries its coupon group in the resource, but acquires
+            // through ordinary03B038E0. The selection is a C64 row, not item detail.
+            string type=couponSource?"`[coupon]` 0":stackableType;
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
+            bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
+                &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
+                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection"))
+                && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
+                && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
@@ -101,9 +126,20 @@ public static class LocalPvfGiftItemTemplates
                 // the same main-bag65..120 storage owner as waste. This grants the
                 // intact recipe; it does not execute its crafting/use effects.
                 "recipe" when match.Groups[2].Value=="1"=>"waste",
+                "creature" when creatureConsumable=>"waste",
+                "upgradable legacy" when lotterySource=>"waste",
+                "random upgradable legacy" when keyedRandomBox=>"waste",
+                "lucky box" when ancientLuckyBox=>"waste",
+                "coupon" when couponSource=>"waste",
+                // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
+                "legacy" when passReward=>"waste",
+                // Native kinds33/18 use the same ordinary constructor with no selected use target.
+                "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"
                     or "usable cera package" or "cera package" or "cera booster" or "booster random"
-                    or "enchant waste" or "auto enchant"=>"waste",
+                    // Native kinds37/46 use039E8050's ordinary03B038E0 constructor.
+                    // Their use effects do not allocate special detail when acquiring the source.
+                    or "enchant waste" or "auto enchant" or "dye" or "town and dungeon" or "equipment effect"=>"waste",
                 _=>throw new InvalidDataException("Gift acquisition requires an unsupported special item owner")
             };
             // A minimal storage definition reuses the established number/job/container validation.
@@ -116,6 +152,7 @@ public static class LocalPvfGiftItemTemplates
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }
         if(emblem)result=result with {FirstBagSlot=289,LastBagSlot=360};
+        if(feed||creatureConsumable)result=result with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271};
         result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
             DailyDeletion=daily,WeeklyDeletionDay=weekly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");

@@ -26,7 +26,7 @@ public static partial class LocalAssetsRules
             || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1))
             throw new InvalidDataException("Gameplay change does not retain the selected owner and revision");
         var selected=character with {Revision=checked(before.Revision+1),Weapon=next.Equipped,Worn=next.Worn};
-        return account with {Selected=selected,Cera=next.Cera,Exchange=next.Exchange,
+        return account with {Selected=selected,Cera=next.Cera,Exchange=next.Exchange,Premium=next.Premium,
             AssetRevision=next.AccountRevision,Characters=account.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
@@ -43,7 +43,7 @@ public static partial class LocalAssetsRules
     {
         Validate(before,account);
         if(request.ActorIndex!=uint.MaxValue || request.State0!=0 || request.State1!=0
-            || request.SourceList is not (0 or 2 or 3 or 12) || request.DestinationList is not (0 or 2 or 3 or 12)
+            || request.SourceList is not (0 or 2 or 3 or 7 or 12) || request.DestinationList is not (0 or 2 or 3 or 7 or 12)
             || request.SourceList==request.DestinationList && request.SourceSlot==request.DestinationSlot)
             throw new InvalidDataException("Unsupported inventory/container move fields");
         var rows=LocalItemRules.All(before).ToList();
@@ -53,8 +53,8 @@ public static partial class LocalAssetsRules
         {
             if(source is null || request.DestinationList==3 || request.DestinationTemplate!=0)
                 throw new InvalidDataException("Automatic container destination is invalid");
-            int first=request.DestinationList==0?source.Template.FirstBagSlot:0;
-            int last=request.DestinationList==0?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
+            int first=request.DestinationList is 0 or 7?source.Template.FirstBagSlot:0;
+            int last=request.DestinationList is 0 or 7?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
             if(last<first)throw new InvalidDataException("Destination container has no capacity");
             int free=Enumerable.Range(first,last-first+1).FirstOrDefault(n=>rows.All(x=>x.Location!=request.DestinationList||x.Slot!=n),-1);
             if(free<0)throw new InvalidDataException("Destination container is full");destination=checked((ushort)free);

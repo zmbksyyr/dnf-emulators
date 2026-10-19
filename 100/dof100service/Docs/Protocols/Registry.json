@@ -37,10 +37,10 @@
       "Direction": "C2S",
       "Class": 1,
       "Opcode": 44,
-      "Implementation": "Server/src/Serve100.Host/LocalPotionModule.cs",
-      "Contract": "Docs/Modules/Potions.md",
+      "Implementation": "Server/src/Serve100.Host/LocalExperienceItemModule.cs",
+      "Contract": "Docs/Modules/ExperienceItems.md",
       "Status": "IMPLEMENTED",
-      "Evidence": "Matched native sender/consumer and PVF; independent vectors, isolated SQLite and TCP; client UI NOT_OBSERVED"
+      "Evidence": "Matched native sender/consumer and PVF for pure recovery and direct EXP; independent vectors, isolated SQLite and TCP; unrecognized EXP delegates to Potion; client UI NOT_OBSERVED"
     },
     {
       "Transport": "Game",

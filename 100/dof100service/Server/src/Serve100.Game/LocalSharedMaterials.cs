@@ -17,9 +17,20 @@ public static class LocalSharedMaterialRules
         ||template.Kind==LocalItemKind.Stackable&&TrySlot(template.TemplateId,out ushort fixedSlot)&&slot==fixedSlot;
     public static bool Plain(LocalItemAsset row)=>row.Template.Kind==LocalItemKind.Stackable&&LocalItemRules.OrdinaryNew(row)
         &&row.Attributes.QualitySeed==0&&row.Attributes.Durability==0;
-    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template&&a.Attributes==b.Attributes
+    public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>SameTemplate(a.Template,b.Template)&&a.Attributes==b.Attributes
         &&a.Raw119.Length==119&&b.Raw119.Length==119&&LocalItemRules.Bytes(a.Detail,b.Detail)
         &&a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]);
+    private static bool SameTemplate(LocalItemTemplate a,LocalItemTemplate b)
+    {
+        if(a==b)return true;
+        // Old nonweapon saves predate verified-empty weapon permission metadata.
+        // Compare a copy only; preserve the existing target's frozen template.
+        if(a.Kind!=LocalItemKind.Stackable||b.Kind!=LocalItemKind.Stackable)return false;
+        return a.WeaponQualification.Equals(LocalWeaponQualification.Unknown)&&b.WeaponQualification.Equals(LocalWeaponQualification.None)
+                &&(a with {WeaponQualification=b.WeaponQualification})==b
+            ||b.WeaponQualification.Equals(LocalWeaponQualification.Unknown)&&a.WeaponQualification.Equals(LocalWeaponQualification.None)
+                &&(b with {WeaponQualification=a.WeaponQualification})==a;
+    }
 
     public static void ValidateImports(LocalCharacter beforeCharacter,LocalCharacter afterCharacter,LocalAssetsSnapshot before,LocalAssetsSnapshot after)
     {

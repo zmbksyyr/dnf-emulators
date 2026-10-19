@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog
+public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog, ILocalExperienceItemCatalog, ILocalFatigueItemCatalog
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
@@ -19,6 +19,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
     private readonly LocalPvfPotionCatalog _potions=new();
+    private readonly LocalExperienceItemResources _experienceItems=new();
+    private readonly LocalFatigueItemResources _fatigueItems=new();
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
@@ -39,6 +41,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             if(next.TryGetValue(id,out var prepared))
             {
                 _potions.Prepare(prepared,definition);
+                _experienceItems.Prepare(prepared,definition);
+                _fatigueItems.Prepare(prepared,definition);
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
         }
@@ -47,6 +51,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
+    public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
+    public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
         var next=_templates.ToBuilder();
@@ -68,7 +74,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             }
             next[template.TemplateId]=template;
             if(template.Kind==LocalItemKind.Stackable && template.FirstBagSlot==65)
-                _potions.Prepare(template,_resources.Text(_resources.Resolve("stackable",template.TemplateId)));
+            {
+                string definition=_resources.Text(_resources.Resolve("stackable",template.TemplateId));
+                _potions.Prepare(template,definition);
+                _experienceItems.Prepare(template,definition);
+                _fatigueItems.Prepare(template,definition);
+            }
         }
         _templates=next.ToImmutable();
     }
@@ -83,6 +94,13 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
+        if(id==10162711)return LocalQuestRewardItems.AlicesSpice(equipment,definition,hash);
+        if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
+                ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0
+                ||CommerceResourceTexts.Section(definition,"active status recovery").Length!=0
+                ||CommerceResourceTexts.Section(definition,"stat change").Length!=0)
+            &&Regex.IsMatch(definition,@"(?im)^\[(daily delete item|weekly delete item|usable period|expiration date)\][ \t]*$"))
+            throw new InvalidDataException("Recovery item requires complete lifetime acquisition metadata");
         if(!equipment && LocalPvfCashDisguiseTemplates.IsSupported(id))
             return LocalPvfCashDisguiseTemplates.Parse(id,definition,hash);
         if(!equipment && LocalPvfCashPackageUse.IsSupportedReward(id))
@@ -116,6 +134,14 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         bool elementCrystal=id is 3166 or 3167;
         bool craftMaterial=id is 3242 or 10313057;
         bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
+        string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
+        if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue
+            || CommerceResourceTexts.Section(definition,"minimum level").Trim()!="1"
+            || CommerceResourceTexts.Section(definition,"usable job").Trim()!="`[all]`"
+            || CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`"
+            || CommerceResourceTexts.Section(definition,"item group name").Trim()!=awakeningMaterialGroup
+            || CommerceResourceTexts.Section(definition,"stackable type").Trim()!="`[material]` 1"))
+            throw new InvalidDataException("Awakening hand-in material requires its verified ordinary material shape");
         if(craftMaterial && (equipment || minimum!=1 || jobs!=ushort.MaxValue
             || CommerceResourceTexts.Section(definition,"attach type").Trim()!=(id==3242?"`[free]`":"`[trade]`")
             || CommerceResourceTexts.Section(definition,"item group name").Trim()!=(id==3242?"`stuff etc`":"`mineral stuff`")
@@ -153,7 +179,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && awakeningMaterialGroup is null &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
@@ -252,7 +278,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
     // Pinned PVF 1107/1113 use waste subtype 4 with the ordinary inventory core.
     // This qualifies acquisition and storage; item-use effects are a separate command.
-    private static bool BasicRecoveryPotion(string definition)
+    internal static bool BasicRecoveryPotion(string definition)
     {
         if(CommerceResourceTexts.Section(definition,"item group name").Trim() is not ("" or "`potion`") ||
             CommerceResourceTexts.Section(definition,"attach type").Trim()!="`[free]`")return false;

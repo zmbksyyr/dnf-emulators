@@ -384,7 +384,7 @@ internal static partial class OculusPartyTests
         public LocalAccountSnapshot Account=>Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         public LocalOculusState Party=>Owner.Snapshot.Get<LocalOculusState>()!;
         public static async Task<Fixture> Create(bool network=false,ushort fatigue=60,bool admission=false,
-            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=null,
+            TimeProvider? monotonicClock=null,bool ritualClock=false,bool sceneRooms=false,bool delegatedCombat=false,long? revivalCoins=0,
             bool settlementRooms=false,long? gold=null,bool commerce=false,bool characterProjection=false,
             ImmutableDictionary<string,long>? potionCooldowns=null)
         {
@@ -407,6 +407,8 @@ internal static partial class OculusPartyTests
             {
                 using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_characters SET level=100,revision=12,town=8,area=2,x=345,y=456,direction=3,state=0 WHERE id=1";
                 Check.Equal(1,seed.ExecuteNonQuery());
+                // Keep reward tests independent of the production new-character
+                // revival-coin grant; coin-specific cases seed their own balance.
                 if(revivalCoins is {} coins)
                 {
                     seed.CommandText="UPDATE local_entry_characters SET coin=$coin WHERE id=1";

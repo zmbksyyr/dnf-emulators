@@ -19,6 +19,8 @@ internal sealed class LocalMainlineDungeonCatalog
     private readonly ImmutableDictionary<(uint,ushort),string> _blocked;
     internal ImmutableArray<LocalDungeonDefinition> Definitions {get;}
     internal ImmutableArray<LocalDungeonResourceIssue> Issues {get;}
+    internal LocalMainlineDungeonCatalog BindCinematics(LocalDungeonCinematicBindings bindings)
+        =>new(_quests,_gates,Definitions.Select(bindings.Bind).ToImmutableArray(),Issues,_blocked);
     private LocalMainlineDungeonCatalog(ILocalQuestCatalog quests,
         ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>> gates,
         ImmutableArray<LocalDungeonDefinition> definitions,ImmutableArray<LocalDungeonResourceIssue> issues,

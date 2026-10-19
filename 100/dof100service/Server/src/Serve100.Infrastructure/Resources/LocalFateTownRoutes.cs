@@ -36,7 +36,9 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
     {
         if(fate.Definition is not {} definition || character.Level<definition.MinimumLevel)return false;
         var route=definition.Town;
-        if(npc==0)return LocalTownRules.SameArea(from,route.Camp) && to==route.Seria;
+        if(npc==0)return LocalTownRules.SameArea(from,route.Camp)
+            && LocalTownRules.SameArea(to,route.Seria) && to.Direction==route.Seria.Direction
+            && ordinary.AllowsPosition(character,to);
         return character.Gameplay.Quests.Cleared.GetValueOrDefault(route.EntryQuest)!=0
             && AllowsNpcTransition(from,to,character.Level,npc);
     }

@@ -89,7 +89,7 @@ internal static class Level100CapsuleProtocolTests
             owner.Status=success;frames.Clear();await handler.HandleAsync(packet,context,default);
             Check.True(frames.Select(f=>(f.Class,f.Opcode)).SequenceEqual(new (byte,ushort)[]
                 {(1,507),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53)}));
-            Check.Bytes(Convert.FromHexString("01690000C1000000"),frames[0].Body);
+            Check.Bytes(Convert.FromHexString(success==LocalLevel100CapsuleStatus.Used?"01690000C1000000":"000000690000C1000000"),frames[0].Body);
             Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
             Check.Equal(5317313722UL,BinaryPrimitives.ReadUInt64LittleEndian(frames[2].Body.AsSpan(23)));
             Check.True(frames.All(f=>f.Compressed?f.Opcode==356&&f.Sequence==0:f.Sequence==Sequence));

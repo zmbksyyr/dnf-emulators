@@ -8,6 +8,10 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     Func<string,string?,ValueTask> RecordResultAsync)
 {
     public int ChannelId { get; init; } = 19;
+    public IReadOnlyDictionary<uint,uint>? CashPurchaseLimits { get; init; }
+    public IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? CashPurchasePolicies { get; init; }
+    public IReadOnlyDictionary<uint,uint>? CharacterCashPurchaseLimits { get; init; }
+    public IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? CharacterCashPurchasePolicies { get; init; }
 }
 public interface IFrameHandler
 {

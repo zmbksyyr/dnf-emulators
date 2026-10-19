@@ -3,31 +3,49 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalScriptTerminalProof(ushort QuestId,string QuestHash,ImmutableArray<ushort> PrerequisiteActors);
+public sealed record LocalScriptTerminalProof(ushort QuestId,string QuestHash,ImmutableArray<ushort> PrerequisiteActors)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCinematicDestroyRule? Cinematic {get;init;}
+}
 
-// Narrow local delegation policy for the two resource-bound DESTROY actions.
+// Narrow local delegation policy for resource-bound cinematic/ACT DESTROY actions.
 // Cinematic DESTROY uses reason7, while the ACT terminal uses reason0 and the
-// current player owner. Zero statistics is a deliberately strict local policy.
+// current player owner. Aganzo's SET HP terminal retains the preceding combat
+// statistics; these are not evidence of an attributed kill or combat rewards.
 public static class LocalDungeonScriptTerminal
 {
     public const string Version="TrustedLocalClientScriptTerminal/v1";
+    public const string AganzoVersion="TrustedLocalClientAganzoTerminal/v1";
+    public static string SourceVersion(LocalScriptTerminalProof proof)=>proof.Cinematic is not null?LocalDungeonCinematicDestroy.Version
+        :proof.QuestId==3213?AganzoVersion:Version;
     private static readonly uint[] Prerequisites=[25437,5449,10456];
     public static bool IsTarget(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonMonster monster)
-        =>monster.Code==107009972&&run.Definition?.Id is 100000325 or 100000194;
+        =>monster.Code==107009972&&run.Definition?.Id is 100000325 or 100000194
+            ||monster.Code==107000909&&run.Definition?.Id==9
+            ||monster.Code==2004&&run.Definition is {Id:26} definition&&definition.QuestConnections.Contains(3213);
 
     public static bool ReportMatches(LocalDungeonDeathCommand report,LocalDungeonState run)
-        =>ReportMatches(report,run.Definition?.Id==100000325?(ushort)12301:(ushort)6422,run.CharacterId);
+        =>ReportMatches(report,run.Definition?.Id switch {100000325=>12301,9=>3148,26=>3213,_=>(ushort)6422},run.CharacterId);
     private static bool ReportMatches(LocalDungeonDeathCommand report,ushort quest,ushort character)=>!report.GmAuthorized
-        &&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==(quest==12301?ushort.MaxValue:character)
-        &&character is >0 and <ushort.MaxValue&&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
-        &&report.CompleteBody[68]==(quest==12301?7:0);
+        &&LocalDungeonCombatRules.BodyMatches(report)&&report.ReportedOwnerKey==(quest is 12301 or 3148 or 3213?ushort.MaxValue:character)
+        &&character is >0 and <ushort.MaxValue&&(quest==3213||report.CompleteBody.Length==74&&report.CompleteBody[30]==0)
+        &&report.CompleteBody[68+14*report.CompleteBody[30]]==(quest is 12301 or 3148?7:0);
 
-    private static (ushort Quest,uint Target) Binding(uint dungeon,byte maze,byte x,byte y,uint map,ImmutableArray<uint> maps)
+    private static bool SpawnMatches(ushort quest,LocalDungeonMonster monster)=>quest==3213
+        ?monster is {Type:3,Dummy:false,BlocksRoom:true,AiScriptIndex:0}
+        :monster is {Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null};
+
+    private static (ushort Quest,uint Target,uint Code,byte Level) Binding(uint dungeon,byte maze,byte x,byte y,uint map,ImmutableArray<uint> maps)
     {
         if(maze==0&&x==0&&y==0&&dungeon==100000325&&map==100001118&&maps.SequenceEqual(new uint[]{100001118}))
-            return(12301,100001118);
+            return(12301,100001118,107009972,100);
         if(maze==0&&x==1&&y==0&&dungeon==100000194&&map==100000355&&maps.SequenceEqual(new uint[]{100000355,100000442}))
-            return(6422,100000442);
+            return(6422,100000442,107009972,100);
+        if(dungeon==9&&maze==1&&x==2&&y==1&&map==76155&&maps.SequenceEqual(new uint[]{76155}))
+            return(3148,76156,107000909,11);
+        if(dungeon==26&&maze==2&&x==3&&y==0&&map==53529&&maps.SequenceEqual(new uint[]{53529}))
+            return(3213,53529,2004,32);
         throw new InvalidDataException("Script terminal is outside its exact resource-bound room");
     }
     private static void Quest(LocalQuestDefinition quest,ushort id,uint target,uint dungeon,string hash)
@@ -44,12 +62,12 @@ public static class LocalDungeonScriptTerminal
         if(!LocalEntryRules.Owns(account,run.Owner)||!run.Current(account)||!assets.Current(account)||run.RunId==Guid.Empty
             ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0
-            ||!definition.QuestConnections.Contains(binding.Quest)||definition.UsesOrdinaryRewards
+            ||!definition.QuestConnections.Contains(binding.Quest)||binding.Quest is not (3148 or 3213)&&definition.UsesOrdinaryRewards
             ||definition.ResourceHash.Length!=64||!definition.ResourceHash.All(Uri.IsHexDigit)
-            ||monster is not {Code:107009972,Level:100,Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null}
+            ||monster.Code!=binding.Code||monster.Level!=binding.Level||!SpawnMatches(binding.Quest,monster)
             ||actor!=LocalDungeonNavigation.ActorBase(run with {Room=room})||room.Monsters.IsEmpty||room.Monsters[0]!=monster
             ||report.ActorKey!=actor||!ReportMatches(report,binding.Quest,character.Id))
-            throw new InvalidDataException("Script terminal requires the current loaded dummy and its exact native report");
+            throw new InvalidDataException("Script terminal requires the current loaded actor and its exact native report");
         var quest=quests.Get(binding.Quest)??throw new InvalidDataException("Script terminal quest is unavailable");
         if(!character.Gameplay.Quests.Active.TryGetValue(binding.Quest,out var active)||active.ObjectiveHash!=quest.Hash
             ||character.Gameplay.Quests.Cleared.GetValueOrDefault(binding.Quest)!=0
@@ -78,6 +96,11 @@ public static class LocalDungeonScriptTerminal
         Func<ushort,(LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result,LocalRewardReceipt Receipt)> readDependency)
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
+        if(proof.Cinematic is not null)
+        {
+            LocalDungeonCinematicDestroy.ValidateQuest(quest,proof.QuestId,proof.QuestHash,input.Dungeon);
+            ValidateCommitted(input,result,receipt,readDependency);return;
+        }
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
         Quest(quest,binding.Quest,binding.Target,input.Dungeon,proof.QuestHash);
         ValidateCommitted(input,result,receipt,readDependency);
@@ -87,10 +110,12 @@ public static class LocalDungeonScriptTerminal
         Func<ushort,(LocalDungeonDeathReceiptInput Input,LocalDungeonDeathReceiptResult Result,LocalRewardReceipt Receipt)> readDependency)
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Script terminal receipt omits its qualification");
+        if(proof.Cinematic is not null){LocalDungeonCinematicDestroy.ValidateCommitted(input,result,receipt,readDependency);return;}
         var binding=Binding(input.Dungeon,input.MazeIndex,input.RoomX,input.RoomY,input.MapId,input.Maps);
-        var report=new LocalDungeonDeathCommand(input.Actor,binding.Quest==12301?ushort.MaxValue:input.Character,Convert.FromBase64String(input.Body).ToImmutableArray());
-        if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
-            ||input.Code!=107009972||input.Level!=100||input.Type!=3||!input.Dummy||!input.BlocksRoom||input.AiScriptIndex is not null
+        var report=new LocalDungeonDeathCommand(input.Actor,binding.Quest is 12301 or 3148 or 3213?ushort.MaxValue:input.Character,Convert.FromBase64String(input.Body).ToImmutableArray());
+        if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=SourceVersion(proof)||input.Class!=1||input.Opcode!=39
+            ||input.Code!=binding.Code||input.Level!=binding.Level||!SpawnMatches(binding.Quest,
+                new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
             ||input.CleanupBossActor!=0||input.CompanionActor!=0||input.ExperienceAward!=0||result.ExperienceAward!=0
             ||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null||!ReportMatches(report,binding.Quest,input.Character)||proof.QuestId!=binding.Quest
             ||proof.QuestHash.Length!=64||!proof.QuestHash.All(Uri.IsHexDigit)

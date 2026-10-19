@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
@@ -14,10 +14,12 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class SpecialAssetsIntegrationTests
+internal static partial class SpecialAssetsIntegrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
+        yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
         yield return("Special real SQLite UID detail serial rollback complete move and restart",Storage);
         yield return("Special real TCP28B avatar pet artifact move suffix actor and reloaded projection",Tcp);
     }
@@ -58,7 +60,7 @@ internal static class SpecialAssetsIntegrationTests
             c.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(account.Characters.Single().Gameplay with {SpecialAssets=frozen}));c.ExecuteNonQuery();}
         return frozen;
     }
-    private static GameSession Owner(SqliteStateStore store)=>new(8,new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters()))));
+    private static GameSession Owner(SqliteStateStore store)=>new(8,new LocalPetHatchExecutor(store,new HatchCatalog(),new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters())))));
     private static async Task Enter(GameSession owner){await owner.SubmitAsync(new LocalLoginCommand());await owner.SubmitAsync(new LocalListCommand());await owner.SubmitAsync(new LocalSelectCommand(0));await owner.SubmitAsync(new LocalTownSyncCommand());await owner.SubmitAsync(new LocalTownSyncCommand());}
     private static LocalAccountSnapshot Account(GameSession owner)=>owner.Snapshot.Get<LocalAccountSnapshot>()!;
     private static async Task<LocalSpecialAssetsOutcome> Run(GameSession owner,LocalAssetMove move)=>(LocalSpecialAssetsOutcome)(await owner.SubmitAsync(new LocalSpecialAssetsMoveCommand(move))).Outcome!;
@@ -71,18 +73,18 @@ internal static class SpecialAssetsIntegrationTests
             Check.True(LocalSpecialAssetsRules.Same(seed.Items.Single(r=>r.Avatar is not null) with {Location=3},Account(owner).Selected!.Gameplay.SpecialAssets.Items.Single(r=>r.Avatar is not null)));
             Check.Equal(450L,avatar.Assets!.Gold);Check.Equal(45L,avatar.Assets.Cera);long revision=Account(owner).Selected!.Revision;
             Sql(path,"CREATE TRIGGER reject_special_move BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'special move rollback'); END");
-            var failure=await Run(owner,Move(61,7,100,200,3,26));Check.Equal(LocalSpecialAssetsStatus.PersistenceFailure,failure.Result);Check.Equal(revision,Account(owner).Selected!.Revision);
+            var failure=await Run(owner,Move(61,7,0,200,3,26));Check.Equal(LocalSpecialAssetsStatus.PersistenceFailure,failure.Result);Check.Equal(revision,Account(owner).Selected!.Revision);
             Check.True(Account(owner).Selected!.Gameplay.SpecialAssets.Items.Single(r=>r.Pet is not null).Location==7);
-            Sql(path,"DROP TRIGGER reject_special_move");var pet=await Run(owner,Move(61,7,100,200,3,26));Check.Equal(LocalSpecialAssetsStatus.Moved,pet.Result);
+            Sql(path,"DROP TRIGGER reject_special_move");var pet=await Run(owner,Move(61,7,0,200,3,26));Check.Equal(LocalSpecialAssetsStatus.Moved,pet.Result);
             Check.Equal(seed.Items.Single(r=>r.Pet is not null).Pet,Account(owner).Selected!.Gameplay.SpecialAssets.Items.Single(r=>r.Pet is not null).Pet);
-            revision=Account(owner).Selected!.Revision;Check.Equal(LocalSpecialAssetsStatus.Replayed,(await Run(owner,Move(61,7,100,200,3,26))).Result);Check.Equal(revision,Account(owner).Selected!.Revision);
-            Check.Equal(LocalSpecialAssetsStatus.Rejected,(await Run(owner,Move(62,7,140,300,3,28))).Result);
-            Check.Equal(LocalSpecialAssetsStatus.Moved,(await Run(owner,Move(63,7,140,300,3,27))).Result);committed=Account(owner).Selected!.Gameplay.SpecialAssets;
+            revision=Account(owner).Selected!.Revision;Check.Equal(LocalSpecialAssetsStatus.Replayed,(await Run(owner,Move(61,7,0,200,3,26))).Result);Check.Equal(revision,Account(owner).Selected!.Revision);
+            Check.Equal(LocalSpecialAssetsStatus.Rejected,(await Run(owner,Move(62,7,160,300,3,28))).Result);
+            Check.Equal(LocalSpecialAssetsStatus.Moved,(await Run(owner,Move(63,7,160,300,3,27))).Result);committed=Account(owner).Selected!.Gameplay.SpecialAssets;
             await owner.SubmitAsync(new LocalExitCommand(0));
         }
         var restarted=new SqliteStateStore(path);await restarted.InitializeLocalEntryAsync(default);await using var reconnect=Owner(restarted);await Enter(reconnect);
         Check.True(LocalSpecialAssetsRules.SameState(committed,Account(reconnect).Selected!.Gameplay.SpecialAssets));var assets=await restarted.ReadAssetsAsync(Account(reconnect),default);Check.Equal(450L,assets.Gold);Check.Equal(45L,assets.Cera);
-        Check.Equal(LocalSpecialAssetsStatus.Rejected,(await Run(reconnect,Move(64,7,100,200,3,26))).Result);
+        Check.Equal(LocalSpecialAssetsStatus.Rejected,(await Run(reconnect,Move(64,7,0,200,3,26))).Result);
     }
     private static async Task Tcp()
     {
@@ -94,10 +96,12 @@ internal static class SpecialAssetsIntegrationTests
             await Expected(socket,0,13,60);var actor=await Expected(socket,0,2,60);Check.Equal((byte)1,actor.Body[0]);
             var bag=await Expected(socket,0,13,60);Check.Bytes([1,0,0,0,0],bag.Body);var worn=await Expected(socket,0,14,60);Check.Equal(3+12*119+17,worn.Body.Length);
             Check.Equal(100u,BinaryPrimitives.ReadUInt32LittleEndian(worn.Body.AsSpan(5)));Check.Bytes([1,2,3],worn.Body.AsSpan(126,3).ToArray());await Expected(socket,0,2,60);
-            await Send(socket,19,MoveBody(7,100,200,3,26),61);Check.Equal(11,(await Expected(socket,1,19,61)).Body.Length);await Expected(socket,0,13,61);var petActor=await Expected(socket,0,2,61);Check.True(petActor.Body.AsSpan().IndexOf(BitConverter.GetBytes(seed.Items.Single(r=>r.Pet is not null).Pet!.NativeSerial))>=0);
-            await Expected(socket,0,13,61);await Expected(socket,0,14,61);Check.Bytes(Convert.FromHexString("010100000050015A0000000203050300000050455401"),(await Expected(socket,0,105,61)).Body);await Expected(socket,0,2,61);
-            await Send(socket,19,MoveBody(7,140,300,3,27),62);await Expected(socket,1,19,62);await Expected(socket,0,13,62);await Expected(socket,0,2,62);await Expected(socket,0,13,62);
-            var artifact=await Expected(socket,0,14,62);Check.Equal(300u,BinaryPrimitives.ReadUInt32LittleEndian(artifact.Body.AsSpan(5)));await Expected(socket,0,105,62);await Expected(socket,0,2,62);
+            await Send(socket,19,MoveBody(7,0,200,3,26),61);Check.Equal(11,(await Expected(socket,1,19,61)).Body.Length);await Expected(socket,0,13,61);var petActor=await Expected(socket,0,2,61);Check.True(petActor.Body.AsSpan().IndexOf(BitConverter.GetBytes(seed.Items.Single(r=>r.Pet is not null).Pet!.NativeSerial))>=0);
+            await Expected(socket,0,13,61);await Expected(socket,0,14,61);var wornPet=await Expected(socket,0,14,61);
+            Check.Equal((ushort)26,BinaryPrimitives.ReadUInt16LittleEndian(wornPet.Body.AsSpan(3)));Check.Equal(200u,BinaryPrimitives.ReadUInt32LittleEndian(wornPet.Body.AsSpan(5)));
+            Check.Bytes(Convert.FromHexString("010100000050015A0000000203050300000050455401"),(await Expected(socket,0,105,61)).Body);await Expected(socket,0,2,61);
+            await Send(socket,19,MoveBody(7,160,300,3,27),62);await Expected(socket,1,19,62);await Expected(socket,0,13,62);await Expected(socket,0,2,62);await Expected(socket,0,13,62);
+            var artifact=await Expected(socket,0,14,62);Check.Equal(300u,BinaryPrimitives.ReadUInt32LittleEndian(artifact.Body.AsSpan(5)));await Expected(socket,0,14,62);await Expected(socket,0,105,62);await Expected(socket,0,2,62);
             await Send(socket,19,MoveBody(7,139,999,3,26),63);Check.Bytes(LocalAssetsPackets.MoveRejected(7,3),(await Expected(socket,1,19,63)).Body);
         }
         await using(var restarted=await Fixture.Create(folder))
@@ -124,7 +128,7 @@ internal static class SpecialAssetsIntegrationTests
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var packets=new List<WirePacket>();for(int n=0;n<50;n++){var packet=await Read(socket);packets.Add(packet);if(packet.Opcode==14 && packet.Body.Length>=3 && BinaryPrimitives.ReadUInt16LittleEndian(packet.Body.AsSpan(1))==12)break;}
         var mailbox=await Expected(socket,0,97,11);Check.Bytes(new byte[6],mailbox.Body);packets.Add(mailbox);
         var alarm=await Expected(socket,0,99,11);Check.Bytes([0,0],alarm.Body);packets.Add(alarm);
-        await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);return packets;
+        await Send(socket,120,[],12);await Expected(socket,1,120,12);packets.Add(await Expected(socket,0,2,12));return packets;
     }
     private sealed class Fixture : IAsyncDisposable
     {
@@ -134,8 +138,8 @@ internal static class SpecialAssetsIntegrationTests
         {
             var store=new SqliteStateStore(Path.Combine(folder,"special.db"));await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())),false),sink,NullLogger.Instance,
-                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters()))))));fixture!.Sessions.Add(owner);return owner;},entry);
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalPetHatchModule.Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes()))),false),sink,NullLogger.Instance,
+                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(new LocalPetHatchExecutor(store,new HatchCatalog(),new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters())))))));fixture!.Sessions.Add(owner);return owner;},entry);
             fixture=new(){Store=store,Server=server,Entry=entry,Sink=sink};await server.StartAsync();return fixture;
         }
         public async Task<Socket> Open(){var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort);await Expected(socket,1,1,0);return socket;}

@@ -21,8 +21,10 @@ public static class LocalSpecialAssetsModule
         if(ordinary.All(r=>r.Slot!=12) && basic.Weapon is {} weapon)ordinary.Add(new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119]));
         var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
         var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
-        return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,state.TownDisplay),
-            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray()};
+        return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,true),
+            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            NameTag=LocalCashNameTagRules.Project(c.Gameplay,DateTimeOffset.UtcNow) is {} tag
+                ?new LocalNameTagView(tag.TemplateId,checked((uint)tag.ExpiresAt)):null};
     }
     public static LocalEquipmentView EquipmentView(LocalSpecialAsset row)
     {
@@ -32,18 +34,30 @@ public static class LocalSpecialAssetsModule
             AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
-    {var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");return new(row.Template.TemplateId,p.NativeSerial,p.Name,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,display);}
+    {
+        var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");
+        int remaining=row.Attributes.ExpiresAt is {} expiry
+            ?checked((int)Math.Clamp(expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
+        // TownDisplay in the legacy snapshot has no request owner and defaults false for every account.
+        // Project the equipped, unexpired creature; never turn that dormant field into a universal hide switch.
+        return new(row.Template.TemplateId,p.NativeSerial,p.Name,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,
+            display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
+    }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
-    public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c)
+    public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
+        c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),
+        assets.Items.Where(r=>r.Location==7&&r.Template.PetConsumable).Select(LocalAssetsModule.ItemView).ToArray());
+    public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c,LocalAssetsSnapshot assets)
     {
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);var rows=state.Items;
-        return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray())),
-            (13,LocalSpecialAssetsPackets.PetBag(rows.Where(r=>r.Location==7).Select(ItemView).ToArray())),
+        return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray(),state.AvatarExpansion)),
+            (13,PetBagPacket(c,assets)),
             (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay)).ToArray())),
             (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),
+            (14,LocalSpecialAssetsPackets.PetWorn(rows.SingleOrDefault(r=>r.Location==3 && r.Pet is not null) is {} pet?ItemView(pet):null)),
             (14,LocalSpecialAssetsPackets.AvatarWorn(rows.Where(r=>r.Location==3 && r.Avatar is not null).Select(ItemView).ToArray()))];
     }
     private sealed class ProjectionHandler(IFrameHandler inner) : IFrameHandler
@@ -54,8 +68,8 @@ public static class LocalSpecialAssetsModule
             if(result.Outcome is not ("LocalEntryTownLoading" or "LocalEntryOculusLoading") || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
                 || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} character} || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=character.Id)return result;
             var read=await context.Session.SubmitAsync(new LocalSpecialAssetsReadCommand(),token);
-            if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected})throw new ProtocolException("Special town projection lost its account lease");
-            foreach(var body in BuildProjection(character))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+            if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected,Assets:{} assets})throw new ProtocolException("Special town projection lost its account lease");
+            foreach(var body in BuildProjection(character,assets))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
             await LocalCommerceModule.ProjectMailboxAsync(context,packet.Sequence,account,token,reset:true);
             return result;
         }
@@ -76,10 +90,10 @@ public static class LocalSpecialAssetsModule
             {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssets"+result.Result,result.Reason);}
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
-            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c);
+            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets);
             var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalEntryPackets.Mode1(view,true))};
-            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
-            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[4]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
         }

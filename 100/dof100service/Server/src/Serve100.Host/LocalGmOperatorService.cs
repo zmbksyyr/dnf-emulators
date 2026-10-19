@@ -13,7 +13,8 @@ using Serve100.Game;
 namespace Serve100.Host;
 
 public sealed record LocalGmOperatorReply(string Status,Guid OperationId,string? Reason=null,long CurrentCera=0,
-    LocalGmCeraAuditResult? Grant=null,long CharacterRevision=0,long AccountRevision=0,bool ReadBack=false);
+    LocalGmCeraAuditResult? Grant=null,long CharacterRevision=0,long AccountRevision=0,bool ReadBack=false,
+    long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null);
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
 public sealed class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log) : BackgroundService
@@ -75,10 +76,20 @@ public sealed class LocalGmOperatorService(string root,LocalGmPolicy policy,ILog
             Guid operationId=Guid.Empty;
             try
             {
-                var intent=JsonSerializer.Deserialize<LocalGmCeraGrantCommand>(await ReadFrameAsync(pipe,requestToken),Json)
-                    ??throw new InvalidDataException("Operator request is absent");
-                operationId=intent.OperationId;
-                await WriteFrameAsync(pipe,JsonSerializer.SerializeToUtf8Bytes(await GrantAsync(intent,requestToken),Json),requestToken);
+                byte[] body=await ReadFrameAsync(pipe,requestToken);
+                using var document=JsonDocument.Parse(body,new JsonDocumentOptions{MaxDepth=8});
+                LocalGmOperatorReply reply;
+                if(document.RootElement.TryGetProperty("CeraAmount",out _))
+                {
+                    var intent=JsonSerializer.Deserialize<LocalGmWalletGrantCommand>(body,Json)??throw new InvalidDataException("Wallet intent is absent");
+                    operationId=intent.OperationId;reply=await GrantWalletAsync(intent,requestToken);
+                }
+                else
+                {
+                    var intent=JsonSerializer.Deserialize<LocalGmCeraGrantCommand>(body,Json)??throw new InvalidDataException("Operator request is absent");
+                    operationId=intent.OperationId;reply=await GrantAsync(intent,requestToken);
+                }
+                await WriteFrameAsync(pipe,JsonSerializer.SerializeToUtf8Bytes(reply,Json),requestToken);
             }
             catch(OperationCanceledException) when(stoppingToken.IsCancellationRequested){break;}
             catch(Exception error)
@@ -121,6 +132,50 @@ public sealed class LocalGmOperatorService(string root,LocalGmPolicy policy,ILog
         var intent=new LocalGmCeraGrantCommand(Value("--account"),character,amount,operationId,Value("--reason"));
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var result=await CallAsync(values.GetValueOrDefault("--root",Directory.GetCurrentDirectory()),intent,timeout.Token);
+        Console.WriteLine(JsonSerializer.Serialize(result));
+        return (result.Status is "Granted" or "Replay")&&result.ReadBack?0:1;
+    }
+    public async Task<LocalGmOperatorReply> GrantWalletAsync(LocalGmWalletGrantCommand intent,CancellationToken token)
+    {
+        if(!policy.CanUse(intent.Account))return new("Forbidden",intent.OperationId,"Account is not authorized for operator wallet grants");
+        var candidates=_sessions.Values.Where(session=>session.Snapshot.Active
+            &&session.Snapshot.Get<LocalAccountSnapshot>() is {} account&&LocalEntryRules.Owns(account,session.Id)
+            &&account.Account==intent.Account&&account.Selected?.Id==intent.Character).ToArray();
+        if(candidates.Length!=1)return new("Rejected",intent.OperationId,"Exactly one selected online owner is required for the target");
+        var session=candidates[0];
+        var first=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet owner result");
+        if(first.Result is not (LocalGmStatus.Granted or LocalGmStatus.Replay))return new(first.Status,intent.OperationId,first.Reason);
+        var read=(await session.SubmitAsync(intent,token)).Outcome as LocalGmOutcome??throw new InvalidDataException("Unexpected wallet readback result");
+        if(read.Result!=LocalGmStatus.Replay||read.Assets is not {} assets)
+            return new(first.Status,intent.OperationId,"Wallet grant completed but cold readback was not confirmed");
+        var receipt=assets.Receipts[$"gm-wallet:{intent.OperationId:N}"];
+        var result=JsonSerializer.Deserialize<LocalGmWalletAuditResult>(receipt.Result)??throw new InvalidDataException("Committed wallet result is absent");
+        log.LogInformation("OperatorWalletResult {OperationId} {Account} {Character} {CeraAmount} {GoldAmount} {Status} {Cera} {Gold}",
+            intent.OperationId,intent.Account,intent.Character,intent.CeraAmount,intent.GoldAmount,first.Status,assets.Cera,assets.Gold);
+        return new(first.Status,intent.OperationId,CurrentCera:assets.Cera,CharacterRevision:assets.Revision,
+            AccountRevision:assets.AccountRevision,ReadBack:true,CurrentGold:assets.Gold,WalletGrant:result);
+    }
+    public static async Task<LocalGmOperatorReply> CallWalletAsync(string root,LocalGmWalletGrantCommand intent,CancellationToken token)
+    {
+        using var pipe=new NamedPipeClientStream(".",PipeName(root),PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+        await pipe.ConnectAsync(5000,token);
+        await WriteFrameAsync(pipe,JsonSerializer.SerializeToUtf8Bytes(intent,Json),token);
+        return JsonSerializer.Deserialize<LocalGmOperatorReply>(await ReadFrameAsync(pipe,token),Json)??throw new InvalidDataException("Wallet response is absent");
+    }
+    public static async Task<int> RunWalletClientAsync(string[] args)
+    {
+        var values=new Dictionary<string,string>(StringComparer.Ordinal);
+        for(int at=0;at<args.Length;at+=2)
+            if(at+1>=args.Length||args[at] is not ("--root" or "--gm-wallet" or "--cera" or "--gold" or "--account" or "--character" or "--reason")
+                ||!values.TryAdd(args[at],args[at+1]))throw new ArgumentException("Wallet arguments require unique --gm-wallet <character-bound GUID> --cera --gold --account --character --reason and optional --root");
+        string Value(string key)=>values.TryGetValue(key,out var value)?value:throw new ArgumentException("Missing "+key);
+        if(!long.TryParse(Value("--cera"),NumberStyles.None,CultureInfo.InvariantCulture,out long cera)
+            ||!long.TryParse(Value("--gold"),NumberStyles.None,CultureInfo.InvariantCulture,out long gold)
+            ||!ushort.TryParse(Value("--character"),NumberStyles.None,CultureInfo.InvariantCulture,out ushort character)
+            ||!Guid.TryParse(Value("--gm-wallet"),out var operation))throw new ArgumentException("Invalid wallet arguments");
+        var intent=new LocalGmWalletGrantCommand(Value("--account"),character,cera,gold,operation,Value("--reason"));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var result=await CallWalletAsync(values.GetValueOrDefault("--root",Directory.GetCurrentDirectory()),intent,timeout.Token);
         Console.WriteLine(JsonSerializer.Serialize(result));
         return (result.Status is "Granted" or "Replay")&&result.ReadBack?0:1;
     }

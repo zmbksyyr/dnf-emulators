@@ -17,6 +17,7 @@ public sealed class LocalPvfGiftBoxCatalog
     private ImmutableDictionary<uint,LocalGiftBoxDefinition> _definitions=ImmutableDictionary<uint,LocalGiftBoxDefinition>.Empty;
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalQuestTicketDefinition> _tickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
+    private ImmutableDictionary<uint,LocalLevel100CapsuleDefinition> _levelCapsules=ImmutableDictionary<uint,LocalLevel100CapsuleDefinition>.Empty;
     private ImmutableDictionary<uint,byte> _attachTypes=ImmutableDictionary<uint,byte>.Empty;
     private readonly record struct SpecialKey(uint Id,uint Model,long Period);
     private ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct> _specialProducts=ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct>.Empty;
@@ -28,10 +29,21 @@ public sealed class LocalPvfGiftBoxCatalog
     public IEnumerable<uint> TemplateIds=>_templates.Keys;
     public IReadOnlyDictionary<uint,LocalItemTemplate> Templates=>_templates;
     public ImmutableDictionary<uint,LocalQuestTicketDefinition> Tickets=>_tickets;
-    public LocalLevel100CapsuleDefinition? Level100Capsule {get;private set;}
+    public LocalLevel100CapsuleDefinition? Level100Capsule=>GetLevelCapsule(LocalLevel100CapsuleRules.TemplateId);
+    public IReadOnlyDictionary<uint,LocalLevel100CapsuleDefinition> LevelCapsules=>_levelCapsules;
+    public LocalLevel100CapsuleDefinition? GetLevelCapsule(uint template)=>_levelCapsules.GetValueOrDefault(template);
     public IEnumerable<LocalGiftSpecialProduct> SpecialProducts=>_specialProducts.Values;
     public IReadOnlyDictionary<uint,string> UnavailableReasons=>_unavailable;
     public LocalGiftBoxDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
+    public LocalGiftSpecialProduct? GetSpecialProduct(uint id)=>_specialProducts.GetValueOrDefault(new(id,0,0));
+    public LocalGiftSpecialProduct? PrepareSpecialProduct(uint id)
+    {
+        lock(_prepareGate)
+        {
+            PrepareCore([],id);
+            return GetSpecialProduct(id);
+        }
+    }
 
     private static ImmutableArray<LocalGiftUpgrade> ParseUpgrades(Dictionary<string,string> fields)
     {
@@ -61,13 +73,13 @@ public sealed class LocalPvfGiftBoxCatalog
     {
         lock(_prepareGate)return PrepareCore(roots);
     }
-    private int PrepareCore(IEnumerable<uint> roots)
+    private int PrepareCore(IEnumerable<uint> roots,uint? specialRoot=null)
     {
         var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
         var attachTypes=_attachTypes.ToBuilder();
         var specialProducts=_specialProducts.ToBuilder();
         var tickets=_tickets.ToBuilder();
-        var capsule=Level100Capsule;
+        var capsules=_levelCapsules.ToBuilder();
         var prepared=new HashSet<uint>(_prepared);
         var active=new HashSet<uint>();
         void Visit(uint id)
@@ -101,7 +113,16 @@ public sealed class LocalPvfGiftBoxCatalog
                 else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
                 if(equipment)return;
                 if(LocalQuestTicketResources.IsTicket(text))tickets[id]=LocalQuestTicketResources.Parse(id,text,hash);
-                if(id==LocalLevel100CapsuleRules.TemplateId) capsule=LocalLevel100CapsuleResources.Parse(template,text);
+                if(script.Section("action type")=="`[jumping lv]`")
+                {
+                    try
+                    {
+                        var capsule=LocalLevel100CapsuleResources.Parse(template,text);
+                        if(capsule.UnsupportedReason is null)capsules[id]=capsule;
+                        else unavailable[id]=capsule.UnsupportedReason;
+                    }
+                    catch(InvalidDataException ex){unavailable[id]=ex.Message;}
+                }
                 string type=script.Section("stackable type");
                 if(!IsSelectionType(type) && type!="`[usable cera package]` 0"
                     && !LocalPvfRandomGiftPools.IsRandomType(type))return;
@@ -173,11 +194,12 @@ public sealed class LocalPvfGiftBoxCatalog
             }
         }
         foreach(uint id in roots.Distinct())Visit(id);
+        if(specialRoot is {} direct)ResolveSpecial(direct,1,0,0);
         _definitions=definitions.ToImmutable();_templates=templates.ToImmutable();_unavailable=unavailable.ToImmutable();
         _attachTypes=attachTypes.ToImmutable();
         _specialProducts=specialProducts.ToImmutable();
         _tickets=tickets.ToImmutable();
-        Level100Capsule=capsule;
+        _levelCapsules=capsules.ToImmutable();
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 

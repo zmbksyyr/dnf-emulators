@@ -4,7 +4,9 @@ namespace Serve100.Game;
 
 public static class LocalSpecialMoveRules
 {
-    public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList is 1 or 7 || move.DestinationList is 1 or 7
+    public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList==1 || move.DestinationList==1
+        || move.SourceList==7 && move.SourceSlot<LocalItemRules.FirstPetConsumableSlot
+        || move.DestinationList==7 && move.DestinationSlot<LocalItemRules.FirstPetConsumableSlot
         || move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29
         || move.DestinationList is 3 or 17 && move.DestinationSlot is <=11 or >=26 and <=29;
     public static (LocalGameplayProfile Next,LocalAssetMoveResult Result) Plan(LocalAccountSnapshot account,LocalGameplayProfile profile,LocalAssetMove request)
@@ -15,10 +17,10 @@ public static class LocalSpecialMoveRules
         LocalSpecialItemKind kind;
         if(request.SourceList==1 || request.DestinationList==1)kind=LocalSpecialItemKind.Avatar;
         else if(request.SourceList==3 && request.SourceSlot==26 || request.DestinationList==3 && request.DestinationSlot==26
-            || request.SourceList==7 && request.DestinationList==7 && request.SourceSlot is >=100 and <=139 && request.DestinationSlot is >=100 and <=139)
+            || request.SourceList==7 && request.DestinationList==7 && request.SourceSlot<=159 && request.DestinationSlot<=159)
             kind=LocalSpecialItemKind.Pet;
         else kind=LocalSpecialItemKind.PetArtifact;
-        var bag=LocalSpecialAssetsRules.Bag(kind);byte sourceList=request.SourceList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.SourceList;
+        var bag=LocalSpecialAssetsRules.Bag(kind,profile.SpecialAssets.AvatarExpansion);byte sourceList=request.SourceList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.SourceList;
         byte destinationList=request.DestinationList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.DestinationList;
         bool bagOnly=sourceList==bag.List && destinationList==bag.List;
         bool sourceWorn=sourceList==3 && destinationList==bag.List,destinationWorn=sourceList==bag.List && destinationList==3;

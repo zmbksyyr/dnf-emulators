@@ -39,6 +39,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
         yield return("Ghent free-card item tuples preserve native member groups and paid-price tail",GhentSpecialWire);
         yield return("Ghent native remaining count projection is read-only and rejects stale owner",GhentSpecialCountReadOnly);
+        yield return("Dungeon cleared equipment movement gates preserve combat loading recovery and cargo restrictions",ClearedEquipmentGates);
+        yield return("Dungeon cleared equipment TCP wear unequip replay SQL rollback cold reload and retired owner preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
@@ -49,7 +51,20 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
         yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
         yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
+        yield return("Dungeon early boss cleanup freezes original reports without rewards then drains after durable boss death",EarlyBossCleanup);
+        yield return("Dungeon early boss cleanup real TCP no rejection resurrection and pending117 enters settlement after boss39",EarlyBossCleanupTcp);
+        yield return("Dungeon unattributed ordinary death clears multiple maps with permanent zero-credit proof and exact replay",UnattributedDeath);
+        yield return("Dungeon unattributed death rejects unknown sources and preserves SQL rollback unknown COMMIT and cold facts",UnattributedDeathFailures);
+        yield return("Dungeon unattributed death real TCP sends native38 and permits actual45 room transition",UnattributedDeathTcp);
+        yield return("Dungeon friendly monster participation preserves APC precedence and rejects hostile unknown or unloaded sources",FriendlyMonsterAttribution);
+        yield return("Dungeon friendly monster same-room and following kills preserve rewards SQL rollback cold replay and quest progress",FriendlyMonsterDeaths);
+        yield return("Dungeon following friendly monster real TCP clears four deaths and opens next room",FriendlyMonsterTcp);
         yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
+        yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
+        yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
+        yield return("Dungeon cinematic DESTROY retains zero rewards rollback trigger dependencies source fences and cold replay",CinematicStorage);
+        yield return("Dungeon cinematic real TCP early hidden boss removals drain after real boss and enter settlement",()=>CinematicTcp(false));
+        yield return("Aganzo spice terminal real TCP commits quest projection before pending boss confirmation and settlement",AganzoSpiceTcp);
         yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));
         yield return("Dungeon next-task real TCP paired72 preserves selected destination and formal15/16 entry without town35",()=>RetryTcp(1));
         yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);
@@ -177,6 +192,9 @@ internal static partial class LocalDungeonSettlementTests
                 Quests=LocalQuestState.Empty with {Active=quests.All.ToImmutableDictionary(q=>q.Id,
                     q=>new LocalActiveQuest(q.Hash,[1],ImmutableHashSet<string>.Empty))}}};
         using(var write=await store.PrepareCreateAsync(account,"结算夹具",template,1,token)){write.Commit();account=write.Proposed;}
+        // Settlement scenarios define a zero-coin baseline in this isolated fixture.
+        using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
+        {db.Open();using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET coin=0";command.ExecuteNonQuery();}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,token)){write.Commit();account=write.Proposed;}
         room??=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3)]);
         var definition=new LocalDungeonDefinition(3,1,0,0,0,room){ResourceHash=new('A',64),ExperienceMultiplier=1};
@@ -358,7 +376,7 @@ internal static partial class LocalDungeonSettlementTests
     private static async Task DummyBossCleanup()
     {
         var f=await Seed("dummy-apc-boss",new(0,0,901,[new(63821,50,3){Dummy=true},new(2005,50,3){AiScriptIndex=1}]));
-        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Dummy cannot replace the real boss dependency");
+        Check.Equal(LocalDungeonCombatStatus.Deferred,((LocalDungeonCombatOutcome)(await Combat(f,Death(402,ushort.MaxValue))).Outcome!).Result);
         await Kill(f,403);Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
         await Cleanup(f,402);Check.True(f.Run.DungeonCleared);
         var proof=LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402);
@@ -581,14 +599,14 @@ internal static partial class LocalDungeonSettlementTests
     private static async Task BossCleanupFailures()
     {
         var f=await Seed("boss-cleanup-fail",CleanupRoom(),quests:CleanupQuests());var original=f.Run;
-        CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Boss has not died");
+        Check.Equal(LocalDungeonCombatStatus.Deferred,((LocalDungeonCombatOutcome)(await Combat(f,Death(402,ushort.MaxValue))).Outcome!).Result);
         f.Run=original with {DeadActors=ImmutableHashSet.Create((ushort)403)};
         CombatRejected(await Combat(f,Death(402,ushort.MaxValue)),"Memory boss marker without a permanent receipt");f.Run=original;
         await Kill(f,403);var run=f.Run;var account=f.Account;var selected=account.Selected!;long revision=selected.Revision;
         var dead=selected with {Gameplay=selected.Gameplay with {Progression=selected.Gameplay.Progression with {Hp=0}}};
         foreach(var boundary in new (string Name,LocalDungeonState Run,LocalAccountSnapshot Account,LocalDungeonDeathCommand Report,bool Enabled)[]{
             ("Delegation disabled",run,account,Death(402,ushort.MaxValue),false),
-            ("Ordinary room",run with {Definition=run.Definition! with {BossX=1}},account,Death(402,ushort.MaxValue),true),
+            ("Unbound ordinary room script removal",run with {Definition=run.Definition! with {BossX=1}},account,UnattributedReport(402,7),true),
             ("Loading",run with {Phase=LocalDungeonPhase.Loading},account,Death(402,ushort.MaxValue),true),
             ("Unloaded",run with {InitializedRooms=ImmutableHashSet<(byte,byte)>.Empty},account,Death(402,ushort.MaxValue),true),
             ("Dead player",run,account with {Selected=dead,Characters=[dead]},Death(402,ushort.MaxValue),true),
@@ -628,7 +646,7 @@ internal static partial class LocalDungeonSettlementTests
         var multiple=await Seed("boss-cleanup-multiple",CleanupRoom() with
             {Monsters=[new(11,1,0),new(12,1,3),new(13,1,0),new(14,1,3)]});
         await Kill(multiple,403);
-        CombatRejected(await Combat(multiple,Death(402,ushort.MaxValue)),"Another generated boss is still alive");
+        Check.Equal(LocalDungeonCombatStatus.Deferred,((LocalDungeonCombatOutcome)(await Combat(multiple,Death(402,ushort.MaxValue))).Outcome!).Result);
         await Kill(multiple,405);multiple.Run=multiple.Run with {NextGroundSlot=ushort.MaxValue+1};
         await Cleanup(multiple,402);await Cleanup(multiple,404);Check.True(multiple.Run.DungeonCleared);
         Check.Equal(ushort.MaxValue+1,multiple.Run.NextGroundSlot);Check.True(multiple.Run.GroundDrops.IsEmpty);
@@ -981,9 +999,9 @@ internal static partial class LocalDungeonSettlementTests
             foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             var restoredPlayer=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
             Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
-            // With no mail arrival there is no99 alarm; the next frame must be
-            // the actual skills projection, not a fabricated new-mail notice.
-            foreach(ushort opcode in new ushort[]{13,13,105,14,14,97})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
+            // Recovery restores mailbox pages without a second unread alarm; that is
+            // owned by LocalMailAlarm. The heartbeat below detects any extra packet.
+            foreach(ushort opcode in new ushort[]{13,13,105,14,14,14,97})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
             Check.Bytes(Convert.FromHexString("0E00000008131204080B10031204080B1003"),(await LocalEntryTests.ReadExpected(client,0,19,sequence)).Body);
             Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(client,0,561,sequence)).Body);
             Check.Bytes(Convert.FromHexString("0400000008151002"),(await LocalEntryTests.ReadExpected(client,0,21,sequence)).Body);

@@ -12,8 +12,18 @@ public sealed class LocalEntryOptions
     public string[] GmAccounts { get; set; } = [];
     public uint OculusEpicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceEpic;
     public uint OculusMythicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceMythic;
+    public DateTimeOffset? BattlePassStartsAt {get;set;}
+    public DateTimeOffset? BattlePassEndsAt {get;set;}
+    public Serve100.Game.LocalBattlePassSchedule BattlePassSchedule()
+    {
+        if(BattlePassStartsAt is null&&BattlePassEndsAt is null)return Serve100.Game.LocalBattlePassSchedule.Disabled;
+        if(BattlePassStartsAt is null||BattlePassEndsAt is null)throw new InvalidOperationException("Both Battle Pass dates are required");
+        var schedule=new Serve100.Game.LocalBattlePassSchedule(BattlePassStartsAt.Value.ToUnixTimeSeconds(),BattlePassEndsAt.Value.ToUnixTimeSeconds());
+        schedule.Validate();return schedule;
+    }
     public void Validate(bool testModulesEnabled,ServerOptions server)
     {
+        _=BattlePassSchedule();
         if((ulong)OculusEpicChancePerMillion+OculusMythicChancePerMillion>Serve100.Game.LocalOculusBossEquipmentRules.Denominator)
             throw new InvalidOperationException("Oculus epic and mythic exclusive probabilities must sum to at most one million");
         if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount))

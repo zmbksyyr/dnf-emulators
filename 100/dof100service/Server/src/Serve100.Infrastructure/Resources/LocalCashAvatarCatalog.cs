@@ -5,11 +5,11 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Prepares PVF permanent prices and selectable abilities before any purchase owner runs.</summary>
+/// <summary>Prepares verified PVF seven-day, thirty-day and permanent prices before any purchase owner runs.</summary>
 public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
 {
     private readonly CommerceResourceTexts? _resources;
-    private sealed record Product(LocalSpecialTemplate Template,uint Cera,ImmutableDictionary<byte,ushort> Abilities);
+    private sealed record Product(LocalSpecialTemplate Template,uint Cera,ImmutableDictionary<byte,ushort> Abilities,byte Model);
     private ImmutableDictionary<uint,Product> _products=ImmutableDictionary<uint,Product>.Empty;
     private bool _prepared;
     public ImmutableArray<uint> TemplateIds=>_products.Values.Select(p=>p.Template.TemplateId).Distinct().Order().ToImmutableArray();
@@ -55,21 +55,27 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         RequireConsumed(avatarRows,rows,"catalog");
         var products=ImmutableDictionary.CreateBuilder<uint,Product>();
-        var templates=new Dictionary<uint,Product?>();var seen=new HashSet<uint>();
+        var templates=new Dictionary<(uint Id,byte Model),Product?>();var sources=new Dictionary<uint,(string Definition,string Hash)>();var seen=new HashSet<uint>();
         foreach(Match row in rows)
         {
             uint commodity=uint.Parse(row.Groups[1].Value,CultureInfo.InvariantCulture);
             if(commodity is 0 or uint.MaxValue || !seen.Add(commodity))throw new InvalidDataException("Cash avatar commodity is invalid or duplicated");
-            // Other periods and currencies remain unsupported; column4 is the catalog display flag, not request AvatarFlag.
-            if(row.Groups[3].Value!="3" || row.Groups[4].Value is not ("0" or "1")
+            // The SKU owns its creation model. Column4 is the display flag, not request AvatarFlag.
+            if(row.Groups[3].Value is not ("1" or "2" or "3") || row.Groups[4].Value is not ("0" or "1")
                 || row.Groups[5].Value!="0" || row.Groups[6].Value!="-1")continue;
             uint template=uint.Parse(row.Groups[2].Value,CultureInfo.InvariantCulture);
+            byte model=byte.Parse(row.Groups[3].Value,CultureInfo.InvariantCulture);
             if(unsupported.Contains(commodity) || pointItems.Contains(template))continue;
-            if(!templates.TryGetValue(template,out var product))
+            if(!templates.TryGetValue((template,model),out var product))
             {
-                try {var source=read(template);product=ParseProduct(template,source.Definition,source.Hash,cases);}
+                try
+                {
+                    if(!sources.TryGetValue(template,out var source)){source=read(template);sources.Add(template,source);}
+                    product=model==LocalCashAvatarRules.PermanentModel?ParseProduct(template,source.Definition,source.Hash,cases)
+                        :ParseModelProduct(template,source.Definition,source.Hash,cases,model);
+                }
                 catch(InvalidDataException){product=null;}
-                templates.Add(template,product);
+                templates.Add((template,model),product);
             }
             if(product is not null)products.Add(commodity,product);
         }
@@ -79,44 +85,71 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
 
     private static Product ParseProduct(uint id,string equipment,string hash,
         IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
+        =>ParseModelProduct(id,equipment,hash,cases,LocalCashAvatarRules.PermanentModel);
+
+    private static Product ParseModelProduct(uint id,string equipment,string hash,
+        IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases,byte model)
     {
-        if(CommerceResourceTexts.Section(equipment,"attach type").Trim()!="`[trade]`")
+        // Native052CEECE..052CEF10 maps avatar-trade to attach1 plus a resource
+        // trade-qualification flag. The original template ID/hash retain that
+        // client-side flag; it does not require a sealed/bound instance core.
+        if(CommerceResourceTexts.Section(equipment,"attach type").Trim() is not ("`[trade]`" or "`[avatar trade]`"))
             throw new InvalidDataException("Cash avatar attachment is unsupported");
+        if(Regex.IsMatch(equipment,@"(?im)^\[(?:daily delete item|weekly delete item|monthly delete item)\][ \t]*\r?$"))
+            throw new InvalidDataException("Cash avatar has an additional deletion calendar");
         string typeRows=CommerceResourceTexts.Block(equipment,"avatar type select");
         var prices=Regex.Matches(typeRows,@"\G\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)(?:\s+`\[[^\]]+\]`)*",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         RequireConsumed(typeRows,prices,"price models");
-        if(prices.Count<3)throw new InvalidDataException("Cash avatar permanent model is absent");
-        var permanent=prices[2];
-        foreach(int field in new[]{1,2,3,5,6,7})
-            if(permanent.Groups[field].Value!="0")throw new InvalidDataException("Cash avatar permanent currency, period or sockets are unsupported");
-        uint cera=uint.Parse(permanent.Groups[4].Value,CultureInfo.InvariantCulture);
-        if(cera is 0 or >int.MaxValue)throw new InvalidDataException("Cash avatar permanent price is outside the wallet contract");
-        var template=LocalPvfSpecialTemplates.Parse(id,equipment,hash);
+        if(model is not (1 or 2 or 3)||prices.Count<model)throw new InvalidDataException("Cash avatar creation model is absent");
+        var selected=prices[model-1];uint lifetime=LocalCashAvatarRules.LifetimeSeconds(model);
+        if(selected.Groups[1].Value!=(lifetime/86400).ToString(CultureInfo.InvariantCulture))
+            throw new InvalidDataException("Cash avatar creation period differs from its verified model");
+        foreach(int field in new[]{2,3,5,6,7})
+            if(selected.Groups[field].Value!="0")throw new InvalidDataException("Cash avatar currency or sockets are unsupported");
+        uint cera=uint.Parse(selected.Groups[4].Value,CultureInfo.InvariantCulture);
+        if(cera is 0 or >int.MaxValue)throw new InvalidDataException("Cash avatar price is outside the wallet contract");
+        var template=LocalPvfSpecialTemplates.Parse(id,equipment,hash) with {RelativeLifetimeSeconds=lifetime};
         if(template.Kind!=LocalSpecialItemKind.Avatar)throw new InvalidDataException("Cash avatar template is not an avatar");
-        return new(template,cera,ParseSelectedAbilities(equipment,cases));
+        return new(template,cera,ParseSelectedAbilities(equipment,cases),model);
     }
 
     internal static ImmutableDictionary<byte,ushort> ParseSelectedAbilities(string equipment,
         IReadOnlyDictionary<uint,ImmutableDictionary<byte,ushort>> cases)
     {
-        string inline=CommerceResourceTexts.Block(equipment,"avatar select ability");
-        string caseId=CommerceResourceTexts.Section(equipment,"ability case index").Trim();
+        var fields=new GiftResourceScript(equipment).Fields;
+        var inlineFields=fields.Where(f=>f.Name=="avatar select ability").ToArray();
+        var caseFields=fields.Where(f=>f.Name=="ability case index").ToArray();
         ImmutableDictionary<byte,ushort> abilities;
-        if(caseId.Length>0)
+        if(caseFields.Length>0)
         {
-            if(inline.Trim().Length>0 || !uint.TryParse(caseId,NumberStyles.None,CultureInfo.InvariantCulture,out uint key)
-                || !cases.TryGetValue(key,out abilities!))throw new InvalidDataException("Cash avatar shared ability case is absent or ambiguous");
+            // Native05342F65..05342F95 writes each occurrence to the same resource field.
+            // Identical repetitions are unambiguous; conflicting definitions remain unsupported.
+            uint? key=null;
+            foreach(var field in caseFields)
+            {
+                if(!uint.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint value)
+                    || key is uint previous && previous!=value)
+                    throw new InvalidDataException("Cash avatar shared ability case is invalid or conflicting");
+                key=value;
+            }
+            if(inlineFields.Length>0 || !cases.TryGetValue(key!.Value,out abilities!))
+                throw new InvalidDataException("Cash avatar shared ability case is absent or ambiguous");
         }
-        else if(string.IsNullOrWhiteSpace(inline)
-            && !Regex.IsMatch(equipment,@"(?im)^\[(?:avatar select ability|ability case index)\][ \t]*\r?$",
-                RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+        else if(inlineFields.Length==0)
         {
             // Native C2S64 for weapon avatar619004 has ability0 and no selectable ability section.
             // No-option templates use the neutral core value; an empty/malformed declared table is still rejected.
             abilities=ImmutableDictionary<byte,ushort>.Empty.Add(0,ushort.MaxValue);
         }
-        else abilities=ParseAbilities(inline);
+        else
+        {
+            // Native05342AC1 clears this map before reading every inline block.
+            // Validate every declared table, then keep the last table rather than unioning IDs.
+            abilities=ImmutableDictionary<byte,ushort>.Empty;
+            int end=equipment.Replace("\r","").Length;
+            foreach(var field in inlineFields)abilities=ParseAbilities(field.Value,field.End==end);
+        }
         return abilities;
     }
     internal static ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>> ParseAbilityCases(string abilityDatas)
@@ -134,9 +167,26 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
         return cases.ToImmutable();
     }
 
-    private static ImmutableDictionary<byte,ushort> ParseAbilities(string text)
+    private static ImmutableDictionary<byte,ushort> ParseAbilities(string text,bool allowTrailingDefaultNone=false)
     {
-        var rows=Regex.Matches(text,@"\G\s*(\d+)\s+`(\[[^\]]+\])`\s+`([^`]+)`\s+(-?\d+(?:\.\d+)?)(?:\s+(\d+)(?=\s+(?:\d+\s+`|$)))?",
+        try{return ParseCompleteAbilities(text);}
+        catch(InvalidDataException) when(allowTrailingDefaultNone)
+        {
+            // Native05342B0A ignores an EOF string-read failure, then05342EFE inserts
+            // the already-read ID with constructor05290910's type0 [none] record.
+            // Only a physical EOF after a complete table and one bare ID has that contract.
+            var tail=Regex.Match(text,@"\s+(\d+)\s*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            if(!tail.Success || !byte.TryParse(tail.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte id) || id==255)
+                throw;
+            var complete=ParseCompleteAbilities(text[..tail.Index]);
+            if(complete.ContainsKey(id))throw new InvalidDataException("Cash avatar default-none ability ID is duplicated");
+            return complete.Add(id,ushort.MaxValue);
+        }
+    }
+
+    private static ImmutableDictionary<byte,ushort> ParseCompleteAbilities(string text)
+    {
+        var rows=Regex.Matches(text,@"\G\s*(\d+)\s+`(\[[^\]]+\])`\s+`([^`]+)`\s+(-?\d+(?:\.\d+)?)(?:\s+(\d+)(?=\s+\d+\s+`|\s*$))?",
             RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         RequireConsumed(text,rows,"selectable abilities");
         var abilities=ImmutableDictionary.CreateBuilder<byte,ushort>();
@@ -168,7 +218,7 @@ public sealed partial class LocalCashAvatarCatalog : ILocalCashAvatarCatalog
     public LocalCashAvatarOffer Resolve(LocalCharacter character,uint commodity,byte avatarFlag,byte abilityId,byte purchaseModel)
     {
         if(!_prepared)throw new InvalidOperationException("Cash avatar catalog must be prepared before requests");
-        if(!_products.TryGetValue(commodity,out var product) || avatarFlag!=0 || purchaseModel!=LocalCashAvatarRules.PermanentModel
+        if(!_products.TryGetValue(commodity,out var product) || avatarFlag!=0 || purchaseModel!=product.Model
             || character.Job>=16 || character.Level<product.Template.MinimumLevel || (product.Template.UsableJobs&(1<<character.Job))==0
             || !product.Abilities.TryGetValue(abilityId,out ushort jobs) || (jobs&(1<<character.Job))==0)
             throw new InvalidDataException("Cash avatar commodity, purchase model, selected ability or buyer is unavailable");

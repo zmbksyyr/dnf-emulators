@@ -4,6 +4,7 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
+普通装备在副本通关后可通过原C19在背包list0与穿戴list3之间穿脱、交换。仅当当前owner/run的通关事实已发布，角色存活，处于已加载且已清理的实际房间、没有场景恢复或剧情层切换时开放；复用通关后德利拉业务的房间资格核验。未通关、加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放。职业、等级、技能、锁、期限、槽位和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中Dungeon cleared equipment用例覆盖正式死亡/结算提交后的穿脱TCP、重复、SQL回滚、冷读取与旧owner拒绝；客户端通关后穿戴显示待用户验收。
 ## 神话装备变体
 
 洞察Boss获取的100级神话另保存EQU有序词条的实际变体键，来源见[洞察奖励](Dungeon.md#洞察之眼资源与接入边界)。模板冻结词条来源hash及3／4个有效位置，typed实例保存完整五字节，Raw119的114～118与之严格一致；未知、丢失或冲突状态拒绝创建／读取，不丢弃词条冒充普通装备。新UID仍在原拾取事务内分配，移动、保存及重连保留完整状态。旧模板没有新字段时不重新解释或重算旧资产；本次只生成本版PVF声明的词条，不接入词条重洗功能。实际客户端显示仍待用户验收。
@@ -32,6 +33,8 @@ NOTI13本已允许3～8号物品行，成功仍先发完整ACK19，再发已提�
 
 另仅允许精确资源hash及字段匹配的10312154 `[unlimited waste] 0`通讯器，以标准119字节核心和消耗品格65～120接受12121奖励；其真实使用、无限数量保留、冷却及传送事务由[主线通讯器](Quests.md#米娅通讯器与主线12122)独立拥有，不开放其他无限消耗品或通用物品使用。
 
+任务3212奖励的10162711「艾丽丝的香料」按精确`[throw] 2`、`[trade]`、minimum0、unlimited waste1、冷却1500及int data `76328 0 0 450 0 100`接入普通消耗品65～120格。资源minimum0对所有可玩等级开放，普通模板表示为minimum1；保留原资源hash、标准核心及实例UID，以既有任务共同事务发放。未知字段、重复字段、期限、堆叠上限变化、其他ID和其他投掷物继续拒绝；不会把subtype2当作共享材料。该规则只接入领取、保存和投影，不授权投掷或后续剧情效果。
+
 `LocalItemAsset`保存独立 Guid、冻结模板事实、数量、容器/槽、typed属性、完整119字节核心和detail。武器兼容 `LocalWeaponAsset`，`LocalItemRules.All`统一读取。客户端请求所谓instance字段是模板号，与持久 Guid分开。模板包括类别、背包格区间、堆叠上限、耐久、职业/等级条件和资源hash；客户端模板号不能指定实例身份。
 
 | 位置 | 规则 |
@@ -41,13 +44,15 @@ NOTI13本已允许3～8号物品行，成功仍先发完整ACK19，再发已提�
 | list0固定363～374 | 六晶体及六灵魂的账号共享物品；独立于普通账号仓库容量，使用完整物品UID与共同事务 |
 | 活动收藏44 | 命运活动账号容器，24格0～23；保存账号归属完整实例，需活动目录标记，不当作背包/仓库物品移动 |
 | 账号共用背包45 | 命运活动准备目录允许的账号材料，50格0～49；跨角色共享并通过AccountRevision共同提交，不能从角色背包或普通账号仓库冒充 |
-| list2 | 所选角色个人仓库，容量0～152，默认152 |
+| list2 | 所选角色个人仓库，容量0～264，默认152 |
 | list12 | 全账号共享仓库，容量0～256，默认0；容量未开通时拒绝移动 |
 | list3 | 武器12、称号13、上衣14、肩15、下装16、鞋17、腰18、项链19、手镯20、戒指21、辅助22、魔法石23、耳环25、旗32；核对职业和等级 |
 
 个人仓库和背包属于角色。账号仓库行有账号外键，`character_id=NULL`，所有角色读取同一实例集；取出时转为当前角色归属，不复制一份角色仓库。共享仓库/CERA/容量变化增加账号 `AssetRevision`，事务核对相同owner、epoch与旧账号revision，角色变化增加角色revision。兼容穿戴视图继续供角色外观读取。
 
 晶体与灵魂使用`local_shared_material_assets`按账号/固定槽保存完整UID、模板、数量、属性、119字节核心和detail，同一账号选任意角色都并入同一资产快照。固定映射为3033/3034/3035/3036/3037/3262→363～368、10100115/10100116/10099773/10099774/10099775/10158124→369～374；不是95客户端的354～365槽，也不受list12容量或60级门槛限制。十二模板只按已匹配PVF分类准备，新授予及普通邮件领取直接合入固定槽，不占个人背包格和个人负重；有界数量仍按冻结模板检查，溢出整笔拒绝，不饱和截断。任务和商店材料支付沿同一list0资产来源足额扣除，费用、产物、永久奖励receipt与账号revision同事务。完整UID只属一个位置，没有额外复制一份角色余额。
+
+共享堆叠兼容旧非武器模板的`WeaponQualification.Unknown`与当前解析出的`None`，仅允许该元数据差异，其余冻结模板字段、资源hash、完整属性、核心尾和detail仍须一致。比较不重写旧模板，合并保留原目标UID及完整核心；新奖励的数量与任务完成receipt一起提交。固定槽已占用且不能继续合并时，规划直接报目标栏位不足，不产生同格重复计划；任务领奖沿34错误4显示空间不足。`SharedMaterialSourcesTests`用任务3181的3037×30奖励验证旧633单位合并为663、原UID/模板保留及冷读取后永久重放，`SharedMaterialRulesTests`覆盖十二槽、真实模板差异与溢出整笔拒绝。玩家存档不需离线改写，游戏内领取及材料显示仍待用户验收。
 
 选角首次TownLoading投影前执行显式`LocalSharedMaterialImportCommand`，将当前角色原背包/个人仓库及已开账号仓库中的十二类普通兼容实例归并到固定槽；单源保留UID，多源全合并时保存每个完整来源及目标UID到`Gameplay.SharedMaterialImports`，退休来源进入全局身份索引。导入、来源移除、账号版本与角色历史同事务，失败整体回滚；二次无来源导入只读。锁、期限、特殊属性、未知核心/detail、不兼容模板或无法容纳的旧实例保留原位置，不删数据或重算模板；其他角色的旧物品在该角色首次正常选入时迁入，之后全账号读取共享结果。schema升级只创建空表，不在启动DDL中聚合或删除旧UID、邮件和奖励receipt。
 
@@ -113,7 +118,7 @@ Cargo13使用来源已证实的list2 `U16(8)/count U16/rows/U8(0)`，list12 `U16
 
 ## 验证边界
 
-已知验证缺口：`SharedMaterialStorageTests.Upgrade`仍断言升级后版本为8，而当前初始化会连续升级到13；需要单独整理该迁移级别测试。固定共享材料格已满时，`PlanGrant`仍可能返回同格重复条目的无效计划，后续写入校验会拒绝，但规划阶段的拒绝测试尚未通过。这两项不能登记为自动验证通过。
+已知验证缺口：`SharedMaterialStorageTests.Upgrade`仍断言升级后版本为8，而当前初始化会连续升级到13；需要单独整理该迁移级别测试，不能登记为自动验证通过。
 
 [AssetsTests](../../Server/tests/Serve100.Tests/AssetsTests.cs)保留原有10项边界覆盖。[GameplayAssetsTests](../../Server/tests/Serve100.Tests/GameplayAssetsTests.cs)有6项共同资产验证。[EquipmentAssetsTests](../../Server/tests/Serve100.Tests/EquipmentAssetsTests.cs)追加全部普通槽允许/拒绝、独立98B条件actor向量、SQLite穿戴交换/恢复/切角、特殊身份和序号回滚、State回城原子恢复，以及真实TCP普通装备穿脱重放切角。[DatabaseMigrationTests](../../Server/tests/Serve100.Tests/DatabaseMigrationTests.cs)含历史v1～v5保留、schema5/6完整DDL故障回滚与辅助对象保留。
 

@@ -7,7 +7,7 @@ namespace Serve100.Tests;
 
 // Real business executors and isolated synthetic SQLite. These cases do not load
 // the production PVF, modify player saves or claim client UI acceptance.
-internal static class SharedMaterialSourcesTests
+internal static partial class SharedMaterialSourcesTests
 {
     private static readonly string Hash=new('A',64);
     private static readonly (uint Id,ushort Slot)[] Native=[(3033,363),(3034,364),(3035,365),(3036,366),(3037,367),(3262,368),
@@ -38,6 +38,7 @@ internal static class SharedMaterialSourcesTests
         yield return("Shared material system mail claims merge encoded legacy cores retain attachment identity and reject duplicate claims",SystemMail);
         yield return("Shared material player mail escrow and receiver claim merge one account stack with exact source receipt and replay",PlayerMail);
         yield return("Shared material actual shop and disassembly outputs use one atomic ordinary asset grant path",ShopAndDisassembly);
+        yield return("Shared material quest3181 merges legacy permission metadata preserves UID and replays once after restart",QuestLegacyTemplate);
         yield return("Shared material receipt slots accept old ordinary bags and exact native slots while rejecting wrong and unknown slots",ReceiptSlots);
     }
     private static Task<LocalGmGameTests.Fixture> New(string name)=>LocalGmGameTests.New("shared-source-"+name,carry:new MailPolicy());

@@ -14,11 +14,14 @@ public sealed record LocalGmAuditResult(LocalGmStatus Status,uint Id,uint Count,
 /// <summary>GM intents use the existing session owner and shared prepared asset transaction.
 /// OperationId identifies one accepted server intent and its audit; another typed //item is a new grant.</summary>
 public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?> items,
-    LocalGmPolicy policy,ICommandExecutor inner) : ICommandExecutor
+    LocalGmPolicy policy,ICommandExecutor inner,Func<uint,LocalGiftSpecialProduct?>? specialItems=null,
+    Func<uint,LocalGmApcDefinition?>? apcs=null,bool delegatedCombat=false) : ICommandExecutor
 {
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmWalletGrantCommand wallet)
+            return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
         if(command is LocalGmCeraGrantCommand cera)
             return await LocalGmCeraExecution.ExecuteAsync(store,policy,cera,context,token);
         if(command is not (LocalGmCommand or LocalGmKillPlanCommand or LocalGmKillActorCommand))
@@ -33,16 +36,18 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         if(account.Selected is not {Gameplay.Initialized:true} character)return Result(LocalGmStatus.Rejected,"No initialized selected character");
         if(command is LocalGmCommand text&&!LocalGmParser.TryParse(text.Text,out request,out string? issue))return Result(LocalGmStatus.Rejected,issue);
         bool kill=command is LocalGmKillPlanCommand or LocalGmKillActorCommand||request?.Operation==LocalGmOperation.Kill;
+        bool apc=request?.Operation==LocalGmOperation.Apc;
         var run=context.Snapshot.Get<LocalDungeonState>();
         var recovery=context.Snapshot.Get<LocalTownRecovery>();
-        if(kill)
+        if(kill||apc)
         {
-            request=new(LocalGmOperation.Kill);
+            if(kill)request=new(LocalGmOperation.Kill);
             if(run is not {Phase:LocalDungeonPhase.Ready,Definition:not null,Room:not null}||!run.Current(account)
                 ||run.RunId==Guid.Empty||run.Death is not null||character.Gameplay.Progression.Hp==0
                 ||!run.InitializedRooms.Contains((run.Room.X,run.Room.Y))||recovery?.Current(account)==true
                 ||context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
-                return Result(LocalGmStatus.Rejected,"GM kill requires a living player in a current loaded room");
+                return Result(LocalGmStatus.Rejected,"请在副本房间加载完成且角色存活时使用此命令");
+            if(apc&&(!delegatedCombat||run.InCinematicLayer))return Result(LocalGmStatus.Rejected,"APC召唤需要开启本地战斗委托，且不能在剧情层使用");
         }
         else if(run is {Phase:not LocalDungeonPhase.Idle}&&!run.Current(account)
             ||!LocalAssetsRules.CanMove(account,run,recovery))return Result(LocalGmStatus.Rejected,"GM item and quest commands require a ready town");
@@ -50,6 +55,7 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
         {
             // ReadAssets rechecks durable owner, epoch, selected character and revision even for a no-op or plan.
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(assets,account);
+            if(apc)return new("LocalGm",LocalGmApcRules.Spawn(account,assets,run!,context.Snapshot.Get<LocalDungeonActorSpace>(),request!,apcs?.Invoke(request!.Id)));
             if(kill)
             {
                 ushort first=LocalDungeonNavigation.ActorBase(run!);
@@ -77,6 +83,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
             LocalAssetGrant? grant=null;LocalQuestDefinition? quest=null;string resourceHash;
             if(request!.Operation==LocalGmOperation.Item)
             {
+                if(items(request.Id) is null && specialItems?.Invoke(request.Id) is {} special)
+                    return await LocalGmSpecialExecution.ExecuteAsync(store,account,assets,intent,operationId,request,special,token);
                 var template=items(request.Id)??throw new InvalidDataException("Unknown or unsupported prepared item template");
                 if(template.TemplateId!=request.Id||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared item template is invalid");
                 byte[] seed=SHA256.HashData(Encoding.UTF8.GetBytes($"gm:{operationId:N}:{request.Id}:{template.ResourceHash}"));

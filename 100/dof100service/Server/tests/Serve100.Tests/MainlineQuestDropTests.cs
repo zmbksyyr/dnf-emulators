@@ -33,6 +33,77 @@ internal static class MainlineQuestDropTests
         yield return("Mainline quest drops repeated passive full bag does not consume the room template opportunity",()=>FullBag(true));
         yield return("Mainline quest drops Host projects committed absolute inventory and idempotent replay",Projection);
         yield return("Mainline quest drops full quest bag rejects death atomically and retry retains original trials",()=>FullBag());
+        yield return("Mainline dungeon collection claim debits materials atomically and rejects wrong sources missing items and stale runs",DungeonClaim);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
+        yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
+    }
+    private static Task ActualCollection(ushort id,uint count,uint dungeon)
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        string path=provider.ReadIndex("quest",1024*1024).Entries[id];
+        var quest=LocalQuestCatalog.Parse(id,provider.ReadText(path,1024*1024));
+        Check.Equal(LocalQuestKind.Seeking,quest.Kind);Check.Equal(count,quest.Materials.Single().Count);
+        if(id==3229)Check.Equal(Item,quest.Materials.Single().Template);
+        Check.True(quest.UnsupportedReason is null);
+        var room=new LocalDungeonRoom(0,0,1,[]);
+        var run=LocalDungeonState.Empty with {Definition=new(dungeon,1,0,0,0,room)};
+        LocalQuestsRules.RequireDungeonObjective(quest,run);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=3}}));
+        return Task.CompletedTask;
+    }
+    private static async Task DungeonClaim()
+    {
+        var f=await Fixture.Create();
+        LocalQuestsExecutor Executor(LocalQuestDefinition? q=null)=>new(f.Store,q is null?f.Quests:new LocalGameplayRulesTests.QuestCatalog(q),
+            new LocalGameplayRulesTests.ProgressionCatalog(),id=>id==Item?Template():null,new FoundationExecutor());
+        var request=new LocalQuestCompleteCommand(f.Quest.Id);
+        var missing=await Executor().ExecuteAsync(request,f.Context(),default);
+        Check.True(missing.Prepared is null);Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)missing.Outcome!).Result);
+        await f.Kill();var account=f.Account;var assets=f.Assets;var run=f.Run;
+        var callback=await Executor().ExecuteAsync(new LocalQuestTriggerCommand(f.Quest.Id,0,0),f.Context(),default);
+        Check.True(callback.Prepared is null);Check.Equal(LocalGameplayStatus.Progressed,((LocalGameplayOutcome)callback.Outcome!).Result);
+        Check.Equal(account.Selected!.Revision,((LocalGameplayOutcome)callback.Outcome!).Account.Selected!.Revision);
+        foreach(var q in new[]{f.Quest with {Kind=LocalQuestKind.SeekAndMeetNpc},f.Quest with {Grade="normal"},
+            f.Quest with {DropRules=[]},f.Quest with {Materials=f.Quest.Materials.Add(new(Item+1,1))},
+            f.Quest with {DropRules=f.Quest.DropRules.Select(r=>r with {Dungeon=99}).ToImmutableArray()},
+            f.Quest with {DropRules=f.Quest.DropRules.Select(r=>r with {Difficulty=2}).ToImmutableArray()}})
+        {
+            var rejected=await Executor(q).ExecuteAsync(request,f.Context(),default);
+            Check.True(rejected.Prepared is null);Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)rejected.Outcome!).Result);
+        }
+        var preview=await Executor().ExecuteAsync(request,f.Context(),default);Check.True(preview.Prepared is not null);preview.Prepared!.Dispose();
+        Check.True(LocalItemRules.SameAssets(assets,await f.Store.ReadAssetsAsync(account,default)));
+        f.Sql("CREATE TRIGGER reject_collection_claim BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'collection rollback'); END");
+        try
+        {
+            var failed=await Executor().ExecuteAsync(request,f.Context(),default);Check.True(failed.Prepared is null);
+            Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
+            Check.True(LocalItemRules.SameAssets(assets,await f.Store.ReadAssetsAsync(account,default)));
+        }
+        finally{f.Sql("DROP TRIGGER reject_collection_claim");}
+        var effect=await Executor().ExecuteAsync(request,f.Context(),default);Check.True(effect.Prepared is not null);
+        using(effect.Prepared!)
+        {
+            Check.True(effect.Prepared!.Commit() is null);var result=(LocalGameplayOutcome)effect.Prepared.Success.Outcome!;
+            Check.Equal(LocalGameplayStatus.Completed,result.Result);f.Account=result.Account;f.Assets=result.Assets!;
+        }
+        Check.True(f.Assets.Items.IsEmpty);Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[f.Quest.Id]);
+        var receipt=f.Assets.Receipts["quest:"+f.Quest.Id];
+        Check.Equal(run.RunId,JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(receipt.Result)!.DungeonRunId);
+        var replay=await Executor().ExecuteAsync(request,f.Context(),default);Check.True(replay.Prepared is null);
+        Check.Equal(LocalGameplayStatus.Completed,((LocalGameplayOutcome)replay.Outcome!).Result);
+        f.Run=f.Run with {RunId=Guid.NewGuid()};var stale=await Executor().ExecuteAsync(request,f.Context(),default);
+        Check.Equal(LocalGameplayStatus.Rejected,((LocalGameplayOutcome)stale.Outcome!).Result);
+        // Reopening durable state in town preserves the one permanent claim.
+        f.Account=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);
+        replay=await Executor().ExecuteAsync(request,f.Context(false),default);Check.True(replay.Prepared is null);
+        Check.Equal(LocalGameplayStatus.Completed,((LocalGameplayOutcome)replay.Outcome!).Result);
+        Check.Equal(receipt.Result,f.Assets.Receipts[receipt.Key].Result);
     }
     public static void ActualResources(ILocalQuestCatalog quests,ILocalItemTemplates items)
     {

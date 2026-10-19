@@ -74,6 +74,9 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
 
 public static class LocalQuestsRules
 {
+    public const string UnsupportedRewardReason="Quest reward item is unsupported or not prepared";
+    // Local launcher extension; native ACK34 still uses its 0 + U16 failure body.
+    public const ushort UnsupportedRewardError=0x7F01;
     public static uint GoldReward(LocalCharacter character,LocalAssetsSnapshot assets,uint requested)
     {
         long limit=assets.CarryLimits is {} carry?LocalGoldExpansionRules.CarryLimit(character,carry.Policy):uint.MaxValue;
@@ -153,6 +156,8 @@ public static class LocalQuestsRules
         }
         if(q.Kind==LocalQuestKind.QuestClear)
         {
+            if(!inDungeon&&LocalQuestTownHandInParent.Supported(q,catalog)&&LocalQuestTownHandInParent.Ready(c,assets,q,catalog))
+                return 0;
             uint remaining=(uint)q.Children.Count(id=>c.Gameplay.Quests.Cleared.GetValueOrDefault(id)==0);
             // The native subtype-2 wrapper claims the parent for its ready last
             // child. This projection reads committed progress; claim eligibility
@@ -200,6 +205,11 @@ public static class LocalQuestsRules
             }
             else RequireCompletedPassiveTarget(c,assets,q,run,account);
             return c;
+        }
+        if(run is null&&LocalQuestTownHandInParent.Supported(q,catalog))
+        {
+            if(trigger!=0)throw new InvalidDataException("Unsupported town hand-in parent callback");
+            LocalQuestTownHandInParent.RequireCompleted(c,assets,q,catalog);return c;
         }
         if(run is null&&IsOrderedDungeonParent(q,catalog))
         {
@@ -251,6 +261,14 @@ public static class LocalQuestsRules
     {
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireDefinition(q,run);return;}
+        // Mainline collection progress is the authoritative inventory, not a
+        // synthetic kill counter. Every hand-in material must have a frozen
+        // drop source in this dungeon; NPC hand-ins retain their town contract.
+        if(q.Kind==LocalQuestKind.Seeking&&q.Grade=="epic"&&q.Parent==0&&q.AwakeningAward is null
+            &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
+            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)collection.Id)))
+            &&q.Materials.All(material=>q.DropRules.Any(row=>row.Template==material.Template
+                &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
@@ -274,6 +292,12 @@ public static class LocalQuestsRules
     {
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireCompleted(c,assets,q,run,account);return;}
+        if(q.Kind==LocalQuestKind.Seeking&&run is not null)
+        {
+            RequireDungeonObjective(q,run,catalog);
+            if(Remaining(c,assets,q,catalog)!=0)throw new InvalidDataException("Dungeon collection materials are not complete");
+            return;
+        }
         if(q.Kind==LocalQuestKind.QuestClear&&run is not null)
         {
             RequireCompletedDungeonTerminal(c,assets,q,catalog,run,account);
@@ -434,7 +458,7 @@ public static class LocalQuestsRules
     public static Guid RequireCompletedScriptTerminal(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
-        if(quest.Id is not (12301 or 6422)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
+        if(quest.Id is not (12301 or 6422 or 3213)||quest.Kind!=LocalQuestKind.ClearMap||quest.Data.Length!=1
             ||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
             throw new InvalidDataException("Script terminal town claim has no current completed objective");
         foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
@@ -505,12 +529,16 @@ public static class LocalQuestsRules
                     return(proof.Input,proof.Result,dependencyReceipt);
                 });
             }
+            else if(input.SummonedActor is not null)
+                LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
             else if(input.Version==LocalDungeonCombatRules.UnattributedVersion)
             {
                 // The complete zero-reward Ghent source was validated above.
                 // This records room removal, without granting a player kill.
+                // RequireActorRewardShape has already checked the native report
+                // and zero-reward contract; this is a room-clear fact, not a kill.
             }
             else if(input.CleanupBossActor==0)
             {if(report.ReportedOwnerKey!=c.Id)throw new InvalidDataException("Town terminal death has invalid player attribution");}
@@ -721,7 +749,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         if(command is not (LocalQuestAcceptCommand or LocalQuestAbandonCommand or LocalQuestTriggerCommand or LocalQuestCompleteCommand))return await inner.ExecuteAsync(command,context,token);
         ushort id=command switch {LocalQuestAcceptCommand c=>c.Id,LocalQuestAbandonCommand c=>c.Id,LocalQuestTriggerCommand c=>c.Id,LocalQuestCompleteCommand c=>c.Id,_=>0};
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);var old=context.Snapshot.Get<LocalAssetsSnapshot>();
-        CommandEffect Result(LocalGameplayStatus status,string? reason=null)=>new("LocalQuests",new LocalGameplayOutcome(status,account,old,QuestId:id,Reason:reason));
+        CommandEffect Result(LocalGameplayStatus status,string? reason=null,ushort error=7)=>new("LocalQuests",new LocalGameplayOutcome(status,account,old,QuestId:id,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Result(LocalGameplayStatus.LeaseLost);
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         if(run is {Phase:not LocalDungeonPhase.Idle}&&!run.Current(account))
@@ -827,6 +855,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     LocalQuestQuestions.RequireScene(selected,q,towns);
                     LocalQuestQuestions.RequireAnswered(selected,q);
                 }
+                else if(LocalQuestTownHandInParent.Supported(q,quests))
+                    terminal=LocalQuestTownHandInParent.RequireCompleted(selected,before,q,quests);
                 else if(LocalQuestsRules.IsOrderedDungeonParent(q,quests))
                     (terminal,completionRun)=LocalQuestsRules.RequireCompletedTownTerminal(selected,before,q,quests,account);
                 else if(q.Parent!=0&&quests.Get(q.Parent) is {} mixedParent&&LocalQuestMixedDungeonParents.Supported(mixedParent,quests)
@@ -837,7 +867,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
-                else if(q.Id is 12301 or 6422)
+                else if(q.Id is 12301 or 6422 or 3213)
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else
                 {
@@ -855,7 +885,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
                     foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
                     {
-                        var template=items(reward.Template)??throw new InvalidDataException("Quest reward item is unsupported or not prepared");
+                        var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
                         grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
@@ -937,6 +967,12 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
         }
         catch(LocalEntryLeaseException){return Result(LocalGameplayStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Result(LocalGameplayStatus.PersistenceFailure,ex.Phase);}
+        // Native ACK34 error4 selects dstr791: insufficient inventory space for rewards.
+        // Keep other validation failures distinct; error codes are opcode-specific.
+        catch(InvalidDataException ex) when(command is LocalQuestCompleteCommand && ex.Message==LocalAssetMutations.DestinationFullReason)
+        {return Result(LocalGameplayStatus.Rejected,ex.Message,4);}
+        catch(InvalidDataException ex) when(command is LocalQuestCompleteCommand && ex.Message==LocalQuestsRules.UnsupportedRewardReason)
+        {return Result(LocalGameplayStatus.Rejected,ex.Message,LocalQuestsRules.UnsupportedRewardError);}
         catch(InvalidDataException ex){return Result(LocalGameplayStatus.Rejected,ex.Message);}
         catch(OverflowException){return Result(LocalGameplayStatus.Rejected,"Quest value exceeds native limits");}
     }

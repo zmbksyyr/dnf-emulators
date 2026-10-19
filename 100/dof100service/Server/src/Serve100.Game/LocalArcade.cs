@@ -24,6 +24,7 @@ public sealed record LocalArcadeState(Guid Owner,long Epoch,ushort CharacterId,u
     // For Arcade this requires every admitted round to have a matching win.
     // Practice uses a separately admitted local-client callback qualification.
     public bool TrainingQualified {get;init;}
+    public int RevivesUsed {get;init;}
     public static LocalArcadeState Empty { get; }=new(Guid.Empty,0,0,0,0,new(0,0,0,ImmutableHashSet<uint>.Empty,string.Empty),[],Closed:true);
     public bool Finished=>Mode==ArcadeMode&&Start is null && (CompletedRounds==Definition.Rounds || LastCompletion is {Won:false});
     public bool BelongsTo(LocalAccountSnapshot account)=>Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==account.Selected?.Id;
@@ -38,6 +39,7 @@ public sealed record LocalArcadeOutcome(LocalArcadeStatus Result,LocalAccountSna
     bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public LocalArcadeState? ReplacedRoom { get; init; }
+    public LocalTownPoint? ReturnPosition {get;init;}
     string IModuleOutcome.Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Apply && Run is {} run?[run]:[];
 }
@@ -54,17 +56,22 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalArcadeState>();
         CommandEffect Result(LocalArcadeStatus result,LocalArcadeState? next=null,bool apply=false,string? reason=null,LocalArcadeState? replaced=null)=>
-            new("LocalArcade",new LocalArcadeOutcome(result,account,next??run,apply,reason){ReplacedRoom=replaced});
+            new("LocalArcade",new LocalArcadeOutcome(result,account,next??run,apply,reason){ReplacedRoom=replaced,
+                ReturnPosition=result is LocalArcadeStatus.Left or LocalArcadeStatus.LeaveReplay
+                    ?context.Snapshot.Get<LocalChannelState>()?.Position:null});
         CommandEffect Reject(string reason)=>Result(LocalArcadeStatus.Rejected,reason:reason);
         if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
         var current=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         token.ThrowIfCancellationRequested();
         var channel=context.Snapshot.Get<LocalChannelState>();
+        bool practiceLobby=channel is {Kind:LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel,
+            Ready:true,Position:{Town:10,Area:0}};
+        bool arcadeEntrance=channel is {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:4}};
         if(!delegatedCombat || account.Selected is not {} character || account.Phase!=LocalEntryPhase.Selected
-            || channel is not {Kind:LocalChannelKind.RankedDuel,Ready:true,Position:{Town:10,Area:4}}
+            || !(practiceLobby || arcadeEntrance)
             || character.Level<LocalDuelEntryRules.MinimumLevel
             || context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle))
-            return Reject("Arcade requires the current local delegated-combat owner at the ranked Arcade entrance");
+            return Reject("A local practice or Arcade room requires a ready duel entrance and the current delegated-combat owner");
         if(current.Selected?.Id!=character.Id || current.Selected.Revision!=character.Revision)
             throw new LocalEntryLeaseException();
         bool ownsRun=run is not null && run.Owner==context.SessionId && run.Epoch==account.Epoch && run.CharacterId==character.Id;
@@ -74,6 +81,8 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 if(!create.Supported || create.Kind is not (1 or 3) || create.Difficulty>2 || create.Kind==1&&create.Difficulty!=0
                     ||create.Body.IsDefault || create.Body.Length is <10 or >138)
                     return Reject("Unsupported Arcade creation options");
+                if(practiceLobby && create.Kind!=1)
+                    return Reject("AI Arcade creation requires the ranked Arcade entrance");
                 bool practiceAdvanced=ownsRun&&run!.Mode==LocalArcadeState.PracticeMode&&run.TrainingStage==1&&create.Kind==3
                     &&character.Gameplay.Quests.Active.TryGetValue(run.TrainingQuestId,out var previousPractice)
                     &&previousPractice.ObjectiveHash==run.TrainingObjectiveHash&&previousPractice.Remaining.Length==3
@@ -82,7 +91,9 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                     return run.CreateBody.AsSpan().SequenceEqual(create.Body.AsSpan())
                         ?Result(LocalArcadeStatus.CreateReplay):Reject("An Arcade room is already active");
                 ushort trainingQuest=0;string objectiveHash=string.Empty,acceptanceKey=string.Empty;byte stage=0;
-                var candidates=character.Gameplay.Quests.Active.Where(row=>LocalQuestDuelTraining.IsKnown(row.Key)).ToArray();
+                // The main-lobby Practice button does not select a quest. Only
+                // the dojo entrance can bind a room to its active training stage.
+                var candidates=character.Gameplay.Quests.Active.Where(row=>arcadeEntrance&&LocalQuestDuelTraining.IsKnown(row.Key)).ToArray();
                 if(candidates.Length>1)return Reject("Only one duel training objective may own this Arcade room");
                 LocalArcadeDefinition? definition;
                 if(candidates.Length==1)
@@ -108,8 +119,10 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 }
                 else
                 {
-                    if(create.Kind==1)return Reject("Combination practice requires its active duel training objective");
-                    definition=catalog.Get(character,create.Difficulty);
+                    if(create.Kind==1 && !practiceLobby)return Reject("Combination practice requires its active duel training objective");
+                    // Free practice has no Arcade rounds/opponent pool. The
+                    // native mode6 UI owns its local exercise selection.
+                    definition=create.Kind==1?LocalArcadeState.Empty.Definition:catalog.Get(character,create.Difficulty);
                 }
                 if(definition is null)return Reject("The selected Arcade definition is unavailable");
                 if(ownsRun && run!.RoomId==ushort.MaxValue)return Reject("Reconnect before allocating another Arcade room");
@@ -118,11 +131,11 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 return Result(LocalArcadeStatus.Created,new(context.SessionId,account.Epoch,character.Id,roomId,50036,
                     definition,create.Body){TrainingQuestId=trainingQuest,TrainingObjectiveHash=objectiveHash,TrainingStage=stage,
                         TrainingAcceptanceKey=acceptanceKey,Mode=create.Kind==1?LocalArcadeState.PracticeMode:LocalArcadeState.ArcadeMode,
-                        PracticeIndex=create.Kind==1?(trainingQuest==2672?(byte)12:(byte)13):(byte)0,
+                        PracticeIndex=create.Kind==1&&trainingQuest!=0?(trainingQuest==2672?(byte)12:(byte)13):(byte)0,
                         // N41 installs the native WAIT room; its combination UI
                         // supplies the explicit C33 callback under delegation.
                         // This flag admits that callback, not a fabricated combo win.
-                        TrainingQualified=create.Kind==1},
+                        TrainingQualified=create.Kind==1&&trainingQuest!=0},
                     true,replaced:ownsRun && !run!.Closed?run:null);
             case LocalArcadeLeaveCommand leave:
                 if(!ownsRun || leave.Seat!=0 || leave.State!=254)return Reject("Invalid Arcade leave seat or state");
@@ -134,7 +147,12 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                     || report.Round>run.Definition.Rounds || !run.Definition.Opponents.Contains(report.Opponent))
                     return Reject("Arcade report does not match the admitted resource definition");
                 if(report==run.Start || report==run.LastCompletion)return Result(LocalArcadeStatus.ReportReplay);
-                if(run.Finished)return Reject("The finished Arcade room requires a fresh creation");
+                // Native mode10 can revive in the same room/round without C50.
+                // Its cumulative time advances; an old start cannot revive it.
+                bool revive=run.Finished&&run.LastCompletion is {Won:false} loss&&report.Phase==0
+                    &&report.Round==loss.Round&&report.Opponent==loss.Opponent&&report.Elapsed>loss.Elapsed
+                    &&run.RevivesUsed<run.Definition.MaximumRevives;
+                if(run.Finished&&!revive)return Reject("The finished Arcade room requires a fresh creation or an eligible revive");
                 if(run.TrainingQuestId!=0)
                 {
                     var quest=quests?.Get(run.TrainingQuestId);
@@ -155,9 +173,10 @@ public sealed class LocalArcadeExecutor(ILocalEntryStore store,ILocalArcadeCatal
                 if(report.Phase==0)
                 {
                     if(run.Start is not null || report.Won)return Reject("Invalid Arcade round start");
-                    return Result(LocalArcadeStatus.RoundStarted,run with {Start=report},true);
+                    return Result(LocalArcadeStatus.RoundStarted,run with {Start=report,RevivesUsed=run.RevivesUsed+(revive?1:0)},true);
                 }
-                if(run.Start is not {} started || started.Opponent!=report.Opponent || started.Round!=report.Round)
+                if(run.Start is not {} started || started.Opponent!=report.Opponent || started.Round!=report.Round
+                    ||report.Elapsed<started.Elapsed)
                     return Reject("Arcade completion has no matching start");
                 int completed=run.CompletedRounds+(report.Won?1:0);
                 var finished=run with {Start=null,LastCompletion=report,CompletedRounds=completed,

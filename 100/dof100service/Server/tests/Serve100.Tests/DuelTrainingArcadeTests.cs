@@ -12,10 +12,12 @@ internal static class DuelTrainingArcadeTests
     {
         yield return("Duel training Arcade80 81 82 qualify only their complete resource rounds and exact owner target stage",Rounds);
         yield return("Duel training Arcade refuses missing stages delegation target collisions and mismatched difficulty",Admission);
-        yield return("Duel training losses cannot restart in place and ordinary Arcade never qualifies a training callback",Isolation);
+        yield return("Duel training losses reject stale restarts and ordinary Arcade never qualifies a training callback",Isolation);
+        yield return("Duel training native same room revive fences stale attempts budget and unearned wins",Revives);
         yield return("Duel combination C50 kind1 zero difficulty retains its independent native header grammar",PracticeWire);
         yield return("Native N41 custom title length preserves room map mode and self UID for practice and Arcade",RoomTitle);
         yield return("Duel combination WAIT rooms admit only their delegated callback and transfer to Arcade after persisted stage1",PracticeRooms);
+        yield return("Duel practice lobby ignores active training targets and fences delegation channel readiness and level",PracticeLobbyIsolation);
     }
     private static Task PracticeWire()
     {
@@ -215,6 +217,58 @@ internal static class DuelTrainingArcadeTests
         await f.Apply(Create(),LocalArcadeStatus.Created);await f.Apply(Report(0,1,1,1201),LocalArcadeStatus.RoundStarted);
         await f.Apply(Report(1,1,1,1201),LocalArcadeStatus.Completed);
         Check.Equal((ushort)0,f.Run!.TrainingQuestId);Check.True(!f.Run.QualifiesTraining(f.F.Account,2672,Hash,2,"duel-accept:synthetic"));
+    }
+    private static async Task Revives()
+    {
+        var f=await Fixture.Create(2672);
+        f.Catalog.Change=(_,definition)=>definition with {MaximumRevives=1};
+        await f.Apply(Create(),LocalArcadeStatus.Created);ushort room=f.Run!.RoomId;
+        var start=Report(0,2,1,1201);
+        var loss=Report(1,2,1,1201,false);
+        await f.Apply(start,LocalArcadeStatus.RoundStarted);
+        await f.Apply(loss,LocalArcadeStatus.RoundFinished);
+        await f.Apply(start,LocalArcadeStatus.Rejected);
+        await f.Apply(start with {Elapsed=600,Opponent=1202},LocalArcadeStatus.Rejected);
+        await f.Apply(start with {Elapsed=600,Round=2},LocalArcadeStatus.Rejected);
+        var retry=start with {Elapsed=600};
+        await f.Apply(retry,LocalArcadeStatus.RoundStarted);
+        await f.Apply(retry,LocalArcadeStatus.ReportReplay);
+        Check.Equal(room,f.Run!.RoomId);Check.Equal(1,f.Run.RevivesUsed);Check.Equal(0,f.Run.CompletedRounds);
+        Check.True(!f.Run.TrainingQualified);
+        await f.Apply(loss,LocalArcadeStatus.ReportReplay); // Does not end the new attempt.
+        await f.Apply(Report(1,2,1,1201),LocalArcadeStatus.Rejected); // Old elapsed value.
+        await f.Apply(loss with {Elapsed=700},LocalArcadeStatus.RoundFinished);
+        await f.Apply(start with {Elapsed=800},LocalArcadeStatus.Rejected); // Resource revive budget exhausted.
+        await f.Apply(Create(),LocalArcadeStatus.Created);Check.Equal(0,f.Run!.RevivesUsed);
+        await f.Apply(start,LocalArcadeStatus.RoundStarted);await f.Apply(loss,LocalArcadeStatus.RoundFinished);
+        await f.Apply(retry,LocalArcadeStatus.RoundStarted);
+        await f.Apply(Report(1,2,1,1201) with {Elapsed=600},LocalArcadeStatus.RoundFinished);
+        Check.Equal(1,f.Run!.CompletedRounds);Check.True(!f.Run.TrainingQualified);
+        await f.Apply(Report(0,2,2,1202) with {Elapsed=700},LocalArcadeStatus.RoundStarted);
+        await f.Apply(Report(1,2,2,1202) with {Elapsed=700},LocalArcadeStatus.Completed);
+        Check.True(f.Run!.TrainingQualified);
+    }
+    private static async Task PracticeLobbyIsolation()
+    {
+        var f=await Fixture.Create(2672);await f.SetActive(2672,[0,1,1]);
+        foreach(var channel in new[]{new LocalChannelState(LocalChannelKind.Town,true,new(10,0,474,234,5)),
+            new LocalChannelState(LocalChannelKind.RankedDuel,false,new(10,0,474,234,5)),
+            new LocalChannelState(LocalChannelKind.FreeDuel,true,new(10,4,550,300,5))})
+        {f.Channel=channel;await f.Apply(Practice(),LocalArcadeStatus.Rejected);}
+        f.Channel=new(LocalChannelKind.RankedDuel,true,new(10,0,474,234,5));
+        f.Delegated=false;await f.Apply(Practice(),LocalArcadeStatus.Rejected);f.Delegated=true;
+        await f.F.Save(f.F.Account.Selected! with {Level=49});await f.Apply(Practice(),LocalArcadeStatus.Rejected);
+        await f.F.Save(f.F.Account.Selected! with {Level=100});
+        f.QuestCatalog=null; // Practice does not need a training quest catalog.
+        await f.Apply(Practice(),LocalArcadeStatus.Created);
+        var run=f.Run!;Check.Equal((byte)6,run.Mode);Check.Equal((ushort)0,run.TrainingQuestId);
+        Check.Equal((byte)0,run.PracticeIndex);Check.True(!run.TrainingQualified);
+        Check.True(!run.QualifiesTraining(f.F.Account,2672,Hash,1,
+            LocalQuestDuelTraining.AcceptanceKey(f.F.Account.Selected!.Gameplay.Quests.Active[2672])));
+        await f.Apply(Report(0,2,1,1201),LocalArcadeStatus.Rejected);
+        await f.Apply(Create(),LocalArcadeStatus.Rejected);
+        await f.Apply(new LocalArcadeLeaveCommand(0,254),LocalArcadeStatus.Left);
+        Check.True(!f.Run!.TrainingQualified);
     }
     private static async Task PracticeRooms()
     {

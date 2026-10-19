@@ -14,6 +14,7 @@ internal static partial class GameplayAssetsTests
     {
         yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
         yield return("Gameplay receipt JSON memo remains lossless beyond its byte budget",ReceiptJsonBudget);
+        yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
         yield return("Gameplay assets atomic profile wallet reward UID and exact permanent receipt restart",GrantAndReceipt);
         yield return("Gameplay assets SQL fault disposal and zero-change read preserve every fact",RollbackAndNoChange);
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);
@@ -88,12 +89,15 @@ internal static partial class GameplayAssetsTests
         =>new(1,source.Location,source.Slot,source.Template.TemplateId,count,list,slot,destination,destinationCount,uint.MaxValue,0,0);
     private static async Task SharedCargo()
     {
-        var (store,path,account)=await New("cargo",2);var before=await store.ReadAssetsAsync(account,default);
-        var first=await Write(store,account,before,LocalAssetsRules.PlanGrant(account,before,new LocalAssetGrant(Stack,9,new(0,0))) with {AccountCargoCapacity=2});
+        var (store,path,account)=await New("cargo",2);
+        using(var db=Open(path))using(var command=db.CreateCommand())
+        {command.CommandText="UPDATE local_entry_accounts SET cargo_capacity=2";command.ExecuteNonQuery();}
+        var before=await store.ReadAssetsAsync(account,default);
+        var first=await Write(store,account,before,LocalAssetsRules.PlanGrant(account,before,new LocalAssetGrant(Stack,9,new(0,0))));
         account=first.Account;before=first.Assets;var source=before.Items.Single();
         var planned=LocalAssetsRules.Plan(account,before,Move(source,12,0)).Next;
         using(var move=await store.PrepareAssetsAsync(account,before,planned,default)){move.Commit();account=move.ProposedAccount;before=move.ProposedAssets;}
-        Assert(account.AssetRevision==2&&before.Items.Single().InstanceId==source.InstanceId,"Shared cargo failed account CAS or identity preservation");
+        Assert(account.AssetRevision==1&&before.Items.Single().InstanceId==source.InstanceId,"Shared cargo failed account CAS or identity preservation");
         using(var db=Open(path))using(var command=db.CreateCommand())
         {command.CommandText="SELECT COUNT(*) FROM local_item_assets WHERE account='local' AND character_id IS NULL AND location=12";Assert(Convert.ToInt32(command.ExecuteScalar())==1,"Account cargo is owned by a character");}
         var stale=account;
@@ -145,8 +149,8 @@ internal static partial class GameplayAssetsTests
         var equipment=body.AsSpan(5+2*119,119);Assert(equipment[10]==7&&equipment[13]==1&&equipment[19]==2&&equipment[0x57]==3
             &&equipment[50]==0xA7&&raw[10]==0,"Saved known attributes or opaque bytes projection changed");
         Assert(BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(5+3*119+6))==12,"Stack projected quality instead of quantity");
-        Assert(LocalAssetsPackets.Cargo(2,152,[]).SequenceEqual(new byte[]{2,8,0,0,0,0})
-            &&LocalAssetsPackets.Cargo(12,2,[]).SequenceEqual(new byte[]{12,0,0,0,0,0,0,0,0}),"Independent cargo header/trailer grammar shifted");
+        Assert(LocalAssetsPackets.Cargo(2,152,[]).SequenceEqual(new byte[]{2,152,0,0,0,0})
+            &&LocalAssetsPackets.Cargo(12,2,[]).SequenceEqual(new byte[]{12,2,0,0,0,0,0,0,0}),"Independent cargo header/trailer grammar shifted");
         Assert(BinaryPrimitives.ReadUInt32LittleEndian(LocalAssetsPackets.OrdinaryBag(uint.MaxValue,0,[]).AsSpan(11))==int.MaxValue,
             "Native signed gold checkout received a negative wallet view");
         return Task.CompletedTask;

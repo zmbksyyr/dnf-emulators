@@ -55,6 +55,14 @@ public static class LocalArcadeModule
                     packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.ReturnToWait(run.RoomId,run.Map,run.Mode)));
                 packets.Add((0,LocalArcadePackets.SeatsChangedOpcode,LocalArcadePackets.Leave(run.RoomId,run.Mode)));
                 packets.Add((0,LocalArcadePackets.RoomChangedOpcode,LocalArcadePackets.RemoveRoom(run.RoomId,run.Map,run.Mode)));
+                // WAIT is still a PvP room scene. Return to the admitted channel
+                // position explicitly after the room has been detached.
+                var position=outcome.ReturnPosition??throw new ProtocolException("Arcade lobby return position is absent");
+                var actor=LocalEntryModule.View(outcome.Account.Selected!) with
+                {Town=checked((byte)position.Town),Area=checked((byte)position.Area),X=position.X,Y=position.Y,
+                    Direction=position.Direction,AreaState=0};
+                packets.Add((0,LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(actor)));
+                packets.Add((0,LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(actor)));
             }
             // C1279 and C52 have no confirmed ACK consumer. Their state changes
             // are in this owner; only the native room notifications drive leave.

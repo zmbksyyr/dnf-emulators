@@ -102,6 +102,7 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.Send(socket,4,[0,0],2);await LocalEntryTests.ReadExpected(socket,1,4,2);await LocalEntryTests.ReadExpected(socket,0,1378,2);
             await Refuse(socket,33,Convert.FromHexString("21006E0A0000"),3);
             await LocalEntryTests.Send(socket,120,[],4);await LocalEntryTests.ReadExpected(socket,1,120,4);await Until(socket,4,41);await Tasks(socket,4,1);
+            await LocalEntryTests.ReadExpected(socket,0,376,4);
             await LocalEntryTests.ReadExpected(socket,0,19,4);
         }
         async Task Refuse(Socket socket,ushort op,byte[] body,ushort sequence)

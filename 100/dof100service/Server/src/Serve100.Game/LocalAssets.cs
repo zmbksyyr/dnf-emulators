@@ -22,6 +22,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Gold { get; init; }
     public long Coin { get; init; }
     public long Cera { get; init; }
+    public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public long AccountRevision { get; init; }
     public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
@@ -49,6 +50,7 @@ public sealed record LocalAssetsReadCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
 public interface IPreparedLocalAssetsWrite : IDisposable
 {
+    LocalBattlePassGameplayProgress? BattlePassProgress=>null;
     LocalAccountSnapshot ProposedAccount { get; }
     LocalAssetsSnapshot ProposedAssets { get; }
     // LocalEntryPersistenceException means a proved rollback; every uncertain commit must retain its original exception.
@@ -56,6 +58,31 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMaterialConsumeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalSkillMaterialConsumePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Skill material consumption requires its dedicated atomic proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass combat progress requires the same death transaction and frozen run proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassMissionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalBattlePassMissionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass missions require a frozen account transaction proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassClaimAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalBattlePassPlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass requires its complete account and reward proof");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePremiumCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,
+        ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,CancellationToken token)
+        =>throw new NotSupportedException("Premium cart requires its complete atomic commerce implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePremiumAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("Premium requires its dedicated account transaction");
+
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated avatar dye transactions");
     ValueTask<IPreparedLocalAssetsWrite> PrepareCommunicatorAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCommunicatorPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
@@ -65,6 +92,10 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>throw new NotSupportedException("This store does not support shared gameplay commits");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareFreeCashPurchaseAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalCashFreePurchaseProof proof,
+        ILocalCommerceCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated free cash purchases");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentRepairAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated equipment repair");
@@ -81,10 +112,17 @@ public static partial class LocalAssetsRules
     public static bool CanMove(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery=null)=>!(recovery is {SelectorOnly:false} pending && pending.Current(account)) && account.Selected is not null
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
+    public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
+        =>CanMove(account,run,recovery)
+            || ((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+                && run is {InCinematicLayer:false}
+                && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
         LocalOculusGuideBindingRules.Validate(assets.OculusGuideBindings);
+        LocalPremiumRules.Validate(account.Premium);
+        if(assets.Premium!=account.Premium)throw new InvalidDataException("Assets and account activity state disagree");
         if(assets.PendingExchange is not null || !LocalFateExchangeRules.Same(assets.Exchange,account.Exchange))
             throw new InvalidDataException("Assets and account exchange facts disagree");
         if(!assets.Current(account) || assets.Weapons.IsDefault || assets.Weapons.Length>721)
@@ -111,7 +149,7 @@ public static partial class LocalAssetsRules
             if(!instances.Add(row.InstanceId)||!positions.Add((row.Location,row.Slot)))throw new InvalidDataException("Asset identity or position is duplicated");
         }
         if(assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
-            || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>152
+            || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
             || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
@@ -182,9 +220,9 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 try{return new("LocalAssets",Prepared:new ImportPrepared(migration,account,before,imported.Character,imported.Assets));}
                 catch{migration.Dispose();throw;}
             }
-            if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Weapon moves require a ready town scene");
             var request=((LocalAssetsMoveCommand)command).Move;
+            if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
+                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a cleared dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)

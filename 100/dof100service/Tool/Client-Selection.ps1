@@ -108,6 +108,7 @@ function Get-StartupClientConfig{
     }
     if(!$config.Gameplay){$config|Add-Member Gameplay ([pscustomobject]@{})}
     $previous=Resolve-StartupPath ([string]$config.Gameplay.ClientDirectory) $framework
+    $firstSelection=!$NonInteractive -and !$ClientDirectory -and (![IO.File]::Exists($localFile) -or !$previous)
     $client=if($ClientDirectory){Resolve-StartupPath $ClientDirectory $Root}elseif($previous){$previous}else{
         # Support both S9A1/ and S9A1/Repository/ without a machine-specific drive.
         $parent=Split-Path -Parent ([IO.Path]::GetFullPath($Root).TrimEnd('\','/'))
@@ -121,7 +122,7 @@ function Get-StartupClientConfig{
     while($true){
         $required=if($PrepareRuntimeInputs){@('DNF.exe','DNFBase.dll','TenProxy.dll','Script.pvf','sk.dat','dstr.dat','D3DX9_43.dll','fmodex64.dll')}else{@('DNF.exe')}
         $missing=@($required|Where-Object {![IO.File]::Exists((Join-Path $client $_))})
-        $problem=if($missing.Count){'客户端目录缺少：'+($missing -join '、')}else{''}
+        $problem=if($firstSelection){'首次启动尚未选择客户端'}elseif($missing.Count){'客户端目录缺少：'+($missing -join '、')}else{''}
         if(!$problem -and $PrepareRuntimeInputs){
             try{$pvfPlan=Get-StartupPvfPlan -Root $Root -Config $config -Client $client -NonInteractive:$NonInteractive}
             catch [IO.InvalidDataException]{$problem=$_.Exception.Message}
@@ -129,11 +130,13 @@ function Get-StartupClientConfig{
         if(!$problem){break}
         if($NonInteractive){throw ($problem+'。非交互启动不弹窗，请指定匹配的完整客户端 -ClientDirectory。')}
         Write-Host ($problem+'。请重新选择完整客户端目录中的 DNF.exe。')
-        $selected=Select-StartupFile '未找到客户端，请重新选择 DNF.exe' 'DNF.exe' $client
+        $title=if($firstSelection){'首次启动：请选择客户端目录中的 DNF.exe'}else{'未找到客户端，请重新选择 DNF.exe'}
+        $selected=Select-StartupFile $title 'DNF.exe' $client
         if(![IO.File]::Exists($selected) -or ![string]::Equals([IO.Path]::GetFileName($selected),'DNF.exe',[StringComparison]::OrdinalIgnoreCase)){
             Write-Host '请选择客户端目录中的 DNF.exe。';continue
         }
         $client=[IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($selected))
+        $firstSelection=$false
     }
     . (Join-Path $Root 'ClientTools/Resource-Launcher.ps1')
     $toolProblem=''

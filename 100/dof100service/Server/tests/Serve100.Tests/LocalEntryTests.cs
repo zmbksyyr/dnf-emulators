@@ -45,6 +45,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry AI arcade three difficulties complete native room round and leave flow",ArcadeBattleRoundTrip);
         yield return("Local entry AI arcade invalid reports and unavailable owners preserve durable facts",ArcadeBattleRejected);
         yield return("Local entry AI arcade retired owner cannot publish late room creation",ArcadeBattleStale);
+        yield return("Local entry duel practice main lobby TCP creates repeats leaves and reenters without a quest or saved changes",DuelPracticeLobby);
         yield return("Local entry independent synthetic exit frame and source-defined create tail boundaries",Vectors);
         yield return("Local entry synthetic scene124 actor9 complete frames CRC and independent field bounds",SceneControlVectors);
         yield return("Local entry real TCP scene controls require current selected owner and never repeat on synchronization",SceneControlOwners);
@@ -80,20 +81,28 @@ internal static partial class LocalEntryTests
         Check.Equal((ushort)3,original.Opcode);Check.Equal((ushort)2013,original.Sequence);
         Check.Equal((byte)0,LocalEntryPackets.ReadExitRequest(original.Body).Reason);
         Check.Equal(BinaryPrimitives.ReadUInt32LittleEndian(SyntheticExit.AsSpan(7)),IndependentCrc(SyntheticExit.AsSpan(11)));
-        byte[] body=CreateBody("ENTRYA");var create=LocalEntryPackets.ReadCreateRequest(body);
+        byte[] body=CreateBody("ENTRYA",options:KnownCreateOptions);var create=LocalEntryPackets.ReadCreateRequest(body);
         Check.Equal((byte)0,create.Job);Check.Equal("ENTRYA",create.Name);Check.Bytes(KnownCreateOptions,create.Options);
-        Check.True(LocalEntryPackets.IsSupportedCreateOptions(0,create.Options));
-        Check.True(LocalEntryPackets.IsSupportedCreateOptions(2,create.Options));
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(1,create.Options));
-        var changed=(byte[])KnownCreateOptions.Clone();changed[0]=1;
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(0,changed));
-        for(int i=0;i<KnownCreateOptions.Length;i++)
+        for(byte job=0;job<16;job++)
         {
-            var invalid=(byte[])KnownCreateOptions.Clone();invalid[i]^=1;
-            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,invalid));
+            Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,create.Options));
+            Check.True(LocalEntryPackets.IsSupportedCreateOptions(job,[]));
+            for(int i=0;i<KnownCreateOptions.Length;i++)
+            {
+                var invalid=(byte[])KnownCreateOptions.Clone();if(i==8)invalid[i]=6;else invalid[i]^=1;
+                Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,invalid));
+            }
+            for(byte grow=0;grow<=5;grow++)
+            {
+                var options=(byte[])KnownCreateOptions.Clone();options[8]=grow;
+                Check.Equal(grow,LocalEntryPackets.ReadCreateGrowType(job,options));
+            }
+            Check.Equal((byte)0,LocalEntryPackets.ReadCreateGrowType(job,[]));
+            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions[..^1]));
+            Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
         }
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions[..^1]));
-        Check.True(!LocalEntryPackets.IsSupportedCreateOptions(2,KnownCreateOptions.Concat(new byte[]{0}).ToArray()));
+        foreach(byte job in new byte[]{16,255})
+        {Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,KnownCreateOptions));Check.True(!LocalEntryPackets.IsSupportedCreateOptions(job,[]));}
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadExitRequest([0,0]));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.ReadCreateRequest([0,31,0,0,0]));
@@ -646,7 +655,7 @@ internal static partial class LocalEntryTests
     }
     internal static byte[] NameBody(string name)=>new PacketWriter(40).Block(ActorText().GetBytes(name)).Bytes();
     internal static byte[] CreateBody(string name,byte job=0,byte[]? options=null)=>
-        new PacketWriter(80).U8(job).Block(ActorText().GetBytes(name)).Raw(options ?? KnownCreateOptions).Bytes();
+        new PacketWriter(80).U8(job).Block(ActorText().GetBytes(name)).Raw(options ?? []).Bytes();
     private static byte[] Frame(ushort op,byte[] body,ushort sequence=1)=>
         PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,sequence,body);
     // Native producer03C3FE20..03C4007A writes seven bytes: XY, grid axis1..9,
@@ -656,6 +665,8 @@ internal static partial class LocalEntryTests
     private sealed class GunnerTemplates : ILocalCharacterTemplates
     {
         public LocalCharacterTemplate? Get(byte job)=>job==2?new SyntheticTemplates().Get(0)! with {Job=2}:null;
+        public LocalCharacterTemplate? Get(byte job,byte growType)=>growType==1 && Get(job) is {} template
+            ?template with {Gameplay=template.Gameplay with {Progression=template.Gameplay.Progression with {GrowType=1}}}:null;
     }
     private static async Task GunnerCreate()
     {
@@ -680,6 +691,7 @@ internal static partial class LocalEntryTests
         await Send(reconnect,4,[0,0],7);Check.Equal((byte)1,(await ReadExpected(reconnect,1,4,7)).Body[0]);
         await ReadExpected(reconnect,0,1378,7);
         Check.Equal((byte)2,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
+        Check.Equal((byte)1,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.GrowType);
     }
 
     private static async Task RoundTrip()
@@ -820,6 +832,7 @@ internal static partial class LocalEntryTests
         Check.True(f.Sink.Traces.Any(t=>t.Outcome=="LocalEntryPersistenceFailure" && t.Detail!.Contains("Commit",StringComparison.Ordinal)));
         Sql(f.Database,"DROP TRIGGER fail_create_commit;");await Create(client,"RETRYA",4);
         Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters"));
+        Check.Equal(10L,Scalar(f.Database,"SELECT coin FROM local_entry_characters"));
     }
 
     private static async Task EmptyRosterProbe()
@@ -1012,12 +1025,12 @@ internal static partial class LocalEntryTests
     internal static Task Send(Socket socket,ushort op,byte[] body,ushort sequence=1)=>CounterTests.Write(socket,Frame(op,body,sequence));
     internal static async Task<WirePacket> List(Socket socket,ushort sequence=1)
     {await Send(socket,8,[255,255,2],sequence);return await ReadExpected(socket,0,2,sequence);}
-    internal static async Task<ushort> Create(Socket socket,string name,ushort sequence)
+    internal static async Task<ushort> Create(Socket socket,string name,ushort sequence,byte expectedCount=1,string? firstName=null)
     {
         await Send(socket,5,CreateBody(name),sequence);var created=await ReadExpected(socket,1,5,sequence);
         Check.Equal((byte)1,created.Body[0]);ushort id=BinaryPrimitives.ReadUInt16LittleEndian(created.Body.AsSpan(1));
         Check.True(id>0);Check.Equal((uint)ActorText().GetByteCount(name),BinaryPrimitives.ReadUInt32LittleEndian(created.Body.AsSpan(3)));
-        Check.Equal(name,ActorText().GetString(created.Body.AsSpan(7)));AssertRoster(await ReadExpected(socket,0,2,sequence),1,name);return id;
+        Check.Equal(name,ActorText().GetString(created.Body.AsSpan(7)));AssertRoster(await ReadExpected(socket,0,2,sequence),expectedCount,firstName??name);return id;
     }
     internal static void AssertRoster(WirePacket roster,byte count,string? firstName=null)
     {

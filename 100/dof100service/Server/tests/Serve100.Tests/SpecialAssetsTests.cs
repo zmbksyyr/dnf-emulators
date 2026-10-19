@@ -19,7 +19,7 @@ internal static class SpecialAssetsTests
     internal static LocalSpecialTemplate Template(LocalSpecialItemKind kind,ushort slot=0,uint id=100)=>new(id,kind,kind==LocalSpecialItemKind.Pet?(ushort)26:kind==LocalSpecialItemKind.PetArtifact?(ushort)27:slot,
         kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)45,1,ushort.MaxValue,Hash);
     internal static LocalSpecialAsset Asset(LocalSpecialItemKind kind,ushort bagSlot=0,uint id=100)=>new(Guid.NewGuid(),Template(kind,id:id),kind==LocalSpecialItemKind.Avatar?(byte)1:(byte)7,
-        kind==LocalSpecialItemKind.Avatar?bagSlot:kind==LocalSpecialItemKind.Pet?(ushort)100:(ushort)140,new(kind==LocalSpecialItemKind.Pet?0u:1234567u,kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)37),new byte[153].ToImmutableArray(),
+        kind==LocalSpecialItemKind.Avatar?bagSlot:kind==LocalSpecialItemKind.Pet?(ushort)100:(ushort)160,new(kind==LocalSpecialItemKind.Pet?0u:1234567u,kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)37),new byte[153].ToImmutableArray(),
         Avatar:kind==LocalSpecialItemKind.Avatar?new(Guid.NewGuid(),[1,2,3],[4,5],7):null,
         Pet:kind==LocalSpecialItemKind.Pet?new(Guid.NewGuid(),123,"PET",5,90,80,1234,1,2,3,1):null,
         Artifact:kind==LocalSpecialItemKind.PetArtifact?new(Guid.NewGuid(),27):null);
@@ -38,6 +38,15 @@ internal static class SpecialAssetsTests
         var pet=new LocalCreatureView(200,0xF1234567,"PET",5,90,80,1,2,3,1);var creatures=LocalSpecialAssetsPackets.Creatures([pet]);
         Check.Bytes(Convert.FromHexString("01674523F150015A0000000203050300000050455401"),creatures);
         var pets=LocalSpecialAssetsPackets.PetBag([new(100,200,0,0,new byte[153],Pet:pet)]);Check.Equal(122,pets.Length);Check.Equal(0xF1234567u,BinaryPrimitives.ReadUInt32LittleEndian(pets.AsSpan(9)));
+        Check.Equal(-1,BinaryPrimitives.ReadInt32LittleEndian(pets.AsSpan(25)));
+        var timed=pet with {RemainingSeconds=3600};
+        Check.Equal(3600,BinaryPrimitives.ReadInt32LittleEndian(LocalSpecialAssetsPackets.Core(new(0,200,0,0,new byte[153],Pet:timed)).AsSpan(22)));
+        Check.Equal(3600,BinaryPrimitives.ReadInt32LittleEndian(LocalEquipmentPackets.ActorCreature(timed).AsSpan(24)));
+        Check.Equal(0,BinaryPrimitives.ReadInt32LittleEndian(LocalEquipmentPackets.ActorCreature(pet with {RemainingSeconds=0}).AsSpan(24)));
+        var petWorn=LocalSpecialAssetsPackets.PetWorn(new(26,200,0,0,new byte[153],Pet:pet));
+        Check.Equal(122,petWorn.Length);Check.Bytes(Convert.FromHexString("0301001A00C8000000674523F1"),petWorn[..13]);
+        var petEmpty=LocalSpecialAssetsPackets.PetWorn(null);Check.Bytes(Convert.FromHexString("0301001A00FFFFFFFF"),petEmpty[..9]);Check.True(petEmpty[9..].All(x=>x==0));
+        Check.Throws<ProtocolException>(()=>LocalSpecialAssetsPackets.PetWorn(new(27,200,0,0,new byte[153],Pet:pet)));
         var artifacts=LocalSpecialAssetsPackets.ArtifactWorn([new(27,300,1234567,37,new byte[153])]);Check.Equal(360,artifacts.Length);Check.Equal((ushort)27,BinaryPrimitives.ReadUInt16LittleEndian(artifacts.AsSpan(3)));
         Check.Equal(uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(artifacts.AsSpan(3+119+2)));return Task.CompletedTask;
     }
@@ -54,13 +63,13 @@ internal static class SpecialAssetsTests
         Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.ValidateSpecialTransition(profile,profile with {SpecialAssets=new([a,b with {Avatar=b.Avatar! with {Option=99}}])}));
         var pet=Asset(LocalSpecialItemKind.Pet);var pets=profile with {SpecialAssets=new([pet])};var petWorn=LocalSpecialMoveRules.Plan(Account(pets),pets,Move(7,100,100,3,26));
         Check.Equal(pet.Pet,petWorn.Next.SpecialAssets.Items.Single().Pet);Check.Equal(pet.InstanceId,petWorn.Next.SpecialAssets.Items.Single().InstanceId);
-        var petBack=LocalSpecialMoveRules.Plan(Account(petWorn.Next),petWorn.Next,Move(3,26,100,7,ushort.MaxValue));Check.Equal((ushort)100,petBack.Result.DestinationSlot);
-        Check.True(LocalSpecialAssetsRules.Same(pet,petBack.Next.SpecialAssets.Items.Single()));
-        var full=profile with {SpecialAssets=new(Enumerable.Range(0,210).Select(n=>Asset(LocalSpecialItemKind.Avatar,(ushort)n)).Append(a with {Location=3}).ToImmutableArray())};
+        var petBack=LocalSpecialMoveRules.Plan(Account(petWorn.Next),petWorn.Next,Move(3,26,100,7,ushort.MaxValue));Check.Equal((ushort)0,petBack.Result.DestinationSlot);
+        Check.True(LocalSpecialAssetsRules.Same(pet with {Slot=0},petBack.Next.SpecialAssets.Items.Single()));
+        var full=profile with {SpecialAssets=new(Enumerable.Range(0,120).Select(n=>Asset(LocalSpecialItemKind.Avatar,(ushort)n)).Append(a with {Location=3}).ToImmutableArray())};
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(full),full,Move(3,0,100,1,ushort.MaxValue)));
         byte[] invalidCore=a.Core153.ToArray();invalidCore[0x27]=3;
         Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.Validate(new([a with {Core153=invalidCore.ToImmutableArray()}])));
-        var artifact=Asset(LocalSpecialItemKind.PetArtifact);Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(profile with {SpecialAssets=new([artifact])}),profile with {SpecialAssets=new([artifact])},Move(7,140,100,3,28)));
+        var artifact=Asset(LocalSpecialItemKind.PetArtifact);Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(profile with {SpecialAssets=new([artifact])}),profile with {SpecialAssets=new([artifact])},Move(7,160,100,3,28)));
         return Task.CompletedTask;
     }
     private static Task Templates()
@@ -83,10 +92,15 @@ internal static class SpecialAssetsTests
         var character=new LocalCharacterView(1,"TEST",0,1,0,0,new byte[92],true){Experience=0x0102030405060708UL,Pet=pet,Skills=[new(3,7,2),new(0,5,1)]};
         byte[] body=LocalEntryPackets.Mode1(character,true);var reader=new PacketReader(body);reader.Raw(21);Check.Equal((ushort)1,reader.U16());
         Check.Bytes(Convert.FromHexString("0807060504030201"),reader.Raw(8).ToArray());
-        Check.Equal(92u,reader.U32());reader.Raw(92);Check.Equal((byte)0,reader.U8());Check.Equal((byte)0,reader.U8());Check.Equal(0u,reader.U32());
-        Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());Check.Equal(200u,reader.U32());Check.Equal(0xF1234567u,reader.U32());Check.Equal((byte)255,reader.U8());
+        Check.Equal(92u,reader.U32());reader.Raw(92);Check.Equal((byte)0,reader.U8());Check.Equal((byte)1,reader.U8());
+        var expectedPet=new byte[60];expectedPet[0]=26;BinaryPrimitives.WriteUInt32LittleEndian(expectedPet.AsSpan(1),200);
+        BinaryPrimitives.WriteUInt32LittleEndian(expectedPet.AsSpan(5),0xF1234567);
+        BinaryPrimitives.WriteInt32LittleEndian(expectedPet.AsSpan(24),-1);
+        Check.Bytes(expectedPet,reader.Raw(60).ToArray());Check.Equal(0u,reader.U32());
+        Check.Equal((ushort)0,reader.U16());Check.Equal((byte)0,reader.U8());Check.Equal(0u,reader.U32());Check.Equal(0u,reader.U32());Check.Equal((byte)255,reader.U8());
         // Independent native vector sorted by skill id in each tree, not by the shortcut slot.
         Check.Bytes(Convert.FromHexString("0205000107000202050001070002"),reader.Raw(14).ToArray());Check.Equal((byte)5,reader.U8());reader.Raw(19);reader.End();
+        var mode3=LocalEntryPackets.Mode3(character);Check.True(mode3.AsSpan().IndexOf(expectedPet)>=0);
         var invalid=character with {Skills=[new(0,5,1),new(1,5,2)]};Check.Throws<ProtocolException>(()=>LocalEntryPackets.Mode1(invalid));
         var mode0=LocalEntryPackets.Mode0(character);Check.True(mode0.AsSpan().IndexOf("PET"u8)>=0);return Task.CompletedTask;
     }

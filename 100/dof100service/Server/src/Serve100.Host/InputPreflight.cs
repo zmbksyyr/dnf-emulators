@@ -16,7 +16,6 @@ public static class InputPreflight
 {
     public const string BaselineCommit="7f33f79ceec144909f5a5f4a3bab8885ea090964";
     public const string EvidenceManifestSha256="3E4EAC61A2B99FF50DDD435C972A66EA0EE30EAE8619660617708CD285B0962D";
-    private const string PvfSha256="C54B5AE9845E068D6AB9F5EC03CF2B6D5984DABC3539ACF9231384CEF8DB8348";
     private const string ProfileSha256="DF01E9A78304C92F9F00A6B8C596F3EBADD4F5C5B20D2051A6A5EC019B25305A";
     private const string ChannelSha256="9396598201BE4FD8479E16432CBF136A2529B5DA2785ABE6B3BF6D3359722793";
 
@@ -50,7 +49,7 @@ public static class InputPreflight
             ClientFile("AntiCheatExpert/InGame/x64/ACE-PBC-Game64.dll"),false,
             "712A9CDB6C7F15385F131A66B6C20994EE0898020B59D500324A87DD1036E251",
             "7DA025E622F83A2646293C53FC211EDAE63A59C7A46BDE2FF332EFBA631FDD85");
-        var pvf=await Add("ServerPvf","Resources:Pvf",Resolve(effective.Settings["Resources:Pvf"]),true,PvfSha256);
+        var pvf=await Add("ServerPvf","Resources:Pvf",Resolve(effective.Settings["Resources:Pvf"]),true);
         var profile=await Add("ClientProfile","Resources:ClientProfile",effective.ClientProfilePath,true,ProfileSha256);
         var script=await Add("ChannelScript","Gameplay:ChannelScript",Resolve(gameplay.ChannelScript),true,ChannelSha256);
         await CheckEvidenceAsync(evidence,files,checks,token);
@@ -66,7 +65,7 @@ public static class InputPreflight
         }
         catch(Exception ex) when(ex is ArgumentException or InvalidOperationException or FormatException)
         {checks.Add(new("LaunchConfiguration","Failed",ex.Message));}
-        if(pvf.Outcome=="Matched" && profile.Outcome=="Matched" && script.Outcome=="Matched")
+        if(pvf.Outcome=="PresentFingerprinted" && profile.Outcome=="Matched" && script.Outcome=="Matched")
         {
             try
             {
@@ -81,7 +80,7 @@ public static class InputPreflight
                 or UnauthorizedAccessException or KeyNotFoundException)
             {checks.Add(new("ReadonlyResourcePreparation","Failed",ex.GetType().Name));}
         }
-        else checks.Add(new("ReadonlyResourcePreparation","SkippedInputFailure","Requires the independently matched PVF, profile and channel script"));
+        else checks.Add(new("ReadonlyResourcePreparation","SkippedInputFailure","Requires a present nonempty PVF and independently matched profile and channel script"));
         // Recheck the exact files after resource preparation and all evidence reads.
         // This is a current read-only observation, not authorization of a future launch.
         bool stable=true;
@@ -103,7 +102,7 @@ public static class InputPreflight
         bool passed=files.All(row=>row.Outcome is "Matched" or "PresentFingerprinted" || !row.Required && row.Outcome=="OptionalAbsent")
             && checks.All(row=>row.Outcome=="Passed");
         return new(1,passed?"InputsVerified":"InputPreflightFailed",passed,BaselineCommit,
-            "Passed means required files exist, historically pinned inputs and original evidence match, the launcher matches the legacy pin or a fully verified paired source build, and readonly server resource preparation succeeds; unpinned companions are fingerprinted only. Normal startup keeps its existing configurable resource policy. No listening, database, launcher, bridge or resource writes.",
+            "Passed means required files exist, historically pinned inputs and original evidence match, the launcher matches the legacy pin or a fully verified paired source build, and readonly server resource preparation succeeds; PVF files and unpinned companions are fingerprinted without a fixed hash requirement. PVF format and required resources must still parse. No listening, database, launcher, bridge or resource writes.",
             effective.Root,evidence,files,checks,pending);
     }
 

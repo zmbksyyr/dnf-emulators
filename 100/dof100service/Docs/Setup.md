@@ -81,8 +81,10 @@ ClientDelegatedCombatEnabled明确启用旧服本地战斗模式：客户端计�
 
 一键启动会在关闭旧会话后选择完整客户端，工具缺失或损坏时自动编译并安装启动器与资源兼容工具，不需要另找二进制；已有完整工具复用。也可从仓库根运行 `.\Tool\Commands\BUILD_CLIENT_TOOLS.bat -ClientDirectory '<完整客户端目录>'` 提前单独准备，或在服务端就绪后按[客户端工具](../ClientTools/README.md)使用独立客户端入口。工具包按版本保存，已有本机配置保留；日常入口传递 `-BuildOnly` 不执行开发自测，单独构建入口保留自测。当前匹配启动器与入口仅支持本机127.0.0.1:7001/10019，分开启动不代表远端联机已通过。客户端程序、PVF与编译输出不在Git源码包内。
 
+客户端工具构建不以瞬时空闲物理内存或虚拟内存达到2.5 GiB作为启动条件；Windows可回收缓存或使用分页内存。脚本保留串行编译、进程树预算、超时回收和失败日志，实际编译失败时不选择未完成的候选包。
+
 PRECHECK_INPUTS.bat、--check-inputs、--prepare-client和Tool/Commands/LAUNCH_CLIENT.bat保留可选研究入口，需要额外客户端或冻结证据；它们不属于普通服务端启动步骤。full只有显式--evidence-root才加入原始回放，原始证据仍另备。
 
 应用层帧记录在runtime/logs/frames.jsonl；工具菜单提供日志快照和网络抓包。具体见[Capture](Capture.md)和[Troubleshooting](Troubleshooting.md)。
 
-`--check-inputs` 的输入预检仍绑定历史 `7f33f79` 输入及冻结的33文件原始证据，其中PVF身份是C54B开头的NKPI文件；当前SK输入会报告 `VersionMismatch`，不据此冒充历史队列匹配。当前运行资源使用上面的资源清单校验及Host只读准备；未指定原始证据的full资源回归与冻结证据预检分别记录。
+`--check-inputs` 输入预检对客户端和服务端PVF均不要求固定SHA256或大小；只记录当前摘要，并检查文件非空、读取期间稳定，服务端继续做格式及必需资源只读准备。其他固定客户端文件、profile、频道脚本及冻结的33文件原始证据仍按各自身份校验。记录PVF摘要不代表匹配历史输入；未指定原始证据的full资源回归与冻结证据预检分别记录。

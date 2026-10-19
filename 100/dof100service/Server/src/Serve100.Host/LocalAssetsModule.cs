@@ -62,6 +62,8 @@ public static class LocalAssetsModule
                 throw new ProtocolException("Asset result omitted its committed projection");
             await Reply(LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot));
             await Notice(context,packet.Sequence,13,BagPacket(assets),token);
+            if(move.SourceList==7||move.DestinationList==7)
+                await Notice(context,packet.Sequence,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets),token);
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets),token);
@@ -95,10 +97,15 @@ public static class LocalAssetsModule
         ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
         :row.Raw119.ToArray();
     // Construct every body before the first send; recovery callers may encode these into one prepared batch.
-    public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets)
+    public static (ushort Opcode,byte[] Body)[] GameplayPackets(LocalAssetsSnapshot assets,IReadOnlyDictionary<uint,uint>? cashLimits=null,
+        LocalCharacter? character=null,IReadOnlyDictionary<uint,uint>? characterLimits=null,IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? cashPolicies=null,
+        IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? characterPolicies=null)
     {
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
-        if(assets.CashPurchases.Count!=0)packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets)));
+        if(character is not null&&assets.Items.Any(row=>row.Location==7))
+            packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
+        if(assets.CashPurchases.Count!=0 || characterLimits?.Count>0 || cashPolicies?.Count>0)
+            packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));
         // Ordinary modules do not acquire an empty event container projection.
@@ -111,7 +118,7 @@ public static class LocalAssetsModule
         LocalAssetsSnapshot assets,CancellationToken token)
     {
         LocalAssetsRules.Validate(assets,account);
-        var packets=GameplayPackets(assets);
+        var packets=GameplayPackets(assets,context.CashPurchaseLimits,account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies);
         foreach(var packet in packets)await Notice(context,sequence,packet.Opcode,packet.Body,token);
     }
     private static ValueTask Notice(RouteContext context,ushort sequence,ushort opcode,byte[] body,CancellationToken token)

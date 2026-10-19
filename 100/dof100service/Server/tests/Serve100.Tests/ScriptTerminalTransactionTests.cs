@@ -15,19 +15,22 @@ internal static class ScriptTerminalTransactionTests
         yield return("Awakening cinematic terminal SQLite rollback replay and historical town claim",()=>Lifecycle(false));
         yield return("Awakening ACT terminal requires three committed APC deaths before historical town claim",()=>Lifecycle(true));
         yield return("Awakening terminal exact death replay remains valid after same-run quest claim",()=>Lifecycle(false,true));
+        yield return("Aganzo spice terminal preserves statistics and commits objective with rollback replay and town claim",()=>Lifecycle(false,spice:true));
+        yield return("Aganzo spice terminal allows same-run claim and rejects mismatched source",()=>Lifecycle(false,true,true));
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {
         public string Hash=>new('E',64);
         public uint Reward(uint monsterLevel,uint characterLevel,uint type,decimal multiplier)=>throw new InvalidOperationException("Script and APC deaths cannot request EXP");
     }
-    private static async Task Lifecycle(bool battle,bool claimInRun=false)
+    private static async Task Lifecycle(bool battle,bool claimInRun=false,bool spice=false)
     {
-        ushort id=battle?(ushort)6422:(ushort)12301;uint dungeon=battle?100000194U:100000325U;
-        uint map=battle?100000355U:100001118U,target=battle?100000442U:100001118U;byte x=battle?(byte)1:(byte)0;
+        ushort id=spice?(ushort)3213:battle?(ushort)6422:(ushort)12301;uint dungeon=spice?26U:battle?100000194U:100000325U;
+        uint map=spice?53529U:battle?100000355U:100001118U,target=spice?53529U:battle?100000442U:100001118U;
+        byte x=spice?(byte)3:battle?(byte)1:(byte)0;
         var quest=LocalQuestCatalog.Parse(id,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","clear map",StringComparison.Ordinal)
             .Replace("100\n[/int data]",target+"\n[/int data]",StringComparison.Ordinal)+"[dungeon info]\n"+dungeon+" -1\n[/dungeon info]\n")
-            with {MinimumLevel=95,MaximumLevel=100,AdvancementChain=4};
+            with {MinimumLevel=spice?(byte)30:(byte)95,MaximumLevel=100,AdvancementChain=spice?(byte)0:(byte)4};
         var quests=new LocalGameplayRulesTests.QuestCatalog(quest);
         string file=Path.Combine(Program.Work,"SCRIPT-TERMINAL-"+Guid.NewGuid().ToString("N")+".db");
         var store=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
@@ -42,12 +45,12 @@ internal static class ScriptTerminalTransactionTests
         var character=account.Selected! with {Level=100};character=LocalQuestsRules.Accept(character,assets,quest,quests);
         using(var write=await store.PrepareGameplayChangeAsync(account,assets,character,assets,default))
         {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
-        var dummy=new LocalDungeonMonster(107009972,100,3){Dummy=true};
+        var dummy=spice?new LocalDungeonMonster(2004,32,3){AiScriptIndex=0}:new LocalDungeonMonster(107009972,100,3){Dummy=true};
         ImmutableArray<LocalDungeonMonster> monsters=battle?[dummy,new(25437,95,0){AiScriptIndex=0},
             new(5449,95,0){AiScriptIndex=1},new(10456,95,0){AiScriptIndex=2}]:[dummy];
         var room=new LocalDungeonRoom(x,0,map,monsters){MapAliases=battle?ImmutableHashSet.Create(target):ImmutableHashSet<uint>.Empty};
-        var definition=new LocalDungeonDefinition(dungeon,95,0,x,0,room)
-            {Rooms=[room],ResourceHash=new('D',64),QuestConnections=ImmutableHashSet.Create(id),DisableDrops=battle,UsesOrdinaryRewards=false};
+        var definition=new LocalDungeonDefinition(dungeon,spice?(byte)29:(byte)95,spice?(byte)2:(byte)0,x,0,room)
+            {Rooms=[room],ResourceHash=new('D',64),QuestConnections=ImmutableHashSet.Create(id),DisableDrops=battle,UsesOrdinaryRewards=spice};
         var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,battle?186:185,[dungeon],definition)
             {RunId=Guid.NewGuid(),RewardLevel=100,Room=room,InitializedRooms=ImmutableHashSet.Create((x,(byte)0))};
         CommandContext Context()=>new(account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
@@ -56,9 +59,16 @@ internal static class ScriptTerminalTransactionTests
         var questOwner=new LocalQuestsExecutor(store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
         LocalDungeonDeathCommand Death(ushort actor,bool terminal)
         {
-            ushort owner=terminal&&!battle?ushort.MaxValue:account.Selected!.Id;byte[] body=new byte[terminal?74:88];
+            ushort owner=terminal&&!battle?ushort.MaxValue:account.Selected!.Id;byte[] body=new byte[spice?102:terminal?74:88];
             BinaryPrimitives.WriteUInt32LittleEndian(body,actor);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),owner);
-            body[30]=terminal?(byte)0:(byte)1;if(terminal)body[68]=battle?(byte)0:(byte)7;
+            body[30]=spice?(byte)2:terminal?(byte)0:(byte)1;if(terminal)body[68+14*body[30]]=battle||spice?(byte)0:(byte)7;
+            if(spice)
+            {
+                // Independent synthetic N2 grammar: actor/player statistics survive SET HP 0.
+                // Deliberately not companion class F111 and not a reason at fixed offset68.
+                Convert.FromHexString("11010100030000000000000002001101990101000000000000000100").CopyTo(body,31);
+                body[68]=0x80;
+            }
             return new(actor,owner,body.ToImmutableArray());
         }
         async Task Deny(LocalDungeonDeathCommand report)
@@ -81,8 +91,34 @@ internal static class ScriptTerminalTransactionTests
             sql.CommandText=enabled?"CREATE TRIGGER terminal_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'terminal failure'); END;":"DROP TRIGGER terminal_failure";
             sql.ExecuteNonQuery();
         }
-        var terminalReport=Death(402,true);var invalid=terminalReport.CompleteBody.ToArray();invalid[68]=battle?(byte)7:(byte)0;
+        var terminalReport=Death(402,true);var invalid=terminalReport.CompleteBody.ToArray();invalid[68+14*invalid[30]]=battle||spice?(byte)7:(byte)0;
         await Deny(terminalReport with {CompleteBody=invalid.ToImmutableArray()});
+        if(spice)
+        {
+            var originalRun=run;var originalAccount=account;
+            foreach(var changedRoom in new[]{room with {MapId=53528},room with {X=2},room with {MapAliases=ImmutableHashSet.Create(53530U)},
+                room with {Monsters=[dummy with {Code=2005}]},room with {Monsters=[dummy with {Level=31}]},
+                room with {Monsters=[dummy with {AiScriptIndex=1}]},room with {Monsters=[dummy with {Dummy=true}]}})
+            {
+                run=originalRun with {Room=changedRoom,Definition=definition with {Start=changedRoom,Rooms=[changedRoom]},
+                    InitializedRooms=ImmutableHashSet.Create((changedRoom.X,changedRoom.Y))};
+                await Deny(terminalReport);
+            }
+            foreach(var changedRun in new[]{originalRun with {Definition=definition with {MazeIndex=1}},
+                originalRun with {Definition=definition with {QuestConnections=[]}},originalRun with {Owner=Guid.NewGuid()},
+                originalRun with {InitializedRooms=[]},originalRun with {Phase=LocalDungeonPhase.Loading}})
+            {run=changedRun;await Deny(terminalReport);}
+            run=originalRun;
+            account=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Quests=LocalQuestState.Empty}}};
+            await Deny(terminalReport);account=originalAccount;
+            var attributed=terminalReport.CompleteBody.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(attributed.AsSpan(4),account.Selected!.Id);
+            await Deny(terminalReport with {ReportedOwnerKey=account.Selected.Id,CompleteBody=attributed.ToImmutableArray()});
+            var malformed=terminalReport.CompleteBody.ToArray();malformed[30]=1;
+            await Deny(terminalReport with {CompleteBody=malformed.ToImmutableArray()});
+            using(var abandoned=(await combat.ExecuteAsync(terminalReport,Context(),default)).Prepared!)
+            {Check.True(abandoned is not null);}
+            Check.True((await store.ReadAssetsAsync(account,default)).Receipts.IsEmpty);
+        }
         if(battle)for(ushort actor=403;actor<=405;actor++)
         {
             await Deny(terminalReport);await CommitDeath(Death(actor,false));Check.True(!run.DungeonCleared);
@@ -96,6 +132,16 @@ internal static class ScriptTerminalTransactionTests
         Check.True(assets.Items.IsEmpty);Check.True(run.MonsterExperienceTotals.All(value=>value==0));
         var committed=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,402);
         Check.True(committed.Drops.IsEmpty);Check.True(committed.QuestDrop is null);
+        if(spice)
+        {
+            Check.True(committed.ScriptedRemoval);Check.True(!committed.UnattributedDeath);
+            var receipt=assets.Receipts[LocalDungeonCombatRules.DeathKey(run,room,402)];
+            var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)!;
+            Check.Equal(LocalDungeonScriptTerminal.AganzoVersion,input.Version);
+            Check.Bytes(terminalReport.CompleteBody.ToArray(),Convert.FromBase64String(input.Body));
+            var changed=terminalReport.CompleteBody.ToArray();changed[35]++;
+            await Deny(terminalReport with {CompleteBody=changed.ToImmutableArray()});
+        }
         long revision=assets.Revision;var replay=await combat.ExecuteAsync(terminalReport,Context(),default);
         Check.True(replay.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)replay.Outcome!).Result);
         Check.Equal(revision,((LocalDungeonCombatOutcome)replay.Outcome!).Assets!.Revision);

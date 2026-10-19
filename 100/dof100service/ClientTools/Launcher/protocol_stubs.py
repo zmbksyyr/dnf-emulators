@@ -99,7 +99,8 @@ sequence:
 buffer:
 .zero 2048
 '''
-name_response='''
+from gm_apc_stub import SOURCE as gm_apc_source
+name_response=gm_apc_source+'''
 # All three transport callers pass the complete frame length in r9d.
 # The pinned receiver uses a 16-byte header (3A41CAC..3A41CB0).
 cmp r9d,16
@@ -170,6 +171,12 @@ jmp original
 action_table:
 cmp word ptr [r8+1],376
 jne story_digest
+# Only the legacy three-byte scene index uses native362. The native
+# skill command configuration also uses376, with a 516-byte body.
+cmp r9d,19
+jne original
+cmp dword ptr [r8+3],19
+jne original
 mov word ptr [r8+1],362
 jmp original
 story_digest:

@@ -80,7 +80,7 @@ public static partial class LocalMailboxRules
                 || grant.Attributes.Reinforcement!=0 || grant.Attributes.Forge!=0 || grant.Attributes.AmplificationType!=0
                 || grant.Attributes.AmplificationValue!=0 || grant.Attributes.Enchantment!=0 || grant.Attributes.Binding!=0)
                 throw new InvalidDataException("System mail supports complete ordinary equipment and bounded stacks only");
-            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,0,grant.Template.FirstBagSlot,grant.Attributes,
+            var asset=new LocalItemAsset(Guid.Empty,grant.Template,grant.Count,LocalItemRules.BagLocation(grant.Template),grant.Template.FirstBagSlot,grant.Attributes,
                 grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119,[]);
             if(!LocalItemRules.OrdinaryNew(asset) || asset.Attributes.Durability>asset.Template.MaximumDurability
                 || asset.Template.Kind!=LocalItemKind.Stackable && (asset.Count!=1 || asset.Attributes.QualitySeed is 0 or >=999999999))

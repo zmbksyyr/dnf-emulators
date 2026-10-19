@@ -16,6 +16,8 @@ public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwner
     // Only Game's authorized GM wrapper may synthesize this separate event source.
     internal bool GmAuthorized { get; init; }
 }
+public sealed record LocalDungeonPendingCleanup(byte X,byte Y,uint MapId,ImmutableArray<byte> CompleteBody);
+public sealed record LocalDungeonDrainCleanupCommand(Guid RunId,ushort Actor) : SessionCommand;
 public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,string Account,Guid OwnerGuid,long Epoch,
     ushort Character,Guid RunId,uint Dungeon,byte MazeIndex,byte RoomX,byte RoomY,uint MapId,ImmutableArray<uint> Maps,
     ushort Actor,uint Code,byte Level,byte Type,bool BlocksRoom,string ResourceHash,decimal ExperienceMultiplier,
@@ -26,6 +28,8 @@ public sealed record LocalDungeonDeathReceiptInput(string Source,string Version,
     public ushort CleanupBossActor { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort CompanionActor { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonSummonKill? SummonedActor {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public byte? AiScriptIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -49,9 +53,11 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     [JsonIgnore]
     public ushort CleanupBossActor { get; init; }
     [JsonIgnore]
-    public bool UnattributedDeath { get; init; }
+    public bool ScriptedRemoval {get;init;}
+    [JsonIgnore]
+    public bool UnattributedDeath {get;init;}
 }
-public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected }
+public enum LocalDungeonCombatStatus { Accepted,Replay,Rejected,Deferred }
 public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,LocalAccountSnapshot Account,
     LocalAssetsSnapshot? Assets,LocalDungeonState Run,ushort Actor=0,uint ExperienceAward=0,
     bool QuestChanged=false,bool LeveledUp=false,bool Apply=false,string? Reason=null) : IModuleOutcome
@@ -63,7 +69,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
     public string DropRuleHash { get; init; }="";
     public string ProvenanceVersion { get; init; }=LocalDungeonCombatRules.Version;
     public LocalOculusState? Oculus { get; init; }
-    public ImmutableArray<IModuleState> StateChanges=>!Apply||Assets is null?[]:Oculus is {} party?[Account,Assets,Run,party]:[Account,Assets,Run];
+    public ImmutableArray<IModuleState> StateChanges=>Apply&&Result==LocalDungeonCombatStatus.Deferred?[Run]:!Apply||Assets is null?[]:Oculus is {} party?[Account,Assets,Run,party]:[Account,Assets,Run];
 }
 public sealed class LocalDungeonPreparedEffect(IPreparedLocalAssetsWrite write,CommandEffect success,CommandEffect rolledBack) : IPreparedCommandEffect
 {
@@ -77,12 +83,12 @@ public static partial class LocalDungeonCombatRules
     {
         if(input.Version==UnattributedVersion)
         {
-            var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,Convert.FromBase64String(input.Body).ToImmutableArray());
-            if(input.Dungeon!=LocalDungeonSpecialRewardRules.Ghent
-                ||!IsUnattributedDeath(report,new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
+            var body=Convert.FromBase64String(input.Body).ToImmutableArray();
+            var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
+            if(!IsUnattributedDeath(report,new(input.Code,input.Level,input.Type,input.BlocksRoom){Dummy=input.Dummy,AiScriptIndex=input.AiScriptIndex})
                 ||input.ExperienceAward!=0||result.ExperienceAward!=0||result.Drops.IsDefault||!result.Drops.IsEmpty
                 ||result.DropRuleHash.Length!=0||result.QuestDrop is not null||result.MaterialPolicy is not null)
-                throw new InvalidDataException("Unattributed Ghent death cannot generate combat rewards");
+                throw new InvalidDataException("Unattributed death cannot generate combat rewards");
         }
         if(result.MaterialPolicy is not null&&(input.Source!=Source||input.Version!=Version||input.Class!=1||input.Opcode!=39
             ||input.ScriptTerminal is not null||input.CleanupBossActor!=0||input.CompanionActor!=0||input.AiScriptIndex is not null||input.Dummy))
@@ -99,10 +105,13 @@ public static partial class LocalDungeonCombatRules
     public const string BossCleanupVersion="TrustedLocalClientBossCleanup/v1";
     public const string CompanionVersion="TrustedLocalClientCompanionCombat/v1";
     public const string UnattributedVersion="TrustedLocalClientUnattributedDeath/v1";
-    public static bool SupportedDeathSource(LocalDungeonDeathReceiptInput input)=>input.Source==GmSource
+    public static bool SupportedDeathSource(LocalDungeonDeathReceiptInput input)=>input.SummonedActor is {} summoned
+        ?input.Source==Source&&input.Version==LocalDungeonSummonRules.Version&&input.Class==1&&input.Opcode==39
+            &&input.ScriptTerminal is null&&input.CleanupBossActor==0&&input.CompanionActor==0&&summoned.Actor is >0 and <402
+        :input.Source==GmSource
         ?input.ScriptTerminal is null&&input.Version==GmVersion&&input.CleanupBossActor==0&&input.CompanionActor==0&&input.Class==0&&input.Opcode==0
         :input.Source==Source&&input.Class==1&&input.Opcode==39
-            &&(input.ScriptTerminal is not null?input.Version==LocalDungeonScriptTerminal.Version&&input.CleanupBossActor==0&&input.CompanionActor==0
+            &&(input.ScriptTerminal is not null?input.Version==LocalDungeonScriptTerminal.SourceVersion(input.ScriptTerminal)&&input.CleanupBossActor==0&&input.CompanionActor==0
                 :input.CompanionActor==0?input.Version==(input.CleanupBossActor==0?Version:BossCleanupVersion)
                     ||input.CleanupBossActor==0&&input.Version==UnattributedVersion
                 :input.CompanionActor is >=402 and <ushort.MaxValue&&input.CleanupBossActor==0&&input.Version==CompanionVersion);
@@ -130,26 +139,28 @@ public static partial class LocalDungeonCombatRules
     }
     public static string Input(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
         ushort actor,LocalDungeonMonster monster,LocalDungeonDeathCommand report,string experienceHash,uint award,
-        ushort cleanupBossActor=0,LocalScriptTerminalProof? scriptTerminal=null,bool unattributedDeath=false)=>JsonSerializer.Serialize(
-            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,unattributedDeath?UnattributedVersion:scriptTerminal is not null?LocalDungeonScriptTerminal.Version:ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
+        ushort cleanupBossActor=0,LocalScriptTerminalProof? scriptTerminal=null,bool unattributedDeath=false,LocalDungeonSummonKill? summoned=null)=>JsonSerializer.Serialize(
+            new LocalDungeonDeathReceiptInput(report.GmAuthorized?GmSource:Source,summoned is not null?LocalDungeonSummonRules.Version:unattributedDeath?UnattributedVersion:scriptTerminal is not null?LocalDungeonScriptTerminal.SourceVersion(scriptTerminal):ReportVersion(run,report,cleanupBossActor),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,
                 run.RunId,run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,RoomMaps(room),actor,
                 monster.Code,monster.Level,monster.Type,monster.BlocksRoom,run.Definition.ResourceHash,
                 run.Definition.ExperienceMultiplier,run.RewardLevel,experienceHash,award,report.GmAuthorized?(byte)0:(byte)1,report.GmAuthorized?(ushort)0:(ushort)39,
                 Convert.ToBase64String(report.CompleteBody.AsSpan())){CleanupBossActor=cleanupBossActor,
-                    CompanionActor=report.GmAuthorized||unattributedDeath||cleanupBossActor!=0||scriptTerminal is not null?(ushort)0:ReportedCompanion(run,report),AiScriptIndex=monster.AiScriptIndex,Dummy=monster.Dummy,ScriptTerminal=scriptTerminal});
+                    CompanionActor=report.GmAuthorized||unattributedDeath||cleanupBossActor!=0||scriptTerminal is not null||summoned is not null?(ushort)0:ReportedCompanion(run,report),AiScriptIndex=monster.AiScriptIndex,Dummy=monster.Dummy,ScriptTerminal=scriptTerminal,SummonedActor=summoned});
     private static string ReportVersion(LocalDungeonState run,LocalDungeonDeathCommand report,ushort cleanupBossActor)=>
         report.GmAuthorized?GmVersion:cleanupBossActor!=0?BossCleanupVersion:ReportedCompanion(run,report)!=0?CompanionVersion:Version;
     // The native statistics identify a participant, not necessarily the final killer.
     // This explicit local policy credits an otherwise unowned death only when the
     // report names an explicitly supported actor generated in this run's loaded rooms.
-    public static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor)
+    public static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor)=>
+        HasCompanionParticipation(report,actor,0xF111)||HasCompanionParticipation(report,actor,0x0211);
+    private static bool HasCompanionParticipation(LocalDungeonDeathCommand report,ushort actor,ushort nativeType)
     {
         if(report.GmAuthorized||actor is <402 or ushort.MaxValue||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return false;
         var body=report.CompleteBody.AsSpan();
         for(int i=0;i<body[30];i++)
         {
             var row=body.Slice(31+14*i,14);
-            if(BinaryPrimitives.ReadUInt16LittleEndian(row)==0xF111&&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==actor
+            if(BinaryPrimitives.ReadUInt16LittleEndian(row)==nativeType&&BinaryPrimitives.ReadUInt16LittleEndian(row[2..])==actor
                 &&BinaryPrimitives.ReadUInt64LittleEndian(row[4..])>0&&BinaryPrimitives.ReadUInt16LittleEndian(row[12..])>0)return true;
         }
         return false;
@@ -157,6 +168,9 @@ public static partial class LocalDungeonCombatRules
     public static ushort ReportedCompanion(LocalDungeonState run,LocalDungeonDeathCommand report)
     {
         if(run.RunId==Guid.Empty||run.Definition is not {} definition||report.ReportedOwnerKey!=ushort.MaxValue||!BodyMatches(report))return 0;
+        foreach(var apc in run.GmApcs)
+            if(apc.Faction==LocalGmApcFaction.Friendly&&LocalGmApcRules.InRoom(apc,run)
+                &&HasCompanionParticipation(report,apc.Actor,0xF111))return apc.Actor;
         foreach(var origin in LocalDungeonNavigation.OrderedRooms(definition))
         {
             if(!run.InitializedRooms.Contains((origin.X,origin.Y)))continue;
@@ -167,24 +181,59 @@ public static partial class LocalDungeonCombatRules
                     ||!companion.CreditsPlayerKills&&(companion.Code,companion.ScriptIndex) is not ((65006,0) or (2012,0 or 1) or (6114,0) or (1521,0)))continue;
                 if(companion.Code==1521&&(definition.Id!=7123||origin.MapId!=53546))continue;
                 ushort actor=checked((ushort)(first+origin.Monsters.Length+i));
-                if(HasCompanionParticipation(report,actor))return actor;
+                if(HasCompanionParticipation(report,actor,0xF111))return actor;
+            }
+        }
+        // Preserve the existing APC selection order for permanent mixed reports.
+        // Map [monster team]=0 freezes BlocksRoom=false. These friendly monster
+        // actors can follow across rooms and report native 0211.
+        foreach(var origin in LocalDungeonNavigation.OrderedRooms(definition))
+        {
+            if(!run.InitializedRooms.Contains((origin.X,origin.Y)))continue;
+            ushort first=LocalDungeonNavigation.ActorBase(run with {Room=origin});
+            for(int i=0;i<origin.Monsters.Length;i++)
+            {
+                if(origin.Monsters[i] is not {BlocksRoom:false,Type:<3,Dummy:false,AiScriptIndex:null})continue;
+                ushort actor=checked((ushort)(first+i));
+                if(actor!=report.ActorKey&&HasCompanionParticipation(report,actor,0x0211))return actor;
             }
         }
         return 0;
     }
     public static bool IsBossCleanupReport(LocalDungeonDeathCommand report,LocalDungeonMonster monster)=>
         BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody[30]==0&&(monster.Type<3||monster.Dummy);
-    // Native FFFF means no associated attacker, independently of the reason.
-    // This branch backports the zero-reward ordinary-room policy for Ghent;
-    // unimplemented cinematic/quest scenes retain their existing qualification.
-    public static bool IsUnattributedDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster)=>
-        !report.GmAuthorized&&BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
-        &&report.CompleteBody[30]==0&&report.CompleteBody[68]==0&&monster.Type<3&&!monster.Dummy&&monster.AiScriptIndex is null;
-    public static bool AllowsUnattributedDeath(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonMonster monster,LocalDungeonDeathCommand report)=>
-        run.Definition is {Id:LocalDungeonSpecialRewardRules.Ghent,Tournament:null,UsesOrdinaryRewards:true} definition
-        &&definition.QuestConnections.IsEmpty&&room.CinematicLayer is null
-        &&(room.X!=definition.BossX||room.Y!=definition.BossY)
-        &&!LocalDungeonScriptTerminal.IsTarget(run,room,monster)&&IsUnattributedDeath(report,monster);
+    // Native 03CE2ACE keeps FFFF when no associated attacker exists; it is
+    // independent of the reason byte written at 03CE33F9. Observed ordinary
+    // room reports have reason0, not cinematic DESTROY reason7. Accept the
+    // death only under the existing local delegation policy; no kill credit.
+    public static bool IsUnattributedDeath(LocalDungeonDeathCommand report,LocalDungeonMonster monster)
+    {
+        if(report.GmAuthorized||!BodyMatches(report)||report.ReportedOwnerKey!=ushort.MaxValue
+            ||monster.Type>=3||monster.Dummy||monster.AiScriptIndex is not null)return false;
+        var body=report.CompleteBody.AsSpan();int rows=body[30];
+        if(body[68+14*rows]!=0)return false;
+        for(int i=0;i<rows;i++)
+        {
+            var row=body.Slice(31+14*i,14);
+            if(BinaryPrimitives.ReadUInt16LittleEndian(row)!=0x0211
+                ||BinaryPrimitives.ReadUInt64LittleEndian(row[4..])==0||BinaryPrimitives.ReadUInt16LittleEndian(row[12..])==0)return false;
+        }
+        return true;
+    }
+    // Enemy-only damage statistics are not player kill credit. Every participant
+    // must be another ordinary monster from this exact generated room.
+    public static bool UnattributedParticipantsInRoom(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonDeathCommand report)
+    {
+        if(!BodyMatches(report))return false;
+        var body=report.CompleteBody.AsSpan();ushort first=LocalDungeonNavigation.ActorBase(run with {Room=room});
+        for(int i=0;i<body[30];i++)
+        {
+            ushort actor=BinaryPrimitives.ReadUInt16LittleEndian(body.Slice(33+14*i,2));int index=actor-first;
+            if(actor==report.ActorKey||index<0||index>=room.Monsters.Length
+                ||room.Monsters[index] is not {Type:<3,Dummy:false,AiScriptIndex:null})return false;
+        }
+        return true;
+    }
     // A local compatibility policy, not proof of the native client's death cause:
     // uncredited ordinary/dummy objects may finish only an already defeated boss room.
     // Every non-dummy boss must have an earlier attributed permanent death receipt.
@@ -227,7 +276,8 @@ public static partial class LocalDungeonCombatRules
             if(gm&&(input.CleanupBossActor!=0||body.Length!=74||body[30]!=0))throw new InvalidDataException("Committed GM death source is invalid");
             if(input.ScriptTerminal is not null)
             {
-                if(!allowScriptTerminal||index!=0||!LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index]))
+                bool cinematic=input.ScriptTerminal.Cinematic is {} binding&&binding==LocalDungeonCinematicDestroy.Rule(room,index);
+                if(!allowScriptTerminal||!cinematic&&(input.ScriptTerminal.Cinematic is not null||index!=0||!LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index])))
                     throw new InvalidDataException("Script terminal is not a valid dependency or room target");
                 LocalDungeonScriptTerminal.ValidateCommitted(input,result,receipt,dependency=>
                 {
@@ -238,15 +288,19 @@ public static partial class LocalDungeonCombatRules
                     return(dependencyInput,dependencyResult,dependencyReceipt);
                 });
             }
+            else if(input.SummonedActor is not null)
+                LocalDungeonSummonRules.ValidateCommitted(input,assets,receipt.Revision);
             else if(input.CompanionActor!=0)
             {
-                if(ReportedCompanion(run,report)!=input.CompanionActor)
+                if(ReportedCompanion(run with {Room=room,InCinematicLayer=false},report)!=input.CompanionActor)
                     throw new InvalidDataException("Committed companion attribution is invalid");
             }
             else if(input.Version==UnattributedVersion)
             {
-                if(!AllowsUnattributedDeath(run,room,room.Monsters[index],report))
-                    throw new InvalidDataException("Unattributed death cannot bypass Ghent room or script qualification");
+                if(room.X==run.Definition!.BossX&&room.Y==run.Definition.BossY
+                    ||!UnattributedParticipantsInRoom(run,room,report)
+                    ||LocalDungeonCinematicDestroy.Rule(room,index) is not null||LocalDungeonScriptTerminal.IsTarget(run,room,room.Monsters[index]))
+                    throw new InvalidDataException("Unattributed death cannot bypass boss or script qualification");
             }
             else if(input.CleanupBossActor==0)
             {
@@ -261,7 +315,7 @@ public static partial class LocalDungeonCombatRules
                 if(CommittedCleanupBoss(account,assets,run,room,receipt.Revision)!=input.CleanupBossActor)
                     throw new InvalidDataException("Cleanup differs from its committed boss dependency");
             }
-            if(!BodyMatches(report)||Input(account,run,room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion)!=receipt.Input
+            if(!BodyMatches(report)||Input(account,run with {Room=room,InCinematicLayer=false},room,actor,room.Monsters[index],report,input.ExperienceHash,input.ExperienceAward,input.CleanupBossActor,input.ScriptTerminal,input.Version==UnattributedVersion,input.SummonedActor)!=receipt.Input
                 ||result.Actor!=actor||result.ExperienceAward>input.ExperienceAward||result.Totals.IsDefault||result.Totals.Length!=4
                 ||result.Maps.IsDefault||!result.Maps.SequenceEqual(RoomMaps(room))||result.DungeonCleared&&!result.RoomCleared)
                 throw new InvalidDataException("Committed death input/result differs from the frozen spawn qualification");
@@ -280,7 +334,7 @@ public static partial class LocalDungeonCombatRules
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
             LocalQuestDrops.ValidateReceipt(result.QuestDrop,receipt,run,key,room.Monsters[index].Code,room.Monsters[index].AiScriptIndex is null?(byte)1:(byte)2);
-            return result with {CleanupBossActor=input.CleanupBossActor,UnattributedDeath=input.Version==UnattributedVersion};
+            return result with {CleanupBossActor=input.CleanupBossActor,ScriptedRemoval=input.ScriptTerminal is not null,UnattributedDeath=input.Version==UnattributedVersion};
         }
         catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
         {throw new InvalidDataException("Committed death receipt is malformed",error);}
@@ -294,17 +348,26 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
-    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null) : ICommandExecutor
+    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not LocalDungeonDeathCommand report)return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalDungeonDeathCommand or LocalDungeonDrainCleanupCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
         var run=context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalDungeonCombatStatus status,ushort actor=0,string? reason=null)=>new("LocalDungeonCombat",
             new LocalDungeonCombatOutcome(status,account,assets,run,actor,Reason:reason));
+        LocalDungeonDeathCommand report;
+        if(command is LocalDungeonDrainCleanupCommand drain)
+        {
+            if(drain.RunId!=run.RunId||run.Room is not {} current||!run.PendingBossCleanup.TryGetValue(drain.Actor,out var pending)
+                ||pending.X!=current.X||pending.Y!=current.Y||pending.MapId!=current.MapId)
+                return Result(LocalDungeonCombatStatus.Rejected,drain.Actor,"Deferred cleanup no longer belongs to the current run and room");
+            report=new(drain.Actor,ushort.MaxValue,pending.CompleteBody);
+        }
+        else report=(LocalDungeonDeathCommand)command;
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
@@ -319,18 +382,53 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
+        if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
+        {
+            // Administrative temporary actors never generate monster loot, EXP,
+            // quest counters or clear eligibility. A repeated death is a no-op.
+            assets=await store.ReadAssetsAsync(account,token);LocalAssetsRules.Validate(assets,account);
+            bool replay=run.DeadActors.Contains(actor);
+            return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(replay?LocalDungeonCombatStatus.Replay:LocalDungeonCombatStatus.Accepted,
+                account,assets,run with {DeadActors=run.DeadActors.Add(actor)},actor,Apply:!replay){ProvenanceVersion="LocalGmApc/v1"});
+        }
         ushort first=LocalDungeonNavigation.ActorBase(run);
         int index=actor-first;
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
-        bool terminal=LocalDungeonScriptTerminal.IsTarget(run,room,monster);
-        if(terminal&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
+        bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
+        bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
+        if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");
-        bool unattributed=!terminal&&LocalDungeonCombatRules.AllowsUnattributedDeath(run,room,monster,report);
+        ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
+        bool unattributed=companion==0&&!terminal&&LocalDungeonCinematicDestroy.Rule(room,index) is null
+            &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster)
+            &&LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,report);
         bool cleanup=!terminal&&!unattributed&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
         bool removal=terminal||cleanup||unattributed;
-        ushort companion=terminal?(ushort)0:LocalDungeonCombatRules.ReportedCompanion(run,report);
-        if(!removal&&companion==0&&(report.ReportedOwnerKey!=character.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue))
+        string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        if(removal || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
+            assets=await store.ReadAssetsAsync(account,token);
+        LocalDungeonSummonKill? summoned=null;
+        if(!removal&&companion==0&&report.ReportedOwnerKey==ushort.MaxValue&&!report.GmAuthorized)
+        {
+            try
+            {
+                if(assets.Receipts.TryGetValue(key,out var recorded))
+                {
+                    var original=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(recorded.Input);
+                    if(original?.SummonedActor is not null)
+                    {
+                        LocalDungeonSummonRules.ValidateCommitted(original,assets,recorded.Revision);
+                        summoned=original.SummonedActor;
+                    }
+                }
+                else summoned=LocalDungeonSummonRules.Qualify(account,assets,run,report,
+                    (clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))());
+            }
+            catch(Exception error) when(error is InvalidDataException or JsonException or FormatException)
+            {return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
+        if(!removal&&companion==0&&summoned is null&&(report.ReportedOwnerKey!=character.Id||report.ReportedOwnerKey is 0 or ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Report attribution does not match the current player");
         if(run.Definition!.ResourceHash.Length!=64||experience.Hash.Length!=64||run.MonsterExperienceTotals.Length!=4)
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Frozen resource provenance is unavailable");
@@ -338,9 +436,6 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         // rechecks all durable owner/epoch/revision and asset facts in its own
         // transaction. Replays and uncredited cleanup read their durable
         // dependency facts before responding or planning another death.
-        string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
-        if(terminal || cleanup || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
-            assets=await store.ReadAssetsAsync(account,token);
         LocalScriptTerminalProof? scriptProof=null;
         if(terminal)
         {
@@ -349,7 +444,22 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 scriptProof=assets.Receipts.TryGetValue(key,out var recorded)
                     ?JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(recorded.Input)?.ScriptTerminal
                         ??throw new InvalidDataException("Script terminal replay lacks its committed qualification")
+                    :cinematic?LocalDungeonCinematicDestroy.Prepare(account,assets,run,room,actor,report,quests)
                     :LocalDungeonScriptTerminal.Prepare(account,assets,run,room,actor,monster,report,quests);
+            }
+            catch(LocalCinematicAwaitingBossException)
+            {
+                if(command is not LocalDungeonDeathCommand)return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic is awaiting its committed trigger boss");
+                if(run.PendingBossCleanup.TryGetValue(actor,out var pending))
+                {
+                    if(pending.X!=room.X||pending.Y!=room.Y||pending.MapId!=room.MapId||!pending.CompleteBody.AsSpan().SequenceEqual(report.CompleteBody.AsSpan()))
+                        return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic destruction conflicts with its frozen original report");
+                    return Result(LocalDungeonCombatStatus.Deferred,actor,"Cinematic is awaiting its committed trigger boss");
+                }
+                if(run.PendingBossCleanup.Count>=Math.Min(256,room.Monsters.Length))return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup capacity exceeded");
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,
+                    run with {PendingBossCleanup=run.PendingBossCleanup.Add(actor,new(room.X,room.Y,room.MapId,report.CompleteBody))},actor,Apply:true,
+                    Reason:"Cinematic is awaiting its committed trigger boss"));
             }
             catch(Exception error) when(error is InvalidDataException or JsonException)
             {return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
@@ -358,10 +468,41 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(cleanup)
         {
             try{cleanupBoss=LocalDungeonCombatRules.CommittedCleanupBoss(account,assets,run,room);}
-            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+            catch(InvalidDataException error)
+            {
+                // Native boss cleanup C39 may precede the attributed boss C39 on the
+                // same connection. Preserve the report, but award and clear nothing.
+                bool waiting=false;
+                if(command is LocalDungeonDeathCommand&&room.X==run.Definition.BossX&&room.Y==run.Definition.BossY
+                    &&!run.DeadActors.Contains(actor)&&!assets.Receipts.ContainsKey(key))
+                {
+                    try
+                    {
+                        for(int n=0;n<room.Monsters.Length;n++)
+                            if(room.Monsters[n] is {Type:3,Dummy:false})
+                            {
+                                ushort boss=checked((ushort)(first+n));
+                                if(run.DeadActors.Contains(boss))LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,boss);
+                                else waiting=true;
+                            }
+                    }
+                    catch(InvalidDataException){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+                }
+                if(!waiting)return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);
+                if(run.PendingBossCleanup.TryGetValue(actor,out var existing))
+                {
+                    if(existing.X!=room.X||existing.Y!=room.Y||existing.MapId!=room.MapId||!existing.CompleteBody.AsSpan().SequenceEqual(report.CompleteBody.AsSpan()))
+                        return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup conflicts with its frozen original report");
+                    return Result(LocalDungeonCombatStatus.Deferred,actor,"Waiting for committed boss death");
+                }
+                if(run.PendingBossCleanup.Count>=Math.Min(256,room.Monsters.Length))return Result(LocalDungeonCombatStatus.Rejected,actor,"Deferred cleanup capacity exceeded");
+                var pendingRun=run with {PendingBossCleanup=run.PendingBossCleanup.Add(actor,new(room.X,room.Y,room.MapId,report.CompleteBody))};
+                return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Deferred,account,assets,pendingRun,actor,
+                    Apply:true,Reason:"Waiting for committed boss death"));
+            }
         }
         uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
-        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed);
+        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
@@ -371,7 +512,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 // NOTI38 may make the native client report its own complete C39
                 // after this spawn's GM death was already committed. It cannot
                 // create another event, reward, drop projection or audit input.
-                if(!report.GmAuthorized&&!cleanup&&!terminal)
+                if(!report.GmAuthorized&&!removal)
                 {
                     LocalDungeonDeathReceiptInput? original;
                     try{original=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(prior.Input);}
@@ -393,7 +534,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var remaining=committed.Drops.Where(d=>run.GroundDrops.ContainsKey(d.ObjectKey)).ToImmutableArray();
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Replay,
                 account,assets,run,actor){Drops=remaining,DropRuleHash=committed.DropRuleHash,QuestItemsChanged=!prior.Grants.IsDefaultOrEmpty,
-                    ProvenanceVersion=unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
         }
         if(run.DungeonCleared)return Result(LocalDungeonCombatStatus.Rejected,actor,"The completed run's death and experience facts are frozen");
         if(run.DeadActors.Contains(actor))return Result(LocalDungeonCombatStatus.Rejected,actor,"Death qualification was already consumed");
@@ -449,7 +590,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!removal&&(run.NextGroundSlot<1||(long)run.NextGroundSlot+rewards.Length>ushort.MaxValue))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"The run has exhausted its ground scene slots");
         var ground=removal?ImmutableArray<LocalDungeonGroundDrop>.Empty:LocalDungeonDropRules.Freeze(run,room,actor,character.Id,rewards);
-        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),
+        var nextRun=run with {DeadActors=run.DeadActors.Add(actor),PendingBossCleanup=run.PendingBossCleanup.Remove(actor),
+            NativeSummon=summoned is null?run.NativeSummon:new(summoned.AuthorizationKey,summoned.Actor),
             GroundDrops=run.GroundDrops.AddRange(ground.Select(d=>new KeyValuePair<uint,LocalDungeonGroundDrop>(d.ObjectKey,d))),
             NextGroundSlot=checked(run.NextGroundSlot+ground.Length)};
         bool clear=LocalDungeonCombatRules.RoomCleared(nextRun,room)&&!run.ClearedRooms.Contains((room.X,room.Y));
@@ -484,7 +626,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;
-        try{write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}
+        var battlePassCombat=!removal&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null
+            ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
+        try{write=battlePassCombat is not null
+            ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,token)
+            :await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}
         catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
         try
         {
@@ -493,7 +639,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,
-                    ProvenanceVersion=unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.Version:report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }

@@ -11,13 +11,14 @@ public static class ClientLaunchPreparation
 {
     public const string MatchingLauncherSha256="82726B29688FE82D2476EF68854F8984040D7EF34B87BC53849FBA04BEFC9D31";
     public static string ReadyPath(string root)=>Path.Combine(root,"runtime","next-ready.json");
-    public static async Task WriteReadyAsync(string root,TcpServer server,bool localEntry,CancellationToken token,string? runId=null,string? eventsPath=null)
+    public static async Task WriteReadyAsync(string root,TcpServer server,bool localEntry,CancellationToken token,string? runId=null,string? eventsPath=null,bool localGmCommands=false)
     {
         string host=typeof(Program).Assembly.Location;
         using var process=Process.GetCurrentProcess();
         await File.WriteAllTextAsync(ReadyPath(root),JsonSerializer.Serialize(new
         {Schema=1,ProcessId=process.Id,StartedUtcTicks=process.StartTime.ToUniversalTime().Ticks,HostPath=host,
-            HostSha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host))),RunId=runId,ServerEventsPath=eventsPath,LocalEntry=localEntry,server.ChannelPort,server.GamePort}),token);
+            HostSha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host))),RunId=runId,ServerEventsPath=eventsPath,LocalEntry=localEntry,
+            LocalGmCommands=localEntry&&localGmCommands,server.ChannelPort,server.GamePort}),token);
     }
     public static async Task PrepareAsync(EffectiveConfiguration effective,CancellationToken token=default)
     {

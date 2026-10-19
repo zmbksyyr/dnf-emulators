@@ -8,22 +8,22 @@ namespace Serve100.Host;
 public static class LocalFateModule
 {
     private static readonly ushort[] EventOpcodes=[1918,1919,1894,681,1895,1896,18];
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalFateCatalog catalog)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass=null)
     {
         var keys=new HashSet<RouteKey>();
         foreach(var route in inner)
         {
             keys.Add(route.Key);
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
-                ?new(route.Key,new Handler(route.Value,catalog)):route;
+                ?new(route.Key,new Handler(route.Value,catalog,battlePass)):route;
         }
         foreach(ushort opcode in EventOpcodes.Concat(LocalFateRules.AuxiliaryReportOpcodes))
         {
             var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,opcode);
-            if(keys.Add(key))yield return new(key,new Handler(null,catalog));
+            if(keys.Add(key))yield return new(key,new Handler(null,catalog,battlePass));
         }
     }
-    private sealed class Handler(IFrameHandler? inner,ILocalFateCatalog catalog) : IFrameHandler
+    private sealed class Handler(IFrameHandler? inner,ILocalFateCatalog catalog,LocalBattlePassSchedule? battlePass) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
@@ -57,7 +57,9 @@ public static class LocalFateModule
                     && account.Phase==LocalEntryPhase.Selected)
                 {
                     LocalEntryPackets.ReadEmptyRequest(packet.Body);
-                    await Send(context,packet.Sequence,0,108,LocalFatePackets.EventVisibility108(),token);
+                    var passActive=battlePass?.Active(DateTimeOffset.UtcNow)==true;
+                    await Send(context,packet.Sequence,0,108,LocalFatePackets.EventVisibility108(
+                        LocalServerActivities.Current.Where(id=>id!=2520||passActive).ToArray(),passActive?checked((uint)battlePass!.EndsAt):null),token);
                 }
                 var result=await inner.HandleAsync(packet,context,token);
                 if(result.Outcome=="LocalEntryTownLoading" && definition is not null)
@@ -90,8 +92,15 @@ public static class LocalFateModule
                 {
                 var effect=await context.Session.SubmitAsync(new LocalTownChangeCommand(target.Town,target.Area,target.X,target.Y,
                     target.Direction,request.PreviousTown,request.PreviousArea){TargetNpcId=request.DestinationNpc,NativeNpc=true},token);
-                if(effect.Outcome is not LocalEntryOutcome outcome || outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
-                    throw new ProtocolException("NPC activity town transition was not authorized");
+                if(effect.Outcome is not LocalEntryOutcome outcome)
+                    throw new ProtocolException("NPC activity town transition returned an unexpected result");
+                if(outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
+                {
+                    await Send(context,packet.Sequence,1,36,LocalEntryPackets.TownChangeRejected(target.Town,target.Area),token);
+                    return new("LocalFateTownRejected",outcome.Status.ToString());
+                }
+                if(outcome.Status is not (LocalEntryStatus.TownAreaChanged or LocalEntryStatus.TownAreaReplay))
+                    throw new ProtocolException("NPC activity town transition failed: "+outcome.Status);
                 var actor=LocalEntryModule.View(outcome.State.Selected!);
                 var frames=new[]{PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,36,packet.Sequence,LocalEntryPackets.Ack()),
                     PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,24,packet.Sequence,LocalEntryPackets.Town(actor))};

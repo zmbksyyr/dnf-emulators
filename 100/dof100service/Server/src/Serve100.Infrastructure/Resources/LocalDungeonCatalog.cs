@@ -136,6 +136,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                     var parsed=ParseDefinition(id,text,map=>maps.Entries.TryGetValue(map,out var mapPath)
                         ?resources.ReadText(mapPath,Budget):throw new InvalidDataException("Dungeon room resource is missing"),
                         code=>monsters.Entries.ContainsKey(code),maze)!;
+                    parsed=PrepareFrostGate(resources,parsed,maps,monsters);
                     branches.Add(parsed);if(connections.IsEmpty)ordinaryAdded=true;
                 }
                 if(ordinaryAdded)result.Add(id,branches.ToImmutable());
@@ -178,6 +179,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                             :throw new InvalidDataException("Farming map index entry is missing"),
                         code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code),id,gate));
                 }
+            var cinematics=new LocalDungeonCinematicBindings(resources);
+            foreach(uint id in result.Keys.ToArray())result[id]=result[id].Select(cinematics.Bind).ToImmutableArray();
+            sky=sky.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Dungeon=cinematics.Bind(pair.Value.Dungeon)});
+            foreach(uint id in ordinary.Keys.ToArray())ordinary[id]=cinematics.Bind(ordinary[id]);
+            advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
+            mainline=mainline?.BindCinematics(cinematics);
+            farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming};return _snapshot;
         }
     }

@@ -78,15 +78,33 @@ internal static class InputPreflightTests
         using var environment=new IsolatedEnvironment();string root=NewRoot("Synthetic");PopulateSynthetic(root);var before=Snapshot(root);
         using var effective=EffectiveConfiguration.Load(root);var result=await InputPreflight.CheckAsync(effective);
         Check.True(!result.Passed);Check.True(!result.Files.Any(x=>x.Outcome=="Matched"));
-        foreach(string name in new[]{"Client","ClientBase","ClientProxy","Launcher","ServerPvf","ClientProfile","ChannelScript","EvidenceManifest"})
+        foreach(string name in new[]{"Client","ClientBase","ClientProxy","Launcher","ClientProfile","ChannelScript","EvidenceManifest"})
             Check.Equal("VersionMismatch",result.Files.Single(x=>x.Name==name).Outcome);
-        foreach(var row in result.Files.Where(x=>x.Name.StartsWith("ClientCompanion:",StringComparison.Ordinal)))
+        foreach(var row in result.Files.Where(x=>x.Name=="ServerPvf" || x.Name.StartsWith("ClientCompanion:",StringComparison.Ordinal)))
         {
             Check.Equal("PresentFingerprinted",row.Outcome);Check.Equal("CurrentFingerprintOnly",row.IdentityBasis);
             Check.Equal(Hash(row.Path!),row.Sha256);Check.Equal(0,row.ExpectedSha256.Count);
         }
         Check.Equal("SkippedInputFailure",result.Checks.Single(x=>x.Name=="ReadonlyResourcePreparation").Outcome);
         Check.True(!JsonSerializer.Serialize(result).Contains("must-never-appear-in-report",StringComparison.Ordinal));Unchanged(root,before);
+        // Edited client and server PVFs are not a fixed cohort. Fingerprints
+        // record current bytes only; absence/empty files remain failures.
+        foreach(string path in new[]{effective.PvfPath,Path.Combine(root,"external Synthetic client/Script.pvf")})
+            File.AppendAllText(path," edited PVF");
+        before=Snapshot(root);var edited=await InputPreflight.CheckAsync(effective);
+        foreach(string name in new[]{"ServerPvf","ClientCompanion:Script.pvf"})
+        {
+            var row=edited.Files.Single(x=>x.Name==name);
+            Check.Equal("PresentFingerprinted",row.Outcome);Check.Equal(0,row.ExpectedSha256.Count);
+            Check.True(row.Sha256!=result.Files.Single(x=>x.Name==name).Sha256);
+        }
+        Unchanged(root,before);
+        foreach(string path in new[]{effective.PvfPath,Path.Combine(root,"external Synthetic client/Script.pvf")})
+            File.WriteAllBytes(path,[]);
+        before=Snapshot(root);var emptyPvfs=await InputPreflight.CheckAsync(effective);
+        foreach(string name in new[]{"ServerPvf","ClientCompanion:Script.pvf"})
+            Check.Equal("EmptyFile",emptyPvfs.Files.Single(x=>x.Name==name).Outcome);
+        Unchanged(root,before);
         File.WriteAllBytes(Path.Combine(root,"external Synthetic client/sk.dat"),[]);before=Snapshot(root);
         var empty=await InputPreflight.CheckAsync(effective);Check.Equal("EmptyFile",empty.Files.Single(x=>x.Name=="ClientCompanion:sk.dat").Outcome);Unchanged(root,before);
     }
@@ -225,8 +243,9 @@ internal static class InputPreflightTests
         var rejected=await InputPreflight.CheckAsync(invalid,Program.ExternalFixtures);
         await File.WriteAllTextAsync(Path.Combine(Program.Work,"actual-private-input-precheck-wrong-probe.json"),JsonSerializer.Serialize(rejected,new JsonSerializerOptions{WriteIndented=true}));
         Check.True(!rejected.Passed);Check.Equal(result.Files.Count,rejected.Files.Count);
-        foreach(string name in new[]{"Client","ClientBase","ClientProxy","Launcher","ServerPvf","ClientProfile","ChannelScript","EvidenceManifest"})
+        foreach(string name in new[]{"Client","ClientBase","ClientProxy","Launcher","ClientProfile","ChannelScript","EvidenceManifest"})
             Check.Equal("Matched",rejected.Files.Single(x=>x.Name==name).Outcome);
+        Check.Equal("PresentFingerprinted",rejected.Files.Single(x=>x.Name=="ServerPvf").Outcome);
         Check.Equal("Failed",rejected.Checks.Single(x=>x.Name=="ReadonlyResourcePreparation").Outcome);
         Check.Equal(nameof(FileNotFoundException),rejected.Checks.Single(x=>x.Name=="ReadonlyResourcePreparation").Error);
         Check.Equal("Passed",rejected.Checks.Single(x=>x.Name=="CompleteOriginalEvidence").Outcome);

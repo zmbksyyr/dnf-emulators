@@ -5,9 +5,14 @@ namespace Serve100.Game;
 public static partial class LocalAssetsRules
 {
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
-        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null)
+        ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null)
     {
+        if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
+            freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
+            freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
         var previous=account.Selected!;
+        if(before.Premium!=next.Premium)throw new InvalidDataException("Activity state changes require their dedicated proof");
         LocalSkillBuilds.Validate(character.Gameplay);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
@@ -17,6 +22,10 @@ public static partial class LocalAssetsRules
         LocalFateExchangeRules.ValidateTransition(account,before,character,next);
         LocalFateRules.ValidateCollectionTransition(account,before,character,next);
         LocalSpecialAssetsRules.ValidateSpecialTransition(previous.Gameplay,character.Gameplay);
+        LocalCashCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAccountCargoRules.ValidateTransition(account,before,character,next);
+        LocalCashAvatarCapacityRules.ValidateTransition(account,before,character,next);
+        LocalCashNameTagRules.ValidateTransition(account,before,character,next);
         if((character with {Level=previous.Level,Stats=previous.Stats,Gameplay=previous.Gameplay,Revision=previous.Revision,Weapon=previous.Weapon,Worn=previous.Worn,State=previous.State})!=previous
             || character.State!=previous.State && character.State!=0
             || character.Level==0 || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1)
@@ -35,7 +44,7 @@ public static partial class LocalAssetsRules
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
-            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null)
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
             if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536
@@ -133,7 +142,7 @@ public static partial class LocalAssetsRules
                 var old=oldInventory.SingleOrDefault(a=>a.InstanceId==target.InstanceId);
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
-                if(target.Count==0 || row is null || row.Location!=0 || row.Slot!=target.Slot
+                if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
                     ||!(LocalSharedMaterialRules.IsShared(row)?LocalSharedMaterialRules.Stack(receipt.Source,row):Frozen(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
@@ -167,8 +176,8 @@ public static partial class LocalAssetsRules
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
             || !LocalOculusGuideBindingRules.Same(actual,planned)
-            || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove)return false;
-        bool shared=before.Cera!=planned.Cera || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+            || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium)return false;
+        bool shared=before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.AccountCargoCapacity!=planned.AccountCargoCapacity
             || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;

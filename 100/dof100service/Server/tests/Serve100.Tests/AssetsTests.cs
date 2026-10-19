@@ -315,7 +315,7 @@ internal static class AssetsTests
             string folder=Path.Combine(Program.Work,"assets-sync-"+(bootstrap?"143":"120"));Directory.CreateDirectory(folder);
             await Seed(Path.Combine(folder,"assets.db"));await using var fixture=await Fixture.Create(folder);
             using var socket=await fixture.Open();var initial=await Enter(socket,bootstrap,repeatLoading:true);
-            Check.Equal((ushort)11,initial.Sequence);Check.Bytes(LocalAssetsPackets.OrdinaryBag(0,0,[]),initial.Body);
+            Check.Equal((ushort)11,initial.Sequence);Check.Bytes(LocalAssetsPackets.OrdinaryBag(0,10,[]),initial.Body);
             var before=fixture.Account;
             await LocalEntryTests.Send(socket,120,[],20);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,20)).Body);
             await LocalEntryTests.Send(socket,143,Convert.FromHexString("002400000001"),21);Check.Bytes([1,0],(await LocalEntryTests.ReadExpected(socket,1,143,21)).Body);

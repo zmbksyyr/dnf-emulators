@@ -26,6 +26,7 @@ internal static class SharedMaterialRulesTests
     {
         yield return("Shared material exact twelve native grants bypass full bag and carrying weight",()=>Run(ExactSlotsAndFullBag));
         yield return("Shared material unsupported templates nonordinary grants and wrong fixed slots reject",()=>Run(Reject));
+        yield return("Shared material legacy metadata merges without rewriting facts and occupied fixed slots reject atomically",()=>Run(LegacyMetadata));
         yield return("Shared material proof requires account revision and exact durable grant receipt replay",()=>Run(RevisionAndReceipt));
         yield return("Shared material imports bag personal account sources preserving first UID complete history and zero-change replay",()=>Run(Import));
         yield return("Shared material import retains locked expiry opaque detail incompatible and overflowing legacy rows",()=>Run(Preserve));
@@ -75,6 +76,29 @@ internal static class SharedMaterialRulesTests
         Check.Equal((ushort)121,normal.Slot);Check.True(!LocalSharedMaterialRules.IsShared(normal));
         var filled=before with {Items=[Item(3033,363,uint.MaxValue)]};
         Check.Throws<InvalidDataException>(()=>LocalAssetMutations.PlanGrant(account,filled,new LocalAssetGrant(valid,1,new(0,0))));Check.Equal(uint.MaxValue,filled.Items.Single().Count);
+    }
+    private static void LegacyMetadata()
+    {
+        foreach(var (id,slot) in NativeSlots)
+        {
+            var original=Item(id,slot,633);var current=original.Template with {WeaponQualification=LocalWeaponQualification.None};
+            var (account,before)=Fixture(original);
+            var planned=LocalAssetMutations.PlanGrant(account,before,new LocalAssetGrant(current,30,new(0,0)));
+            Check.Equal(663U,planned.Items.Single().Count);
+            Check.True(LocalItemRules.Same(original,planned.Items.Single() with {Count=original.Count}));
+            Check.True(LocalSharedMaterialRules.Stack(original,original with {Template=current}));
+            Check.True(LocalSharedMaterialRules.Stack(original with {Template=current},original));
+            foreach(var incompatible in new[]{current with {ResourceHash=new('B',64)},current with {StackLimit=1000},
+                current with {UsableJobs=2},current with {WeaponQualification=new(true,[new(0,12)])}})
+            {
+                Check.True(!LocalSharedMaterialRules.Stack(original,original with {Template=incompatible}));
+                Check.Throws<InvalidDataException>(()=>LocalAssetMutations.PlanGrant(account,before,new LocalAssetGrant(incompatible,30,new(0,0))));
+            }
+            var full=before with {Items=[original with {Count=uint.MaxValue-10}]};
+            Check.Throws<InvalidDataException>(()=>LocalAssetMutations.PlanChange(account,full,[],[new(current,30,new(0,0))],new(Gold:7),new("overflow","input","result")));
+            Check.Equal(uint.MaxValue-10,full.Items.Single().Count);Check.True(full.Receipts.IsEmpty);Check.Equal(0L,full.Gold);
+            Check.True(LocalItemRules.Same(original,before.Items.Single()));
+        }
     }
     private static void RevisionAndReceipt()
     {
@@ -153,8 +177,12 @@ internal static class SharedMaterialRulesTests
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareCreateAsync(account,"ImportRules",new(0,new(ImmutableDictionary<string,long>.Empty),new string('A',64)),1,default)){write.Commit();account=write.Proposed;}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,default)){write.Commit();account=write.Proposed;}
+        // Seed a historical opened cargo before the immutable snapshot is read;
+        // importing materials must not also simulate a free capacity purchase.
+        using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false,ForeignKeys=true}.ToString()))
+        {db.Open();using var seed=db.CreateCommand();seed.CommandText="UPDATE local_entry_accounts SET cargo_capacity=2 WHERE account='local'";seed.ExecuteNonQuery();}
         var before=await store.ReadAssetsAsync(account,default);
-        var legacy=before with {AccountCargoCapacity=2,Items=[WithEncodedHeader(Item(3033,121,3) with {InstanceId=Guid.Empty}),
+        var legacy=before with {Items=[WithEncodedHeader(Item(3033,121,3) with {InstanceId=Guid.Empty}),
             WithEncodedHeader(Item(3033,0,4,2) with {InstanceId=Guid.Empty}),WithEncodedHeader(Item(3033,0,5,12) with {InstanceId=Guid.Empty})]};
         using(var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,legacy,default)){write.Commit();account=write.ProposedAccount;before=write.ProposedAssets;}
         var first=before.Items.Single(r=>r.Location==0);var imported=LocalSharedMaterialRules.Import(account,before);

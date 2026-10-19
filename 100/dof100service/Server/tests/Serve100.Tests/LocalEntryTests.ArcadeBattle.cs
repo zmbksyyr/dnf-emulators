@@ -39,6 +39,15 @@ internal static partial class LocalEntryTests
         new(phase,opponent,total,round,phase==0?0U:500U,0,phase!=0 && won,123,456);
     private static async Task ArcadeBarrier(Socket client,ushort sequence)
     {await Send(client,1715,new byte[17],sequence);await ReadExpected(client,1,1715,sequence);}
+    internal static async Task ReadArcadeLobby(Socket client,ushort sequence,ushort character)
+    {
+        byte[] area=Convert.FromHexString("00000A0000000426022C010500");
+        byte[] town=Convert.FromHexString("0A040100000026022C010500");
+        BinaryPrimitives.WriteUInt16LittleEndian(area,character);
+        BinaryPrimitives.WriteUInt16LittleEndian(town.AsSpan(4),character);
+        Check.Bytes(area,(await ReadExpected(client,0,23,sequence)).Body);
+        Check.Bytes(town,(await ReadExpected(client,0,24,sequence)).Body);
+    }
     private static async Task NavigateArcade(Socket client,byte fromArea,ushort sequence)
     {
         byte[] navigation=Convert.FromHexString("0A0000000426022C01050A00000000000000000000");
@@ -123,12 +132,14 @@ internal static partial class LocalEntryTests
             Check.Bytes(wait,(await ReadExpected(client,0,42,sequence)).Body);
             Check.Bytes(leave,(await ReadExpected(client,0,43,sequence)).Body);
             Check.Bytes(removed,(await ReadExpected(client,0,42,sequence)).Body);
+            await ReadArcadeLobby(client,sequence,id);
             await ArcadeBarrier(client,++sequence);Check.True(owner.Snapshot.Get<LocalArcadeState>()!.Closed);
             // A repeated leave must not reinitialize an already deleted room.
             var closed=owner.Snapshot.Get<LocalArcadeState>();
             await Send(client,52,[0,254],++sequence);
             Check.Bytes(leave,(await ReadExpected(client,0,43,sequence)).Body);
             Check.Bytes(removed,(await ReadExpected(client,0,42,sequence)).Body);
+            await ReadArcadeLobby(client,sequence,id);
             await ArcadeBarrier(client,++sequence);Check.True(ReferenceEquals(closed,owner.Snapshot.Get<LocalArcadeState>()));
             Check.True(ReferenceEquals(account,owner.Snapshot.Get<LocalAccountSnapshot>()));
             Check.Equal(rows,DatabaseRows(f.Database));Check.Equal(writes,observed.PreparedWrites);sequence++;

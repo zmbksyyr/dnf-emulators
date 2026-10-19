@@ -199,11 +199,18 @@ internal static class ProtocolTests
         Check.Bytes([0,0],p.Body);var view=LauncherCompatibility.ReceiveView(p);Check.Bytes([1,0],view.Body);Check.Equal((byte)1,LauncherCompatibility.WireResult(p).Result);Check.Bytes([0,0],p.Body);
         p=PacketCodec.Decode(Sample("retry_pcap0224_S2C_op356.bin"),TransportKind.Game,PacketDirection.ServerToClient);
         Check.Equal((ushort)342,LauncherCompatibility.ReceiveView(p).NativeOpcode);Check.Equal((ushort)356,p.Opcode);
-        foreach(var map in new[]{(1,692,684),(0,358,344),(0,359,345),(0,376,362),(0,1378,1370)})
+        foreach(var map in new[]{(1,692,684),(0,358,344),(0,359,345),(0,1378,1370)})
         {
             p=PacketCodec.Decode(Sample($"public_S2C_class{map.Item1}_op{map.Item2}.bin"),TransportKind.Game,PacketDirection.ServerToClient);
             Check.Equal((ushort)map.Item3,LauncherCompatibility.ReceiveView(p).NativeOpcode);Check.Equal((ushort)map.Item2,p.Opcode);
         }
+        // The old mapping-only fixture has no three-byte scene-index body.
+        // Native376 is a different notification and must retain its opcode.
+        p=PacketCodec.Decode(Sample("public_S2C_class0_op376.bin"),TransportKind.Game,PacketDirection.ServerToClient);
+        Check.Equal((ushort)376,LauncherCompatibility.ReceiveView(p).NativeOpcode);
+        p=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,376,1,[0,0,0]),TransportKind.Game,PacketDirection.ServerToClient);
+        Check.Equal((ushort)362,LauncherCompatibility.ReceiveView(p).NativeOpcode);
+        Check.Bytes([0,0,0],LauncherCompatibility.ReceiveView(p).Body);
         p=PacketCodec.Decode(Sample("public_S2C_class1_op356.bin"),TransportKind.Game,PacketDirection.ServerToClient);
         Check.Equal((ushort)356,LauncherCompatibility.ReceiveView(p).NativeOpcode);
         p=PacketCodec.Decode(Sample("retry_pcap0778_S2C_op27.bin"),TransportKind.Game,PacketDirection.ServerToClient);

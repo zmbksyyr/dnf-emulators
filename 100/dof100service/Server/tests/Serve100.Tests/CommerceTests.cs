@@ -18,6 +18,7 @@ internal static partial class CommerceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in DisassemblyMaterialTests.Cases())yield return test;
+        foreach(var test in CashGiftCatalogTests.Cases())yield return test;
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
         yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
@@ -78,7 +79,7 @@ internal static partial class CommerceTests
         Check.Equal(25,LocalCommercePackets.Claimed([(mail.Ids[0],2)]).Length);Check.Equal(15,LocalCommercePackets.MailChanged(mail.Ids,2).Length);
     }
     internal static LocalCommerceCatalog FixtureCatalog(string shopSuffix="",string priceSuffix="",string cashSuffix="",bool equipment=false,string equipmentSuffix="",string disassemblySuffix="",string? recoveryRows=null,bool cashServices=false,bool saintPackage=false,
-        Action<Dictionary<string,string>,Dictionary<string,IReadOnlyDictionary<long,string>>>? change=null)
+        Action<Dictionary<string,string>,Dictionary<string,IReadOnlyDictionary<long,string>>>? change=null,bool prepare=true)
     {
         var texts=new Dictionary<string,string>
         {
@@ -90,7 +91,8 @@ internal static partial class CommerceTests
             ["equipment/pricetable.tbl"]="[rate]\n200\n",
             ["etc/disjoint.etc"]="",
             ["etc/(r)cerashop.etc"]="[recoveryitem]\n"+(recoveryRows??"99 10 3 0 0 7 `ordinary` 0 0")+"\n[/recoveryitem]\n"+cashSuffix,
-            ["etc/chn_cerashop_multibonus.etc"]=""
+            ["etc/chn_cerashop_multibonus.etc"]="",
+            ["etc/chn_coupon.etc"]=""
         };
         var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
         { ["town"]=new Dictionary<long,string>{{38,"town/local.twn"}},["npc"]=new Dictionary<long,string>{{1,"npc/local.npc"}},
@@ -141,7 +143,7 @@ internal static partial class CommerceTests
             texts["etc/disjoint.etc"]="[cube creation const]\n100 2 2 2 2 2 2 2 2\n[cube index]\n`[no element]` 10\n[/cube index]\n[additional result]\n0 0 0 0 0 0 0 0\n[additional result const]\n0 0 0 0 0 0 0 0\n[additional result expand]\n0 0 0 0 0 0 0 0\n[additional result expand const]\n0 0 0 0 0 0 0 0\n"+disassemblySuffix;
         }
         change?.Invoke(texts,indices);
-        var catalog=LocalCommerceCatalog.Parse(texts.ToDictionary(p=>p.Key,p=>p.Value.Replace("\n","\r\r\n")),indices);catalog.Prepare();return catalog;
+        var catalog=LocalCommerceCatalog.Parse(texts.ToDictionary(p=>p.Key,p=>p.Value.Replace("\n","\r\r\n")),indices);if(prepare)catalog.Prepare();return catalog;
     }
     private static void Catalog()
     {

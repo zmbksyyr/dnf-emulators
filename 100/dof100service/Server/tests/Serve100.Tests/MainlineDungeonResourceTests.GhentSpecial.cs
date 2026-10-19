@@ -26,7 +26,8 @@ internal static partial class MainlineDungeonResourceTests
             foreach(var monster in room.Monsters.Where(row=>row.Type<3&&!row.Dummy&&row.AiScriptIndex is null))
             {
                 bool bossRoom=room.X==definition.BossX&&room.Y==definition.BossY;
-                Check.Equal(!bossRoom,LocalDungeonCombatRules.AllowsUnattributedDeath(run,room,monster,unowned));
+                Check.Equal(!bossRoom,!bossRoom&&LocalDungeonCombatRules.IsUnattributedDeath(unowned,monster)
+                    &&LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,unowned));
                 if(!bossRoom)ordinary++;
             }
             Check.True(ordinary>0);
