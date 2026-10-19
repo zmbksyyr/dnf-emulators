@@ -130,6 +130,14 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 9张Oculus卡片精确核对ID、卡片索引、`material expert job` subtype1、个人专业材料栏233～288及`trade limit 1 [account]`元数据；只准入新取得、未交易实例，不执行卡片附魔或升级。已知卡片拒绝后不能经通用礼盒fallback改成其他类型重新准入。普通DGN的gold-card标志为0，目录不接入普通惊喜付费牌。
 
+## 免费翻牌超时
+
+共用结算owner在首次合法C70布局请求后开始4秒单调计时，洞察必须已收到原生剧情关闭请求并冻结C46结果。重复C70不延长计时；Boss死亡、剧情播放及此前的战斗时间不计入选牌期限。适用于根特皇宫、记忆之地、无底坑道、痛苦地下室、暗黑神殿和洞察的共用结算，赛事仍使用独立owner。
+
+已有连接时钟提交带run和起始时间的内部命令，经同一GameSession队列、owner／epoch／角色复验和现有免费牌事务领取冻结奖励，再投影原生ACK71、背包与特殊奖励次数。手动先领、重复时钟、旧run、旧owner均不重复发奖；不自动购买付费牌或返回城镇。洞察周奖励耗尽仍揭示空免费牌，不新增资产收据。确认回滚保留原资格，时钟不无限重试失败写入；未知COMMIT继续停止owner并冷读实际结果。
+
+4秒选择窗口与匹配客户端原生phase4计数一致（RVA04D32391..04D323C7、04D4384A..04D438A2），服务端主动超时领取是本服补全的单人策略，不宣称已取得商业服务端原码。原生计数显示、自动揭牌及后续按钮的本轮客户端行为仍需用户实际验收；静态代码和发送成功不代替UI观察。
+
 ## 根特每日特殊翻牌
 
 [LocalGhentSpecialRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentSpecialRewardCatalog.cs)在启动前读取本地只读PVF的`etc/dungeonspecialreward.etc`、四个材料/智能容器及`smartdroptable.etc`、`smartdropjob.etc`，冻结两种难度的普通日常kind0奖励。当前资源每日每角色6次，重置沿既有UTC+8 06:00日界；这是特殊奖励上限，次数用完仍可依疲劳和任务资格正常入场。特权kind4、周常kind2、组队kind1与账号额外权益尚未接入。

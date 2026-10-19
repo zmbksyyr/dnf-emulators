@@ -471,7 +471,11 @@ internal static partial class OculusPartyTests
             _sessions.Enqueue(owner);return owner;
         }
         private sealed class FixtureClock(Fixture fixture):TimeProvider
-        {public override DateTimeOffset GetUtcNow()=>fixture.Clock;}
+        {
+            public override DateTimeOffset GetUtcNow()=>fixture.Clock;
+            public override long TimestampFrequency=>fixture.MonotonicClock.TimestampFrequency;
+            public override long GetTimestamp()=>fixture.MonotonicClock.GetTimestamp();
+        }
         public async Task<GameSession> EnterOwner(LocalChannelKind kind=LocalChannelKind.Oculus,byte slot=0)
         {
             var owner=NewOwner();await Entry(owner,new LocalLoginCommand(kind),LocalEntryStatus.LoggedIn);

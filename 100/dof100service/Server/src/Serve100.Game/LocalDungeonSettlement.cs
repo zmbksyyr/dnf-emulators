@@ -16,6 +16,7 @@ public sealed record LocalDungeonSettlementState(Guid Owner,long Epoch,ushort Ch
     public bool PaidCardRevealed { get; init; }
     public bool TournamentExit {get;init;}
     public bool OculusMovieCompleted {get;init;}
+    public long? FreeCardOpenedAt {get;init;}
     public bool Current(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
         && CharacterId==account.Selected?.Id && RunId==run.RunId && run.Current(account);
     public bool Exited(LocalAccountSnapshot account,LocalDungeonState run)=>Owner==account.OwnerGuid && Epoch==account.Epoch
@@ -41,9 +42,10 @@ public sealed record LocalOculusMovieCompletedCommand : SessionCommand;
 public sealed record LocalDungeonCardScrollCommand : SessionCommand;
 public sealed record LocalDungeonCardLayoutCommand : SessionCommand;
 public sealed record LocalDungeonFreeCardCommand(byte Member=0,bool Automatic=false,ImmutableArray<byte> CompleteBody=default) : SessionCommand;
+public sealed record LocalDungeonCardTimeoutCommand(Guid RunId,long OpenedAt) : SessionCommand;
 public sealed record LocalDungeonPaidCardCommand(byte Member,ImmutableArray<byte> CompleteBody) : SessionCommand;
 public sealed record LocalDungeonSettlementExitCommand(byte Action,byte Option,ImmutableArray<byte> CompleteBody) : SessionCommand;
-public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay }
+public enum LocalDungeonSettlementStatus { Entered,EntryReplay,Completed,ResultReplay,Scroll,Layout,FreeCard,EmptyPaidCard,ChoicePreview,Exited,ExitReplay,Rejected,LeaseLost,PersistenceFailure,ObjectConfirmed,PendingConfirmation,ConfirmationSkipped,PaidCard,ExitConfirmed,MovieCompleted,MovieReplay,CardTimeoutSkipped }
 public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     uint Dungeon,byte Maze,uint BossMap,ushort BossActor,string ResourceHash,uint ElapsedMilliseconds,
     ImmutableArray<uint> MonsterExperienceTotals,string Body)
@@ -97,6 +99,14 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
 
 public static class LocalDungeonSettlementRules
 {
+    // The matched native phase4 displays four seconds (04D32391..04D323C7).
+    // The local single-player server owns timeout selection; this clock starts
+    // at the first C70, after Oculus movie completion, never at boss death.
+    public static readonly TimeSpan FreeCardSelectionTime=TimeSpan.FromSeconds(4);
+    public static bool CardTimeoutDue(LocalDungeonSettlementState? state,LocalDungeonState? run,TimeProvider time)
+        =>state is {ResultSent:true,LayoutSent:true,EmptyCardRevealed:false,ExitOption:null,FreeCardOpenedAt:{} opened}
+            && run is {DungeonCleared:true,Phase:LocalDungeonPhase.Ready} && state.RunId==run.RunId
+            && time.GetTimestamp()>=opened && time.GetElapsedTime(opened,time.GetTimestamp())>=FreeCardSelectionTime;
     public const string Version="local100-settlement-v1-no-generated-card-awards";
     public static string EntryKey(LocalDungeonState run)=>$"dungeon-settlement:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}:entry";
     public static string ResultKey(LocalDungeonState run)=>$"dungeon-settlement:v1:{run.Owner:N}:{run.Epoch}:{run.CharacterId}:{run.RunId:N}:result";
@@ -402,7 +412,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             ||draft.Qualification.RunId!=run.RunId||party?.Phase!=LocalOculusPhase.Cleared
             ||old?.Current(account,run)==true&&old.ResultSent))_pendingReward=null;
         bool tryPending=command is LocalDungeonTryConfirmPendingCommand;
-        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
+        if(command is not (LocalDungeonBossConfirmationCommand or LocalDungeonTryConfirmPendingCommand or LocalOculusMovieCompletedCommand or LocalDungeonPlayResultCommand or LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand or LocalDungeonFreeCardCommand or LocalDungeonCardTimeoutCommand or LocalDungeonPaidCardCommand or LocalDungeonSettlementExitCommand))
         {
             // The native retry path sends a real15 then16 for the old dungeon.
             // Keep the completed target until a fresh run or explicit ordinary selector replaces it.
@@ -415,6 +425,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(account is null)throw new LocalEntryLeaseException();
         CommandEffect Fail(LocalDungeonSettlementStatus status,string reason)=>new("LocalDungeonSettlement",
             new LocalDungeonSettlementOutcome(status,account,run,old,Reason:reason));
+        if(command is LocalDungeonCardTimeoutCommand timeout
+            && (old?.Current(account,run)!=true || !LocalEntryRules.Owns(account,context.SessionId)
+                || timeout.RunId!=run.RunId || timeout.OpenedAt!=old.FreeCardOpenedAt
+                || !LocalDungeonSettlementRules.CardTimeoutDue(old,run,_time)))
+            return Fail(LocalDungeonSettlementStatus.CardTimeoutSkipped,"Card timer is not due for this current unclaimed run");
         try
         {
             if(run.Definition?.Tournament is not null)
@@ -567,10 +582,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         || LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                     if(command is LocalDungeonFreeCardCommand card)
                         return await ClaimAsync(card,account,assets,run,state,result,token);
+                    if(command is LocalDungeonCardTimeoutCommand)
+                        return await ClaimAsync(new(0,true,[0]),account,assets,run,state,result,token);
                     if(command is LocalDungeonPaidCardCommand paid)
                         return await ClaimPaidAsync(paid,account,assets,run,state,result,token);
                     state=state with {ResultSent=true,LayoutSent=state.LayoutSent || command is LocalDungeonCardLayoutCommand,
-                        EmptyCardRevealed=state.EmptyCardRevealed};
+                        EmptyCardRevealed=state.EmptyCardRevealed,
+                        FreeCardOpenedAt=command is LocalDungeonCardLayoutCommand ? state.FreeCardOpenedAt??_time.GetTimestamp():state.FreeCardOpenedAt};
                     return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(command is LocalDungeonCardLayoutCommand?LocalDungeonSettlementStatus.Layout:LocalDungeonSettlementStatus.Scroll,
                         account,run,state,assets,result,true));
                 }

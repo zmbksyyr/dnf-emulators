@@ -48,10 +48,28 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&LocalOculusRitualRules.Progress(ritual,_time.GetTimestamp())!=party.PrayerProgress;
                 bool countdownDue=oculus is not null&&party is {Phase:LocalOculusPhase.Starting}
                     &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
-                if(run?.Death is null&&!ritualDue&&!countdownDue)continue;
+                var card=snapshot.Get<LocalDungeonSettlementState>();
+                bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
+                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
+                    if(cardDue)
+                    {
+                        var result=await context.Session.SubmitAsync(new LocalDungeonCardTimeoutCommand(card!.RunId,card.FreeCardOpenedAt!.Value),token);
+                        if(result.Outcome is not LocalDungeonSettlementOutcome outcome)
+                            throw new ProtocolException("Card timer has no current settlement owner");
+                        if(outcome.Result==LocalDungeonSettlementStatus.FreeCard)
+                        {
+                            await LocalDungeonSettlementModule.ProjectFreeCardAsync(outcome,context,0,token);
+                            uint dungeon=outcome.Run.Definition?.Id??0;
+                            if(LocalDungeonSpecialRewardRules.Supported(dungeon)||LocalOculusRewardRules.Supported(dungeon))
+                                await LocalDungeonSpecialRewardsModule.ProjectAsync(context,0,token,dungeon);
+                            await context.RecordResultAsync("LocalDungeonSettlementAutomaticFreeCard",$"run={outcome.Run.RunId}; UI=NOT_OBSERVED");
+                        }
+                        else if(outcome.Result!=LocalDungeonSettlementStatus.CardTimeoutSkipped)
+                            throw new ProtocolException("Card timer stopped: "+outcome.Result+"; "+outcome.Reason);
+                    }
                     if(ritualDue||countdownDue)
                     {
                         var tick=await context.Session.SubmitAsync(new LocalOculusClockCommand(party!.PartyId),token);

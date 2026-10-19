@@ -40,6 +40,33 @@ public static class LocalDungeonSettlementModule
         }
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
+    internal static async ValueTask ProjectFreeCardAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
+        ushort sequence,CancellationToken token)
+    {
+        await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
+            ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
+            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
+        if(outcome.Receipt?.FreeCardReward is not null||outcome.Receipt?.OculusReward is {Ordinal:>0})
+        {
+            var freeAssets=outcome.Assets??throw new ProtocolException("Free-card reply omitted its committed assets");
+            if(!LocalDungeonSettlementRules.HasFreeCardClaim(freeAssets,outcome.Run,outcome.Receipt))
+                throw new ProtocolException("Free-card reply has no committed entitlement");
+            var freeIds=freeAssets.Receipts[LocalDungeonSettlementRules.FreeCardKey(outcome.Run)].Grants.Select(row=>row.InstanceId).ToHashSet();
+            var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
+                .Select(LocalAssetsModule.ItemView).ToArray();
+            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
+            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
+                await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
+            if(outcome.Receipt.SpecialReward is {} special)
+                await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
+                    $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
+        }
+        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+        ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
+        static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
+            =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
+                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+    }
     private sealed class Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -120,25 +147,7 @@ public static class LocalDungeonSettlementModule
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
                     case LocalDungeonSettlementStatus.FreeCard:
-                        await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
-                            ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
-                            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
-                        if(outcome.Receipt?.FreeCardReward is not null||outcome.Receipt?.OculusReward is {Ordinal:>0})
-                        {
-                            var freeAssets=outcome.Assets??throw new ProtocolException("Free-card reply omitted its committed assets");
-                            if(!LocalDungeonSettlementRules.HasFreeCardClaim(freeAssets,outcome.Run,outcome.Receipt))
-                                throw new ProtocolException("Free-card reply has no committed entitlement");
-                            var freeIds=freeAssets.Receipts[LocalDungeonSettlementRules.FreeCardKey(outcome.Run)].Grants.Select(row=>row.InstanceId).ToHashSet();
-                            var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
-                                .Select(LocalAssetsModule.ItemView).ToArray();
-                            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
-                            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
-                                await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
-                            if(outcome.Receipt.SpecialReward is {} special)
-                                await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
-                                    $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
-                        }
-                        break;
+                        await ProjectFreeCardAsync(outcome,context,packet.Sequence,token);break;
                     case LocalDungeonSettlementStatus.EmptyPaidCard:
                         await Reply(71,LocalDungeonSettlementPackets.EmptyPaidCard(outcome.Settlement!.EmptyCardRevealed));break;
                     case LocalDungeonSettlementStatus.PaidCard:

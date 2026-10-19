@@ -15,6 +15,7 @@ internal static partial class OculusSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Oculus card timeout starts after movie and layout and reveals eligible or exhausted shared cards once",CardTimeout);
         yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
