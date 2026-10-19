@@ -96,7 +96,7 @@ internal static partial class SqliteSchemaMigrations
                     counter_id INTEGER PRIMARY KEY REFERENCES test_counter_state(id),total_applied INTEGER NOT NULL,
                     operations INTEGER NOT NULL,last_value INTEGER NOT NULL,last_revision INTEGER NOT NULL);
                 """)]),
-        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases"],
+        new(NextSchemaModule.LocalEntry, "local-entry", ["local_entry_accounts", "local_entry_characters", "local_equipped_weapons", "local_weapon_assets", "local_item_assets", "local_asset_sequences", "local_shared_material_assets", "local_cash_purchases", "local_fate_exchange_purchases", "local_account_premium", "local_name_reservations", "local_account_character_services", "local_account_battle_pass"],
             [Sql(1, "创建本地账号和角色", LocalBaseSql),
              Sql(2, "增加完整房间返回点", string.Join('\n', ReturnFields.Select(field =>
                  $"ALTER TABLE local_entry_characters ADD COLUMN {field} INTEGER NULL CHECK({field} BETWEEN 0 AND {(field == "return_direction" ? 7 : 65535)});"))),
@@ -141,7 +141,27 @@ internal static partial class SqliteSchemaMigrations
              new(14, "保存完整角色金库容量与武器槽位", UpgradePersonalCargoAsync),
              new(15, "保留旧装扮栏容量并记录原生扩展格数", UpgradeAvatarCapacityAsync),
              new(16, "修正宠物栏分区并保留旧宠物装备身份", UpgradePetBagAsync),
-             new(17, "接入宠物消耗品容器并迁移已确认旧用品", UpgradePetConsumablesAsync)])
+             new(17, "接入宠物消耗品容器并迁移已确认旧用品", UpgradePetConsumablesAsync),
+             Sql(18, "保存账号霸王契约截止时间", """
+                CREATE TABLE local_account_premium (
+                    account TEXT NOT NULL REFERENCES local_entry_accounts(account),
+                    premium_type INTEGER NOT NULL CHECK(premium_type=22),
+                    expires_at INTEGER NOT NULL CHECK(expires_at BETWEEN 1 AND 253402300799),
+                    PRIMARY KEY(account,premium_type));
+                """),
+             new(19, "保存账号达人契约截止时间", UpgradeSkillMasterPremiumAsync),
+             Sql(20, "保存更名旧名保留期限", """
+                CREATE TABLE local_name_reservations (
+                    name_key TEXT PRIMARY KEY,
+                    character_id INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL CHECK(expires_at>0));
+                """),
+             new(21, "保存账号角色服务的八槽期限", UpgradeCharacterServicesAsync),
+             Sql(22,"保存账号探险记资格与领奖状态","""
+                CREATE TABLE local_account_battle_pass (
+                    account TEXT PRIMARY KEY REFERENCES local_entry_accounts(account),
+                    state_json TEXT NOT NULL CHECK(json_valid(state_json)));
+                """)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

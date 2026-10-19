@@ -54,6 +54,7 @@ public sealed record LocalAccountSnapshot(string Account, Guid OwnerGuid, long E
     LocalSceneTransition? LastSceneTransition=null, long AssetRevision=0) : IModuleState
 {
     public const string LocalAccount="local";
+    public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public LocalFateExchangeState Exchange { get; init; } = LocalFateExchangeState.Empty;
     public ImmutableArray<byte> GameOptions { get; init; } = [];
     public static LocalAccountSnapshot Empty(Guid owner)=>new(LocalAccount,owner,0,LocalEntryPhase.Exited,[],null);
@@ -177,7 +178,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(!LocalEntryRules.CanRejectEmptyRosterProbe(before))return Result(LocalEntryStatus.InvalidPhase);
                     return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.EmptyRosterProbeRejected,before with {EmptyRosterProbe=false},ApplyState:true));
                 case LocalAccountInfoCommand:
-                    if(before.Cera!=current.Cera || before.AssetRevision!=current.AssetRevision
+                    if(before.Cera!=current.Cera || before.AssetRevision!=current.AssetRevision || before.Premium!=current.Premium
                         || !LocalFateExchangeRules.Same(before.Exchange,current.Exchange))return Result(LocalEntryStatus.LeaseLost);
                     return Result(LocalEntryStatus.AccountInfo);
                 case LocalHeartbeatCommand:return Result(LocalEntryStatus.Heartbeat);
