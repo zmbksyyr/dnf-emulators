@@ -108,6 +108,24 @@ internal static class Program
         internal readonly List<FileStream> Streams = [];
         public void Dispose() { foreach (var stream in Streams) stream.Dispose(); }
     }
+    internal static FileStream OpenPinnedLauncher(string path) => OpenPinnedFile(Absolute(path), LauncherHash, "固定代理启动器");
+
+    private static FileStream OpenPinnedFile(string path, string expected, string name)
+    {
+        // Retain the read-only handle on success so Windows rejects writes,
+        // deletion and replacement until ownership monitoring ends.
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
+        try
+        {
+            string actual = Convert.ToHexString(SHA256.HashData(file));
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                throw new InvalidDataException($"{name} SHA256 不匹配，拒绝运行。期望={expected} 实际={actual}");
+            Log($"PIN_OK name={name} sha256={actual} path={path}");
+            return file;
+        }
+        catch { file.Dispose(); throw; }
+    }
+
     private static PinnedFiles VerifyPins(Options options)
     {
         if (!Directory.Exists(options.Client)) throw new DirectoryNotFoundException("客户端目录不存在：" + options.Client);
@@ -121,16 +139,9 @@ internal static class Program
         var pins = new PinnedFiles();
         try
         {
-            foreach (var pin in new[] { (Path: options.Delegate, Hash: LauncherHash, Name: "固定代理启动器"), (Path: Path.Combine(options.Client, "DNF.exe"), Hash: ClientHash, Name: "DNF.exe"), (Path: Path.Combine(options.Client, "fmodex64.dll"), Hash: MusicAbsolutePathCompatibility.ModuleSha256, Name: "fmodex64.dll") })
-            {
-                // Keep these read-only handles until ownership monitoring ends:
-                // Windows rejects writes, delete or replacement while pinned.
-                var file = new FileStream(pin.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
-                pins.Streams.Add(file);
-                string actual = Convert.ToHexString(SHA256.HashData(file));
-                if (!string.Equals(actual, pin.Hash, StringComparison.Ordinal)) throw new InvalidDataException($"{pin.Name} SHA256 不匹配，拒绝运行。期望={pin.Hash} 实际={actual}");
-                Log($"PIN_OK name={pin.Name} sha256={actual} path={pin.Path}");
-            }
+            pins.Streams.Add(OpenPinnedLauncher(options.Delegate));
+            foreach (var pin in new[] { (Path: Path.Combine(options.Client, "DNF.exe"), Hash: ClientHash, Name: "DNF.exe"), (Path: Path.Combine(options.Client, "fmodex64.dll"), Hash: MusicAbsolutePathCompatibility.ModuleSha256, Name: "fmodex64.dll") })
+                pins.Streams.Add(OpenPinnedFile(pin.Path, pin.Hash, pin.Name));
             return pins;
         }
         catch { pins.Dispose(); throw; }
