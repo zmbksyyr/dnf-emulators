@@ -48,6 +48,18 @@ public static class LocalInventoryDiscardPackets
     public static byte[] Accepted(IReadOnlyList<LocalDiscardRow> rows)
     {
         if(rows.Count is <1 or >64 || rows.Any(r=>r.Action!=1 || r.Count==0))throw new ProtocolException("Invalid committed discard projection");
+        return AcceptedRows(rows);
+    }
+    // IRDCharacter::useSkill uses the same RETURN consumer with operation2.
+    // Keep ordinary discard's whitelist independent of this committed cost path.
+    public static byte[] SkillMaterialAccepted(IReadOnlyList<LocalDiscardRow> rows)
+    {
+        if(rows.Count!=1||rows[0] is not {Action:2,Slot:367,Template:3037,Count:>0 and <=int.MaxValue})
+            throw new ProtocolException("Invalid committed colorless skill cost projection");
+        return AcceptedRows(rows);
+    }
+    private static byte[] AcceptedRows(IReadOnlyList<LocalDiscardRow> rows)
+    {
         var message=new List<byte>{8,0};
         foreach(var row in rows)
         {

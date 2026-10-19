@@ -57,6 +57,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMaterialConsumeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalSkillMaterialConsumePlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Skill material consumption requires its dedicated atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
         =>throw new NotSupportedException("Battle Pass combat progress requires the same death transaction and frozen run proof");
