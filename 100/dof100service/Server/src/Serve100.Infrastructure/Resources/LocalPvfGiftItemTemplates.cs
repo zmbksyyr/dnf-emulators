@@ -7,7 +7,8 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Acquisition of intact ordinary gift items; resource use effects are not executed here.</summary>
 public static class LocalPvfGiftItemTemplates
 {
-    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null)
+    public static LocalItemTemplate Parse(uint id,bool equipment,string definition,string hash,IReadOnlyList<LocalItemRequirementToken>? tokens=null,
+        bool battlePassSource=false)
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
@@ -16,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
+        bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         if(questTicket)LocalQuestTicketResources.Parse(id,definition,hash);
         bool calendar=script.Fields.Any(f=>Regex.IsMatch(f.Name,@"(?i)daily delete|weekly delete|monthly delete"));
         string attach=script.Section("attach type");bool sealedItem=attach=="`[sealing]`" || equipment && attach=="`[sealing trade]`";
@@ -38,6 +40,11 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        // These intact ordinary reward sources occur in the Battle Pass reward table.
+        // Their use effects remain outside this acquisition path.
+        bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
+        bool keyedRandomBox=!equipment&&battlePassSource&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
+        bool ancientLuckyBox=!equipment&&battlePassSource&&stackableType=="`[lucky box]` 1"&&script.Section("action type")=="`[ancient hero lucky box]`";
         var couponMatch=Regex.Match(stackableType,@"^`\[coupon\]`\s+([1-9]\d*)\s+0$");
         bool couponSource=couponMatch.Success&&int.TryParse(couponMatch.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out _);
         // Native kind9 uses the ordinary stackable constructor (039E8050 ->03B038E0).
@@ -99,16 +106,22 @@ public static class LocalPvfGiftItemTemplates
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
-                && !creatureConsumable
+                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
+                && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
                 "creature" when creatureConsumable=>"waste",
+                "upgradable legacy" when lotterySource=>"waste",
+                "random upgradable legacy" when keyedRandomBox=>"waste",
+                "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
+                "legacy" when passReward=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
                 "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"

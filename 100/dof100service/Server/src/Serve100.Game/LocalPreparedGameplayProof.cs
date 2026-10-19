@@ -7,6 +7,7 @@ internal static class LocalPreparedGameplayProof
     public static void Validate(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot planned)
     {
+        planned=LocalBattlePassGameplayProgress.Normalize(write,account,before,character,planned);
         var assets=write.ProposedAssets;var next=write.ProposedAccount;
         LocalAssetsRules.Validate(assets,next);
         if(assets.Revision==before.Revision)

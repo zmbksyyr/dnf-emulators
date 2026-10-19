@@ -75,9 +75,26 @@ public static class LocalFatePackets
     // MatchedAF044: event manager37B64F0 registers N108 at37B65EF,
     // callback37B6B50 calls event rows37BCE50 then extras37BBD60.
     // Empty DSTRs and HasDetail0 still insert the event identity in the
-    // event map37BD640..37BD779; no UI detail or synthetic event times.
-    public static byte[] EventVisibility108()=>new PacketWriter(18).U16(1).U16(EventId).U32(0)
-        .U32(0).U32(0).U8(0).U8(0).Bytes();
+    // event map37BD640..37BD779. Battle Pass timing is a separate verified extra.
+    public static byte[] EventVisibility108()=>EventVisibility108(new ushort[]{EventId});
+    public static byte[] EventVisibility108(IReadOnlyList<ushort> activeEvents,uint? battlePassEndsAt=null)
+    {
+        if(activeEvents.Count is <1 or >2 || activeEvents.Distinct().Count()!=activeEvents.Count
+            || activeEvents.Any(id=>id is not (EventId or 2520)))
+            throw new ProtocolException("Only verified Destiny2 and BattlePass visibility entries are registered");
+        // AF044 037BCECF reads U16 count, 037BCF30 repeats the event row.
+        // 00669E70 checks event2520 before opening BattlePass. Visibility alone
+        // supplies no account entitlement. Extras belong after the entire list.
+        var writer=new PacketWriter(3+15*activeEvents.Count+(battlePassEndsAt.HasValue?50:0)).U16(checked((ushort)activeEvents.Count));
+        foreach(ushort id in activeEvents)writer.U16(id).U32(0).U32(0).U32(0).U8(0);
+        if(battlePassEndsAt is null)return writer.U8(0).Bytes();
+        if(!activeEvents.Contains((ushort)2520)||battlePassEndsAt is 0 or >int.MaxValue)
+            throw new ProtocolException("Battle Pass end date requires its active event and native signed Unix seconds");
+        // AF044 037BBF25..F96: U16 event + twelve U32; 037BCCC5 passes
+        // the first two words to D11EA0 (absolute end, social refresh marker).
+        // Only event2520 is populated; other opaque event-specific words retain zero defaults.
+        return writer.U8(1).U16(2520).U32(battlePassEndsAt.Value).Raw(new byte[44]).Bytes();
+    }
     // MatchedAF044 sender3B28BE0 sets both scalar presences. Only when
     // dynamic field2 is zero and there are no entries does it emit this
     // canonical nine-byte body. State0/1 is the existing local policy;

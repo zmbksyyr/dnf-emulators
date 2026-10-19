@@ -22,6 +22,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Gold { get; init; }
     public long Coin { get; init; }
     public long Cera { get; init; }
+    public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public long AccountRevision { get; init; }
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
@@ -48,6 +49,7 @@ public sealed record LocalAssetsReadCommand : SessionCommand;
 public sealed record LocalAssetsMoveCommand(LocalAssetMove Move) : SessionCommand;
 public interface IPreparedLocalAssetsWrite : IDisposable
 {
+    LocalBattlePassGameplayProgress? BattlePassProgress=>null;
     LocalAccountSnapshot ProposedAccount { get; }
     LocalAssetsSnapshot ProposedAssets { get; }
     // LocalEntryPersistenceException means a proved rollback; every uncertain commit must retain its original exception.
@@ -55,6 +57,23 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass combat progress requires the same death transaction and frozen run proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassMissionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalBattlePassMissionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass missions require a frozen account transaction proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassClaimAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalBattlePassPlan plan,ILocalItemTemplates templates,CancellationToken token)
+        =>throw new NotSupportedException("Battle Pass requires its complete account and reward proof");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePremiumCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,
+        ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,CancellationToken token)
+        =>throw new NotSupportedException("Premium cart requires its complete atomic commerce implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePremiumAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("Premium requires its dedicated account transaction");
+
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
@@ -97,6 +116,8 @@ public static partial class LocalAssetsRules
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
+        LocalPremiumRules.Validate(account.Premium);
+        if(assets.Premium!=account.Premium)throw new InvalidDataException("Assets and account activity state disagree");
         if(assets.PendingExchange is not null || !LocalFateExchangeRules.Same(assets.Exchange,account.Exchange))
             throw new InvalidDataException("Assets and account exchange facts disagree");
         if(!assets.Current(account) || assets.Weapons.IsDefault || assets.Weapons.Length>721)

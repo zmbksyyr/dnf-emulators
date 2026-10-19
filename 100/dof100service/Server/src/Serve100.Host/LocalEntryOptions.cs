@@ -10,8 +10,18 @@ public sealed class LocalEntryOptions
     public string ClientDirectory { get; set; } = "";
     public string Launcher { get; set; } = "";
     public string[] GmAccounts { get; set; } = [];
+    public DateTimeOffset? BattlePassStartsAt {get;set;}
+    public DateTimeOffset? BattlePassEndsAt {get;set;}
+    public Serve100.Game.LocalBattlePassSchedule BattlePassSchedule()
+    {
+        if(BattlePassStartsAt is null&&BattlePassEndsAt is null)return Serve100.Game.LocalBattlePassSchedule.Disabled;
+        if(BattlePassStartsAt is null||BattlePassEndsAt is null)throw new InvalidOperationException("Both Battle Pass dates are required");
+        var schedule=new Serve100.Game.LocalBattlePassSchedule(BattlePassStartsAt.Value.ToUnixTimeSeconds(),BattlePassEndsAt.Value.ToUnixTimeSeconds());
+        schedule.Validate();return schedule;
+    }
     public void Validate(bool testModulesEnabled,ServerOptions server)
     {
+        _=BattlePassSchedule();
         if(GmAccounts is null || GmAccounts.Any(a=>a!=Serve100.Game.LocalAccountSnapshot.LocalAccount))
             throw new InvalidOperationException("Gameplay:GmAccounts must name only the supported local account");
         if(ExperienceMultiplier is <1 or >100)

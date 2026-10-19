@@ -15,10 +15,14 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    public LocalBattlePassDefinition? BattlePass {get;private set;}
+    public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
+    public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
     private LocalPetHatchCatalog? _petHatches;
     public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
     public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId)
-        .Concat(GiftTemplateIds).Concat(GiftSpecialTemplateIds).Concat(existing));
+        .Concat(GiftTemplateIds)
+        .Concat(BattlePassRewardTemplates.Select(t=>t.TemplateId)).Concat(GiftSpecialTemplateIds).Concat(existing));
     private LocalAvatarDyeCatalog? _avatarDyes;
     public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
     public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
@@ -28,7 +32,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null).Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.BattlePass is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
@@ -85,6 +89,19 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         }
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
+        var pass=LocalBattlePassCatalog.Prepare(_resources,BattlePassSchedule);BattlePass=pass.Definition;
+        foreach(var offer in pass.Offers)_cash.Add(offer.Commodity,offer);
+        var passTemplates=ImmutableArray.CreateBuilder<LocalItemTemplate>();
+        foreach(uint id in (BattlePass?.Rewards.Values.SelectMany(r=>r).Select(r=>r.Template)??[])
+            .Concat(BattlePass?.MaximumBonus is {} bonus?[bonus.Template]:Array.Empty<uint>()).Distinct())
+        {
+            string? rewardPath=_resources.TryResolve("equipment",id);bool equipment=rewardPath is not null;
+            rewardPath??=_resources.TryResolve("stackable",id);
+            if(rewardPath is null)continue;
+            try{passTemplates.Add(LocalPvfGiftItemTemplates.Parse(id,equipment,_resources.Text(rewardPath),_resources.Hash(rewardPath),battlePassSource:true));}
+            catch(InvalidDataException){/* An unsupported reward retains its explicit rejection at claim time. */}
+        }
+        BattlePassRewardTemplates=passTemplates.ToImmutable();
         foreach(var offer in LocalPvfCashPackageCatalog.Prepare(_resources)){_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         _packages=LocalPvfCashPackageUse.Prepare(_resources).ToImmutableDictionary(package=>package.Template.TemplateId);
         foreach(var offer in LocalPvfCashDisguiseCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
