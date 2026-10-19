@@ -13,7 +13,7 @@ public static class LocalDungeonDropsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler());
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
-        drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:drop.Reward.ItemCount,
+        drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:1,
         drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability)
         {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable};
     private sealed class Handler : IFrameHandler
@@ -26,7 +26,7 @@ public static class LocalDungeonDropsModule
             await context.RecordResultAsync("LocalDungeonPickup"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {
                 outcome.Run.RunId,dto.ObjectKey,outcome.Reason,Revision=outcome.Account.Selected?.Revision,
-                Template=outcome.Drop?.Reward.Template?.TemplateId,Gold=outcome.Drop?.Reward.Gold,Count=outcome.Drop?.Reward.ItemCount,
+                Template=outcome.Drop?.Reward.Template?.TemplateId,Gold=outcome.Drop?.Reward.Gold,
                 Instance=outcome.Granted?.InstanceId,Slot=outcome.Granted?.Slot,UI="NOT_OBSERVED"
             }));
             if(outcome.Result==LocalDungeonPickupStatus.Rejected)
@@ -40,9 +40,9 @@ public static class LocalDungeonDropsModule
             // If a duplicate arrives after that item was moved/sold, do not
             // resurrect its historical inventory row. Always replace with the
             // current complete bag following the ground-object acknowledgement.
-            var identities=outcome.GrantedRows.Select(row=>row.InstanceId).ToHashSet();
-            LocalBagItemView[] updates=LocalItemRules.All(assets).Where(row=>row.Location==0&&identities.Contains(row.InstanceId))
-                .OrderBy(row=>row.Slot).Select(LocalAssetsModule.ItemView).ToArray();
+            var current=outcome.Granted is {} granted?LocalItemRules.All(assets)
+                .SingleOrDefault(row=>row.InstanceId==granted.InstanceId&&row.Location==0):null;
+            LocalBagItemView[] updates=current is null?[]:[LocalAssetsModule.ItemView(current)];
             var packets=new List<(byte Class,ushort Opcode,byte[] Body)>{(1,43,LocalDungeonDropPackets.PickupAccepted())};
             // NOTI39 is an increment/ground feedback, not an absolute snapshot.
             // Once the native object is gone, its gold reader falls back to a

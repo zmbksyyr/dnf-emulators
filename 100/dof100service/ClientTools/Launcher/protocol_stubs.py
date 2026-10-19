@@ -219,176 +219,6 @@ items['SceneRaw71']=asm('mov edx,0x47; mov rax,0x1111111111111111; jmp rax')
 items['ActorRaw16']=asm('mov edx,16; mov rax,0x1111111111111111; jmp rax')
 items['Experience32']=asm('mov qword ptr [rcx],0; mov rax,0x1111111111111111; jmp rax')
 items['Absent8']=asm('mov byte ptr [rcx],0; mov eax,1; ret')
-# Reserved native-reader slots preserve paired experience offsets without patching.
-items['OriginalOnly']=''
-# Run after the common card-window event has finished its native UI policy.
-# ACK71 ownership is retained in F70, remapped to the clicked visual slot.
-# Restore only the existing solo Oculus exit, with no packet or reward work.
-items['OculusClaimReturn']=asm('''
-sub rsp,0x58
-mov rax,0x1111111111111111
-call rax
-mov [rsp+0x20],rax
-movdqu [rsp+0x30],xmm0
-mov r11,0x1111111111111111
-sub r11,0x62eb1a0
-mov rax,[r11+0xa236bf0]
-test rax,rax
-jz claim_return_done
-lea r10,[r11+0x7a3c458]
-cmp [rax],r10
-jne claim_return_done
-lea r10,[r11+0xa20ac30]
-cmp dword ptr [r10+0x3b4],3
-jne claim_return_done
-mov eax,[r10+0x3b0]
-cmp eax,2
-je claim_return_ready
-cmp eax,6
-jne claim_return_done
-claim_return_ready:
-cmp dword ptr [r14+0xc],10
-jne claim_return_done
-lea rcx,[r14+0xf70]
-mov r8d,8
-claim_return_owner:
-cmp dword ptr [rcx],0
-je claim_return_owned
-add rcx,4
-dec r8d
-jnz claim_return_owner
-jmp claim_return_done
-claim_return_owned:
-mov dword ptr [rsp+0x40],0
-claim_return_control:
-mov eax,[rsp+0x40]
-shl eax,4
-mov rcx,[r14+rax+0x1208]
-test rcx,rcx
-jz claim_return_next
-mov [rsp+0x28],rcx
-mov edx,[rsp+0x40]
-and edx,1
-xor edx,1
-cmp [rcx+0x88],dl
-je claim_return_visibility_done
-mov rax,[rcx]
-call qword ptr [rax+0x10]
-claim_return_visibility_done:
-test dword ptr [rsp+0x40],1
-jnz claim_return_next
-mov rcx,[rsp+0x28]
-mov edx,[rsp+0x40]
-shr edx,1
-cmp [rcx+0x89],dl
-je claim_return_position
-mov rax,[rcx]
-call qword ptr [rax+0x18]
-claim_return_position:
-mov rcx,[rsp+0x28]
-mov r8d,[rsp+0x40]
-imul r8d,r8d,15
-add r8d,0x4c
-cmp dword ptr [rcx+0x8c],0x21c
-jne claim_return_place
-cmp [rcx+0x90],r8d
-je claim_return_next
-claim_return_place:
-mov edx,0x21c
-mov rax,0x1111111111111111
-sub rax,0x62eb1a0
-add rax,0x507eb10
-call rax
-claim_return_next:
-inc dword ptr [rsp+0x40]
-cmp dword ptr [rsp+0x40],4
-jl claim_return_control
-mov rcx,[r14+0x1228]
-test rcx,rcx
-jz claim_return_done
-mov rcx,[r14+0x1398]
-test rcx,rcx
-jz claim_return_done
-mov [rsp+0x28],rcx
-cmp byte ptr [rcx+0x88],0
-je claim_return_picker_hidden
-xor edx,edx
-mov rax,[rcx]
-call qword ptr [rax+0x10]
-claim_return_picker_hidden:
-mov rcx,[rsp+0x28]
-cmp byte ptr [rcx+0x89],0
-je claim_return_done
-xor edx,edx
-mov rax,[rcx]
-call qword ptr [rax+0x18]
-claim_return_done:
-movdqu xmm0,[rsp+0x30]
-mov rax,[rsp+0x20]
-add rsp,0x58
-ret
-''')
-# The common result guard rejects dungeon type 0x60 before checking input.
-# Keep that guard everywhere except these two claimed solo Oculus call sites;
-# the original button handler/sender and server settlement checks still run.
-items['OculusClaimInput']=asm('''
-push rbx
-push rsi
-sub rsp,0x48
-mov rbx,rcx
-mov rax,0x1111111111111111
-call rax
-mov [rsp+0x20],rax
-movdqu [rsp+0x30],xmm0
-test al,al
-jz claim_input_done
-mov rsi,0x1111111111111111
-sub rsi,0x4d40430
-mov rax,[rsi+0xa236bf0]
-test rax,rax
-jz claim_input_done
-lea rdx,[rsi+0x7a3c458]
-cmp [rax],rdx
-jne claim_input_done
-lea rdx,[rsi+0xa20ac30]
-cmp dword ptr [rdx+0x3b4],3
-jne claim_input_done
-mov eax,[rdx+0x3b0]
-cmp eax,2
-je claim_input_ready
-cmp eax,6
-jne claim_input_done
-claim_input_ready:
-cmp dword ptr [rbx+0xc],10
-jne claim_input_done
-lea rdx,[rbx+0xf70]
-mov r8d,8
-claim_input_owner:
-cmp dword ptr [rdx],0
-je claim_input_owned
-add rdx,4
-dec r8d
-jnz claim_input_owner
-jmp claim_input_done
-claim_input_owned:
-mov rcx,[rsi+0xa236b48]
-test rcx,rcx
-jz claim_input_done
-lea rax,[rsi+0x3a4be40]
-call rax
-test rax,rax
-jz claim_input_done
-cmp dword ptr [rax+0xb84],0x60
-jne claim_input_done
-mov byte ptr [rsp+0x20],0
-claim_input_done:
-movdqu xmm0,[rsp+0x30]
-mov rax,[rsp+0x20]
-add rsp,0x48
-pop rsi
-pop rbx
-ret
-''')
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
 items['Absent32']=asm('mov dword ptr [rcx],0; mov eax,1; ret')
 items['ItemRaw119']=asm('mov edx,0x77; mov rax,0x1111111111111111; jmp rax')
@@ -431,24 +261,19 @@ compat=[
  (0x34022A7,'ItemRaw119',0x5078CC0), # old item record ends at 0x77; keep new constructor defaults
  (0x3418486,'ItemRaw119',0x5078CC0), # op14 incremental inventory has the same row, native default reads 0x99
  (0xB79B86,'ItemRaw119',0x5078CC0), # item detail path also receives the legacy row
- (0x34071BD,'OriginalOnly',0x5078B10),(0x34071CD,'OriginalOnly',0x5078B10), # native N9 readers: reserved positions, original calls retained
- (0x34075A8,'OriginalOnly',0x5078B10),(0x34075C7,'OriginalOnly',0x5078B10),(0x34075E6,'OriginalOnly',0x5078B10),
- (0x3407605,'OriginalOnly',0x5078B10),(0x3407627,'OriginalOnly',0x5078CA0),(0x3407648,'OriginalOnly',0x5078B10),
- (0x340766A,'OriginalOnly',0x5078B10),(0x340768C,'OriginalOnly',0x5078B10),(0x34076AE,'OriginalOnly',0x5078B10),(0x34076D0,'OriginalOnly',0x5078B10),
- (0x3408354,'OriginalOnly',0x5078B10),(0x3408373,'OriginalOnly',0x5078B10),(0x3408392,'OriginalOnly',0x5078B10),
- (0x34083B1,'OriginalOnly',0x5078B10),(0x34083D0,'OriginalOnly',0x5078B10),(0x34083F6,'OriginalOnly',0x5078B10),(0x3408418,'OriginalOnly',0x5078B10), # native N9 display fields remain in the complete server body
- (0x34080F6,'OriginalOnly',0x5078B10), # native N9 observer count reader retained
- (0x34088B0,'OriginalOnly',0x5078CA0), # native N9 per-member list count reader retained
+ (0x34071BD,'Absent8',0x5078B10),(0x34071CD,'Absent8',0x5078B10), # op9 added two flags after actor kind
+ (0x34075A8,'Absent8',0x5078B10),(0x34075C7,'Absent8',0x5078B10),(0x34075E6,'Absent8',0x5078B10),
+ (0x3407605,'Absent8',0x5078B10),(0x3407627,'Absent32',0x5078CA0),(0x3407648,'Absent8',0x5078B10),
+ (0x340766A,'Absent8',0x5078B10),(0x340768C,'Absent8',0x5078B10),(0x34076AE,'Absent8',0x5078B10),(0x34076D0,'Absent8',0x5078B10),
+ (0x3408354,'Absent8',0x5078B10),(0x3408373,'Absent8',0x5078B10),(0x3408392,'Absent8',0x5078B10),
+ (0x34083B1,'Absent8',0x5078B10),(0x34083D0,'Absent8',0x5078B10),(0x34083F6,'Absent8',0x5078B10),(0x3408418,'Absent8',0x5078B10), # op9 new party display extension
+ (0x34080F6,'Absent8',0x5078B10), # new observer list: old 1D657DF proceeds directly to leader data
+ (0x34088B0,'Absent32',0x5078CA0), # new per-member list: old 1D65CB8 proceeds directly to final mode byte
  (0x34218E7,'TownByte',0x5078CA0), # op24 legacy town:u8, modern town:u32
  (0x342230C,'AbsentFlagOne',0x5078B10), # added row flag keeps the native default 1
  (0x375209B,'ActorPanelRaw8',0x5078CC0), # mode3 raw8 precedes actor key; modern raw13
  (0x37523A3,'Absent32',0x5078CA0),(0x3752407,'Absent32',0x5078CA0), # mode3 additions, like mode1
  (0x33FB3EB,'Experience32',0x4FB40F0), # op37 cumulative EXP widened to u64 in modern reader
- (0x25CAD46,'OriginalOnly',0x25D24C0), # native cell-state call retained; no compatibility code
- (0x25CAD76,'OriginalOnly',0x62EB1A0), # native cookie call retained; no default-state writer
- (0x4D3302A,'OculusClaimReturn',0x62EB1A0), # card event tail: retain cookie check, then restore a claimed solo Oculus exit
- (0x4D32DE1,'OculusClaimInput',0x4D40430), # claimed solo Oculus event: retain native guard outside this result
- (0x4D41FC3,'OculusClaimInput',0x4D40430), # the native button handler repeats the same guard
 ]
 
 def write_scene_sites(path):

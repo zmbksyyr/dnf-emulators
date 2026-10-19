@@ -41,9 +41,6 @@ internal static partial class GranForestTests
     private const string Entrance="[town movable area]\n1 193 80 160 -1 -1 1040 157 90 185 38 0\n[/town movable area]";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Ghent real TCP both difficulties preserve eight-fatigue SQL rollback entry replay room travel and reconnect",GhentEntryLoop);
-        yield return("Memory Land real TCP normal1 adventure2 preserve fatigue rollback replay room travel and reconnect",MemoryLandEntryLoop);
-        yield return("Los Chest Farming real TCP Mine Pain and all Dark aliases preserve difficulties rollback fatigue replay rooms and reconnect",LosChestFarmingEntryLoops);
         yield return("Gran synthetic route validates entrance selector and return without granting other regions",RouteRules);
         yield return("Gran native dungeon fields independently consume entry info map actors and display",WireFields);
         yield return("Gran real TCP entrance selector entry load duplicate and motion preserve durable return point",EntryLoop);
@@ -449,8 +446,6 @@ internal static partial class GranForestTests
         // preserve every other account/character fact, including revisions.
         Check.True(LocalAssetsRules.SameAccountFacts(account with
             {GameOptions=ImmutableArray.CreateRange(settings.AsSpan(4).ToArray())},f.Account));
-        var stored=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
-        Check.Bytes(settings.AsSpan(4).ToArray(),stored.GameOptions.ToArray());
         Check.Equal(LocalDungeonPhase.Loading,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);
         await LocalEntryTests.Send(socket,37,new byte[8],25);await Until(socket,0,3);
         Check.Equal(LocalDungeonPhase.Ready,f.Owner.Snapshot.Get<LocalDungeonState>()!.Phase);

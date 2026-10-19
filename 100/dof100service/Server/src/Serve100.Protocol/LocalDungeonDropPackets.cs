@@ -93,8 +93,8 @@ public static class LocalDungeonDropPackets
         }
         else if(drop.IsStackable)
         {
-            if(drop.ItemId is 0 or 1199||drop.Amount is 0 or >int.MaxValue||drop.QualitySeed!=0||drop.Durability!=0)
-                throw new ProtocolException("Ordinary stackable ground row requires a positive quantity without equipment attributes");
+            if(drop.ItemId is 0 or 1199||drop.Amount!=1||drop.QualitySeed!=0||drop.Durability!=0)
+                throw new ProtocolException("Ordinary stackable ground row requires one item without equipment attributes");
         }
         else if(drop.ItemId is 0 or 1199 || drop.Amount!=1 || drop.QualitySeed is 0 or >999_999_998)
             throw new ProtocolException("Ordinary equipment ground row requires one item and a valid frozen quality seed");

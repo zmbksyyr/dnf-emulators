@@ -11,8 +11,8 @@ public static class LocalDungeonSettlementModule
     {
         foreach(var route in inner)
             if(route.Key.Transport!=TransportKind.Game || route.Key.Direction!=PacketDirection.ClientToServer
-                || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72 or 1645))yield return route;
-        foreach(ushort opcode in new ushort[]{117,46,69,70,71,72,1645})
+                || route.Key.Class!=1 || route.Key.Opcode is not (117 or 46 or 69 or 70 or 71 or 72))yield return route;
+        foreach(ushort opcode in new ushort[]{117,46,69,70,71,72})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler());
     }
     public static async ValueTask ProjectConfirmationAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
@@ -24,13 +24,8 @@ public static class LocalDungeonSettlementModule
             case LocalDungeonSettlementStatus.PendingConfirmation:
                 await Notice(115,LocalDungeonSettlementPackets.ObjectConfirmed(outcome.ConfirmationActor));break;
             case LocalDungeonSettlementStatus.Entered:
-                if(outcome.Oculus is {} oculus)
-                {
-                    var coins=oculus.Coins??throw new ProtocolException("Oculus completion omitted its committed shared coins");
-                    await Notice(1771,LocalOculusPackets.State(3,1,oculus.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
-                }
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));
-                if(outcome.Oculus is null)await Notice(31,LocalDungeonSettlementPackets.Entry());break;
+                await Notice(31,LocalDungeonSettlementPackets.Entry());break;
             case LocalDungeonSettlementStatus.EntryReplay:
                 await Notice(115,LocalDungeonSettlementPackets.BossConfirmed(outcome.Settlement!.BossActor));break;
             case LocalDungeonSettlementStatus.Rejected:
@@ -39,50 +34,6 @@ public static class LocalDungeonSettlementModule
             default:throw new ProtocolException(outcome.Reason??"Object confirmation owner failed");
         }
         ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
-    }
-    internal static async ValueTask ProjectFreeCardAsync(LocalDungeonSettlementOutcome outcome,RouteContext context,
-        ushort sequence,CancellationToken token)
-    {
-        LocalOculusState? exitParty=null;
-        if(outcome.Receipt?.OculusReward is not null)
-        {
-            var snapshot=context.Session.Snapshot;
-            exitParty=snapshot.Get<LocalOculusState>();
-            if(outcome.Result!=LocalDungeonSettlementStatus.FreeCard || outcome.Settlement is not {EmptyCardRevealed:true,ExitOption:null} claimed
-                || !claimed.Current(outcome.Account,outcome.Run) || !outcome.Run.DungeonCleared
-                || outcome.Run.Phase!=LocalDungeonPhase.Ready || exitParty is not {Phase:LocalOculusPhase.Cleared,Coins:not null}
-                || exitParty.PartyId!=outcome.Run.RunId || !exitParty.Current(outcome.Account,snapshot.Get<LocalChannelState>()))
-                throw new ProtocolException("Oculus exit selection lost its committed current clear and free card");
-        }
-        await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
-            ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
-            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
-        if(outcome.Receipt?.FreeCardReward is not null||outcome.Receipt?.OculusReward is {Ordinal:>0})
-        {
-            var freeAssets=outcome.Assets??throw new ProtocolException("Free-card reply omitted its committed assets");
-            if(!LocalDungeonSettlementRules.HasFreeCardClaim(freeAssets,outcome.Run,outcome.Receipt))
-                throw new ProtocolException("Free-card reply has no committed entitlement");
-            var freeIds=freeAssets.Receipts[LocalDungeonSettlementRules.FreeCardKey(outcome.Run)].Grants.Select(row=>row.InstanceId).ToHashSet();
-            var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
-                .Select(LocalAssetsModule.ItemView).ToArray();
-            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
-            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
-                await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
-            if(outcome.Receipt.SpecialReward is {} special)
-                await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",
-                    $"Dungeon={LocalDungeonSpecialRewardRules.Dungeon(special)}; Day={special.Day}; Used={LocalDungeonSpecialRewardRules.Used(freeAssets,special.Day,LocalDungeonSpecialRewardRules.Dungeon(special))}; Limit={special.Limit}; Items={special.Items.Length}; UI=NOT_OBSERVED");
-        }
-        // Native N1771 state5/subtype1 opens Oculus UI275, whose own input
-        // sends C72; subtype2 is the distinct failure presentation. Publish
-        // after the actual card/asset reply, including a legitimately empty card.
-        // This changes presentation only: the owner's party stays Cleared.
-        if(exitParty is {Coins:{} coins})
-            await Notice(1771,LocalOculusPackets.State(5,1,exitParty.PrayerProgress,coins.Total,coins.Used,outcome.Run.ClearElapsedMilliseconds));
-        ValueTask Notice(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
-        ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
-        static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
-            =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
     }
     private sealed class Handler : IFrameHandler
     {
@@ -93,7 +44,6 @@ public static class LocalDungeonSettlementModule
                 {
                     case 117:var boss=LocalDungeonSettlementPackets.ReadBossConfirmation(packet.Body);command=new LocalDungeonBossConfirmationCommand(boss.Actor,boss.ReportedOwnerKey,boss.CompleteBody);break;
                     case 46:var play=LocalDungeonSettlementPackets.ReadPlayResult(packet.Body);command=new LocalDungeonPlayResultCommand(play.RankPoint,play.CompleteBody);break;
-                    case 1645:LocalOculusPackets.ReadMovieCompleted(packet.Body);command=new LocalOculusMovieCompletedCommand();break;
                     case 69:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardScrollCommand();break;
                     case 70:LocalDungeonSettlementPackets.ReadEmpty(packet.Body);command=new LocalDungeonCardLayoutCommand();break;
                     case 71:var card=LocalDungeonSettlementPackets.ReadCard(packet.Body);command=card.Paid
@@ -103,20 +53,6 @@ public static class LocalDungeonSettlementModule
                     default:throw new ProtocolException("Unexpected settlement request");
                 }
                 var response=await context.Session.SubmitAsync(command,token);
-                if(command is LocalOculusMovieCompletedCommand)
-                {
-                    var movie=response.Outcome as LocalDungeonSettlementOutcome
-                        ??throw new ProtocolException("Unexpected Oculus movie owner result");
-                    if(movie.Result==LocalDungeonSettlementStatus.MovieCompleted)
-                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,31,packet.Sequence,
-                            LocalDungeonSettlementPackets.Entry()),token);
-                    return new("LocalOculusMovie"+movie.Result,movie.Reason);
-                }
-                if(response.Outcome is LocalOculusOutcome oculus&&command is LocalDungeonSettlementExitCommand retreat)
-                {
-                    await LocalOculusModule.SendRetreatAsync(oculus,context,packet.Sequence,retreat.Option,token);
-                    return new("LocalOculus"+oculus.Result,oculus.Reason);
-                }
                 var outcome=response.Outcome as LocalDungeonSettlementOutcome??throw new ProtocolException("Settlement owner returned an unexpected result");
                 string confirmation=command is LocalDungeonBossConfirmationCommand report
                     ?$"; victim={report.Actor}; reportedOwner={report.ReportedOwnerKey}; clearDecision={(outcome.Result is LocalDungeonSettlementStatus.Entered or LocalDungeonSettlementStatus.EntryReplay?"Committed":outcome.Result==LocalDungeonSettlementStatus.PendingConfirmation?"Pending":outcome.Result==LocalDungeonSettlementStatus.ObjectConfirmed?"None":"Rejected")}" : "";
@@ -156,17 +92,17 @@ public static class LocalDungeonSettlementModule
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
                         var totals=receipt.MonsterExperienceTotals;
-                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
-                            receipt.OculusReward?.Reward is {} oculusReward
-                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()
-                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()));
-                        if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
-                            await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0));
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;
                     case LocalDungeonSettlementStatus.Scroll:await Reply(69,LocalDungeonSettlementPackets.Scroll());break;
                     case LocalDungeonSettlementStatus.Layout:await Reply(70,LocalDungeonSettlementPackets.CardLayout(profile.Fatigue));break;
                     case LocalDungeonSettlementStatus.FreeCard:
-                        await ProjectFreeCardAsync(outcome,context,packet.Sequence,token);break;
+                        await Reply(71,outcome.Settlement!.PaidCardRevealed && outcome.Receipt?.PaidCardReward is {} paidAfterFree
+                            ? LocalDungeonSettlementPackets.PaidCard(true,PaidRewards(paidAfterFree))
+                            : LocalDungeonSettlementPackets.FreeCard(outcome.Settlement.PaidCardRevealed));
+                        if(outcome.Receipt?.FreeCardReward is not null)
+                            await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)outcome.Assets!.Gold),[]));
+                        break;
                     case LocalDungeonSettlementStatus.EmptyPaidCard:
                         await Reply(71,LocalDungeonSettlementPackets.EmptyPaidCard(outcome.Settlement!.EmptyCardRevealed));break;
                     case LocalDungeonSettlementStatus.PaidCard:
@@ -210,7 +146,7 @@ public static class LocalDungeonSettlementModule
                 ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
                 static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
                     =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,1))).ToArray();
         }
     }
 }

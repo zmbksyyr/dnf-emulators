@@ -59,21 +59,11 @@ public static class LocalDungeonSettlementPackets
             .U16(character).U32(elapsedMilliseconds).U8(0).Bytes();
     public static byte[] CharacterState(byte level,ulong experience,ushort sp,ushort tp)
         =>new PacketWriter(91).U8(level).U64(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
-    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
-        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null)
+    public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0)
     {
-        freeItems??=[];
-        if(freeItems.Count>126||freeItems.Any(row=>row is null||row.TemplateId is 0 or uint.MaxValue||row.Quantity==0))
-            throw new ProtocolException("Free special card requires bounded ordinary item quantities");
-        // A zero-length member group is absent, not an empty selectable card:
-        // native033D3BDF counts only nonempty groups for04D402B0's completion
-        // guard. Preserve the local member with the native item0/gold0 tuple
-        // when its frozen reward is empty. This is UI data, never an asset grant.
-        bool goldRow=freeGold!=0||freeItems.Count==0;
-        int ownCount=(goldRow?1:0)+freeItems.Count;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
-        var w=new PacketWriter(261+8*ownCount).U32(0).U32(1).U32(0).U32(0).U8(0);
+        var w=new PacketWriter(freeGold==0?261:269).U32(0).U32(1).U32(0).U32(0).U8(0);
         for(int i=0;i<22;i++)w.U32(0);
         w.U8(0).U8(0);
         for(int i=0;i<8;i++)w.U32(0);
@@ -82,12 +72,9 @@ public static class LocalDungeonSettlementPackets
         // A real group is needed for the client to enter its card-choice stage.
         for(int i=0;i<8;i++)
         {
-            w.U8(i==0?(byte)ownCount:(byte)0);
-            if(i==0)
-            {
-                if(goldRow)w.U32(0).U32(freeGold);
-                foreach(var item in freeItems)w.U32(item.TemplateId).U32(item.Quantity);
-            }
+            bool ownReward=i==0 && freeGold!=0;
+            w.U8(ownReward?(byte)1:(byte)0);
+            if(ownReward)w.U32(0).U32(freeGold);
         }
         // Native033D3CEA reads the cost after the member rewards. The following
         // two sets of eight empty kind1/2 groups remain part of the native tail.
@@ -104,8 +91,6 @@ public static class LocalDungeonSettlementPackets
         return w.Bytes();
     }
     public static byte[] FreeCard(bool paidRevealed=false)=>CardOwners(true,paidRevealed);
-    public const ushort SurpriseCardNotification=301;
-    public static byte[] SurpriseCard()=>[];
     public static byte[] EmptyPaidCard(bool freeRevealed=false)=>CardOwners(freeRevealed,true);
     public static byte[] PaidCardRejected(bool freeRevealed=false)
     {
@@ -139,6 +124,4 @@ public static class LocalDungeonSettlementPackets
         return w.Bytes();
     }
     public static byte[] Exit(byte action,byte option)=>[1,action,option];
-    // Native ACK72 still reads the selected option after the common error.
-    public static byte[] ExitRejected(byte option,ushort error=0)=>new PacketWriter(4).U8(0).U16(error).U8(option).Bytes();
 }

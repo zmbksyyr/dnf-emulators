@@ -97,7 +97,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
             ||run.RewardLevel is <1 or >100||run.Definition is not {} definition
-            ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||!prepared.MatchesPreparedVariant(definition))
+            ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||prepared!=definition)
             throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
         var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>new(Policy,snapshot.Hash,0,0,[],reason);

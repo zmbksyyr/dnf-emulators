@@ -39,14 +39,6 @@ internal static partial class Program
     static extern uint GetProcessIdOfThread(IntPtr thread);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GetThreadContext(IntPtr thread, IntPtr context);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool GetExitCodeThread(IntPtr thread, out uint exitCode);
-    static uint ReadOwnedThreadExitCode(IntPtr handle,int threadId)
-    {
-        if(!GetExitCodeThread(handle,out uint exitCode))
-            throw new Win32Exception(Marshal.GetLastWin32Error(),$"无法复核线程退出状态 TID={threadId}");
-        return exitCode;
-    }
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationThread(IntPtr thread, int informationClass, byte[] data, int size, out int returned);
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -62,17 +54,10 @@ internal static partial class Program
             using (thread)
             {
                 IntPtr handle = OpenThread(0x48, false, checked((uint)thread.Id));
-                if (handle == IntPtr.Zero)
-                {
-                    int error=Marshal.GetLastWin32Error();
-                    if(error==87)return false; // Snapshot thread disappeared: defer before any writes.
-                    throw new Win32Exception(error,$"无法读取客户端线程 PID={target.Process.Id} TID={thread.Id}");
-                }
+                if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
                 IntPtr allocation = Marshal.AllocHGlobal(0x4E0);
                 try
                 {
-                    bool active=OwnedThreadInspection.HasActiveFrame(
-                        () => ReadOwnedThreadExitCode(handle,thread.Id), () => {
                     if (GetProcessIdOfThread(handle) != target.Process.Id)
                         throw new InvalidDataException("后台上报线程不属于当前客户端。");
                     IntPtr context = (IntPtr)((allocation.ToInt64() + 15) & ~15L);
@@ -91,9 +76,7 @@ internal static partial class Program
                         throw new InvalidDataException("客户端线程栈指针越界。");
                     byte[] stack = Read(target.Handle, sp, checked((int)(top - sp)))
                         ?? throw new InvalidDataException("无法核对客户端线程的活动发送帧。");
-                    return LocalTelemetrySuppression.HasActiveFrame(target.Base, ip, stack);
-                    });
-                    if(active)return false;
+                    if (LocalTelemetrySuppression.HasActiveFrame(target.Base, ip, stack)) return false;
                 }
                 finally { Marshal.FreeHGlobal(allocation); Native.CloseHandle(handle); }
             }

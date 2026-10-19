@@ -52,14 +52,12 @@ internal static class SeriaWarpCatalog
         var warps = ImmutableArray.CreateBuilder<Warp>();
         foreach (var (id, town, area, kind) in new (string, ushort, ushort, byte)[]
                  { ("STR:TeleportBtn2", 39, 0, 5), ("STR:TeleportBtn3", 39, 2, 5),
-                   ("STR:TeleportBtn4", 38, 0, 6), ("STR:TeleportBtn6", 117, 1, 5),
-                   ("STR:TeleportBtn0", 38, 5, 5), ("STR:TeleportBtn1", 40, 4, 5),
-                   ("STR:TeleportBtn5", 76, 0, 6), ("STR:TeleportBtn7", 125, 0, 5) })
+                   ("STR:TeleportBtn4", 38, 0, 6), ("STR:TeleportBtn6", 117, 1, 5) })
         {
             var button = buttons.SingleOrDefault(button => (string?)button.Attribute("ID") == id)
                 ?? throw new InvalidDataException("Missing Seria warp menu control: " + id);
             if (MenuNumber(button, "townIndex", byte.MaxValue) != town || MenuNumber(button, "areaIndex", byte.MaxValue) != area
-                || (id is "STR:TeleportBtn6" or "STR:TeleportBtn7") && (string?)button.Attribute("localizeType") != "STR:chn"
+                || id == "STR:TeleportBtn6" && (string?)button.Attribute("localizeType") != "STR:chn"
                 || button.Attribute("localizeType") is { } locale && locale.Value != "STR:chn"
                 || button.Attribute("connectionEventIndex") is { } eventIndex && eventIndex.Value != "NUM:0")
                 throw new InvalidDataException("Seria warp menu control has an unsupported target or condition");

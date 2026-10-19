@@ -20,7 +20,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public ImmutableDictionary<uint,LocalDungeonDefinition> PassOrdinary {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
         public LocalMainlineDungeonCatalog? Mainline {get;init;}
         public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
-        public ImmutableArray<FarmingBranch> Farming {get;init;}=[];
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -29,8 +28,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     {
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
-            .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
-            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).ToImmutableArray();
+            .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[]).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
@@ -49,22 +47,10 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         ids.AddRange(snapshot.Advancement.Where(row=>row.Gate==gate&&QualifiedAdvancement(row,character)).Select(row=>row.Dungeon.Id));
         ids.AddRange(snapshot.Mainline?.Available(gate,character)??[]);
-        ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
-        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,0);
-    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty)
-        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,0);
-    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
     {
-        var farmingRows=Current().Farming.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
-        if(farmingRows.Length!=0)
-        {
-            var farming=farmingRows[seed%(uint)farmingRows.Length];
-            return FarmingAllowed(farming,character)&&farming.Dungeon.SelectableDifficulties.Contains(difficulty)
-                ?farming.Dungeon with {Difficulty=difficulty}:null;
-        }
         var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(advancement.Length!=0)
         {
@@ -163,30 +149,15 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(quests is not null)advancement=advancement.AddRange(BuildTournament(worlds,dungeons,maps,monsters)
                 .Select(row=>new AdvancementBranch(row.Gate,row.Quest,row.Dungeon with {Tournament=row.Tournament})));
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
-                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds)
-                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
+                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
-            var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
-            var farming=ImmutableArray<FarmingBranch>.Empty;
-            if(quests is not null)
-                foreach(uint id in FarmingIds)
-                {
-                    int gate=id==100000002?183:184;
-                    farming=farming.AddRange(BuildFarming(resources.ReadText(worlds.Entries[gate],Budget),
-                        resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
-                        resources.ReadText(dungeons.Entries[id],Budget),
-                        map=>maps.Entries.TryGetValue(map,out string? path)?resources.ReadDungeonMapText(path,Budget)
-                            :throw new InvalidDataException("Farming map index entry is missing"),
-                        code=>monsters.Entries.ContainsKey(code),code=>farmingAics!.Entries.ContainsKey(code),id,gate));
-                }
             var cinematics=new LocalDungeonCinematicBindings(resources);
             foreach(uint id in result.Keys.ToArray())result[id]=result[id].Select(cinematics.Bind).ToImmutableArray();
             sky=sky.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Dungeon=cinematics.Bind(pair.Value.Dungeon)});
             foreach(uint id in ordinary.Keys.ToArray())ordinary[id]=cinematics.Bind(ordinary[id]);
             advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             mainline=mainline?.BindCinematics(cinematics);
-            farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming};return _snapshot;
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)
@@ -401,21 +372,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         }
         var first=rooms.SingleOrDefault(r=>r.X==start[0]&&r.Y==start[1])??throw new InvalidDataException("Ordinary dungeon start map is missing");
         if(!rooms.Any(r=>r.X==boss[0]&&r.Y==boss[1]))throw new InvalidDataException("Ordinary dungeon boss room is missing");
-        ushort entryFatigue=1,roomFatigue=1;
-        if(Match(text,@"^\[use fatigue only start dungeon\]").Success)
-        {
-            long[] costs=Numbers(Block(text,"use fatigue only start dungeon"));
-            if(costs.Length!=1||costs[0] is <0 or >ushort.MaxValue)
-                throw new InvalidDataException("Entry-only dungeon fatigue cost is invalid");
-            entryFatigue=(ushort)costs[0];roomFatigue=0;
-        }
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
                 Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
-                DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
-                EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue};
+                DisableExperience=Match(text,@"^\[no experience monster and result\]").Success};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");

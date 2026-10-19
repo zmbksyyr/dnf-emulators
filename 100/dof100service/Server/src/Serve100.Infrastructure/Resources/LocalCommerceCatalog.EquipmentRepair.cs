@@ -10,15 +10,19 @@ public sealed partial class LocalCommerceCatalog
     private bool _repairRatePrepared;
     private float? _repairRate;
     private bool _craftedRepairPrepared,_craftedRepair;
-    public void RequireRepair(LocalCharacter character,uint sourceContext)
+    public void RequireRepair(LocalCharacter character,uint npc)
     {
         Ready();
-        // ItemShop clears the coupon/repair-item inventory source to -1.
-        // Neither a positive inventory slot nor a truncated NPC ID authorizes it.
-        if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("Repair-item sources are unsupported");
-        if(_townScenes is not null && _repairNpcs.Any(placed=>_townScenes.HasNpc(character,placed)
-            && _merchantNpcs.Contains(placed) && _visibility!.Allows(character,placed)))return;
-        throw new InvalidDataException("Default repair has no visible admitted merchant in the current area/story phase");
+        // The native inventory repair entry writes FFFF when no explicit NPC
+        // context is set. It still needs a visible admitted merchant here.
+        if(npc==ushort.MaxValue)
+        {
+            if(_townScenes is not null && _repairNpcs.Any(placed=>_townScenes.HasNpc(character,placed)
+                && _merchantNpcs.Contains(placed) && _visibility!.Allows(character,placed)))return;
+            throw new InvalidDataException("Default repair has no visible admitted merchant in the current area/story phase");
+        }
+        RequireNpc(character,npc);
+        if(npc>=ushort.MaxValue || !_repairNpcs.Contains(npc))throw new InvalidDataException("NPC has no admitted item-shop repair menu");
     }
     public LocalEquipmentRepairDefinition? FindRepair(uint template)
     {Ready();return _repairItems.GetValueOrDefault(template);}

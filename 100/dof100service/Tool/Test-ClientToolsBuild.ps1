@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$Root = '',
     [Parameter(Mandatory=$true)][string]$PackagePath,
@@ -338,25 +338,6 @@ try {
         $outcome = $prepared.Stdout.Trim().Split([char]10)[-1] | ConvertFrom-Json
         Assert-TestCondition ($outcome.Outcome -eq 'ClientBridgePreparedOnly' -and !$outcome.ClientStarted -and !$outcome.ServerStarted -and !$outcome.ServerFilesRead) 'PrepareOnly did not report a client-only preparation.'
         Assert-TestCondition ([IO.File]::Exists((Join-Path $bridge 'runtime/config/instance.json'))) 'PrepareOnly did not write its synthetic bridge configuration.'
-        $instance = [IO.File]::ReadAllText((Join-Path $bridge 'runtime/config/instance.json')) | ConvertFrom-Json
-        Assert-TestCondition ($instance.client.localGmCommands -eq $false) 'The client-only GM bridge must default to disabled.'
-    }
-    Invoke-TestStep 'windows-powershell-explicit-gm-bridge' {
-        $localPath = Join-Path $client 'client-launch.local.json'
-        $original = [IO.File]::ReadAllBytes($localPath)
-        try {
-            $local = [Text.Encoding]::UTF8.GetString($original) | ConvertFrom-Json
-            $local.LocalGmCommands = $true
-            Write-TestJson $localPath $local
-            $enabled = Invoke-TestProcess 'prepare-gm' $windowsPowerShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $client 'Start-Client.ps1'),'-ClientRoot',$client,'-PrepareOnly')
-            Assert-TestCondition ($enabled.ExitCode -eq 0) ('Explicit GM PrepareOnly failed: ' + $enabled.Stderr)
-            $instance = [IO.File]::ReadAllText((Join-Path $bridge 'runtime/config/instance.json')) | ConvertFrom-Json
-            Assert-TestCondition ($instance.client.localGmCommands -eq $true) 'The explicit GM flag was lost before launcher configuration.'
-            $local.LocalGmCommands = 'false'
-            Write-TestJson $localPath $local
-            $invalid = Invoke-TestProcess 'prepare-invalid-gm' $windowsPowerShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $client 'Start-Client.ps1'),'-ClientRoot',$client,'-PrepareOnly')
-            Assert-TestCondition ($invalid.ExitCode -ne 0 -and ($invalid.Stderr+$invalid.Stdout).Contains('LocalGmCommands must be a JSON boolean')) 'A string must not be treated as an enabled GM flag.'
-        } finally { [IO.File]::WriteAllBytes($localPath,$original) }
     }
     Invoke-TestStep 'repository-noninteractive-source-selection' {
         $configured = Get-StartupClientConfig -Root $isolatedRoot -ClientDirectory $client -NonInteractive

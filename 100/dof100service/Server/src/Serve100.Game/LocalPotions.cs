@@ -9,8 +9,6 @@ public sealed record LocalPotionRecovery(bool Percent,decimal Amount,uint Durati
     public bool NativeFloatPercent {get;init;}
     public bool NativeWideMaximum {get;init;}
 }
-// Raw PVF values executed by the delegated native client, never permanent Stats.
-public sealed record LocalPotionNativeSelfStats(int JumpPower,int AttackSpeed,int MoveSpeed,uint DurationMilliseconds);
 // Native0522C1D0 values. Only the nine single-status self-cure branches
 // verified against ordinary waste0 resources are admitted here.
 public enum LocalPotionNativeAbnormalStatus : byte
@@ -54,9 +52,6 @@ public sealed record LocalPotionDefinition(uint TemplateId,string ResourceHash,b
     // delegated combat. Never convert these raw values into saved base Stats.
     public LocalPotionNativeSelfStatChanges? NativeSelfStatChanges {get;init;}
     public LocalPotionNativeApcSummon? NativeApcSummon {get;init;}
-    public ImmutableHashSet<uint> Dungeons { get; init; }=ImmutableHashSet<uint>.Empty;
-    public byte? WeeklyDeletionDay { get; init; }
-    public LocalPotionNativeSelfStats? NativeSelfStats { get; init; }
 }
 public interface ILocalPotionCatalog { LocalPotionDefinition? GetPotion(uint template); }
 public sealed partial record LocalGameplayProfile
@@ -79,13 +74,6 @@ public sealed record LocalPotionPlan(LocalCharacter Character,LocalAssetsSnapsho
 
 public static class LocalPotionRules
 {
-    public static LocalPotionNativeSelfStats? OculusStats(uint id)=>id switch
-    {
-        10313330 or 490015881=>new(20,0,0,30000),
-        10313331 or 490015882=>new(0,150,150,60000),
-        10313949 or 490015883=>new(0,0,180,60000),
-        _=>null
-    };
     // Existing character/native HP and MP use tenths of a displayed point.
     public const uint HealthUnitsPerPoint=10;
     public static bool CanUse(LocalAccountSnapshot account,LocalDungeonState? run,LocalTownRecovery? recovery,
@@ -98,31 +86,17 @@ public static class LocalPotionRules
             &&settlement?.Current(account,run)!=true;
     }
     public static string Scene(LocalAccountSnapshot account,LocalDungeonState? run)
-        =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}:{run?.Definition?.Id}:{run?.Definition?.ResourceHash}";
+        =>$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}:{run?.RunId:N}:{run?.Room?.X}:{run?.Room?.Y}";
     public static LocalPotionPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalPotionUseCommand use,
-        LocalPotionDefinition definition,long now,LocalDungeonState? run=null)
+        LocalPotionDefinition definition,long now)
     {
         var character=account.Selected??throw new InvalidDataException("Potion requires a selected character");
-        var expectedStats=OculusStats(definition.TemplateId);
-        if((expectedStats is not null||definition.NativeSelfStats is not null)&&(definition.NativeSelfStats is not {} stats||stats!=expectedStats
-            ||definition.Hp is not null||definition.Mp is not null||definition.WeeklyDeletionDay!=4
-            ||definition.CooldownGroup!=10||definition.CooldownMilliseconds!=stats.DurationMilliseconds
-            ||definition.MinimumLevel!=(stats.JumpPower!=0?45:1)||definition.MaximumLevel!=255||definition.UsableJobs!=ushort.MaxValue
-            ||definition.Dungeons is null||!definition.Dungeons.SetEquals(definition.TemplateId is 10313330 or 10313331 or 10313949
-                ?new uint[]{100000007,100002669}:new uint[]{400000389})))
-            throw new InvalidDataException("Native Oculus stat potion differs from its complete matched resource effect");
-        if(definition.Dungeons is null||definition.Dungeons.Count>2||definition.Dungeons.Any(id=>id is 0 or uint.MaxValue)
-            ||!definition.Dungeons.IsEmpty&&(run is null||!LocalRevivalRules.Active(account,run)||run.Death is not null
-                ||run.DungeonCleared||run.Definition is null||!definition.Dungeons.Contains(run.Definition.Id)
-                ||run.Room is not {} room||!run.InitializedRooms.Contains((room.X,room.Y))
-                ||!LocalDungeonNavigation.OrderedRooms(run.Definition).Contains(room)))
-            throw new InvalidDataException("Potion requires its resource-authorized live dungeon");
         if(now<=0||use.List!=0||use.Reserved!=0||use.NativeReference==0||use.TemplateId!=definition.TemplateId
-            ||definition.Hp is null&&definition.Mp is null&&definition.NativeSelfStats is null&&definition.NativeAnyStatusRecoveryLevel is null
+            ||definition.Hp is null&&definition.Mp is null&&definition.NativeAnyStatusRecoveryLevel is null
                 &&definition.NativeSelfStatusRecovery is null&&definition.NativeSelfStatChanges is null&&definition.NativeApcSummon is null
             ||definition.NativeApcSummon is {} summon&&(!summon.Supported||definition.Hp is not null||definition.Mp is not null
-                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null||definition.NativeSelfStats is not null)
-            ||definition.NativeSelfStatChanges is {} ordinaryStats&&!ValidNativeSelfStats(ordinaryStats)
+                ||definition.NativeAnyStatusRecoveryLevel is not null||definition.NativeSelfStatusRecovery is not null||definition.NativeSelfStatChanges is not null)
+            ||definition.NativeSelfStatChanges is {} stats&&!ValidNativeSelfStats(stats)
             ||definition.NativeAnyStatusRecoveryLevel is >int.MaxValue
             ||definition.NativeAnyStatusRecoveryLevel is not null&&definition.NativeSelfStatusRecovery is not null
             ||definition.NativeSelfStatusRecovery is {} cure&&(cure.MaximumLevel>int.MaxValue||cure.Status is not
@@ -136,14 +110,6 @@ public static class LocalPotionRules
             throw new InvalidDataException("Potion identity, level, job or life state is not qualified");
         var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==0&&i.Slot==use.Slot)
             ??throw new InvalidDataException("Potion source slot is empty");
-        if(definition.WeeklyDeletionDay is {} day&&(day>6||!source.Template.PvfGiftItem
-            ||source.Template.WeeklyDeletionDay!=day||source.Attributes.ExpiresAt is null))
-            throw new InvalidDataException("Potion source has no frozen resource deletion deadline");
-        if(definition.NativeSelfStats is not null&&(source.Template.StackLimit!=5||source.Template.DailyDeletion
-            ||source.Template.MinimumLevel!=definition.MinimumLevel||source.Template.UsableJobs!=definition.UsableJobs
-            ||source.Template.RelativeLifetimeSeconds!=0||source.Template.ResourceExpiration is not null
-            ||source.Template.AccountAfterFirstTrade||source.Template.InitialSealed))
-            throw new InvalidDataException("Native Oculus stat potion source has a different acquisition policy");
         if(source.Template.TemplateId!=use.TemplateId||source.Template.Kind!=LocalItemKind.Stackable
             ||source.Template.ResourceHash!=definition.ResourceHash||source.InstanceId==Guid.Empty||source.Count==0
             ||!LocalItemQuickSlots.OpenInventory(source,before)||source.Template.FirstBagSlot!=65
@@ -236,7 +202,7 @@ public sealed class LocalPotionExecutor(ILocalAssetsStore store,ILocalPotionCata
                 ||!LocalRevivalRules.Active(account,run)||run.InCinematicLayer))
                 return Reject(LocalPotionStatus.Rejected,"APC summon requires a loaded combat dungeon with local delegated combat enabled");
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
-            var plan=LocalPotionRules.Plan(account,assets,use,definition,now,run);
+            var plan=LocalPotionRules.Plan(account,assets,use,definition,now);
             LocalDungeonState? summonRun=null;
             if(definition.NativeApcSummon is not null)
                 (plan,summonRun)=LocalDungeonSummonRules.Authorize(account,assets,plan,run!,use,definition,now);

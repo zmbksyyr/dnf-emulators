@@ -17,46 +17,6 @@ internal static class LocalTelemetrySelfTests
         }
         try
         {
-            int reads=0,inspections=0;
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>0,()=>{inspections++;return true;}) && inspections==0,
-                "terminated snapshot thread has no active frame and no context read");
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>0xC000004B,()=>{inspections++;return true;}) && inspections==0,
-                "abnormally terminated thread is also excluded before context inspection");
-            var queryFailure=new Win32Exception(5);Exception? queryActual=null;
-            try { OwnedThreadInspection.HasActiveFrame(()=>throw queryFailure,()=>{inspections++;return true;}); }
-            catch(Exception e){queryActual=e;}
-            Check(ReferenceEquals(queryActual,queryFailure)&&inspections==0,
-                "unavailable exit status is preserved and cannot authorize installation");
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:0u,()=>throw new Win32Exception(31)),
-                "thread exits during GetThreadContext without failing startup");
-            reads=0;
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:0u,()=>throw new InvalidDataException("teb unavailable")),
-                "thread exit during stack inspection is confirmed on the retained handle");
-            int retryInspections=0;
-            bool InspectAfterTransientFailure()
-            {
-                if(retryInspections++==0)throw new Win32Exception(31);
-                return false;
-            }
-            Check(OwnedThreadInspection.HasActiveFrame(()=>259,InspectAfterTransientFailure)&&retryInspections==1,
-                "unavailable live context defers installation without authorizing writes");
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>259,InspectAfterTransientFailure)&&retryInspections==2,
-                "next fresh idle snapshot can complete installation after error 31");
-            Check(Enumerable.Range(0,3).All(_=>OwnedThreadInspection.HasActiveFrame(()=>259,()=>throw new Win32Exception(31))),
-                "persistent error 31 keeps installation deferred for the existing startup deadline");
-            reads=0;queryActual=null;
-            try { OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:throw queryFailure,()=>throw new Win32Exception(31)); }
-            catch(Exception e){queryActual=e;}
-            Check(ReferenceEquals(queryActual,queryFailure),
-                "error 31 cannot hide an unavailable retained-handle exit status");
-            foreach(Exception failure in new Exception[]{new Win32Exception(5),new InvalidDataException("live stack unavailable")})
-            {
-                Exception? actual=null;
-                try { OwnedThreadInspection.HasActiveFrame(()=>259,()=>throw failure); } catch(Exception e){actual=e;}
-                Check(ReferenceEquals(actual,failure),"live thread inspection failure is preserved");
-            }
-            Check(OwnedThreadInspection.HasActiveFrame(()=>259,()=>true),"live active consumer still defers installation");
-            Check(!OwnedThreadInspection.HasActiveFrame(()=>259,()=>false),"live idle consumer allows installation");
             var originals = LocalTelemetrySuppression.Sites.ToDictionary(s => s.Rva, s => Convert.FromHexString(s.Original));
             LocalTelemetrySuppression.Validate(rva => originals[rva]);
             Check(true, "three original sites accepted");
