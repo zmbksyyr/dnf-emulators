@@ -25,6 +25,8 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public long AccountRevision { get; init; }
     public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
+    // Account-scoped native units; the PVF currently uses 10 units per displayed 1%.
+    public uint TreasureGauge { get; init; }
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
     public ushort PersonalCargoCapacity { get; init; } = 152;
     public ushort AccountCargoCapacity { get; init; }
@@ -58,6 +60,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
+        =>throw new NotSupportedException("Lucky-box rewards and account gauge require one atomic transaction");
     ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMaterialConsumeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalSkillMaterialConsumePlan plan,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("Skill material consumption requires its dedicated atomic proof");
@@ -96,6 +101,9 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalCashFreePurchaseProof proof,
         ILocalCommerceCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated free cash purchases");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAccountCargoUpgradeAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,bool open,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support account cargo opening and resource-paid upgrades");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentRepairAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated equipment repair");
@@ -151,7 +159,7 @@ public static partial class LocalAssetsRules
         if(assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
-            || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet or capacity is invalid");
+            || assets.TreasureGauge>int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
         if(assets.Equipped!=selected.Weapon)throw new InvalidDataException("Actor weapon and asset position disagree");
         if(!selected.Worn.IsDefaultOrEmpty && (selected.Worn.Length!=assets.Worn.Length
             || selected.Worn.Any(row=>!assets.Worn.Any(other=>LocalItemRules.Same(row,other)))))
@@ -193,11 +201,11 @@ public static partial class LocalAssetsRules
 }
 
 /// <summary>Assets use the existing session queue and account lease. No independent owner or writer.</summary>
-public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner,ILocalItemTemplates? templates=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalSharedMaterialImportCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -211,6 +219,14 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+            if(command is LocalInventoryExpiryCommand)
+            {
+                var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
+                if(ReferenceEquals(next,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+                var expiryWrite=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(expiryWrite,account,before,account.Selected!,next));}
+                catch{expiryWrite.Dispose();throw;}
+            }
             if(command is LocalSharedMaterialImportCommand)
             {
                 if(account.Phase!=LocalEntryPhase.TownLoading)return Result(LocalAssetsStatus.Rejected,"Shared material import belongs to initial town projection");

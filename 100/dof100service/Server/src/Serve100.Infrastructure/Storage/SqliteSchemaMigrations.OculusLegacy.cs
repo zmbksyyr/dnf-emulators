@@ -7,14 +7,25 @@ namespace Serve100.Infrastructure.Storage;
 
 internal static partial class SqliteSchemaMigrations
 {
+    private static int? LegacyOculusBaseVersion(SqliteConnection db,SqliteTransaction tx,IReadOnlyDictionary<string,int> versions)
+    {
+        int version=versions.GetValueOrDefault("local-entry");
+        if(version is not (14 or 23)
+            ||Scalar(db,tx,"SELECT COUNT(*) FROM pragma_table_info('local_entry_accounts') WHERE name='oculus_guide_bindings_json'")!=1)
+            return null;
+        if(version==23&&Scalar(db,tx,"SELECT COUNT(*) FROM pragma_table_info('local_entry_accounts') WHERE name='treasure_gauge'")!=0)
+            return null;
+        return version==14?13:22;
+    }
+
     private static bool IsLegacyOculusBranch(SqliteConnection db,SqliteTransaction tx,IReadOnlyDictionary<string,int> versions)
-        =>versions.GetValueOrDefault("local-entry")==14
-            &&Scalar(db,tx,"SELECT COUNT(*) FROM pragma_table_info('local_entry_accounts') WHERE name='oculus_guide_bindings_json'")==1;
+        =>LegacyOculusBaseVersion(db,tx,versions) is not null;
 
     private static async Task<string?> NormalizeLegacyOculusBranchAsync(SqliteConnection db,SqliteTransaction tx,
         Dictionary<string,int> versions,CancellationToken token)
     {
-        if(!IsLegacyOculusBranch(db,tx,versions))return null;
+        int? baseVersion=LegacyOculusBaseVersion(db,tx,versions);
+        if(baseVersion is null)return null;
         ValidateCatalog(db,tx,versions,marked:true);
         string saved;
         using(var read=db.CreateCommand())
@@ -23,12 +34,12 @@ internal static partial class SqliteSchemaMigrations
             saved=(string)(await read.ExecuteScalarAsync(token)??throw Invalid("Legacy Oculus account is absent"));
         }
         LocalOculusGuideBindingRules.Validate(JsonSerializer.Deserialize<ImmutableArray<LocalOculusGuideBinding>>(saved));
-        // Reappend at canonical v23 so the reference schema and column ordering
+        // Reappend at canonical v24 so the reference schema and column ordering
         // match fresh and mainline databases. A dependent external object rejects
         // DROP COLUMN and rolls the entire migration back instead of being removed.
         await ExecuteAsync(db,tx,"ALTER TABLE local_entry_accounts DROP COLUMN oculus_guide_bindings_json;",token);
-        await ExecuteAsync(db,tx,"UPDATE next_schema_modules SET version=13 WHERE module='local-entry' AND version=14;",token);
-        versions["local-entry"]=13;return saved;
+        await ExecuteAsync(db,tx,$"UPDATE next_schema_modules SET version={baseVersion.Value} WHERE module='local-entry' AND version={baseVersion.Value+1};",token);
+        versions["local-entry"]=baseVersion.Value;return saved;
     }
 
     private static async Task RestoreLegacyOculusBindingsAsync(SqliteConnection db,SqliteTransaction tx,string saved,CancellationToken token)

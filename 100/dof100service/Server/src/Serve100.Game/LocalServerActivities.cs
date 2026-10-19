@@ -9,7 +9,7 @@ namespace Serve100.Game;
 // Adding266 requires its complete mileage owner; it is not enabled by a price.
 public static class LocalServerActivities
 {
-    public static ImmutableArray<ushort> Current { get; } = [4171,2520];
+    public static ImmutableArray<ushort> Current { get; } = [4171,2520,2554];
     public const ushort MileageEvent = 266;
 
     public static uint InactivePurchaseMileage(uint configuredAward,ImmutableArray<ushort> activities)

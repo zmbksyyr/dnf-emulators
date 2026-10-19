@@ -19,7 +19,7 @@ internal static partial class QuestDungeonCompletionTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Quest3198 weapon acquisition preserves pinned skill permissions and rejects malformed templates",RewardWeaponPermissions);
+        yield return("Quest3145 and3198 weapon acquisition preserves pinned skill permissions and rejects malformed templates",RewardWeaponPermissions);
         foreach(var test in MixedCases())yield return test;
         yield return("Dungeon mainline acceptance preserves prerequisites scene fences and initial objectives across reconnect",MainlineAcceptance);
         yield return("Real TCP dungeon mainline accept31 projects once and rejects completion in the previous maze",MainlineAcceptanceTcp);
@@ -731,14 +731,14 @@ internal static partial class QuestDungeonCompletionTests
             {select.Commit();Account=select.Proposed;}
             Assets=await reopened.ReadAssetsAsync(Account,default);Run=LocalDungeonState.Empty;
         }
-        public static async Task<Fixture> Create(string name,Guid? owner=null,SqliteStateStore? store=null,string? file=null)
+        public static async Task<Fixture> Create(string name,Guid? owner=null,SqliteStateStore? store=null,string? file=null,byte job=0)
         {
             file??=Path.Combine(Program.Work,"quest-dungeon-"+name+"-"+Guid.NewGuid().ToString("N")+".db");
             store??=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);LocalAccountSnapshot account;
             using(var login=await store.PrepareLoginAsync(owner??Guid.NewGuid(),default)){login.Commit();account=login.Proposed;}
             using(var list=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.CharacterList},false,default)){list.Commit();account=list.Proposed;}
             var template=new LocalEntryTests.SyntheticTemplates().Get(0)! with
-                {Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)};
+                {Job=job,Gameplay=new([],new(0,13,0,0,156,156,0,100,80),LocalQuestState.Empty,true)};
             using(var create=await store.PrepareCreateAsync(account,"Quest"+name,template,1,default)){create.Commit();account=create.Proposed;}
             using(var selected=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
             {selected.Commit();account=selected.Proposed;}

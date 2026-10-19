@@ -22,15 +22,75 @@ internal static partial class QuestDungeonCompletionTests
             Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,text,new('A',64),native));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040194,true,LightSword,new('A',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,false,LightSword,new('A',64)));
+        foreach(var rule in new (uint Item,string Jobs,int Skill,int Type,int Durability)[]{
+            (402030091,"`[fighter]` `[at fighter]`",34,19,48),
+            (106040494,"`[mage]` `[at mage]` `[creator mage]`",91,19,45),
+            (409040106,"`[thief]`",83,17,45)})
+        {
+            string text=$"[usable job]\n{rule.Jobs}\n[/usable job]\n[minimum level]\n5\n[equipment type]\n`[weapon]` {rule.Type}\n[durability]\n{rule.Durability}\n[attach type]\n`[free]`\n[required skill]\n{rule.Skill}\n";
+            var template=LocalPvfItemTemplates.Parse(rule.Item,true,text,new('B',64));
+            Check.Equal(LocalItemKind.Weapon,template.Kind);Check.Equal((byte)5,template.MinimumLevel);
+            Check.Equal((ushort)rule.Durability,template.MaximumDurability);
+            foreach(string invalid in new[]{text.Replace($"\n{rule.Skill}\n","\n1\n"),text.Replace("\n5\n","\n1\n"),
+                text.Replace(rule.Jobs,"`[all]`"),text.Replace("`[free]`","`[trade]`"),
+                text.Replace($"`[weapon]` {rule.Type}","`[weapon]` 0"),text.Replace($"[durability]\n{rule.Durability}","[durability]\n1"),
+                text+"[required skill]\n1\n",text+"[usable period]\n1\n",text[..text.IndexOf("[required skill]",StringComparison.Ordinal)]})
+                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item,true,invalid,new('B',64)));
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item,false,text,new('B',64)));
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(rule.Item+1,true,text,new('B',64)));
+        }
         var f=await Fixture.Create("rewardrules");var c=f.Account.Selected!;
         foreach(var rule in new (uint Item,byte Job,ushort Skill)[]{(101040193,0,33),(101040193,9,33),(101040193,11,95),
-            (102030225,1,34),(102030225,7,34),(106040148,3,91),(106040148,8,91),(106040148,10,91),(109040035,6,83)})
+            (102030225,1,34),(102030225,7,34),(106040148,3,91),(106040148,8,91),(106040148,10,91),(109040035,6,83),
+            (402030091,1,34),(402030091,7,34),(106040494,3,91),(106040494,8,91),(106040494,10,91),(409040106,6,83)})
         {
             var wearer=c with {Job=rule.Job,Gameplay=c.Gameplay with {Skills=[]}};
             Check.True(!LocalQuestRewardWeapons.CanEquip(rule.Item,wearer));
             Check.True(!LocalQuestRewardWeapons.CanEquip(rule.Item,wearer with {Gameplay=wearer.Gameplay with {Skills=[new(rule.Skill,0,255)]}}));
             Check.True(LocalQuestRewardWeapons.CanEquip(rule.Item,wearer with {Gameplay=wearer.Gameplay with {Skills=[new(rule.Skill,1,255)]}}));
+            Check.True(!LocalQuestRewardWeapons.CanEquip(rule.Item,wearer with {Job=15,Gameplay=wearer.Gameplay with {Skills=[new(rule.Skill,1,255)]}}));
         }
+    }
+    private static async Task StarterReward()
+    {
+        using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
+            Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var catalog=new LocalQuestCatalog(provider);catalog.Prepare([3145]);var q=catalog.Get(3145)!;
+        Check.True(q.UnsupportedReason is null&&q.Kind==LocalQuestKind.ClearMap&&q.Data.SequenceEqual(new[]{76126}));
+        var items=new LocalPvfItemTemplates(provider);items.Prepare(catalog.RewardTemplateIds);
+        foreach(uint id in catalog.RewardTemplateIds)Check.True(items.Get(id) is not null,"Starter reward template missing: "+id);
+        var f=await Fixture.Create("starterreward",job:7);
+        // Actual resource rewards and objective, synthetic progression: this regression isolates acquisition.
+        f.Catalog=new LocalGameplayRulesTests.QuestCatalog(q){Award=0};f.Items=items.Get;
+        var c=f.Account.Selected! with {Level=3,Gameplay=f.Account.Selected!.Gameplay with
+            {Skills=[],Progression=f.Account.Selected!.Gameplay.Progression with {GrowType=2},Quests=LocalQuestState.Empty}};
+        c=LocalQuestsRules.Accept(c,f.Assets,q,f.Catalog);
+        var expected=LocalQuestsRules.Rewards(c,q);Check.True(expected.Any(r=>r.Template==402030091));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,c,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        Rejected(await f.Execute(new LocalQuestCompleteCommand(3145)));await f.Kill();
+        var before=f.Assets;long revision=f.Account.Selected!.Revision;
+        var pending=await f.Execute(new LocalQuestCompleteCommand(3145));Check.True(pending.Prepared is not null);pending.Prepared!.Dispose();
+        Sql(f.File,"CREATE TRIGGER starter_reward_failure BEFORE INSERT ON local_weapon_assets BEGIN SELECT RAISE(ABORT,'reward rollback'); END");
+        try{Rejected(await f.Execute(new LocalQuestCompleteCommand(3145)),LocalGameplayStatus.PersistenceFailure);}
+        finally{Sql(f.File,"DROP TRIGGER starter_reward_failure");}
+        await f.Reload();Check.Equal(revision,f.Account.Selected!.Revision);Check.True(LocalItemRules.SameAssets(before,f.Assets));
+        Check.True(!f.Account.Selected.Gameplay.Quests.Cleared.ContainsKey(3145));
+        f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3145))));
+        Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[3145]);
+        Check.True(!f.Account.Selected.Gameplay.Quests.Active.ContainsKey(3145));
+        Check.Equal(expected.Length,f.Assets.Receipts["quest:3145"].Grants.Length);
+        foreach(var reward in expected)Check.True(f.Assets.Receipts["quest:3145"].Grants.Any(g=>g.TemplateId==reward.Template&&g.Granted==reward.Count));
+        var glove=f.Assets.Weapons.Single();Check.Equal(402030091U,glove.Weapon.TemplateId);
+        var awarded=f.Assets;await f.Reconnect();f.Adopt(Commit(await f.Execute(new LocalQuestCompleteCommand(3145))));
+        Check.True(LocalItemRules.SameAssets(awarded,f.Assets));Check.Equal(glove.Weapon.InstanceId,f.Assets.Weapons.Single().Weapon.InstanceId);
+        var move=new LocalAssetMove(1,0,glove.Slot,glove.Weapon.TemplateId,1,3,12,0,0,uint.MaxValue,0,0);
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.Account,f.Assets,move));
+        var eligible=f.Account.Selected! with {Level=5};
+        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.Account with {Selected=eligible},f.Assets,move));
+        eligible=eligible with {Gameplay=eligible.Gameplay with {Skills=[new(34,1,255)]}};
+        var equipped=LocalAssetsRules.Plan(f.Account with {Selected=eligible},f.Assets,move);
+        Check.Equal(glove.Weapon.InstanceId,equipped.Next.Equipped!.InstanceId);
     }
     private static async Task CaptiveReward()
     {

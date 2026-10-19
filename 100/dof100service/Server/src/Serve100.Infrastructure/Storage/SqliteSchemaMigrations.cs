@@ -162,7 +162,10 @@ internal static partial class SqliteSchemaMigrations
                     account TEXT PRIMARY KEY REFERENCES local_entry_accounts(account),
                     state_json TEXT NOT NULL CHECK(json_valid(state_json)));
                 """),
-             new(23, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync)])
+             Sql(23,"保存账号圣者遗物箱宝物能量","""
+                ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
+                """),
+             new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
@@ -220,7 +223,7 @@ internal static partial class SqliteSchemaMigrations
                 if (step.Version <= previous) continue;
                 token.ThrowIfCancellationRequested();
                 await step.Apply(db, transaction, token);
-                if(module==NextSchemaModule.LocalEntry&&step.Version==23&&legacyOculus is not null)
+                if(module==NextSchemaModule.LocalEntry&&step.Version==24&&legacyOculus is not null)
                     await RestoreLegacyOculusBindingsAsync(db,transaction,legacyOculus,token);
                 await MarkAsync(db, transaction, definition.Key, previous, step.Version, token);
                 versions[definition.Key] = previous = step.Version;
@@ -349,7 +352,8 @@ internal static partial class SqliteSchemaMigrations
     {
         if (versions.ContainsKey("adjustment") && !versions.ContainsKey("counter")) throw Invalid("adjustment without counter tables");
         bool legacy=IsLegacyOculusBranch(db,transaction,versions);
-        IReadOnlyDictionary<string,int> expectedVersions=legacy?new Dictionary<string,int>(versions){["local-entry"]=13}:versions;
+        IReadOnlyDictionary<string,int> expectedVersions=legacy
+            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}:versions;
         using var reference = Reference(expectedVersions);
         if(legacy)
         {

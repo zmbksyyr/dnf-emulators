@@ -15,6 +15,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    public LocalAccountCargoDefinition? AccountCargo {get;private set;}
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
@@ -111,6 +112,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalCashCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalCashAccountCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        if(_cash.Values.Any(o=>o.TargetAccountCargoCapacity!=0))AccountCargo=LocalAccountCargoUpgradeCatalog.Parse(_resources.Text("etc/accountcargo.etc"));
         foreach(var offer in LocalCashAvatarCapacityCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         var nameTags=new LocalCashNameTagCatalog(_resources);nameTags.Prepare();
         foreach(var offer in nameTags.Offers)_cash.Add(offer.Commodity,new(offer.Commodity,offer.Template.TemplateId,1,offer.Cera){NameTag=offer});

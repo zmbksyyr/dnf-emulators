@@ -12,6 +12,7 @@ internal static partial class QuestDungeonCompletionTests
 {
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Actual quest3145 starter rewards preload and fighter claim preserves rollback replay and wear permissions",StarterReward);
         yield return("Actual quest3198 all rewards preload and light sword claim rolls back replays and equips with skill",CaptiveReward);
         yield return("Actual readonly3178 mainline follows3177 and targets a different map from the completed57934 room",()=>
         {

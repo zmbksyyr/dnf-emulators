@@ -11,8 +11,8 @@ internal static class OculusGuideBindingTests
     {
         yield return("Oculus four guide characters bind account-wide across relog deletion and weekly reset while normal single stays unbound",AccountLimit);
         yield return("Oculus first guide binding and entry roll back together on account SQL failure then retry exactly once",Rollback);
-        yield return("Oculus legacy branch schema14 merges into canonical schema23 atomically and retains deleted-character bindings",LegacyBranchMigration);
-        yield return("Oculus mainline v22 migration preserves account revision and backfills existing guide admissions without rewarding",Migration);
+        yield return("Oculus legacy branch schema14 and schema23 merge into canonical schema24 atomically and retain deleted-character bindings",LegacyBranchMigration);
+        yield return("Oculus mainline v22 and v23 migration preserves treasure gauge and revisions while backfilling guide admissions without rewarding",Migration);
     }
     private static async Task<LocalAssetsSnapshot> Cold(OculusPartyTests.Fixture f)
     {
@@ -84,22 +84,24 @@ internal static class OculusGuideBindingTests
         Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(f)).Result);
         string bindings=System.Text.Json.JsonSerializer.Serialize((await Cold(f)).OculusGuideBindings);
         var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry);
+        foreach(int legacyVersion in new[]{14,23})
         foreach(bool fail in new[]{true,false})
         {
-            string file=Path.Combine(Program.Work,"oculus-legacy14-"+Guid.NewGuid().ToString("N")+".db");
+            string file=Path.Combine(Program.Work,"oculus-legacy"+legacyVersion+"-"+Guid.NewGuid().ToString("N")+".db");
             using(var db=new SqliteConnection("Data Source="+file+";Foreign Keys=True;Pooling=False"))
             {
                 await db.OpenAsync();using var tx=db.BeginTransaction();
-                foreach(var step in steps.Take(13))await step.Apply(db,tx,default);
-                await steps[22].Apply(db,tx,default);
+                foreach(var step in steps.Take(legacyVersion-1))await step.Apply(db,tx,default);
+                await steps[^1].Apply(db,tx,default);
                 using var command=db.CreateCommand();command.Transaction=tx;command.CommandText="""
                     CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));
                     CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));
                     INSERT INTO next_schema_metadata VALUES('serve100-next',1);
-                    INSERT INTO next_schema_modules VALUES('local-entry',14);
+                    INSERT INTO next_schema_modules VALUES('local-entry',$legacyVersion);
                     PRAGMA user_version=1;
                     UPDATE local_entry_accounts SET oculus_guide_bindings_json=$bindings;
-                    """;command.Parameters.AddWithValue("$bindings",bindings);await command.ExecuteNonQueryAsync();tx.Commit();
+                    """;command.Parameters.AddWithValue("$bindings",bindings);command.Parameters.AddWithValue("$legacyVersion",legacyVersion);
+                await command.ExecuteNonQueryAsync();tx.Commit();
             }
             // Initializing another enabled module must recognize this branch
             // without dropping its binding column or silently upgrading LocalEntry.
@@ -107,7 +109,7 @@ internal static class OculusGuideBindingTests
             {
                 await db.OpenAsync();await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.Counter,default);
                 using var read=db.CreateCommand();read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";
-                Check.Equal(14L,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
+                Check.Equal((long)legacyVersion,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
                 Check.Equal(bindings,(string)read.ExecuteScalar()!);
             }
             string before=LegacyImage(file);
@@ -123,7 +125,7 @@ internal static class OculusGuideBindingTests
             using(var db=new SqliteConnection("Data Source="+file+";Foreign Keys=True;Pooling=False"))
             {
                 await db.OpenAsync();using var read=db.CreateCommand();read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";
-                Check.Equal(23L,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
+                Check.Equal(24L,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
                 Check.Equal(bindings,(string)read.ExecuteScalar()!);
             }
             string migrated=LegacyImage(file);await new SqliteStateStore(file).InitializeLocalEntryAsync(default);Check.Equal(migrated,LegacyImage(file));
@@ -146,14 +148,21 @@ internal static class OculusGuideBindingTests
     }
     private static async Task Migration()
     {
-        await using var f=await OculusPartyTests.Fixture.Create(admission:true);await f.EnterOwner();await Arm(f);
-        Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(f)).Result);var saved=await Cold(f);long revision=f.Account.Selected!.Revision;
-        await Release(f);
-        Sql(f.Database,"ALTER TABLE local_entry_accounts DROP COLUMN oculus_guide_bindings_json; UPDATE next_schema_modules SET version=22 WHERE module='local-entry'");
-        var migrated=new SqliteStateStore(f.Database);await migrated.InitializeLocalEntryAsync(f.Token);await f.EnterOwner();
-        var actual=await Cold(f);Check.Equal(saved.AccountRevision,actual.AccountRevision);Check.Equal(revision,f.Account.Selected!.Revision);
-        Check.Equal(1,actual.OculusGuideBindings.Length);Check.True(actual.OculusGuideBindings[0].Legacy);
-        Check.Equal(saved.OculusGuideBindings[0].EntryInput,actual.OculusGuideBindings[0].EntryInput);
-        Check.Equal(saved.Receipts.Count,actual.Receipts.Count);Check.Equal(saved.Gold,actual.Gold);Check.Equal(saved.Coin,actual.Coin);
+        foreach(int version in new[]{22,23})
+        {
+            await using var f=await OculusPartyTests.Fixture.Create(admission:true);await f.EnterOwner();await Arm(f);
+            Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(f)).Result);var saved=await Cold(f);long revision=f.Account.Selected!.Revision;
+            await Release(f);
+            uint gauge=version==23?137U:0;
+            Sql(f.Database,"ALTER TABLE local_entry_accounts DROP COLUMN oculus_guide_bindings_json; "+
+                (version==22?"ALTER TABLE local_entry_accounts DROP COLUMN treasure_gauge;":"UPDATE local_entry_accounts SET treasure_gauge=137;")+
+                " UPDATE next_schema_modules SET version="+version+" WHERE module='local-entry'");
+            var migrated=new SqliteStateStore(f.Database);await migrated.InitializeLocalEntryAsync(f.Token);await f.EnterOwner();
+            var actual=await Cold(f);Check.Equal(saved.AccountRevision,actual.AccountRevision);Check.Equal(revision,f.Account.Selected!.Revision);
+            Check.Equal(gauge,actual.TreasureGauge);
+            Check.Equal(1,actual.OculusGuideBindings.Length);Check.True(actual.OculusGuideBindings[0].Legacy);
+            Check.Equal(saved.OculusGuideBindings[0].EntryInput,actual.OculusGuideBindings[0].EntryInput);
+            Check.Equal(saved.Receipts.Count,actual.Receipts.Count);Check.Equal(saved.Gold,actual.Gold);Check.Equal(saved.Coin,actual.Coin);
+        }
     }
 }
