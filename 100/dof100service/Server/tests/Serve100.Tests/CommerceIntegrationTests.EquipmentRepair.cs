@@ -37,7 +37,7 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(source.InstanceId,LocalItemRules.All(repaired).Single().InstanceId);
         await Send(socket,23,request,972);await Expected(socket,1,23,972);await Expected(socket,0,13,972);await Expected(socket,0,14,972);
         Check.True(LocalItemRules.SameAssets(repaired,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
-        await Send(socket,23,Convert.FromHexString("00FFFF0100000000"),973);await Expected(socket,1,23,973);await Expected(socket,0,13,973);await Expected(socket,0,14,973);
+        await Send(socket,23,Convert.FromHexString("00FFFFFFFF000000"),973);await Expected(socket,1,23,973);await Expected(socket,0,13,973);await Expected(socket,0,14,973);
         Check.True(LocalItemRules.SameAssets(repaired,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
         await Send(socket,23,Convert.FromHexString("0009000200000000"),974);Check.Equal((byte)0,(await Expected(socket,1,23,974)).Body[0]);
         await Send(socket,23,request[..7],975);Check.Equal((byte)0,(await Expected(socket,1,23,975)).Body[0]);

@@ -33,17 +33,14 @@ internal static class LocalDungeonPaidCardProtocolTests
         {
             // Fixed native offsets; adding the free gold row shifts the entire
             // original tail by8. Only its paid-cost field changes this round.
-            int shift=freeGold==0?0:8;
+            const int shift=8;
             var expected=new byte[261+shift];expected[4]=1;expected[139]=1;expected[195+shift]=1;
             BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(143),20);
             BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(147),30);
             BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(151),40);
             BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(197+shift),100);
-            if(freeGold!=0)
-            {
-                expected[159]=1;
-                BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(164),freeGold);
-            }
+            expected[159]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(164),freeGold);
             BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(167+shift),cost);
             byte[] actual=LocalDungeonSettlementPackets.ClearReward(10,20,30,40,freeGold,cost);
             Check.Bytes(expected,actual);

@@ -89,17 +89,19 @@ internal static class FateExchangeStorageTests
     }
     private static async Task Upgrade()
     {
+        const string accountSql="SELECT account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity,game_options FROM local_entry_accounts";
         string path=await V12();string before;using(var db=Open(path))before=Rows(db,"SELECT rowid,* FROM local_weapon_assets")+Rows(db,"SELECT rowid,* FROM local_item_assets")
-            +Rows(db,"SELECT * FROM local_entry_accounts")+Rows(db,"SELECT * FROM local_entry_characters")+Rows(db,"SELECT * FROM local_asset_sequences");
+            +Rows(db,accountSql)+Rows(db,"SELECT * FROM local_entry_characters")+Rows(db,"SELECT * FROM local_asset_sequences");
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);await store.InitializeLocalEntryAsync(default);
         using(var db=Open(path))
         {
             Check.Equal(before,Rows(db,"SELECT rowid,* FROM local_weapon_assets")+Rows(db,"SELECT rowid,* FROM local_item_assets")
-                +Rows(db,"SELECT * FROM local_entry_accounts")+Rows(db,"SELECT * FROM local_entry_characters")+Rows(db,"SELECT * FROM local_asset_sequences"));
+                +Rows(db,accountSql)+Rows(db,"SELECT * FROM local_entry_characters")+Rows(db,"SELECT * FROM local_asset_sequences"));
             Check.Equal(1,Rows(db,"PRAGMA foreign_key_list('local_fate_exchange_purchases')").Split('\n').Length);
             Check.True(Rows(db,"PRAGMA foreign_key_list('local_fate_exchange_purchases')").Contains("local_entry_accounts"));
         }
-        Check.Equal(13L,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(1L,Number(path,"SELECT COUNT(*) FROM local_entry_accounts WHERE oculus_guide_bindings_json='[]'"));
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_fate_exchange_purchases"));
         Check.Equal(3L,Number(path,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('exchange_retained_view','exchange_retained_index','exchange_retained_trigger')"));
         using var login=await store.PrepareLoginAsync(Guid.NewGuid(),default);login.Commit();
@@ -127,7 +129,8 @@ internal static class FateExchangeStorageTests
             string before=Durable(path,true);await Check.ThrowsAsync<InvalidDataException>(()=>store.InitializeLocalEntryAsync(default));Check.Equal(before,Durable(path,true));
         }
         string future=NewPath();var futureStore=new SqliteStateStore(future);await futureStore.InitializeLocalEntryAsync(default);
-        Sql(future,"UPDATE next_schema_modules SET version=14 WHERE module='local-entry'");string unchanged=Durable(future,true);
+        int futureVersion=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count+1;
+        Sql(future,"UPDATE next_schema_modules SET version="+futureVersion+" WHERE module='local-entry'");string unchanged=Durable(future,true);
         await Check.ThrowsAsync<InvalidDataException>(()=>futureStore.InitializeLocalEntryAsync(default));Check.Equal(unchanged,Durable(future,true));
     }
     internal sealed class Fixture

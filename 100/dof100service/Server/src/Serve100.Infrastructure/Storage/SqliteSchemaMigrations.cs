@@ -164,7 +164,8 @@ internal static partial class SqliteSchemaMigrations
                 """),
              Sql(23,"保存账号圣者遗物箱宝物能量","""
                 ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
-                """)])
+                """),
+             new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
@@ -204,6 +205,7 @@ internal static partial class SqliteSchemaMigrations
                 RequireOnlyTables(db, transaction);
                 versions = IdentifyLegacy(db, transaction, tables);
             }
+            string? legacyOculus=marked&&module==NextSchemaModule.LocalEntry ? await NormalizeLegacyOculusBranchAsync(db,transaction,versions,token) : null;
             ValidateCatalog(db, transaction, versions, marked);
             if (!marked)
             {
@@ -221,6 +223,8 @@ internal static partial class SqliteSchemaMigrations
                 if (step.Version <= previous) continue;
                 token.ThrowIfCancellationRequested();
                 await step.Apply(db, transaction, token);
+                if(module==NextSchemaModule.LocalEntry&&step.Version==24&&legacyOculus is not null)
+                    await RestoreLegacyOculusBindingsAsync(db,transaction,legacyOculus,token);
                 await MarkAsync(db, transaction, definition.Key, previous, step.Version, token);
                 versions[definition.Key] = previous = step.Version;
             }
@@ -347,7 +351,20 @@ internal static partial class SqliteSchemaMigrations
         IReadOnlyDictionary<string, int> versions, bool marked)
     {
         if (versions.ContainsKey("adjustment") && !versions.ContainsKey("counter")) throw Invalid("adjustment without counter tables");
-        using var reference = Reference(versions);
+        bool legacy=IsLegacyOculusBranch(db,transaction,versions);
+        IReadOnlyDictionary<string,int> expectedVersions=legacy
+            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}:versions;
+        using var reference = Reference(expectedVersions);
+        if(legacy)
+        {
+            using var referenceTx=reference.BeginTransaction();
+            UpgradeOculusBindingsAsync(reference,referenceTx,CancellationToken.None).GetAwaiter().GetResult();referenceTx.Commit();
+        }
+        ValidateCatalogAgainst(db,transaction,reference,marked);
+    }
+
+    private static void ValidateCatalogAgainst(SqliteConnection db,SqliteTransaction transaction,SqliteConnection reference,bool marked)
+    {
         var expected = Tables(reference, null);
         if (!marked) { expected.Remove(MetadataTable); expected.Remove(ModulesTable); }
         var actual = Tables(db, transaction);

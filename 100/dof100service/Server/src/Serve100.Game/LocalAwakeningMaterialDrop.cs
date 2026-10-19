@@ -8,6 +8,9 @@ public interface ILocalAwakeningMaterialDropCatalog
 {
     string Hash {get;}
     ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
+    ImmutableArray<LocalDungeonDropReward> RollOculus(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalOculusState party,LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        =>throw new InvalidDataException("Material catalog has no prepared Oculus sources");
 }
 
 public sealed record LocalAwakeningMaterialDropProof(string Policy,string OrdinaryHash,string MaterialHash,int FirstDrop,int Count);
@@ -55,7 +58,7 @@ public static class LocalAwakeningMaterialDropRules
         ValidateSelection(result.Drops.Skip(proof.FirstDrop).Select(drop=>drop.Reward).ToImmutableArray());
     }
     public static bool IsSealReward(LocalDungeonDropReward reward)
-        =>reward is not null&&reward.Gold==0&&reward.QualitySeed==0&&reward.Durability==0
+        =>reward is not null&&reward.Gold==0&&reward.QualitySeed==0&&reward.Durability==0&&reward.StackCount==0
             &&reward.Template is {TemplateId:3051 or 3052,Kind:LocalItemKind.Stackable,FirstBagSlot:121,LastBagSlot:176,
                 MinimumLevel:1,UsableJobs:ushort.MaxValue,CashPackage:false,CashPackageReward:false,ResourceExpiration:null} template
             &&LocalItemRules.ValidTemplate(template);
