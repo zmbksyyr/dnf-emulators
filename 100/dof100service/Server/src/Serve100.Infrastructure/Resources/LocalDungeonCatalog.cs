@@ -57,14 +57,18 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
+        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
+    public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
         var farmingRows=Current().Farming.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(farmingRows.Length!=0)
         {
             var farming=farmingRows[seed%(uint)farmingRows.Length];
             return FarmingAllowed(farming,character)&&farming.Dungeon.SelectableDifficulties.Contains(difficulty)
-                ?farming.Dungeon with {Difficulty=difficulty}:null;
+                &&(farming.Dungeon.ChallengeStages.IsEmpty?challengeStage==0:farming.Dungeon.ChallengeStages.Contains(challengeStage))
+                ?farming.Dungeon with {Difficulty=difficulty,ChallengeStage=challengeStage}:null;
         }
+        if(challengeStage!=0)return null;
         var advancement=Current().Advancement.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(advancement.Length!=0)
         {
@@ -171,7 +175,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(quests is not null)
                 foreach(uint id in FarmingIds)
                 {
-                    int gate=id==100000002?183:184;
+                    int gate=LocalFarmingDungeonRules.Gate(id);
                     farming=farming.AddRange(BuildFarming(resources.ReadText(worlds.Entries[gate],Budget),
                         resources.ReadText("etc/guidesystem/100lvfarmingguideregulartab.etc",Budget),
                         resources.ReadText(dungeons.Entries[id],Budget),

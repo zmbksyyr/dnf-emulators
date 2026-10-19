@@ -94,7 +94,8 @@ internal static class LocalDungeonFlow
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
-            {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};
+            {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
+                Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
         if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor,context.NativePartyNotices));

@@ -509,7 +509,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
     {
         CommandEffect Reject(string reason)=>new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.Rejected,account,active,Reason:reason));
         var mode=ResumeMode(context,account,party,active);var scenes=party.Scenes;
-        if(mode is null||scenes is not {ResumeSelected:true}||!command.NormalOptions||command.Difficulty!=4||command.Dungeon!=mode.Dungeon.Id)
+        if(mode is null||scenes is not {ResumeSelected:true}||!command.NormalOptions||command.Difficulty!=4||command.ChallengeStage!=0||command.Dungeon!=mode.Dungeon.Id)
             return Reject("Oculus continue requires its unchanged native selection and options");
         try
         {
@@ -621,7 +621,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
             ||context.Snapshot.Get<LocalTownRecovery>()?.Current(account)==true
             ||context.Snapshot.Get<LocalFateState>()?.Current(account)==true
             ||context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcade&&arcade.BelongsTo(account)
-            ||!command.NormalOptions||command.Difficulty!=4||!run.Permissions.AsSpan().SequenceEqual(new[]{command.Dungeon}))
+            ||!command.NormalOptions||command.Difficulty!=4||command.ChallengeStage!=0||!run.Permissions.AsSpan().SequenceEqual(new[]{command.Dungeon}))
             return Reject("Oculus admission requires its current qualified selector, prepared mode and native options");
         var mode=LocalOculusLayoutRules.Resolve(catalog,party);
         if(mode is null||mode.Dungeon.Id!=command.Dungeon||mode.Dungeon.Difficulty!=command.Difficulty

@@ -321,7 +321,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         // to the player's cap or invent a different equipment pool.
         if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level!=135))
             throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
-        if(definitions.Any(d=>!LocalDungeonSpecialRewardRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
+        if(definitions.Any(d=>!LocalFarmingDungeonRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
             throw new InvalidDataException("Level135 ground rewards require a prepared farming dungeon");
         return levels;
     }

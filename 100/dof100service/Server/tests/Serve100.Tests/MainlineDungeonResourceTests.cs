@@ -42,6 +42,7 @@ internal static partial class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("Farming challenge admission preserves all seven native identities stages level100 solo locks and ordinary reward isolation",FarmingChallengeAdmission);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
@@ -162,7 +163,8 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
         var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
-        Check.True(ordinary.All(d=>d.Difficulty==0));
+        Check.True(ordinary.All(d=>d.Difficulty==0||LocalFarmingDungeonRules.Challenge(d.Id)&&d.Difficulty==4
+            &&d.ChallengeStages.SequenceEqual(new ushort[]{1,2})));
         var anton=definitions.Single(d=>d.Id==233&&d.QuestConnections.Contains(3778));
         Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
         var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
@@ -191,6 +193,7 @@ internal static partial class MainlineDungeonResourceTests
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         GhentActual(resources,catalog,drops,paid);
         MemoryLandActual(resources,catalog,drops,paid);
+        FarmingChallengeActual(resources,items,catalog,drops,paid);
         File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
         {
             Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,

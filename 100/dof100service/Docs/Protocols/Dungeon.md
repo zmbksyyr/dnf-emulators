@@ -10,9 +10,13 @@ NOTI37正文为91字节：level:U8、累计EXP:U64、独立保留值:U32、SP:U1
 
 根特皇宫冒险入场实测C16解码正文为`02E1F5050100000000FFFF00000000000000000000`（21字节）：副本100000002、难度1、其余保持已有普通选项和FFFF哨兵。收到该请求时角色位于6/5、选择器gate183；修复前因权限目录没有该副本而拒绝。继续使用既有C15选图与C16入图、NOTI5权限、NOTI28难度和NOTI29地图/actor格式；不因客户端提示“使用次数”另造次数包。两档资格、随机迷宫与疲劳属于[Game/资源规则](../Modules/Dungeon.md#根特皇宫日常入口)，发送成功不能代替游戏内入场、战斗或结算验收。
 
+### 日常挑战的原生阶段
+
+根特、记忆、无底、痛苦和暗黑挑战使用各自的独立编号。相同研究映像SHA256为`AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E`：RVA04F86AF6读取已选资源的flexible难度，04F86B09／04F86B20将阶段索引加1作为第四实参；04F894B5保留该参数，04F89D72／04F89D83分别写C16的U8难度和U16阶段。当前PVF的flexible难度是4、有效阶段为1／2，不是普通难度0／1。N28偏移5同为U16，033D8216读取后由033D8496交给阶段setter03333C60，随后参与04F91B50的资源切换。服务端保留同一字段贯穿入场、精确重放及N28；其他普通目录与洞察仍只接受阶段0。以上依据原始字节及汇编，客户端操作尚待验收；原始映像与分析切片不进入仓库。
+
 ### 武斗大会与脚本销毁
 
-实现：[LocalTournamentPackets](../../Server/src/Serve100.Protocol/LocalTournamentPackets.cs)。以下RVA均对应上文同一SHA256研究映像，依据原始字节和汇编；REA缺少JDK21，未取得新的Ghidra结果，UI仍为NOT_OBSERVED。
+实现：[LocalTournamentPackets](../../Server/src/Serve100.Protocol/LocalTournamentPackets.cs)。以下RVA均对应上文同一SHA256研究映像，依据原始字节和汇编；当次分析REA缺少JDK21，未取得Ghidra结果，UI仍为NOT_OBSERVED。
 
 | class/opcode | 解码包体 | 原生消费者与边界 |
 | --- | --- | --- |

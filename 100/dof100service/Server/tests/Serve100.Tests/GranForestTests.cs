@@ -41,6 +41,7 @@ internal static partial class GranForestTests
     private const string Entrance="[town movable area]\n1 193 80 160 -1 -1 1040 157 90 185 38 0\n[/town movable area]";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Farming challenge real TCP seven native identities preserve stage1 and2 N28 fatigue rollback replay and reconnect",FarmingChallengeEntryLoops);
         yield return("Ghent real TCP both difficulties preserve eight-fatigue SQL rollback entry replay room travel and reconnect",GhentEntryLoop);
         yield return("Memory Land real TCP normal1 adventure2 preserve fatigue rollback replay room travel and reconnect",MemoryLandEntryLoop);
         yield return("Los Chest Farming real TCP Mine Pain and all Dark aliases preserve difficulties rollback fatigue replay rooms and reconnect",LosChestFarmingEntryLoops);

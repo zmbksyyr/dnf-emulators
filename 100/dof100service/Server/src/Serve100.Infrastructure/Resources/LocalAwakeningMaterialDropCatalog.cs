@@ -78,7 +78,9 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     {
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Definition is not {} definition
-            ||!(snapshot.Definitions.Contains(definition)||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
+            ||!(snapshot.Definitions.Contains(definition)
+                ||definition.ChallengeStages.Contains(definition.ChallengeStage)&&snapshot.Definitions.Contains(definition with {ChallengeStage=0})
+                ||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
                 &&snapshot.Definitions.Contains(definition with {Difficulty=0})))
             throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
         return SampleRun(snapshot,run,actor,monster);

@@ -48,9 +48,14 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public ushort EntryFatigueCost { get; init; }=1;
     public ushort RoomFatigueCost { get; init; }=1;
     public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
+    public ImmutableArray<ushort> ChallengeStages {get;init;}=[];
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort ChallengeStage {get;init;}
     public LocalTournamentDefinition? Tournament {get;init;}
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
-        ||SelectableDifficulties.Contains(candidate.Difficulty)&&(candidate with {Difficulty=Difficulty})==this;
+        ||SelectableDifficulties.Contains(candidate.Difficulty)
+            &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
+            &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage})==this;
 }
 public interface ILocalDungeonCatalog
 {
@@ -63,6 +68,8 @@ public interface ILocalDungeonCatalog
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty);
+    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
+        =>challengeStage==0?GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed):null;
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>Connection-owned network identities. Roster/town/run resets deliberately
@@ -157,7 +164,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
 }
 public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
-{ public byte Difficulty { get; init; } }
+{ public byte Difficulty { get; init; } public ushort ChallengeStage {get;init;} }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
@@ -271,6 +278,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
                 if(loading)
                     return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon&&run.Definition.Difficulty==enter.Difficulty
+                        &&run.Definition.ChallengeStage==enter.ChallengeStage
                         ? Result(LocalDungeonStatus.EntryReplay,run)
                         : Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
                 if(towns.DungeonGate(character.Town,character.Area)!=run.Gate
@@ -290,10 +298,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(hint!=0&&!eligible.Contains((ushort)hint))hint=0;
                 LocalDungeonDefinition? definition;
                 uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed);}
+                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
+                if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
                 if(definition.Tournament is not null)

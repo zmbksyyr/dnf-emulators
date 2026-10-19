@@ -13,6 +13,7 @@ public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte 
 {
     public IReadOnlyList<LocalDungeonWireCompanion> Companions { get; init; }=[];
     public byte Difficulty { get; init; }
+    public ushort ChallengeStage {get;init;}
     public byte TransitionMode { get; init; }
 }
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
@@ -39,7 +40,8 @@ public static class LocalDungeonPackets
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
         && request.Flag==0 && request.NativeExtension is null or 0;
-    public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
+    public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&request.Field5<=5
+        &&NormalOptions(request with {Difficulty=0,Field5=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
     public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
@@ -78,7 +80,7 @@ public static class LocalDungeonPackets
     public static byte[] DeathNotice(ushort actor)=>new PacketWriter(8).U16(actor).U16(0).Raw([0,0,255,0]).Bytes();
     public static byte[] Permissions(IReadOnlyList<uint> ids)
     {if(ids.Count>ushort.MaxValue)throw new ProtocolException("Too many dungeon permissions");var w=new PacketWriter(2+ids.Count*5).U16((ushort)ids.Count);foreach(uint id in ids)w.U32(id).U8(1);return w.Bytes();}
-    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(0)
+    public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(255).U8(255).U8(0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
