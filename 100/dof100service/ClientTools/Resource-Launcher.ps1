@@ -88,7 +88,9 @@ function Get-ClientNativeServerReady {
     $started=$process.StartTime.ToUniversalTime().Ticks
     $result=Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks $started -ServerRoot $ServerRoot
     $process.Refresh()
-    $current=@(Get-NetTCPConnection -State Listen -LocalPort 7001 -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)
+    $current=@(Get-NetTCPConnection -State Listen -LocalPort 7001 -ErrorAction Stop |
+        Where-Object { $_.LocalAddress -in @('127.0.0.1','::1','0.0.0.0','::') } |
+        Select-Object -ExpandProperty OwningProcess -Unique)
     if($process.HasExited -or $process.StartTime.ToUniversalTime().Ticks -ne $started -or $current.Count -ne 1 -or $current[0] -ne $serverPid) {
         throw 'The local server changed during client readiness verification.'
     }

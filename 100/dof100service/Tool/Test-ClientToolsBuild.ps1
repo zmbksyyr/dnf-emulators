@@ -380,6 +380,53 @@ try {
         try{Resolve-ClientNativeServerReady -Process $snapshot -StartedUtcTicks 123456789 -ServerRoot (Join-Path $fixture 'other server')|Out-Null}catch{$rejected=$true}
         Assert-TestCondition $rejected 'A configured root unrelated to the listener was accepted.'
     }
+    Invoke-TestStep 'standalone-listener-address-recheck' {
+        # Only the OS observations are synthetic; exercise the complete
+        # production listener lookup and actual Host/receipt file validation.
+        $serverRoot=Join-Path $fixture 'server root with spaces'
+        $image=Join-Path $serverRoot 'dotnet.exe'
+        $snapshot=[pscustomobject]@{ProcessId=17;ExecutablePath=$image;CommandLine=('"'+$image+'" "'+(Join-Path $serverRoot 'Serve100.Host.dll')+'" --root "'+$serverRoot+'"')}
+        $observed=[pscustomobject]@{Path=$image;StartTime=[DateTime]::new(123456789,[DateTimeKind]::Utc);HasExited=$false}
+        $observed | Add-Member -MemberType ScriptMethod -Name Refresh -Value {}
+        function Get-NetTCPConnection {
+            [CmdletBinding()]param([string]$State,[int]$LocalPort)
+            Assert-TestCondition ($State -eq 'Listen' -and $LocalPort -eq 7001) 'The readiness check queried an unrelated endpoint.'
+            $observations.Reads++
+            if($observations.Reads -eq 1){$observations.First}else{$observations.Second}
+        }
+        function Get-CimInstance {
+            [CmdletBinding()]param([string]$ClassName,[string]$Filter)
+            Assert-TestCondition ($ClassName -eq 'Win32_Process' -and $Filter -eq 'ProcessId=17') 'An unrelated listener process was inspected.'
+            return $snapshot
+        }
+        function Get-Process {
+            [CmdletBinding()]param([int]$Id)
+            Assert-TestCondition ($Id -eq 17) 'An unrelated process identity was opened.'
+            return $observed
+        }
+        $local=[pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=17}
+        $lan=[pscustomobject]@{LocalAddress='192.0.2.10';OwningProcess=23}
+        $replacement=[pscustomobject]@{LocalAddress='127.0.0.1';OwningProcess=18}
+        $otherLocal=[pscustomobject]@{LocalAddress='::1';OwningProcess=18}
+        $cases=@(
+            @{Name='unrelated-address-present';First=@($local,$lan);Second=@($local,$lan);Accept=$true},
+            @{Name='unrelated-address-appeared';First=@($local);Second=@($local,$lan);Accept=$true},
+            @{Name='local-owner-replaced';First=@($local);Second=@($replacement,$lan);Accept=$false},
+            @{Name='local-listener-removed';First=@($local);Second=@($lan);Accept=$false},
+            @{Name='local-owner-ambiguous';First=@($local);Second=@($local,$otherLocal,$lan);Accept=$false}
+        )
+        foreach($case in $cases){
+            $observations=[pscustomobject]@{Reads=0;First=$case.First;Second=$case.Second}
+            $result=$null;$failureMessage=''
+            try{$result=Get-ClientNativeServerReady}catch{$failureMessage=$_.Exception.Message}
+            Assert-TestCondition ($observations.Reads -eq 2) ('Both listener observations must run: '+$case.Name+' '+$failureMessage)
+            if($case.Accept){
+                Assert-TestCondition (!$failureMessage -and $result.ProcessId -eq 17 -and $result.Path -eq (Join-Path $serverRoot 'runtime/next-ready.json')) ('An unrelated address blocked the unchanged local server: '+$case.Name+' '+$failureMessage)
+            }else{
+                Assert-TestCondition ($failureMessage -eq 'The local server changed during client readiness verification.') ('A changed local listener was not rejected: '+$case.Name+' '+$failureMessage)
+            }
+        }
+    }
     Invoke-TestStep 'windows-powershell-explicit-gm-bridge' {
         $localPath = Join-Path $client 'client-launch.local.json'
         $original = [IO.File]::ReadAllBytes($localPath)
