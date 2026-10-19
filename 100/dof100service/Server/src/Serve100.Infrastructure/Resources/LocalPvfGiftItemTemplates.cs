@@ -12,6 +12,10 @@ public static class LocalPvfGiftItemTemplates
     {
         if(!equipment && id is 0 or 1 or 2)
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
+        // A known card's exact classification/first-trade contract must not be
+        // weakened by the generic intact-gift fallback after a parse refusal.
+        if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
+            return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
@@ -37,6 +41,8 @@ public static class LocalPvfGiftItemTemplates
             var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
             if(!calendar)
             {
+                if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))
+                    throw new InvalidDataException("Native Oculus stat potion requires its complete calendar contract");
                 if(sealedItem)existing=existing with {PvfGiftItem=true,InitialSealed=true};
                 if(!LocalItemRules.ValidTemplate(existing))throw new InvalidDataException("Gift sealed item requires a complete equipment template");
                 return existing;
@@ -119,8 +125,9 @@ public static class LocalPvfGiftItemTemplates
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
-            if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed")
+            if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -129,6 +136,10 @@ public static class LocalPvfGiftItemTemplates
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
+                // Matching Client100 ordinary-item acquisition maps recipe to kind2,
+                // the same main-bag65..120 storage owner as waste. This grants the
+                // intact recipe; it does not execute its crafting/use effects.
+                "recipe" when match.Groups[2].Value=="1"=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",
@@ -166,6 +177,7 @@ public static class LocalPvfGiftItemTemplates
         result=result with {PvfGiftItem=true,ResourceExpiration=expiration,RelativeLifetimeSeconds=lifetime,
             DailyDeletion=daily,WeeklyDeletionDay=weekly,FatigueTimeMonthlyDeletion=monthly,AccountAfterFirstTrade=accountAfterFirstTrade,InitialSealed=sealedItem};
         if(!LocalItemRules.ValidTemplate(result))throw new InvalidDataException("Gift acquisition template is invalid");
+        if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))_ = LocalPvfPotionCatalog.Parse(result,definition);
         return result;
     }
 

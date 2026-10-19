@@ -37,6 +37,10 @@ internal static class ConfigurationTests
     {
         var formal=new LocalEntryOptions{LocalAccountEnabled=true,ChannelScript="external readonly/channel.etc"};
         Check.Equal(1,formal.ExperienceMultiplier);
+        Check.True(formal.NativePartyNotices);
+        Check.True(!new LocalEntryOptions().NativePartyNotices);
+        Check.Throws<InvalidOperationException>(()=>new LocalEntryOptions{LocalAccountEnabled=true,NativePartyNotices=false,ChannelScript="external readonly/channel.etc"}.Validate(false,new ServerOptions()));
+        Check.Throws<InvalidOperationException>(()=>new LocalEntryOptions{NativePartyNotices=true}.Validate(false,new ServerOptions()));
         foreach(int multiplier in new[]{1,10,100})new LocalEntryOptions{ExperienceMultiplier=multiplier}.Validate(false,new ServerOptions());
         foreach(int multiplier in new[]{int.MinValue,-1,0,101,int.MaxValue})
             Check.Throws<InvalidOperationException>(()=>new LocalEntryOptions{ExperienceMultiplier=multiplier}.Validate(false,new ServerOptions()));

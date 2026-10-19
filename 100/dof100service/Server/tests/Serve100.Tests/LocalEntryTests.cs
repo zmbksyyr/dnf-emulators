@@ -54,6 +54,7 @@ internal static partial class LocalEntryTests
         yield return("Local entry real TCP invalid and unselected exited quest requests never reply or mutate characters",QuestRejectionInvalid);
         yield return("Local entry late quest lease read cannot reply or publish after TCP owner replacement",QuestRejectionStale);
         yield return("Local entry synthetic Chinese actor modes independently consume complete native fields",ActorLayouts);
+        yield return("Local entry native town bar cache projects owned condition without changing actor health fields",TownBarProjection);
         if(!string.IsNullOrWhiteSpace(Program.ExternalFixtures))
         {
             yield return("External local entry scene flags precede mode0 and captured nonempty wear consumes complete fields",CapturedActorLayouts);
@@ -62,6 +63,7 @@ internal static partial class LocalEntryTests
         }
         yield return("Local entry synthetic native PVF index raw5 bounds and source path semantics",SyntheticIndex);
         yield return("Local entry real TCP channel account create select town exit reconnect and restart",RoundTrip);
+        yield return("Default local channels register every advertised endpoint and repeated native directory requests keep the login connected",DefaultChannelDirectory);
         yield return("Local entry real TCP split and coalesced requests preserve order and complete diagnostics",SplitAndCoalesced);
         yield return("Local entry real TCP invalid names options jobs and phases leave characters unchanged",Invalid);
         yield return("Local entry male gunner native create tail accepts available name and preserves duplicate rejection on reconnect",GunnerCreate);
@@ -523,7 +525,7 @@ internal static partial class LocalEntryTests
             r.Dword(0);r.Zero(4);r.Dword(uint.MaxValue);r.Dword(uint.MaxValue);r.Byte(0);r.Dword(0);r.Byte(0);
             r.Dword(0);r.Block(31);r.Byte(0);r.Byte(0);r.Byte(0);r.Dword(0);r.Block(1024);r.Dword(0);r.Dword(1);
             r.Zero(4);r.Dword(0);r.Byte(0);r.Dword(0);r.Word(0);r.Byte(0);r.Byte(0);r.Word(0);
-            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
+            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
         }
         else
         {
@@ -691,6 +693,32 @@ internal static partial class LocalEntryTests
         await ReadExpected(reconnect,0,1378,7);
         Check.Equal((byte)2,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Job);
         Check.Equal((byte)1,f.GameSessions.Last().Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.GrowType);
+    }
+
+    private static async Task DefaultChannelDirectory()
+    {
+        var defaults=new ServerOptions();defaults.ConfigureLocalGameChannels();
+        Check.Equal(10063,defaults.AdditionalGameChannels[63]);
+        var custom=new ServerOptions{AdditionalGameChannels=new(){[63]=12063}};custom.ConfigureLocalGameChannels();
+        Check.Equal(12063,custom.AdditionalGameChannels[63]);
+        Check.Throws<InvalidOperationException>(()=>new ServerOptions{AdditionalGameChannels=new(){[63]=10019}}.ConfigureLocalGameChannels());
+        await using var f=await Fixture.Create(oculusChannels:true);
+        using var channel=await Client(f.Server.ChannelPort);
+        await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,11,new byte[32]));
+        var login=await Read(channel,TransportKind.Channel);Expect(login,0x7C,12);
+        string key=Encoding.ASCII.GetString(login.Body.AsSpan(4)).TrimEnd('\0');
+        foreach(int attempt in new[]{0,1})
+        {
+            await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
+            var packet=await Read(channel,TransportKind.Channel);Expect(packet,0x7C,18);
+            byte[] body=ChannelProtection.Unprotect(packet.Body,key);Check.Equal(4U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
+            ushort[] ids=[19,501,252,63];
+            for(int index=0;index<ids.Length;index++)
+            {
+                int port=f.Server.GameChannelPort(ids[index]);Check.True(port>0);
+                Check.Equal((uint)port,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(12+48*index+44)));
+            }
+        }
     }
 
     private static async Task RoundTrip()
@@ -1053,7 +1081,7 @@ internal static partial class LocalEntryTests
         Check.Bytes(ackOpcode==143?[1,0]:[0,0],(await ReadExpected(socket,1,ackOpcode,sequence)).Body);
         var flags=await ReadExpected(socket,0,LocalEntryPackets.SceneIndexInitializeOpcode,sequence);
         Check.Equal(19,flags.Raw.Length);Check.Bytes([0,0,0],flags.Body);
-        var mode0=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode0.Body,0,id);
+        var mode0=await ReadExpected(socket,0,2,sequence);Check.Equal((byte)100,mode0.Body[^15]);AssertEmptyActorBody(mode0.Body,0,id);
         var mode1=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode1.Body,1,id,hp:100,mp:80);
         Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
         var complete=await ReadExpected(socket,0,LocalEntryPackets.SceneCompleteOpcode,sequence);Check.Equal(16,complete.Raw.Length);Check.Bytes([],complete.Body);
@@ -1153,16 +1181,19 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
             string trace=Path.Combine(folder,"frames.jsonl");var sink=new DiagnosticTap(trace,traceGate);
             ILocalEntryStore executorStore=storeFactory?.Invoke(store) ?? store;TcpServer? server=null;Fixture? result=null;
-            var catalog=duelChannels?LocalChannelCatalog.Parse(SyntheticChannelScript.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal)):null;
+            string channelSource=oculusChannels?SyntheticChannelScript.Replace("`synthetic-only`","`[town]` 0 0 0 0 0 0 100 0 0 0 0 ``",StringComparison.Ordinal):SyntheticChannelScript;
+            var catalog=duelChannels||oculusChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels):null;
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
-            server=new(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
-                    AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},
+            var options=new ServerOptions{ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
+                AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]};
+            if(oculusChannels)options.ConfigureLocalGameChannels();
+            server=new(options,
                 RouteRegistry.Foundation(arcadeCatalog is null?module.Routes():LocalArcadeModule.Routes(module.Routes()),preserveEntryEvidence:false),sink,NullLogger.Instance,
                 ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns);
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);

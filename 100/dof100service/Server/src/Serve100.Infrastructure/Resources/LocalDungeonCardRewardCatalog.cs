@@ -20,7 +20,11 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private readonly object _gate=new();
     private Snapshot? _snapshot;
     private sealed record GoldRow(uint Amount,int Variance);
-    private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash);
+    private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
+    {
+        public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
+        public string GuideHash {get;init;}="";
+    }
     public LocalDungeonCardRewardCatalog(PvfResourceProvider resources)=>_resources=resources;
     private LocalDungeonCardRewardCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Dungeon card rewards must be prepared before listening");
@@ -77,25 +81,30 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             identity.Append("D|").Append(index.ToString(CultureInfo.InvariantCulture)).Append('|')
                 .Append(multipliers[index].ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
-        return new(levels.ToImmutable(),multipliers[0],hash);
+        return new(levels.ToImmutable(),multipliers[0],hash){DifficultyRates=multipliers.ToImmutableArray(),
+            GuideHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalGuideGold/v1\nresource-enabled-difficulty;"+Rules+"\n"+hash)))};
     }
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
     {
         var snapshot=Current;
-        // Designated quest runs may use other difficulties, but this reward
-        // snapshot owns only the confirmed normal-difficulty multiplier.
+        // Other quest difficulties remain outside this reward owner. A guide
+        // variant must have been explicitly admitted by its frozen resource rows.
         if(run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || !run.DungeonCleared
-            || run.Definition is null || run.Definition.Difficulty!=0 || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
+            || run.Definition is null || run.Definition.Difficulty>=snapshot.DifficultyRates.Length
+            ||run.Definition.Difficulty!=0&&!run.Definition.SelectableDifficulties.Contains(run.Definition.Difficulty)
+            || weightedKills==0 || !snapshot.Levels.TryGetValue(run.RewardLevel,out var row))
             throw new InvalidDataException("Card gold requires a cleared normal run, supported reward level and committed kill weight");
+        bool guide=run.Definition.Difficulty!=0;
+        string hash=guide?snapshot.GuideHash:snapshot.Hash;
         try
         {
-            decimal basis=decimal.Truncate(row.Amount*0.175m*weightedKills/2m*snapshot.NormalRate);
+            decimal basis=decimal.Truncate(row.Amount*0.175m*weightedKills/2m*snapshot.DifficultyRates[run.Definition.Difficulty]);
             if(basis<=0 || basis>uint.MaxValue)throw new InvalidDataException("Card gold basis is zero or exceeds native wallet width");
-            int variance=Variance(run,weightedKills,snapshot.Hash,row.Variance);
+            int variance=Variance(run,weightedKills,hash,row.Variance);
             decimal gold=decimal.Truncate(basis*(100+variance)/100m);
             if(gold<=0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
-            return new(Policy,snapshot.Hash,(uint)gold);
+            return new(guide?"LocalGuideGold/v1":Policy,hash,(uint)gold);
         }
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
     }

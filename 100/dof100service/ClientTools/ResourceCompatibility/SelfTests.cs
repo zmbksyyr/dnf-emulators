@@ -15,6 +15,7 @@ internal static class SelfTests
         }
         ResourcePathOwnershipSelfTests.Run(Check);
         SourcePairSelfTests.Run(Check, Refuses);
+        DiscoveryIdentitySelfTests.Run(Check, Refuses);
         var delegateIdentity = new Identity(10, 1, 1000, @"C:\project\DNF100Launcher.exe");
         var bootstrap = new Identity(20, 10, 1100, @"C:\client\DNF.exe");
         var game = new Identity(30, 20, 1200, @"C:\client\DNF.exe");

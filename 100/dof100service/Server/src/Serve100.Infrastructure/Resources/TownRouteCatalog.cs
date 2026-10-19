@@ -41,13 +41,13 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         LocalTownPoint? Gate, int? DungeonGate);
     private sealed record Map(ImmutableDictionary<AreaKey, Permission> Routes,
         ImmutableDictionary<AreaKey, LocalTownPoint> Returns, ImmutableArray<string> Issues, int DeclaredRoutes,
-        ImmutableArray<TownNpcPlacements.Placement> Npcs);
+        ImmutableArray<TownNpcPlacements.Placement> Npcs, bool AirshipRoomMenu, bool DockMenu);
     private sealed record Snapshot(ImmutableDictionary<AreaKey, Area> Areas,
         ImmutableDictionary<string, Map> Maps, ImmutableDictionary<ushort, ImmutableArray<PhaseRule>> Phases,
         ImmutableDictionary<AreaKey, LocalTownPoint> RoomReturns, LocalTownPoint RoomPoint, LocalTownPoint Exit,
         int Towns, int DeclaredAreas, int DeclaredRoutes, ImmutableArray<ResourceProbe> Probes,
         ImmutableArray<TownRoutingGap> Gaps, ImmutableArray<SeriaWarpCatalog.Warp> Warps,
-        ImmutableArray<NpcWarp> NpcWarps);
+        ImmutableArray<NpcWarp> NpcWarps, TransportMenus Menus);
     private sealed class Gaps
     {
         private readonly HashSet<(ushort, ushort, string, string)> _seen = [];
@@ -71,7 +71,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint RoomEntryPoint => Current().RoomPoint;
 
     public static TownRouteCatalog Parse(IReadOnlyDictionary<ushort, string> townDefinitions,
-        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null)
+        IReadOnlyDictionary<string, string> maps, string? xui = null,IReadOnlyDictionary<uint,string>? npcDefinitions=null,
+        string? dock = null, string? board = null)
     {
         ArgumentNullException.ThrowIfNull(townDefinitions);
         ArgumentNullException.ThrowIfNull(maps);
@@ -85,7 +86,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                 throw new InvalidDataException("Town map has conflicting case-insensitive definitions");
         }
         return new(Build(townDefinitions.Select(row => (row.Key, $"town/synthetic-{row.Key}.twn", row.Value)),
-            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui,npcDefinitions));
+            path => normalized.TryGetValue(path, out var text) ? text : throw new FileNotFoundException("Town map is unavailable", path), [], xui,npcDefinitions,dock,board));
     }
 
     private Snapshot Current()
@@ -122,13 +123,19 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     if(npcIndex.Entries.TryGetValue(npc,out string? path))
                     {npcs[npc]=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));}
             }
-            _snapshot = Build(definitions, ReadMap, probes, xui,npcs);
+            string? ReadMenu(string path)
+            {
+                try { string text=resources.ReadText(path,MaximumBytes);probes.Add(resources.Probe(path));return text; }
+                catch(FileNotFoundException) { return null; }
+            }
+            _snapshot = Build(definitions, ReadMap, probes, xui,npcs,ReadMenu(DockResource),ReadMenu(BoardResource));
             return _snapshot;
         }
     }
 
     private static Snapshot Build(IEnumerable<(ushort Town, string Path, string Text)> townDefinitions,
-        Func<string, string> readMap, List<ResourceProbe> probes, string? xui,IReadOnlyDictionary<uint,string>? npcDefinitions)
+        Func<string, string> readMap, List<ResourceProbe> probes, string? xui,IReadOnlyDictionary<uint,string>? npcDefinitions,
+        string? dock,string? board)
     {
         var gaps = new Gaps();
         var declared = new Dictionary<AreaKey, Area>();
@@ -246,9 +253,10 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
                     gaps.Add(area.Key, path, "A Seria-room entrance lacks its matching explicit room return tuple; this entrance stays closed");
         var warps = xui is null ? ImmutableArray<SeriaWarpCatalog.Warp>.Empty : SeriaWarpCatalog.Read(xui, roomText!);
         var npcWarps=ReadNpcWarps(readable,maps,npcDefinitions,gaps);
+        var menus=ReadTransportMenus(dock,board,gaps);
         return new(readable, maps.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase), phases.ToImmutableDictionary(),
             returns, room.Gate, exit, towns.Count, declared.Count, declaredRoutes, probes.ToImmutableArray(), gaps.Freeze(), warps,
-            npcWarps);
+            npcWarps,menus);
     }
 
     private static ImmutableArray<PhaseRule> ReadPhases(string text, AreaKey key, string path, Gaps gaps)
@@ -465,7 +473,7 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         if (BareTagCount(text, "import script") > 0)
             issues.Add("Imported map assets are not expanded by the town36 catalog; only explicit source-map road declarations are used");
         return new(routes.ToImmutableDictionary(), returns.ToImmutableDictionary(), issues.Distinct().ToImmutableArray(), declared,
-            TownNpcPlacements.Read(text));
+            TownNpcPlacements.Read(text), HasAirshipRoomMenu(text),HasDockMenu(text));
     }
 
     public bool IsRoom(ushort town, ushort area) => new AreaKey(town, area) == Home && Current().Areas.ContainsKey(Home);
@@ -509,7 +517,8 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         var source = new AreaKey(from.Town, from.Area); var target = new AreaKey(to.Town, to.Area);
         return source != target && from.Direction <= 7 && to.Direction <= 7
             && Position(snapshot, source, level, from.X, from.Y, character) && Position(snapshot, target, level, to.X, to.Y, character)
-            && Road(snapshot, source, target, level, character);
+            && (Road(snapshot, source, target, level, character) || AirshipRoomReturn(snapshot, source, to, character)
+                || MenuTransport(snapshot,source,to,character));
     }
     private static bool Road(Snapshot snapshot, AreaKey source, AreaKey target, byte level, LocalCharacter? character) =>
         snapshot.Areas.TryGetValue(source, out var area) && snapshot.Areas.ContainsKey(target)

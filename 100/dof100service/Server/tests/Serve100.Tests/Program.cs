@@ -169,6 +169,7 @@ internal static class Program
                 .Concat(Group(nameof(TownTransitionTests),TownTransitionTests.Cases())).Concat(Group(nameof(TownProtocolTests),TownProtocolTests.Cases())).Concat(Group(nameof(LocalTownResourceTests),LocalTownResourceTests.Cases()))
                 .Concat(Group(nameof(GranForestTests),GranForestTests.Cases())).Concat(Group(nameof(DungeonCombatTests),DungeonCombatTests.Cases())).Concat(Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.Cases())).Concat(Group(nameof(LocalDungeonSelectionReturnTests),LocalDungeonSelectionReturnTests.Cases())).Concat(Group(nameof(GameplayFullFlowTests),GameplayFullFlowTests.Cases())).Concat(Group(nameof(LocalWeaponTests),LocalWeaponTests.Cases())).Concat(suite=="full"?Group(nameof(GranForestTests),GranForestTests.FullCases()):[])
                 .Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropResourceTests),DungeonDropResourceTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
+                .Concat(Group(nameof(FarmingBossDropTests),FarmingBossDropTests.Cases()))
                 .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.FullCases()):[])
                 .Concat(Group(nameof(LocalDungeonCardRewardCatalogTests),LocalDungeonCardRewardCatalogTests.Cases()))
@@ -238,6 +239,30 @@ internal static class Program
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
+            tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
+                .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))
+                .Concat(Group(nameof(OculusPartyTests),OculusPartyTests.Cases()))
+                .Concat(Group(nameof(OculusEntryTests),OculusEntryTests.Cases()))
+                .Concat(Group(nameof(OculusLayoutTests),OculusLayoutTests.Cases()))
+                .Concat(Group(nameof(OculusBossDropTests),OculusBossDropTests.Cases()))
+                .Concat(Group(nameof(OculusBossEquipmentTests),OculusBossEquipmentTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(OculusBossEquipmentTests),OculusBossEquipmentTests.FullCases()):[])
+                .Concat(Group(nameof(OculusGuideBindingTests),OculusGuideBindingTests.Cases()))
+                .Concat(Group(nameof(OculusEntryLedgerTests),OculusEntryLedgerTests.Cases()))
+                .Concat(Group(nameof(OculusRitualTests),OculusRitualTests.Cases()))
+                .Concat(Group(nameof(OculusRitualTcpTests),OculusRitualTcpTests.Cases()))
+                .Concat(Group(nameof(OculusSceneRulesTests),OculusSceneRulesTests.Cases()))
+                .Concat(Group(nameof(OculusRetreatTests),OculusRetreatTests.Cases()))
+                .Concat(Group(nameof(OculusCoinTests),OculusCoinTests.Cases()))
+                .Concat(Group(nameof(OculusCommerceTests),OculusCommerceTests.Cases()))
+                .Concat(Group(nameof(OculusRepairTests),OculusRepairTests.Cases()))
+                .Concat(Group(nameof(OculusCommerceResourceTests),OculusCommerceResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(OculusCommerceResourceTests),OculusCommerceResourceTests.FullCases()):[])
+                .Concat(Group(nameof(OculusSettlementTests),OculusSettlementTests.Cases()))
+                .Concat(Group(nameof(OculusRewardResourceTests),OculusRewardResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(OculusRewardResourceTests),OculusRewardResourceTests.FullCases()):[])
+                .Concat(Group(nameof(OculusResourceTests),OculusResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(OculusResourceTests),OculusResourceTests.FullCases()):[]).ToArray();
             var selected=TestSelection.Select(tests,options);
             if(options.List)
             {

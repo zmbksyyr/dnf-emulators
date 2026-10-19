@@ -3,6 +3,8 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
+// Npc is the legacy serialized name of the native repair-item inventory source.
+// Ordinary ItemShop repair uses FFFF; positive values are not NPC identities.
 public sealed record LocalEquipmentRepairCommand(ushort Seq,byte List,ushort Slot,ushort Npc,ushort Mode,byte Quick)
     : LocalCommerceCommand(Seq);
 public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string ResourceHash,int Grade,int RepairPrice,
@@ -11,7 +13,13 @@ public sealed record LocalEquipmentRepairDefinition(uint TemplateId,string Resou
     public bool SupportsCrafted {get;init;}
 }
 public sealed record LocalEquipmentRepairLine(Guid InstanceId,ushort PreviousDurability,LocalEquipmentRepairDefinition Definition);
-public sealed record LocalEquipmentRepairInput(LocalEquipmentRepairCommand Request,ImmutableArray<LocalEquipmentRepairLine> Items);
+public sealed record LocalDungeonRepairSource(Guid RunId,uint Dungeon,ushort Mode,string AdmissionHash,string SceneHash,
+    uint Generation,byte X,byte Y,uint Merchant,string RescueDeathKey);
+public sealed record LocalEquipmentRepairInput(LocalEquipmentRepairCommand Request,ImmutableArray<LocalEquipmentRepairLine> Items)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonRepairSource? DungeonSource {get;init;}
+}
 public sealed record LocalEquipmentRepairResult(long GoldCost);
 
 public static class LocalEquipmentRepairRules
@@ -36,7 +44,7 @@ public static class LocalEquipmentRepairRules
     }
     public static void RequireRequest(LocalEquipmentRepairCommand request)
     {
-        if(request.List is not (0 or 3) || request.Mode!=0 || request.Quick!=0
+        if(request.List is not (0 or 3) || request.Npc!=ushort.MaxValue || request.Mode!=0 || request.Quick!=0
             || request.Slot==ushort.MaxValue && request.List!=0)
             throw new InvalidDataException("Only ordinary NPC full-durability equipment repair is supported");
     }
@@ -52,7 +60,7 @@ public static class LocalEquipmentRepairRules
         ILocalCommerceCatalog catalog)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
-        RequireTown(account);
+        RequireCharacter(account);
         RequireRequest(request);catalog.RequireRepair(account.Selected!,request.Npc);
         var candidates=LocalItemRules.All(before).Where(row=>row.Template.Kind!=LocalItemKind.Stackable
             && row.Location is 0 or 3 && (request.Slot==ushort.MaxValue || row.Location==request.List && row.Slot==request.Slot)).ToArray();
@@ -76,16 +84,17 @@ public static class LocalEquipmentRepairRules
         var next=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(row=>ids.Contains(row.InstanceId)
             ?row with {Attributes=row.Attributes with {Durability=row.Template.MaximumDurability}}:row)) with {Gold=before.Gold-total};
         string key=Key(before);
-        next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())),
+        next=next with {Receipts=next.Receipts.Add(key,new(key,JsonSerializer.Serialize(new LocalEquipmentRepairInput(request,lines.ToImmutable())
+            {DungeonSource=catalog.DungeonRepairSource}),
             JsonSerializer.Serialize(new LocalEquipmentRepairResult(total))))};
         _=ValidateTransition(account,before,account.Selected!,next,catalog);return next;
     }
     private static string Key(LocalAssetsSnapshot before)=>$"{Prefix}{before.CharacterId}:{checked(before.Revision+1)}";
-    private static void RequireTown(LocalAccountSnapshot account)
+    private static void RequireCharacter(LocalAccountSnapshot account)
     {
         if(account.Phase!=LocalEntryPhase.TownReady || account.Selected is not {} character
             || !character.Gameplay.Initialized || character.Gameplay.Progression.Hp==0)
-            throw new InvalidDataException("Equipment repair requires a living initialized character in a ready ordinary town");
+            throw new InvalidDataException("Equipment repair requires a living initialized ready character");
     }
     // A narrow exception to frozen attributes: every repaired UID and exact
     // debit is proved by a permanent receipt in the same asset transaction.
@@ -94,7 +103,7 @@ public static class LocalEquipmentRepairRules
     {
         var additions=next.Receipts.Where(pair=>pair.Key.StartsWith(Prefix,StringComparison.Ordinal) && !before.Receipts.ContainsKey(pair.Key)).ToArray();
         if(additions.Length==0)return [];
-        RequireTown(account);
+        RequireCharacter(account);
         if(catalog is null)throw new InvalidDataException("Equipment repair requires the dedicated catalog-revalidated write entry");
         if(additions.Length!=1 || additions[0].Key!=Key(before) || additions[0].Value.Key!=additions[0].Key
             || additions[0].Value.Input.Length>65536 || additions[0].Value.Result.Length>65536)
@@ -110,6 +119,8 @@ public static class LocalEquipmentRepairRules
         catch(JsonException error){throw new InvalidDataException("Equipment repair receipt payload is invalid",error);}
         if(input.Request is null)throw new InvalidDataException("Equipment repair receipt request is missing");
         RequireRequest(input.Request);catalog.RequireRepair(account.Selected!,input.Request.Npc);
+        if(input.DungeonSource!=catalog.DungeonRepairSource)
+            throw new InvalidDataException("Equipment repair receipt differs from its qualified dungeon scene");
         if(input.Items.IsDefaultOrEmpty || input.Items.Length>128 || input.Items.Any(line=>line is null || line.Definition is null)
             || input.Items.Select(line=>line.InstanceId).Distinct().Count()!=input.Items.Length)
             throw new InvalidDataException("Equipment repair receipt targets are invalid");

@@ -11,23 +11,24 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 /// <summary>Readonly local channel identities from the matching external script; no session state.</summary>
 public sealed class LocalChannelCatalog
 {
-    public const ushort TownId=19,FreeDuelId=501,RankedDuelId=252;
+    public const ushort TownId=19,FreeDuelId=501,RankedDuelId=252,OculusId=63;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
-    private LocalChannelCatalog(byte[] channelScript)=>_channelScript=channelScript;
-    public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }=Array.AsReadOnly(Required);
+    private LocalChannelCatalog(byte[] channelScript,LocalChannelCatalogEntry[] entries)
+    {_channelScript=channelScript;Entries=Array.AsReadOnly(entries);}
+    public IReadOnlyList<LocalChannelCatalogEntry> Entries { get; }
     public byte[] ChannelScript=>_channelScript.ToArray();
 
-    public static LocalChannelCatalog Read(string path)
+    public static LocalChannelCatalog Read(string path,bool includeOculus=false)
     {
         var file=new FileInfo(path);
         if(!file.Exists)throw new FileNotFoundException("External matching channel script is required",path);
         if(file.Length is <=0 or >65536)throw new InvalidDataException("Channel script exceeds bounded input size");
-        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)));
+        return Parse(File.ReadAllText(path,new UTF8Encoding(false,true)),includeOculus);
     }
 
-    public static LocalChannelCatalog Parse(string text)
+    public static LocalChannelCatalog Parse(string text,bool includeOculus=false)
     {
         if(Encoding.UTF8.GetByteCount(text) is <=0 or >65536)
             throw new InvalidDataException("Channel script exceeds bounded input size");
@@ -38,7 +39,8 @@ public sealed class LocalChannelCatalog
         if(end<0)throw new InvalidDataException("Channel script has an unterminated server section");
         string body=text[bodyStart..end];
         var rows=new Dictionary<ushort,(byte Type,string Text)>();
-        foreach(Match candidate in Regex.Matches(body,@"(?m)^[\t ]*(19|501|252)(?=\s|$)[^\r\n]*"))
+        string identities=includeOculus?@"(?m)^[\t ]*(19|501|252|63)(?=\s|$)[^\r\n]*":@"(?m)^[\t ]*(19|501|252)(?=\s|$)[^\r\n]*";
+        foreach(Match candidate in Regex.Matches(body,identities))
         {
             ushort id=ushort.Parse(candidate.Groups[1].Value,CultureInfo.InvariantCulture);
             var row=Regex.Match(candidate.Value.Trim(),@"^\d+\s+`[^`\r\n]*`\s+(\d+)\s+`[^`\r\n]*`[^\r\n]*$");
@@ -54,8 +56,30 @@ public sealed class LocalChannelCatalog
             bool typeMatches=required.Id==TownId?row.Type is 1 or 22:row.Type==required.Type;
             if(!typeMatches)throw new InvalidDataException("Unexpected type for local channel "+required.Id);
         }
-        var published=Required.Select(channel=>PublishRow(rows[channel.Id].Text,channel));
-        return new(Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+string.Join("\n",published)+"\n[/server]\n"));
+        var entries=includeOculus?Required.Append(new LocalChannelCatalogEntry(OculusId,63)).ToArray():Required;
+        var published=Required.Select(channel=>PublishRow(rows[channel.Id].Text,channel)).ToList();
+        if(includeOculus)
+        {
+            if(rows.TryGetValue(OculusId,out var existing)&&existing.Type!=63)
+                throw new InvalidDataException("Unexpected type for local Oculus channel 63");
+            // ID63 and its endpoint are local server policy. This row derives
+            // from the verified town row; unknown trailing columns stay intact.
+            // An existing source63 can supply its own raw columns only with the
+            // independently verified native type63 identity.
+            published.Add(PublishOculusRow(existing.Text??rows[TownId].Text));
+        }
+        return new(Encoding.UTF8.GetBytes(text[..start]+"[server]\n0\n"+string.Join("\n",published)+"\n[/server]\n"),entries);
+    }
+
+    private static string PublishOculusRow(string source)
+    {
+        var row=Regex.Match(source,@"^\d+\s+`[^`]*`\s+\d+\s+`[^`]*`(?<tail>[^\r\n]*)$");
+        if(!row.Success)throw new InvalidDataException("Oculus source row is malformed");
+        var limits=Regex.Match(row.Groups["tail"].Value,@"^(?<prefix>(?:\s+-?\d+){5}\s+)-?\d+(?<separator>\s+)-?\d+(?=\s|$)(?<tail>.*)$");
+        if(!limits.Success)throw new InvalidDataException("Oculus source level limits are missing or malformed");
+        return "63 `#ch.63` 63 `[the_oculus]`"+limits.Groups["prefix"].Value
+            +LocalOculusLobbyRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups["separator"].Value
+            +LocalOculusLobbyRules.MinimumLevel.ToString(CultureInfo.InvariantCulture)+limits.Groups["tail"].Value;
     }
 
     private static string PublishRow(string row,LocalChannelCatalogEntry channel)
@@ -75,7 +99,7 @@ public sealed class LocalChannelCatalog
     public byte[] Directory(Func<ushort,int> actualPort)
     {
         ArgumentNullException.ThrowIfNull(actualPort);
-        var channels=Required.Select(channel=>new ChannelDirectoryView(channel.Id,checked((uint)actualPort(channel.Id)))).ToArray();
+        var channels=Entries.Select(channel=>new ChannelDirectoryView(channel.Id,checked((uint)actualPort(channel.Id)))).ToArray();
         return ChannelDirectoryPackets.Directory(channels);
     }
 }

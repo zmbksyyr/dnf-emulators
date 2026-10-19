@@ -24,6 +24,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Cera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public long AccountRevision { get; init; }
+    public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
     // Account-scoped native units; the PVF currently uses 10 units per displayed 1%.
     public uint TreasureGauge { get; init; }
     public ImmutableDictionary<uint,LocalCashPurchaseCount> CashPurchases { get; init; } = ImmutableDictionary<uint,LocalCashPurchaseCount>.Empty;
@@ -127,6 +128,7 @@ public static partial class LocalAssetsRules
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
+        LocalOculusGuideBindingRules.Validate(assets.OculusGuideBindings);
         LocalPremiumRules.Validate(account.Premium);
         if(assets.Premium!=account.Premium)throw new InvalidDataException("Assets and account activity state disagree");
         if(assets.PendingExchange is not null || !LocalFateExchangeRules.Same(assets.Exchange,account.Exchange))

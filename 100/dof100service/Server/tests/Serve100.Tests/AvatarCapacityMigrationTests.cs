@@ -69,7 +69,8 @@ internal static class AvatarCapacityMigrationTests
         var missing=JsonNode.Parse(ReadProfile(db,3))!;Check.True(missing["FutureOwner"]!["Kept"]!.GetValue<bool>());
         Check.Equal(96,missing["SpecialAssets"]!["AvatarExpansion"]!.GetValue<int>());Check.Equal(0,missing["SpecialAssets"]!["Items"]!.AsArray().Count);
         string stable=Image(db);await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);Check.Equal(stable,Image(db));
-        Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));Check.Equal("[16]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
+        Check.Equal($"[{SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry)[^1].Version}]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         var fresh=await QuestCinematicTests.Fixture.Create("avatar-migration-new-character");
         Check.Equal((ushort)0,fresh.Account.Selected!.Gameplay.SpecialAssets.AvatarExpansion);
     }
