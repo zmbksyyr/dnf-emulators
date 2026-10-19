@@ -29,6 +29,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     {AvatarDyes.Prepare(roots.Concat(GiftSpecialTemplateIds));items?.RegisterGiftTemplates(AvatarDyes.SourceTemplates);}
     private ImmutableDictionary<uint,LocalCashPackageOffer> _packages=ImmutableDictionary<uint,LocalCashPackageOffer>.Empty;
     public IReadOnlyDictionary<uint,uint> CashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
+    public IReadOnlySet<uint> AccountPurchaseCodes {get;private set;}=ImmutableHashSet<uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
@@ -130,19 +131,24 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in LocalPvfCashOwlCatalog.Prepare(_resources,_giftBoxes,_cash.Keys.ToHashSet()))
         {_cash.Add(offer.Commodity,offer);supported.Add(offer.TemplateId);}
         var policies=ImmutableDictionary.CreateBuilder<uint,LocalCashPurchasePolicy>();
+        var purchaseCodes=_cash.Values.Where(o=>o.AccountRestriction!=0&&o.AccountPeriod==LocalCashPurchasePeriod.Lifetime).ToArray();
+        if(purchaseCodes.Any(o=>o.AccountRestriction>int.MaxValue||o.AccountLimit!=1||o.CharacterRestriction!=0))
+            throw new InvalidDataException("Account-once cash buy code is invalid");
+        AccountPurchaseCodes=purchaseCodes.Select(o=>o.AccountRestriction).ToImmutableHashSet();
         // Existing schema9 records retain their already proven account-week interpretation.
         limits.Add(310,1);
         policies.Add(310,new(1,LocalCashPurchasePeriod.Weekly));
-        foreach(var offer in _cash.Values.Where(offer=>offer.AccountRestriction!=0))
+        foreach(var offer in _cash.Values.Where(offer=>offer.AccountRestriction!=0&&offer.AccountPeriod!=LocalCashPurchasePeriod.Lifetime))
         {
             if(offer.AccountRestriction>int.MaxValue || offer.AccountLimit is 0 or >byte.MaxValue
-                || offer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)
+                || offer.AccountPeriod is not (LocalCashPurchasePeriod.Weekly or LocalCashPurchasePeriod.Monthly)||AccountPurchaseCodes.Contains(offer.AccountRestriction)
                 || limits.TryGetValue(offer.AccountRestriction,out uint known) && known!=offer.AccountLimit
                 || policies.TryGetValue(offer.AccountRestriction,out var policy) && policy.Period!=offer.AccountPeriod)
                 throw new InvalidDataException("Cash restriction identity has incompatible account limits");
             limits[offer.AccountRestriction]=offer.AccountLimit;
             policies[offer.AccountRestriction]=new(offer.AccountLimit,offer.AccountPeriod);
         }
+        if(AccountPurchaseCodes.Overlaps(limits.Keys))throw new InvalidDataException("Cash buy code collides with a periodic restriction");
         CashPurchaseLimits=limits.ToImmutable();
         CashPurchasePolicies=policies.ToImmutable();
         var characterLimits=ImmutableDictionary.CreateBuilder<uint,uint>();
@@ -150,7 +156,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in _cash.Values.Where(offer=>offer.CharacterRestriction!=0))
         {
             if(offer.CharacterRestriction>int.MaxValue || offer.CharacterDailyLimit is 0 or >byte.MaxValue
-                || offer.AccountRestriction!=0 || limits.ContainsKey(offer.CharacterRestriction)
+                || offer.AccountRestriction!=0 || limits.ContainsKey(offer.CharacterRestriction)||AccountPurchaseCodes.Contains(offer.CharacterRestriction)
                 || offer.CharacterPeriod is not (LocalCashPurchasePeriod.Daily or LocalCashPurchasePeriod.Lifetime)
                 || characterPolicies.TryGetValue(offer.CharacterRestriction,out var knownPolicy)&&knownPolicy.Period!=offer.CharacterPeriod
                 || characterLimits.TryGetValue(offer.CharacterRestriction,out uint known) && known!=offer.CharacterDailyLimit)

@@ -31,6 +31,8 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    // Original row buy codes use N68 membership, independently of N851 period counters.
+    IReadOnlySet<uint> AccountPurchaseCodes=>System.Collections.Immutable.ImmutableHashSet<uint>.Empty;
     IReadOnlyDictionary<uint,uint> CashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
     IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies=>System.Collections.Immutable.ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits=>System.Collections.Immutable.ImmutableDictionary<uint,uint>.Empty;
