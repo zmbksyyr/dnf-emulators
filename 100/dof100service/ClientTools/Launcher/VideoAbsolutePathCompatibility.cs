@@ -140,6 +140,9 @@ internal static partial class Program
     }
 
     static bool IsVideoAbsolutePathIdle(Target target)
+        =>IsOwnedCompatibilityIdle(target,(image,ip,stack)=>VideoAbsolutePathCompatibility.HasActiveFrame(image,ip,stack));
+
+    static bool IsOwnedCompatibilityIdle(Target target,Func<long,long,byte[],bool> hasActiveFrame)
     {
         foreach(ProcessThread thread in target.Process.Threads)
         {
@@ -170,7 +173,7 @@ internal static partial class Program
                     long top=BitConverter.ToInt64(bounds),bottom=BitConverter.ToInt64(bounds,8);
                     if(sp<bottom||sp>top||top-sp>int.MaxValue)throw new InvalidDataException("剧情视频路径线程栈指针越界。");
                     byte[] stack=Read(target.Handle,sp,checked((int)(top-sp)))??throw new InvalidDataException("无法读取剧情视频路径活动帧。");
-                    return VideoAbsolutePathCompatibility.HasActiveFrame(target.Base,ip,stack);
+                    return hasActiveFrame(target.Base,ip,stack);
                     });
                     if(active)return false;
                 }
