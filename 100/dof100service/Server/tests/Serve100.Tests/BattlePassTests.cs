@@ -30,6 +30,7 @@ internal static class BattlePassTests
     {
         yield return("Battle Pass native claim capture and info reward word boundaries",Wire);
         yield return("Battle Pass account purchase dependency and complete SQLite rollback reconnect",Purchase);
+        yield return("Battle Pass purchased mall codes survive reconnect without resetting unrelated products",PurchaseVisibility);
         yield return("Battle Pass reward account claim atomicity duplicate forged plan and reconnect",Claim);
         yield return("Battle Pass owner route publishes committed claim and retries state after send failure",Route);
         yield return("Battle Pass rejected claims show native text without changing rewards or disguising success",ClaimFailureFeedback);
@@ -116,6 +117,53 @@ internal static class BattlePassTests
         var direct=LocalBattlePassRules.Buy(LocalAccountPremium.Empty,new Catalog().ResolveCash(f.Account.Selected!,105660));
         Check.True(direct.BattlePass.Deluxe&&!direct.BattlePass.Certificate);Check.Equal(50,direct.BattlePass.Level);
         Check.Throws<InvalidDataException>(()=>LocalBattlePassRules.Buy(direct,new Catalog().ResolveCash(f.Account.Selected!,105659)));
+    }
+    private sealed class VisibilityInner:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>ValueTask.FromResult(new RouteResult("VisibilityFixture"));
+    }
+    private static async Task PurchaseVisibility()
+    {
+        Check.Bytes(Convert.FromHexString("0002009112010092120100"),LocalBattlePassPackets.PurchasedCodes([70289,70290]));
+        Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.PurchasedCodes([70289,70289]));
+        Check.Throws<ProtocolException>(()=>LocalBattlePassPackets.PurchasedCodes([0]));
+        var f=await QuestCinematicTests.Fixture.Create("battlepass-purchase-visibility");
+        f.Sql("UPDATE local_entry_accounts SET cera=100000");
+        await using var session=new GameSession(8,new SetExecutor());
+        await f.Reconnect(session.Id);await session.SubmitAsync(new SetState(f.Account,f.Assets));
+        var key=new RouteKey(TransportKind.Game,PacketDirection.ClientToServer,1,120);
+        var handler=LocalBattlePassModule.Routes([new(key,new VisibilityInner())],()=>Definition).Single(r=>r.Key==key).Value;
+        var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,120,1,[]),TransportKind.Game,PacketDirection.ClientToServer);
+        var frames=new List<WirePacket>();bool fail=false;
+        ValueTask Send(byte[] bytes,CancellationToken token)
+        {
+            var frame=PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient);
+            if(fail&&frame.Opcode==68)throw new IOException("Visibility send failure");
+            frames.Add(frame);return ValueTask.CompletedTask;
+        }
+        var context=new RouteContext(session,Send,(_,_)=>ValueTask.CompletedTask);
+        await handler.HandleAsync(packet,context,default);Check.True(frames.All(p=>p.Opcode!=68));frames.Clear();
+        Check.Equal(LocalCommerceStatus.CashBought,(await Buy(f,105659)).Result);
+        await session.SubmitAsync(new SetState(f.Account,f.Assets));
+        await handler.HandleAsync(packet,context,default);
+        Check.Bytes(Convert.FromHexString("00010092120100"),frames.Single(p=>p.Opcode==68).Body);frames.Clear();
+        await handler.HandleAsync(packet,context,default);Check.True(frames.All(p=>p.Opcode!=68));
+        Check.Equal(LocalCommerceStatus.CashBought,(await Buy(f,105660)).Result);
+        await session.SubmitAsync(new SetState(f.Account,f.Assets));frames.Clear();
+        await handler.HandleAsync(packet,context,default);
+        // Upgrade appends only the newly exhausted deluxe code.
+        Check.Bytes(Convert.FromHexString("00010091120100"),frames.Single(p=>p.Opcode==68).Body);
+        await using var reconnected=new GameSession(8,new SetExecutor());
+        await f.Reconnect(reconnected.Id);await reconnected.SubmitAsync(new SetState(f.Account,f.Assets));
+        var nextContext=new RouteContext(reconnected,Send,(_,_)=>ValueTask.CompletedTask);
+        string facts=f.Facts();frames.Clear();fail=true;
+        await Check.ThrowsAsync<IOException>(async()=>await handler.HandleAsync(packet,nextContext,default));
+        fail=false;await handler.HandleAsync(packet,nextContext,default);
+        Check.Bytes(Convert.FromHexString("0002009112010092120100"),frames.Single(p=>p.Opcode==68).Body);
+        Check.Equal(facts,f.Facts());frames.Clear();
+        await handler.HandleAsync(packet,nextContext,default);Check.True(frames.All(p=>p.Opcode!=68));
+        Check.Equal(LocalCommerceStatus.Rejected,(await Buy(f,105660)).Result);Check.Equal(facts,f.Facts());
     }
     private static async Task Claim()
     {
