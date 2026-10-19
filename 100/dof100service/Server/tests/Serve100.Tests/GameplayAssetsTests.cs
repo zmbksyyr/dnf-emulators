@@ -20,6 +20,10 @@ internal static partial class GameplayAssetsTests
         yield return("Gameplay account cargo has one account owner across two characters and rejects stale owner",SharedCargo);
         yield return("Gameplay mailbox allocates attachment identity once and claims that exact instance",MailboxIdentity);
         yield return("Gameplay unknown stored asset fields survive moves and new opaque creation is rejected",OpaqueAndSplit);
+        yield return("Gameplay cargo native source-slot hint merges compatible stacks and preserves exact quantities",CargoHint);
+        yield return("Gameplay cargo explicit empty drag merges across all three containers with bounded spill and no same-container collapse",CargoDragRules);
+        yield return("Gameplay cargo explicit empty drag SQL partial identity rollback and restart",CargoDragPersistence);
+        yield return("Gameplay cargo occupied native drag selects compatible or free slot without swapping",CargoOccupiedDrag);
         yield return("Gameplay complete inventory119 projects wallet stack equipment and saved known attributes",Wire);
     }
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,57,104,ushort.MaxValue,100,0,1,1,new string('A',64));
