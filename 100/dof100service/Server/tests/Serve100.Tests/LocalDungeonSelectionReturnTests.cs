@@ -60,7 +60,7 @@ internal static class LocalDungeonSelectionReturnTests
                     LocalQuestState.Empty.Cleared.Add(101,1)),true);
             var selectedCharacter=account.Selected! with {Gameplay=profile};
             var template=new LocalItemTemplate(100,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new('A',64)){WornSlotIsNative=true};
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],[new(template,1,new(1234567,45))],new(Gold:321,Coin:7),new("fixture:earned","opaque-input","opaque-result"));
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],[new(template,1,new(1234567,45))],new(Gold:321,Coin:7-assets.Coin),new("fixture:earned","opaque-input","opaque-result"));
             return new("Fixture",Prepared:new SeedWrite(await store.PrepareGameplayChangeAsync(account,assets,selectedCharacter,planned,token),context.SessionId));
         }
     }

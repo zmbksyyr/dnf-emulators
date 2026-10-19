@@ -17,19 +17,19 @@ internal static class CashPetSourceTests
         =>LocalPvfGiftItemTemplates.Parse(id,false,text,Hash);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Creature consumable acquisition follows the ordinary source shape across template identities",Resources);
+        yield return("Creature consumable acquisition follows the native pet supplies container across template identities",Resources);
         yield return("Creature source acquisition rejects unsupported subtype and instance metadata",Qualification);
         yield return("Creature source grants retain ordinary stack cores and leave Pet detail untouched",Grants);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual feed rename and creature consumable family prepares complete ordinary sources",Actual);}
+    {yield return("Actual feed rename and creature consumable family prepares complete typed sources",Actual);}
     private static Task Resources()
     {
         foreach(uint id in new uint[]{920101,920102})
         {
             var template=Parse(Text(),id);Check.Equal(id,template.TemplateId);
             Check.Equal(LocalItemKind.Stackable,template.Kind);Check.True(template.PvfGiftItem&&!template.CashPackage);
-            Check.Equal((ushort)65,template.FirstBagSlot);Check.Equal((ushort)120,template.LastBagSlot);
+            Check.True(template.PetConsumable);Check.Equal((ushort)216,template.FirstBagSlot);Check.Equal((ushort)271,template.LastBagSlot);
             Check.Equal(ushort.MaxValue,template.WornSlot);Check.Equal(10u,template.StackLimit);
             Check.Equal((byte)1,template.MinimumLevel);Check.Equal(ushort.MaxValue,template.UsableJobs);
             Check.Equal(Hash,template.ResourceHash);Check.True(LocalItemRules.ValidTemplate(template));
@@ -59,7 +59,7 @@ internal static class CashPetSourceTests
             new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,"");
         return(new("local",owner,1,LocalEntryPhase.TownReady,[character],character),new(owner,1,1,0,[]));
     }
-    private static void OrdinaryGrant(LocalItemTemplate template,uint count)
+    private static void OrdinaryGrant(LocalItemTemplate template,uint count,bool petSupplies=true)
     {
         var f=Fixture();var grant=LocalGiftBoxRules.Grant(template,count,Now);
         Check.Equal(119,grant.Raw119.Length);Check.True(grant.Raw119.All(value=>value==0));
@@ -67,7 +67,7 @@ internal static class CashPetSourceTests
         Check.True(grant.Attributes.ExpiresAt is null);
         var after=LocalAssetsRules.PlanGrant(f.Account,f.Assets,grant);
         Check.Equal(count,checked((uint)after.Items.Sum(row=>(long)row.Count)));
-        Check.True(after.Items.All(row=>row.Template==template&&row.Location==0&&row.Slot>=65&&row.Slot<=120
+        Check.True(after.Items.All(row=>row.Template==template&&row.Location==(petSupplies?7:0)&&row.Slot>=(petSupplies?216:65)&&row.Slot<=(petSupplies?271:120)
             &&row.Detail.IsEmpty&&row.Raw119.Length==119&&LocalItemRules.OrdinaryNew(row)));
         Check.True(f.Account.Selected!.Gameplay.SpecialAssets.Items.IsEmpty);
     }
@@ -92,7 +92,7 @@ internal static class CashPetSourceTests
             Check.Equal(LocalItemKind.Stackable,template!.Kind);Check.True(template.PvfGiftItem);
             Check.Equal((byte)1,template.MinimumLevel);Check.Equal(uint.MaxValue,template.StackLimit);
             Check.True(template.ResourceExpiration is null&&template.RelativeLifetimeSeconds==0&&!template.DailyDeletion&&template.WeeklyDeletionDay is null);
-            OrdinaryGrant(template,id==24?1000u:id==25?3u:1u);
+            Check.Equal(id is 24 or 25 or 26,template.PetConsumable);OrdinaryGrant(template,id==24?1000u:id==25?3u:1u,id is 24 or 25 or 26);
         }
         return Task.CompletedTask;
     }

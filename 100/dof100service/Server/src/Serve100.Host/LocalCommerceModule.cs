@@ -117,7 +117,7 @@ public static class LocalCommerceModule
                     if(outcome.RefreshPets)
                     {
                         var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
-                        await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                        await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                         await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
                     }
                     if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
@@ -140,7 +140,11 @@ public static class LocalCommerceModule
             return new("LocalCommerce"+outcome.Result);
             ValueTask Ack(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-            ValueTask Bag()=>Notice(13,LocalAssetsModule.BagPacket(assets));
+            async ValueTask Bag()
+            {
+                await Notice(13,LocalAssetsModule.BagPacket(assets));
+                if(assets.Items.Any(row=>row.Location==7))await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
+            }
             ValueTask GiftResult(ushort sourceSlot)
             {
                 var ordinary=outcome.Grants.Select(grant=>
@@ -164,7 +168,7 @@ public static class LocalCommerceModule
                     await Notice(13,LocalSpecialAssetsPackets.AvatarBag(special.Items.Where(row=>row.Location==1).Select(LocalSpecialAssetsModule.ItemView).ToArray(),special.AvatarExpansion));
                 if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind!=LocalSpecialItemKind.Avatar))
                 {
-                    await Notice(13,LocalSpecialAssetsPackets.PetBag(special.Items.Where(row=>row.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray()));
+                    await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
                     await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
                 }
             }

@@ -115,6 +115,7 @@ public sealed class LocalEntryPersistenceException(string phase,Exception inner)
 public static class LocalEntryRules
 {
     public const int MaximumCharacters=32;
+    public const long InitialRevivalCoins=10;
     public static bool ValidName(string? name)
     {
         if(string.IsNullOrEmpty(name))return false;

@@ -78,15 +78,21 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         bool initialize=command is LocalGameplayInitializeCommand;
         bool commandLocks=command is LocalSkillCommandLockCommand;
         bool duel=LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>());
+        var dungeon=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         // Duel lobbies deliberately retain Selected, so the general town asset
         // gate cannot authorize skills here. Keep this exception local to skills.
         bool duelLobby=CanEditInDuelLobby(account,context.Snapshot.Get<LocalChannelState>(),
-            context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>(),
+            dungeon,recovery,
             context.Snapshot.Get<LocalArcadeState>());
+        // Rearranging learned shortcuts does not train/reset skills or move assets.
+        // Keep the dungeon exception local to C28 and the current loaded run.
+        bool canEdit=command is LocalSkillSlotCommand && !duel && dungeon is {Phase:LocalDungeonPhase.Loading or LocalDungeonPhase.Ready}
+            ? CanMoveSlotsInDungeon(account,dungeon,recovery)
+            : duelLobby||LocalAssetsRules.CanMove(account,dungeon,recovery);
         if(initialize ? account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
             : commandLocks ? !selected.Gameplay.Initialized || account.Phase is not (LocalEntryPhase.Selected or LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)
-            : !duelLobby&&!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
-            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires initialization, a ready town or an idle duel lobby");
+            : !canEdit)
+            return Reject(LocalGameplayStatus.Rejected,"Gameplay change requires a ready town, an idle duel lobby or a loaded dungeon shortcut move");
         try
         {
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
@@ -154,6 +160,10 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
         catch(InvalidDataException ex){return Reject(LocalGameplayStatus.Rejected,ex.Message);}
         catch(OverflowException){return Reject(LocalGameplayStatus.Rejected,"Gameplay value exceeds native limits");}
     }
+    private static bool CanMoveSlotsInDungeon(LocalAccountSnapshot account,LocalDungeonState? dungeon,LocalTownRecovery? recovery)=>
+        account.Selected is {Gameplay.Initialized:true,Gameplay.Progression.Hp:>0}
+        && dungeon is {Death:null,InCinematicLayer:false} && LocalRevivalRules.Active(account,dungeon)
+        && recovery?.Current(account)!=true;
     private static bool CanEditInDuelLobby(LocalAccountSnapshot account,LocalChannelState? channel,
         LocalDungeonState? dungeon,LocalTownRecovery? recovery,LocalArcadeState? arcade)=>
         account is {Phase:LocalEntryPhase.Selected,Selected:{Level:>=50,Gameplay.Initialized:true}}

@@ -26,7 +26,7 @@ public static class LocalPetHatchModule
                 var character=result.Account.Selected??throw new ProtocolException("Pet hatch omitted its committed character");
                 var rows=character.Gameplay.SpecialAssets.Items;
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
-                    LocalSpecialAssetsPackets.PetBag(rows.Where(x=>x.Location==7).Select(LocalSpecialAssetsModule.ItemView).ToArray())));
+                    LocalSpecialAssetsModule.PetBagPacket(character,result.Assets??throw new ProtocolException("Pet hatch omitted its complete inventory"))));
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,105,packet.Sequence,
                     LocalSpecialAssetsPackets.Creatures(rows.Where(x=>x.Pet is not null).Select(x=>LocalSpecialAssetsModule.CreatureView(x)).ToArray())));
             }

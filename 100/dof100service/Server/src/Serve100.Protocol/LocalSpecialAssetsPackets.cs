@@ -42,11 +42,17 @@ public static class LocalSpecialAssetsPackets
             throw new ProtocolException("Avatar bag rows are invalid");
         var w=new PacketWriter(80000).U8(1).U16(expansion).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot)){w.Raw(Core(row));AvatarSuffix(w,row.Avatar!);}return w.Bytes();
     }
-    public static byte[] PetBag(IReadOnlyList<LocalSpecialItemView> items)
+    public static byte[] PetBag(IReadOnlyList<LocalSpecialItemView> items,IReadOnlyList<LocalBagItemView>? supplies=null)
     {
+        supplies??=[];
         if(items.Count>216 || items.Any(r=>r.Slot>215 || r.Avatar is not null || (r.Slot<=159)!=(r.Pet is not null))
             || items.Select(r=>r.Slot).Distinct().Count()!=items.Count)throw new ProtocolException("Pet/artifact bag rows are invalid");
-        var w=new PacketWriter(26000).U8(7).U16((ushort)items.Count);foreach(var row in items.OrderBy(r=>r.Slot))w.Raw(Core(row));return w.Bytes();
+        // 03A805E0 allocates272; 03B224F4 starts supplies at216; 0396D7B0 gives56.
+        if(supplies.Count>56||supplies.Any(r=>r.Slot is <216 or >271||r.Equipment)
+            ||supplies.Select(r=>r.Slot).Distinct().Count()!=supplies.Count)throw new ProtocolException("Pet supplies rows are invalid");
+        var w=new PacketWriter(33000).U8(7).U16((ushort)(items.Count+supplies.Count));
+        foreach(var row in items.OrderBy(r=>r.Slot))w.Raw(Core(row));
+        foreach(var row in supplies.OrderBy(r=>r.Slot))w.Raw(LocalAssetsPackets.ItemRow(row));return w.Bytes();
     }
     public static byte[] AvatarWorn(IReadOnlyList<LocalSpecialItemView> items)
     {

@@ -46,7 +46,7 @@ public static class LocalRevivalModule
             // before writing, and keep the complete restoration contiguous.
             (ushort Opcode,byte[] Body)[] bodies=[(2,LocalEntryPackets.Mode0(actor)),(2,LocalEntryPackets.Mode1(actor)),
                 ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalEntryPackets.Mode1(actor,true)),
-                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!),
+                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),

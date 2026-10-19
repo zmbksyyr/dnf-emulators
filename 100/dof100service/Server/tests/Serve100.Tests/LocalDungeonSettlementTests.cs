@@ -171,6 +171,9 @@ internal static partial class LocalDungeonSettlementTests
                 Quests=LocalQuestState.Empty with {Active=quests.All.ToImmutableDictionary(q=>q.Id,
                     q=>new LocalActiveQuest(q.Hash,[1],ImmutableHashSet<string>.Empty))}}};
         using(var write=await store.PrepareCreateAsync(account,"结算夹具",template,1,token)){write.Commit();account=write.Proposed;}
+        // Settlement scenarios define a zero-coin baseline in this isolated fixture.
+        using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString()))
+        {db.Open();using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET coin=0";command.ExecuteNonQuery();}
         using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters[0]},false,token)){write.Commit();account=write.Proposed;}
         room??=new LocalDungeonRoom(0,0,901,[new(11,1,0),new(12,1,3)]);
         var definition=new LocalDungeonDefinition(3,1,0,0,0,room){ResourceHash=new('A',64),ExperienceMultiplier=1};

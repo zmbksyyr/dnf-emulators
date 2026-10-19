@@ -70,7 +70,8 @@ internal static partial class CommerceIntegrationTests
         using(var create=await store.PrepareCreateAsync(account,"COMMERCE",new Characters().Get(0)!,1,default)){create.Commit();account=create.Proposed;}
         var selected=account.Characters.Single();
         using(var select=await store.PrepareSaveAsync(account,account with {Selected=selected,Characters=[selected],Phase=LocalEntryPhase.TownReady},false,default)){select.Commit();account=select.Proposed;}
-        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Cera:50));
+        // Commerce scenarios seed their own wallet, independently of new-character gifts.
+        var before=await store.ReadAssetsAsync(account,default);var next=LocalAssetMutations.PlanChange(account,before,[],[],new(Gold:500,Coin:-before.Coin,Cera:50));
         using(var change=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,default)){change.Commit();account=change.ProposedAccount;}
         using(var exit=await store.PrepareSaveAsync(account,account with {Selected=null,OwnerGuid=Guid.Empty,Phase=LocalEntryPhase.Exited},true,default))exit.Commit();
         // Offline synthetic fixture placement; no running owner or player database is modified.
@@ -287,7 +288,15 @@ internal static partial class CommerceIntegrationTests
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
         if(cashLimits)AssertCashLimitSnapshot((await Expected(socket,0,851,11)).Body);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
-        if(quests){await ReadQuestProjection(socket,11,null);await Expected(socket,0,19,11);}
+        if(quests)
+        {
+            await ReadQuestProjection(socket,11,null);
+            // Initial skill projection includes the native 512-byte command-lock
+            // configuration before NOTI19; assert it instead of skipping a frame.
+            var locks=new byte[516];locks[1]=2;locks.AsSpan(4).Fill(255);locks[190]=locks[191]=0;
+            Check.Bytes(locks,(await Expected(socket,0,376,11)).Body);
+            await Expected(socket,0,19,11);
+        }
         if(townMail)
         {
             foreach(ushort opcode in new ushort[]{13,13,105,14,14,14})await Expected(socket,0,opcode,11);

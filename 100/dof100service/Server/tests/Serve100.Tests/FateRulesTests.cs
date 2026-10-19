@@ -999,7 +999,7 @@ internal static class FateRulesTests
                     {Gameplay=new([],new(0,13,0,0,0,156,20261013,100,80),LocalQuestState.Empty,true)};
                 foreach(string name in new[]{"FateOne","FateTwo"})
                     using(var create=await store.PrepareCreateAsync(account,name,template,1,token)){create.Commit();account=create.Proposed;}
-                Sql(database,"UPDATE local_entry_characters SET level=100,town=135,area=0,x=454,y=207,direction=5,state=0;");
+                Sql(database,"UPDATE local_entry_characters SET level=100,town=135,area=0,x=454,y=207,direction=5,state=0,coin=0;");
                 account=await store.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
             }
             var selected=account.Characters[boot.CharacterIndex];
