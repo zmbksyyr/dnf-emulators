@@ -25,13 +25,7 @@ internal static class DungeonDropProtocolTests
         Check.Bytes(expected,LocalDungeonDropPackets.DeathNotice(402,[drop],1));
         Check.Equal(19,LocalDungeonDropPackets.PickupResult(drop,1,104).Length);
         Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {QualitySeed=1}],1));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {Amount=0}],1));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {Amount=uint.MaxValue}],1));
-        var stones=new LocalDungeonWireDrop(0x01920002,2,10312874,28,false){IsStackable=true};
-        byte[] two=LocalDungeonDropPackets.DeathNotice(402,[drop,stones],1);
-        Check.Equal(262,two.Length);Check.Equal(10312874U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(137)));
-        Check.Equal(28U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(141)));
-        Check.Equal(19,LocalDungeonDropPackets.PickupResult(stones,1,121).Length);
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {Amount=2}],1));
         return Task.CompletedTask;
     }
 

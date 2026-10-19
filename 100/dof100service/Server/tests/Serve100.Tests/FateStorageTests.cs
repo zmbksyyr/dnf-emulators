@@ -61,7 +61,7 @@ internal static class FateStorageTests
         using(var db=Open(path))before=Rows(db,"SELECT * FROM local_item_assets");
         await new SqliteStateStore(path).InitializeLocalEntryAsync(default);
         using var after=Open(path);Check.Equal(before,Rows(after,"SELECT * FROM local_item_assets"));
-        Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry)[^1].Version,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(13L,Scalar(after,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         Check.Equal(9L,Scalar(after,"SELECT revision FROM local_entry_characters WHERE id=1"));
         Check.Equal(1L,Scalar(after,"SELECT next FROM local_asset_sequences WHERE name='pet_serial'"));
         Check.Equal(3L,Scalar(after,"SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('retained_item_audit','retained_item_view','retained_item_count') AND sql NOT LIKE '%next_item_assets_v6%'"));

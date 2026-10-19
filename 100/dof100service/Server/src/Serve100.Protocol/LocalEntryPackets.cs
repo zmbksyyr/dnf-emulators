@@ -220,7 +220,7 @@ public static class LocalEntryPackets
     {
         ArgumentNullException.ThrowIfNull(character);
         if(character.Id==0 || character.Job>15 || character.Level==0 || character.Stats is null
-            || character.Stats.Length!=StatsBytes || character.Stats[84]>100 || character.FatigueUsed>character.FatigueLimit)
+            || character.Stats.Length!=StatsBytes || character.FatigueUsed>character.FatigueLimit)
             throw new ProtocolException("Invalid local character wire projection");
         _=NameBytes(character.Name);
         if(character.NameTag is {} nameTag && (nameTag.TemplateId is 0 or uint.MaxValue || nameTag.ExpiresAt is 0 or >int.MaxValue))
@@ -262,18 +262,16 @@ public static class LocalEntryPackets
     // notice. The matched launcher synthesizes the native state U32 at its
     // read call without consuming wire bytes. Preserve the empty wire body.
     public static byte[] SceneComplete()=>[];
-    public static byte[] ActorDisplayRemove(LocalCharacterView character,bool nativePartyNotices=false)
+    public static byte[] ActorDisplayRemove(LocalCharacterView character)
     {
         Validate(character);
-        if(nativePartyNotices)return LocalPartyPackets.Remove(character.Id);
         // Fixed CharacterPackets.Display(c,true), action3. The fixed9999
         // field is preserved without assigning an unconfirmed gameplay name.
         return new PacketWriter(10).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(3).Bytes();
     }
-    public static byte[] ActorDisplayAdd(LocalCharacterView character,bool nativePartyNotices=false)
+    public static byte[] ActorDisplayAdd(LocalCharacterView character)
     {
         Validate(character);
-        if(nativePartyNotices)return LocalPartyPackets.Self(character.Id);
         var writer=new PacketWriter(128).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(0).Raw(new byte[2]);
         return String(writer,character.Name).U8(character.Job).U8(character.Level).U32(0).U8(character.GrowType)
             .U16(0).Raw(new byte[2]).U16(0).Raw(new byte[5]).Bytes();
@@ -300,7 +298,7 @@ public static class LocalEntryPackets
         if(gamePort is 0 or >ushort.MaxValue)throw new ProtocolException("Invalid local game port");
         // fae ScenePackets.Login: native local login state and loopback endpoint;
         // no user-supplied account/password request exists in this profile.
-        if(channelType is not (1 or 8 or 13 or 63))throw new ProtocolException("Unsupported local channel type");
+        if(channelType is not (1 or 8 or 13))throw new ProtocolException("Unsupported local channel type");
         // Native ACK1 third payload byte after result is game+1148's channel type.
         return new PacketWriter(64).Raw([1,1,1,channelType,1]).U32(0xde509f65)
             .Block("127.0.0.1"u8).U32(gamePort).U32(0).Raw(new byte[2]).Raw([1,1]).Raw(new byte[20]).Bytes();
@@ -366,11 +364,7 @@ public static class LocalEntryPackets
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
             .U8(0).U8(0).U32(0).U32(0).U32(0).U32(1)
             .Raw(new byte[4]).U32(0).U8(0).U32(0).U16(0).U8(0).U8(0).U16(0);
-        // Native37509A5 reads this separate town-bar percentage into info+43C.
-        // The town HUD uses it for both strips; the dungeon HUD reads separate
-        // actor HP/MP getters. Preserve the owner's existing condition percent
-        // (stat byte84), rather than initializing the town cache to zero.
-        return writer.U32(0).U64(0).U8(6).U32(0).U8(character.Stats[84]).U16(0).U8(0).U16(0).U8(0)
+        return writer.U32(0).U64(0).U8(6).U32(0).U8(0).U16(0).U8(0).U16(0).U8(0)
             .U16(0).U8(0).U8(0).U32(0).Bytes();
     }
     public static byte[] Mode1(LocalCharacterView character,bool full=false)

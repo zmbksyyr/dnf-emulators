@@ -54,7 +54,6 @@ internal static partial class LocalEntryTests
         yield return("Local entry real TCP invalid and unselected exited quest requests never reply or mutate characters",QuestRejectionInvalid);
         yield return("Local entry late quest lease read cannot reply or publish after TCP owner replacement",QuestRejectionStale);
         yield return("Local entry synthetic Chinese actor modes independently consume complete native fields",ActorLayouts);
-        yield return("Local entry native town bar cache projects owned condition without changing actor health fields",TownBarProjection);
         if(!string.IsNullOrWhiteSpace(Program.ExternalFixtures))
         {
             yield return("External local entry scene flags precede mode0 and captured nonempty wear consumes complete fields",CapturedActorLayouts);
@@ -524,7 +523,7 @@ internal static partial class LocalEntryTests
             r.Dword(0);r.Zero(4);r.Dword(uint.MaxValue);r.Dword(uint.MaxValue);r.Byte(0);r.Dword(0);r.Byte(0);
             r.Dword(0);r.Block(31);r.Byte(0);r.Byte(0);r.Byte(0);r.Dword(0);r.Block(1024);r.Dword(0);r.Dword(1);
             r.Zero(4);r.Dword(0);r.Byte(0);r.Dword(0);r.Word(0);r.Byte(0);r.Byte(0);r.Word(0);
-            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
+            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
         }
         else
         {
@@ -1054,7 +1053,7 @@ internal static partial class LocalEntryTests
         Check.Bytes(ackOpcode==143?[1,0]:[0,0],(await ReadExpected(socket,1,ackOpcode,sequence)).Body);
         var flags=await ReadExpected(socket,0,LocalEntryPackets.SceneIndexInitializeOpcode,sequence);
         Check.Equal(19,flags.Raw.Length);Check.Bytes([0,0,0],flags.Body);
-        var mode0=await ReadExpected(socket,0,2,sequence);Check.Equal((byte)100,mode0.Body[^15]);AssertEmptyActorBody(mode0.Body,0,id);
+        var mode0=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode0.Body,0,id);
         var mode1=await ReadExpected(socket,0,2,sequence);AssertEmptyActorBody(mode1.Body,1,id,hp:100,mp:80);
         Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(31)));Check.Equal(100U,BinaryPrimitives.ReadUInt32LittleEndian(mode1.Body.AsSpan(35)));
         var complete=await ReadExpected(socket,0,LocalEntryPackets.SceneCompleteOpcode,sequence);Check.Equal(16,complete.Raw.Length);Check.Bytes([],complete.Body);

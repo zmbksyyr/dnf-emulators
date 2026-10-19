@@ -14,13 +14,13 @@ internal static class ExperienceSelfTests
             foreach (var reader in NativeReaders) Bytes[Image + reader.Rva] = (byte[])reader.Bytes.Clone();
             for (int i = 0; i < Anchors.Length; i++)
             {
-                var anchor = Anchors[i]; long stub = i == 0 ? ActorAnchor : Scene + SceneCompatLayout.ActorRaw8Offset;
+                var anchor = Anchors[i]; long stub = i == 0 ? ActorAnchor : Scene + 0x4000;
                 Bytes[Image + anchor.Call] = Window(anchor.Signature, Image + anchor.Call, stub);
                 Bytes[stub] = BoundStub(anchor.Stub, Image, ReaderRaw);
             }
             Bytes[ActorStub] = BoundStub(Experience32Stub, Image, Reader32);
-            Bytes[Scene + SceneCompatLayout.Experience32Offset] = BoundStub(Experience32Stub, Image, Reader32);
-            for (int i = 0; i < Sites.Length; i++) Bytes[Image + Sites[i].Call] = Window(Sites[i].Signature, Image + Sites[i].Call, i == 0 ? ActorStub : Scene + SceneCompatLayout.Experience32Offset);
+            Bytes[Scene + 0x4300] = BoundStub(Experience32Stub, Image, Reader32);
+            for (int i = 0; i < Sites.Length; i++) Bytes[Image + Sites[i].Call] = Window(Sites[i].Signature, Image + Sites[i].Call, i == 0 ? ActorStub : Scene + 0x4300);
             foreach (long address in Bytes.Keys.Where(address => address < Image + 0x10000000))
             {
                 long page = address & ~0xFFFL;
@@ -78,83 +78,8 @@ internal static class ExperienceSelfTests
             if (!Native.VirtualFreeEx(process, block, 0, 0x8000)) throw Native.Error("EXP self-test VirtualFreeEx");
         }
     }
-    private static void VerifyLauncherHandoff(Action<bool, string> check, Action<Action, string> refuses)
-    {
-        string root = Path.Combine(Path.GetTempPath(), "DNF100-exp-handoff-" + Guid.NewGuid().ToString("N"));
-        string path = LauncherStartupReadiness.PathFor(root);
-        var expected = new LauncherStartupReadiness.Proof(1, 10, 1000, 30, 1200, @"C:\client\DNF.exe");
-        var memory = new Memory();
-        memory.Bytes[Image + Reader64][0] ^= 1;
-        int captures = 0;
-        void Capture() { captures++; _ = memory.Capture(); }
-        try
-        {
-            // Reproduce the reported boundary: QuestNavigation is present but
-            // the native reader is temporarily unavailable during startup.
-            check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 0,
-                "EXP 导航标记已存在但完成交接未发布时零读取/写入经验入口");
-            foreach (var stale in new[] {
-                expected with { LauncherPid = 11 }, expected with { LauncherCreated = 1001 },
-                expected with { ClientPid = 31 }, expected with { ClientCreated = 1201 },
-                expected with { ClientImage = @"C:\other\DNF.exe" }
-            })
-            {
-                LauncherStartupReadiness.Publish(root, stale);
-                check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 0,
-                    "EXP 旧交接/启动器或客户端PID重用/其他路径均不触发经验验证");
-            }
-            LauncherStartupReadiness.Publish(root, expected);
-            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture),
-                "EXP 本次交接完成后原生读取签名异常继续严格拒绝");
-            check(captures == 1, "EXP 完成交接只进入一次真实签名验证");
-            memory.Bytes[Image + Reader64] = (byte[])NativeReaders.Single(reader => reader.Rva == Reader64).Bytes.Clone();
-            check(LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 2,
-                "EXP 延迟完成安装后接受同一客户端全部原生绑定");
-            check(LauncherStartupReadiness.RunWhenReady(root, expected with { ClientImage = @"c:\CLIENT\dnf.exe" }, () => { }),
-                "EXP 交接客户端路径按Windows大小写规则匹配");
-            Exception fault = new IOException("simulated live signature query failure");
-            Exception? actual = null;
-            try { LauncherStartupReadiness.RunWhenReady(root, expected, () => throw fault); }
-            catch (IOException error) { actual = error; }
-            check(ReferenceEquals(fault, actual), "EXP 交接后存活目标读取异常保留原始错误");
-            using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                check(!LauncherStartupReadiness.RunWhenReady(root, expected, Capture) && captures == 2,
-                    "EXP 交接暂时锁定返回待就绪且不进入经验验证");
-            check(LauncherStartupReadiness.RunWhenReady(root, expected, () => { }),
-                "EXP 临时交接锁释放后同一严格身份正常就绪");
-            // Exercise the real atomic filesystem handoff while it is replaced.
-            var publishing = Task.Run(() => {
-                for (int i = 0; i < 20; i++) LauncherStartupReadiness.Publish(root, expected);
-            });
-            int installed = 0;
-            try
-            {
-                for (int i = 0; i < 20; i++)
-                {
-                    int before = installed;
-                    bool ready = LauncherStartupReadiness.RunWhenReady(root, expected, () => installed++);
-                    check(installed == before + (ready ? 1 : 0), "EXP 并发交接只接受完整身份或保持待就绪且不安装");
-                }
-            }
-            finally { publishing.GetAwaiter().GetResult(); }
-            File.WriteAllText(path, "{}");
-            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture), "EXP 缺失身份字段不能成为完成记录");
-            File.WriteAllText(path, new string(' ', 4097));
-            refuses(() => LauncherStartupReadiness.RunWhenReady(root, expected, Capture), "EXP 超长交接记录拒绝且零经验读取");
-            check(captures == 2, "EXP 非法交接不会调用经验读取或写入");
-        }
-        finally
-        {
-            if (File.Exists(path)) File.Delete(path);
-            if (Directory.Exists(Path.GetDirectoryName(path)!)) Directory.Delete(Path.GetDirectoryName(path)!);
-            string runtime = Path.Combine(root, "runtime");
-            if (Directory.Exists(runtime)) Directory.Delete(runtime);
-            if (Directory.Exists(root)) Directory.Delete(root);
-        }
-    }
     internal static void Run(Action<bool, string> check, Action<Action, string> refuses)
     {
-        VerifyLauncherHandoff(check, refuses);
         VerifyWindowsQueries(check);
         check(Sites.Select(site => (site.Call, Convert.ToHexString(site.Signature[..5]))).SequenceEqual(new[] {
             (0x374A40E, "E8DD9C8601"), (0x33FB3EB, "E8008DBB01") }), "EXP 两处精确原始5B调用");
@@ -165,16 +90,8 @@ internal static class ExperienceSelfTests
         refuses(() => CallTarget(Image, [0xE9, 0, 0, 0, 0]), "EXP 非call opcode拒绝");
         refuses(() => ExperienceCompatibility.Capture(Image + 1, (_, _) => null, (_, _) => null), "EXP 未对齐映像基址拒绝");
         var fixture = new Memory(); Snapshot snapshot = fixture.Capture() ?? throw new Exception("EXP fixture failed");
-        check(!snapshot.Native && snapshot.SceneAllocation == Scene && snapshot.GameAnchor == ActorAnchor && snapshot.Entries.Select(entry => entry.Stub).SequenceEqual(new[] { ActorStub, Scene + SceneCompatLayout.Experience32Offset }), "EXP call、actor anchor、Scene共享布局完整绑定");
+        check(!snapshot.Native && snapshot.SceneAllocation == Scene && snapshot.GameAnchor == ActorAnchor && snapshot.Entries.Select(entry => entry.Stub).SequenceEqual(new[] { ActorStub, Scene + 0x4300 }), "EXP call、actor anchor、Scene index67完整绑定");
         check(Same(snapshot, fixture.Capture()!), "EXP 暂停前后相同快照匹配");
-        var legacy=new Memory();
-        legacy.Bytes[Image+Anchors[1].Call]=Window(Anchors[1].Signature,Image+Anchors[1].Call,Scene+0x4000);
-        legacy.Bytes[Scene+0x4000]=BoundStub(Anchors[1].Stub,Image,ReaderRaw);
-        refuses(()=>legacy.Capture(),"EXP 拒绝256B旧槽锚点与512B新场景混用");
-        var legacyExperience=new Memory();
-        legacyExperience.Bytes[Image+Sites[1].Call]=Window(Sites[1].Signature,Image+Sites[1].Call,Scene+0x4300);
-        legacyExperience.Bytes[Scene+0x4300]=BoundStub(Experience32Stub,Image,Reader32);
-        refuses(()=>legacyExperience.Capture(),"EXP 拒绝旧经验槽目标，保留原生或新槽完整绑定");
         foreach (string fault in new[] { "short", "split", "allocation", "base", "type", "protection" })
         {
             var memory = new Memory();
@@ -204,7 +121,7 @@ internal static class ExperienceSelfTests
                 case "stub-target": memory.Bytes[ActorStub][9] ^= 1; break;
                 case "stub-short": memory.Bytes[ActorStub] = memory.Bytes[ActorStub][..18]; break;
                 case "scene-call": memory.Bytes[Image + Sites[1].Call] = Window(Sites[1].Signature, Image + Sites[1].Call, Scene + 0x4200); break;
-                case "scene-stub": memory.Bytes[Scene + SceneCompatLayout.Experience32Offset][9] ^= 1; break;
+                case "scene-stub": memory.Bytes[Scene + 0x4300][9] ^= 1; break;
                 case "call-protection": { long key = (Image + Sites[0].Call) & ~0xFFFL; memory.Pages[key] = memory.Pages[key] with { Protection = 0x04 }; break; }
                 case "call-guard": { long key = (Image + Sites[0].Call) & ~0xFFFL; memory.Pages[key] = memory.Pages[key] with { Protection = 0x120 }; break; }
                 case "stub-protection": memory.Pages[ActorStub] = memory.Pages[ActorStub] with { Protection = 0x20 }; break;

@@ -9,17 +9,14 @@ internal static partial class QuestDungeonCompletionTests
     private const string LightSword="[usable job]\n`[swordman]` `[demonic swordman]` `[at swordman]`\n[/usable job]\n[minimum level]\n25\n[equipment type]\n`[weapon]` 23\n[durability]\n48\n[attach type]\n`[free]`\n[required job skill]\n`[swordman]` 33 `[demonic swordman]` 33 `[at swordman]` 95\n[/required job skill]\n";
     private static async Task RewardWeaponPermissions()
     {
-        LocalItemRequirementToken[] native=[new(3,0,"[required job skill]"),new(6,0,"[swordman]"),new(0,33),
+        LocalItemRequirementToken[] lightSwordTokens=[new(3,0,"[required job skill]"),new(6,0,"[swordman]"),new(0,33),
             new(6,0,"[demonic swordman]"),new(0,33),new(6,0,"[at swordman]"),new(0,95),new(3,0,"[/required job skill]")];
-        var lightSword=LocalPvfItemTemplates.Parse(101040193,true,LightSword,new('A',64),native);
-        Check.Equal(LocalItemKind.Weapon,lightSword.Kind);Check.True(lightSword.WeaponQualification.Verified);
-        Check.True(lightSword.WeaponQualification.Jobs.SequenceEqual(new LocalWeaponJobSkill[]{new(0,33),new(9,33),new(11,95)}));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,LightSword,new('A',64)));
+        Check.Equal(LocalItemKind.Weapon,LocalPvfItemTemplates.Parse(101040193,true,LightSword,new('A',64),lightSwordTokens).Kind);
         foreach(string text in new[]{LightSword.Replace("33","34"),LightSword.Replace("95","33"),
             LightSword.Replace("[at swordman]` 95","[at swordman]` 95 `[fighter]` 34"),
             LightSword.Replace("25","1"),LightSword+"[required skill]\n33\n",LightSword+"[expiry]\n1\n",
             LightSword[..LightSword.IndexOf("[required job skill]",StringComparison.Ordinal)]})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,text,new('A',64),native));
+            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,true,text,new('A',64),lightSwordTokens));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040194,true,LightSword,new('A',64)));
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(101040193,false,LightSword,new('A',64)));
         foreach(var rule in new (uint Item,string Jobs,int Skill,int Type,int Durability)[]{

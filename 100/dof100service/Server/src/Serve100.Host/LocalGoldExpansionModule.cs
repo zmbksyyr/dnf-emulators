@@ -15,7 +15,7 @@ public static class LocalGoldExpansionModule
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();
             var result=await inner.HandleAsync(packet,context,token);
             var after=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryOculusLoading" && before is {Phase:LocalEntryPhase.Selected,Selected:{} prior}
+            if(result.Outcome=="LocalEntryTownLoading" && before is {Phase:LocalEntryPhase.Selected,Selected:{} prior}
                 && after is {Phase:LocalEntryPhase.TownLoading,Selected:{} character}
                 && before.OwnerGuid==after.OwnerGuid && before.Epoch==after.Epoch && prior.Id==character.Id)
             {

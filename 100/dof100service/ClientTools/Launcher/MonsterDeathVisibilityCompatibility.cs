@@ -134,17 +134,10 @@ internal static partial class Program
             using (thread)
             {
                 IntPtr handle = OpenThread(0x48, false, checked((uint)thread.Id));
-                if (handle == IntPtr.Zero)
-                {
-                    int error=Marshal.GetLastWin32Error();
-                    if(error==87)return false;
-                    throw new Win32Exception(error);
-                }
+                if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
                 IntPtr allocation = Marshal.AllocHGlobal(0x4E0);
                 try
                 {
-                    bool active=OwnedThreadInspection.HasActiveFrame(
-                        () => ReadOwnedThreadExitCode(handle,thread.Id), () => {
                     if (GetProcessIdOfThread(handle) != target.Process.Id)
                         throw new InvalidDataException("绘制线程不属于当前客户端。");
                     IntPtr context = (IntPtr)((allocation.ToInt64() + 15) & ~15L);
@@ -163,9 +156,7 @@ internal static partial class Program
                         throw new InvalidDataException("绘制线程栈指针越界。");
                     byte[] stack = Read(target.Handle, sp, checked((int)(top - sp)))
                         ?? throw new InvalidDataException("无法核对活动绘制调用。");
-                    return MonsterDeathVisibilityCompatibility.HasActiveFrame(target.Base, ip, stack);
-                    });
-                    if(active)return false;
+                    if (MonsterDeathVisibilityCompatibility.HasActiveFrame(target.Base, ip, stack)) return false;
                 }
                 finally { Marshal.FreeHGlobal(allocation); CloseHandle(handle); }
             }

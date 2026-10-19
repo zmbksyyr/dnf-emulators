@@ -30,7 +30,7 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 四个存储初始化入口复用[SqliteSchemaMigrations](../../Server/src/Serve100.Infrastructure/Storage/SqliteSchemaMigrations.cs)，Host在监听和READY前调用。公共元数据为next_schema_metadata，baseline为serve100-next、格式version为1，同时核对PRAGMA user_version=1；next_schema_modules独立登记foundation、counter、adjustment及local-entry的结构版本。它们与角色revision、账号epoch各自独立。仅初始化已启用模块，普通启动不创建计数或共同事务示例；adjustment需要已初始化的counter。
 
-LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表、v9商城账号限购周期记录、v10账号客户端游戏选项（空或372字节BLOB）、v11命运收藏与账号共用背包容器、v12武器职业技能资格、v13命运兑换永久回执、v14完整角色金库、v15装扮容量、v16宠物栏、v17宠物消耗品、v18账号契约、v19达人契约、v20更名保留、v21角色服务、v22探险记、v23洞察引导模式账号周绑定；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
+LocalEntry连续步骤为v1账号/角色、v2五个可空返回字段、v3独立武器表、v4统一武器资产与旧表兼容视图、v5通用资产/钱包与typed Gameplay聚合、v6特殊资产原生宠物序号分配器、v7角色背包扩展格数、v8账号共享晶体与灵魂完整资产表、v9商城账号限购周期记录、v10账号客户端游戏选项（空或372字节BLOB）、v11命运收藏与账号共用背包容器、v12武器职业技能资格、v13命运兑换永久回执；其他模块当前为v1。首次接纳旧的无版本Next库时，只允许完整已知v1/v2/v3形态：基础账号角色、完整五个返回字段、以及返回字段齐全后的武器表；半套字段、缺列/缺键/错误外键、缺CHECK/AUTOINCREMENT、陌生表或非零未知user_version明确拒绝。无标记的统一资产表不被视作历史版本。登记前验证所有已有模块，不能用CREATE IF NOT EXISTS把未知结构当空库。基础初始化可以登记已有LocalEntry的历史版本，但不会提前执行其未启用的升级。
 
 v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归属，不修改角色revision；旧穿戴实例复制到location=3/slot=12。旧表没有119字节记录，迁移只把已有证据的slot、template、quality、durability写入相应位置，其余字节置零，不能称为恢复了历史未知字段。统一表保护实例唯一、角色位置唯一、有效包格9..64/穿戴格12、外键和BLOB类型/119字节长度。兼容视图的INSERT/UPDATE/DELETE触发器延续原九字段离线维护与测试；UPDATE保留119字节记录，独立列是已保存事实，协议输出覆写已证实字段。迁移精确验收视图与三个兼容触发器；旧武器表若挂有额外自定义索引或触发器，明确拒绝并回滚，因为表改为视图后无法原样保留它们。其他受保护表上的辅助对象不受此限制。
 
@@ -39,8 +39,6 @@ v3升级到v4时保留旧武器实例ID、全部数值、资源hash与角色归�
 v4升级到v5保留全部武器UID/Raw119、租约、角色revision/等级/stats和返回点；新增gold/coin为0、个人仓库容量152、账号仓库容量0、账号资产revision0，旧Gameplay保持未初始化，不重算现有角色或补历史奖励。新通用资产表保存完整模板、数量、typed属性、Raw119及detail；账号仓库使用账号外键与空character_id归属，所有角色读取同一资产集合。角色钱包、Gameplay与永久业务receipt在角色aggregate保存，CERA及共享仓库变化通过账号AssetRevision共同CAS。prepared接口与保留UID的UPDATE/事务内位置暂存见[Assets](Assets.md)。升级保留武器表辅助索引、触发器和依赖视图原SQL；外部表若以外键引用武器资产，需要显式迁移该owner，v5拒绝并完整回滚，避免重建表破坏引用。兼容视图UPDATE同时更新已经保存的typed quality/durability，完整Raw119/detail仍保留。
 
 v7 只新增 `bag_expansion INTEGER NOT NULL DEFAULT 24 CHECK IN (0,8,16,24)`，存量原本56格映射24，不修改钱包、历史mail/claim ID、receipt、UID、revision或租约。新角色创建明确写0，不套存量兼容默认值。玩家邮件额度、领取转移收据继续保存于既有 typed Gameplay，无独立钱包/背包/UID登记表。寄信复用一个外层 prepared 连接/事务，对发送和接收双方做 revision CAS，写后重读共同事实。
-
-v23增加账号`oculus_guide_bindings_json`，保存引导模式各周首次正式入场的角色及完整来源。升级仅从现存已验证的角色入场收据回填，按周／角色去重，保留旧超额绑定；不改UID、钱包、原收据、角色revision或账号AssetRevision。新绑定与正式入场在同一外层资产事务保存，并通过账号AssetRevision共同CAS；不因删除角色而删除账号绑定。旧程序不能直接运行升级后的库，回滚继续使用升级前完整备份。
 
 后续真实schema变化按已发布模块步骤追加连续版本，不重排或修改旧步骤；同步目标结构验收并补兼容、整链失败回滚、数据保留和恢复验证，不能删库绕过。旧程序没有版本检查，不能安全地直接回退运行升级后库；回退须使用匹配程序和升级前完整备份。目前没有备份CLI。业务用例的共同不变量复用同一事务，不在成功回复后再补写资产。
 
@@ -85,6 +83,5 @@ v11 在既有资产表上追加活动账号容器location44（24格收藏）与l
 
 宠物栏schema16将旧list7宠物装备140..188一一映射到160..208，原宠物100..139保持原位，保留JSON未知字段、实例及detail身份、serial、原始core、属性和角色revision。仅升级前旧分区中的明确PetArtifact进行迁移；非法类别、旧位置、重叠端点中止整个升级，不以删除或重建资产修复。再次启动由版本标记防止重复移动。新的孵化专用prepared入口重建资源计划后才允许模板变更，其余资产、钱包和角色资料仍走既有共同验证与事务。
 
-历史洞察分支曾将账号周绑定列登记为v14或本地v23。启动迁移仅在完整结构分别匹配“标准v13／v22＋该列”时，才在同一DDL事务内规范化版本并升级至v24；保留绑定原文（包括已删角色），失败整体回滚。标准主线v14～v23按原版本链升级，未知混合结构拒绝。
 
 圣者遗物箱的宝物能量保存在账号列 treasure_gauge（LocalEntry schema23，默认0）。开箱使用专用证明，在同一事务扣除箱子、完整发放普通与限定奖励、更新账号能量及账号资产版本；通用资产写入不得变更能量。事务内再次核验旧owner、epoch、资产版本和冻结结果，失败整体回滚。

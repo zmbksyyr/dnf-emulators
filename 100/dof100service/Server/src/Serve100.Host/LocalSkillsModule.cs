@@ -43,7 +43,7 @@ public static class LocalSkillsModule
                     throw new ProtocolException("Selected character gameplay initialization failed");
             }
             var result=await entry.HandleAsync(packet,context,token);
-            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" or "LocalEntryOculusLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
+            if(result.Outcome is "LocalEntryTownLoading" or "LocalEntryDuelLoading" && context.Session.Snapshot.Get<LocalAccountSnapshot>() is {Selected:{} character})
             {
                 var displayed=LocalSkillBuilds.Display(character,LocalSkillBuilds.IsDuel(context.Session.Snapshot.Get<LocalChannelState>()));
                 var configuration=displayed.Gameplay.CommandLocks?.ToArray()??EmptyCommandLocks();

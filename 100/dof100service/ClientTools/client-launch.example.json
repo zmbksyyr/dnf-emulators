@@ -2,6 +2,5 @@
   "Launcher": "LocalTools/DNF100Launcher.exe",
   "ServerAddress": "127.0.0.1",
   "ChannelPort": 7001,
-  "GamePort": 10019,
-  "LocalGmCommands": false
+  "GamePort": 10019
 }

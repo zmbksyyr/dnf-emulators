@@ -63,10 +63,8 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 
 /// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
 public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner,
-    ILocalCashAvatarCatalog? avatars=null,Func<DateTimeOffset>? clock=null,
-    ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null) : ICommandExecutor
+    ILocalCashAvatarCatalog? avatars=null,Func<DateTimeOffset>? clock=null) : ICommandExecutor
 {
-    private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalCommerceCommand commerce)return await inner.ExecuteAsync(command,context,token);
@@ -76,42 +74,28 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         CommandEffect Failure(LocalCommerceStatus result,string? reason=null,ushort error=4)=>new("LocalCommerce",new LocalCommerceOutcome(result,account,published,Reason:reason,Error:error));
         if(!LocalEntryRules.Owns(account,context.SessionId))return Failure(LocalCommerceStatus.LeaseLost);
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
-        bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
-        bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);
+        bool town=LocalAssetsRules.CanMove(account,run,recovery);
         try
         {
-            var dungeonRoom=town||oculusScene?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && ((!oculusScene&&dungeonRoom is null)
-                ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
-                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
-            if(!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
+            var dungeonRoom=town?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && (dungeonRoom is null || commerce is not (LocalNpcBuyCommand or LocalSellCommand)))
+                return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or cleared dungeon shop",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
+            if(commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
                 || recovery is not null && recovery.Current(account)))
                 return Failure(LocalCommerceStatus.Rejected,"Equipment repair is unavailable during dungeon selection or town recovery",0);
             if(commerce is LocalEquipmentRepairCommand repairInput)
-            {LocalEquipmentRepairRules.RequireRequest(repairInput);if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);}
-            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
-            ILocalCommerceCatalog repairCatalog=catalog;
-            if(oculusScene)
-            {
-                dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
-                    context.Snapshot.Get<LocalOculusState>(),run,recovery,
-                    oculus??throw new InvalidDataException("Oculus merchant scene rules are unavailable"),_time.GetTimestamp(),_time.TimestampFrequency);
-                if(commerce is LocalEquipmentRepairCommand)
-                    repairCatalog=new LocalOculusRepairCatalog(catalog,account,before,context.Snapshot.Get<LocalChannelState>(),
-                        context.Snapshot.Get<LocalOculusState>(),run,recovery,oculus,_time);
-            }
+            {LocalEquipmentRepairRules.RequireRequest(repairInput);catalog.RequireRepair(account.Selected!,repairInput.Npc);}
             // Validate the current merchant before replay too: a cached transaction
             // cannot authorize another room, run or NPC with the same frame sequence.
-            if(dungeonRoom is not null&&commerce is not LocalEquipmentRepairCommand)
+            if(dungeonRoom is not null)
             {
                 var (npc,shop)=commerce switch
                 {LocalNpcBuyCommand buy=>(buy.Npc,buy.Shop),LocalSellCommand sale=>(sale.Npc,sale.Shop),_=>throw new InvalidDataException("Dungeon commerce command is unsupported")};
-                if(oculusScene&&npc!=oculus!.Get(context.Snapshot.Get<LocalOculusState>()!.Mode)!.Rules.ShopNpcId)
-                    throw new InvalidDataException("Oculus merchant differs from this admitted mode's NPC resource");
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
             string scene=dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
+            var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
             if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
                     || boxInput.Candidates.IsDefault || boxInput.Candidates.Length>255
@@ -151,7 +135,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 case LocalInventoryDiscardCommand discard:
                     next=LocalInventoryDiscardRules.Plan(account,before,discard,templates);status=LocalCommerceStatus.InventoryDiscarded;break;
                 case LocalEquipmentRepairCommand repair:
-                    next=LocalEquipmentRepairRules.Plan(account,before,repair,repairCatalog);status=LocalCommerceStatus.EquipmentRepaired;break;
+                    next=LocalEquipmentRepairRules.Plan(account,before,repair,catalog);status=LocalCommerceStatus.EquipmentRepaired;break;
                 case LocalGoldExpansionCommand expansion:
                     if(before.Gold<LocalGoldExpansionRules.Cost)
                         return Failure(LocalCommerceStatus.Rejected,"Insufficient gold for gold expansion",1);
@@ -234,19 +218,6 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                             ||product.Kind!=LocalItemKind.Stackable||!product.PvfGiftItem||product.ResourceExpiration!=expiry
                             ||product.RelativeLifetimeSeconds!=0||product.DailyDeletion||product.WeeklyDeletionDay is not null)
                             throw new InvalidDataException("DPL lifetime purchase requires its exact Seria product and acquisition policy");
-                        npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
-                    }
-                    else if(offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949
-                        or 490015880 or 490015881 or 490015882 or 490015883)
-                    {
-                        var product=Template(offer.TemplateId);bool normal=offer.TemplateId is 10312870 or 10313330 or 10313331 or 10313949;
-                        if(dungeonRoom is null||buy.Template!=offer.TemplateId||offer.Equipment
-                            ||buy.Npc!=(normal?100000277u:400001123u)||buy.Shop!=(normal?100000075u:400000105u)
-                            ||(normal?run!.Definition!.Id is not (100000007 or 100002669):run!.Definition!.Id!=400000389)
-                            ||offer.Materials.IsDefault||!offer.Materials.IsEmpty||!product.PvfGiftItem
-                            ||product.Kind!=LocalItemKind.Stackable||product.WeeklyDeletionDay!=4
-                            ||product.DailyDeletion||product.RelativeLifetimeSeconds!=0)
-                            throw new InvalidDataException("Oculus recovery purchase requires its exact dungeon merchant and deletion policy");
                         npcGrant=LocalGiftBoxRules.Grant(product,count,clock?.Invoke()??DateTimeOffset.UtcNow);
                     }
                     else npcGrant=Grant(offer.TemplateId,count);
@@ -355,7 +326,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 :freePurchase is not null
                 ?await store.PrepareFreeCashPurchaseAsync(account,before,nextCharacter,next,freePurchase,catalog,templates,token)
                 :commerce is LocalEquipmentRepairCommand
-                ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
+                ?await store.PrepareEquipmentRepairAsync(account,before,next,catalog,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
                 commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits));}catch{write.Dispose();throw;}

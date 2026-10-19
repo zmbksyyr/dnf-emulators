@@ -46,7 +46,7 @@ public static class LocalDungeonCombatModule
                 {Source=LocalDungeonCombatRules.Source,Version=outcome.ProvenanceVersion,outcome.Run.RunId,outcome.Actor,outcome.PassiveObjectCode,
                     report.ReportedOwnerKey,outcome.ExperienceAward,outcome.QuestChanged,outcome.Run.DungeonCleared,outcome.Reason,
                     DropRuleHash=outcome.DropRuleHash,Drops=outcome.Drops.Select(d=>new
-                    {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId,Count=d.Reward.ItemCount,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
+                    {d.ObjectKey,d.SceneSlot,Template=d.Reward.Template?.TemplateId,d.Reward.Gold,d.Reward.QualitySeed,d.Reward.Durability}),
                     ProjectedDropCount=outcome.Result==LocalDungeonCombatStatus.Accepted?outcome.Drops.Length:0,
                     Revision=outcome.Account.Selected?.Revision,UI="NOT_OBSERVED"}));
             if(outcome.Result==LocalDungeonCombatStatus.Rejected)
@@ -70,8 +70,6 @@ public static class LocalDungeonCombatModule
                     outcome.Account.Selected!.Id)));
                 else if(outcome.Result==LocalDungeonCombatStatus.Replay)
                     bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
-                if(LocalOculusModule.NamedDeathRooms(outcome,context.Session.Snapshot.Get<LocalOculusState>()) is {} namedRooms)
-                    bodies.Add((1770,namedRooms));
                 if(outcome.Result==LocalDungeonCombatStatus.Accepted)
                 {
                     var character=outcome.Account.Selected!;var progress=character.Gameplay.Progression;
@@ -83,8 +81,6 @@ public static class LocalDungeonCombatModule
                     if(outcome.QuestChanged)bodies.AddRange(LocalQuestsModule.ProjectionPackets(character,outcome.Assets!,quests,inDungeon:true));
                     if(outcome.Run.DungeonCleared&&outcome.Run.Definition?.Tournament is {} tournament)
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
-                    if(outcome.Oculus is {Phase:LocalOculusPhase.Running,Coins:not null} party)
-                        bodies.Add((1771,LocalOculusModule.RunningState(party)));
                 }
                 if(outcome.QuestItemsChanged)
                 {

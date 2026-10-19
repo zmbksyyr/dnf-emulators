@@ -20,12 +20,12 @@ public static class LocalProgressionRules
         long day=DayKey(now);ushort value=before.FatigueDay!=0 && day>before.FatigueDay ? before.FatigueLimit : before.Fatigue;
         return before with {FatigueDay=Math.Max(day,before.FatigueDay),Fatigue=value};
     }
-    public static LocalProgressionState ChargeFatigue(LocalProgressionState before,DateTimeOffset now,bool entry,bool exempt=false,ushort cost=1)
+    public static LocalProgressionState ChargeFatigue(LocalProgressionState before,DateTimeOffset now,bool entry,bool exempt=false)
     {
         if(exempt)return before;
         var next=RefreshFatigue(before,now);
-        if(entry && cost!=0 && next.Fatigue==0)throw new InvalidDataException("No fatigue available for a new dungeon");
-        return next with {Fatigue=checked((ushort)Math.Max(0,next.Fatigue-cost))};
+        if(entry && next.Fatigue==0)throw new InvalidDataException("No fatigue available for a new dungeon");
+        return next with {Fatigue=checked((ushort)Math.Max(0,next.Fatigue-1))};
     }
     public static LocalProgressionChange AddExperience(byte job,byte level,LocalCharacterStats stats,
         LocalProgressionState before,uint amount,ILocalProgressionCatalog catalog)

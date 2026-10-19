@@ -535,8 +535,6 @@ public static class LocalQuestsRules
             {if(!LocalDungeonCombatRules.HasCompanionParticipation(report,input.CompanionActor))throw new InvalidDataException("Town terminal death has invalid companion attribution");}
             else if(input.Version==LocalDungeonCombatRules.UnattributedVersion)
             {
-                // The complete zero-reward Ghent source was validated above.
-                // This records room removal, without granting a player kill.
                 // RequireActorRewardShape has already checked the native report
                 // and zero-reward contract; this is a room-clear fact, not a kill.
             }

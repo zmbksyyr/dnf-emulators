@@ -13,8 +13,6 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     // uses the AIC script row and category5/8 rather than the monster catalog.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public byte? AiScriptIndex {get;init;}
-    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
-    public uint? NativeSpawnIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
 }
@@ -45,12 +43,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // Local reward-owner scope, independent of the PVF disable flags. The
     // ordinary finite equipment pools do not qualify high-level quest runs.
     public bool UsesOrdinaryRewards { get; init; }=true;
-    public ushort EntryFatigueCost { get; init; }=1;
-    public ushort RoomFatigueCost { get; init; }=1;
-    public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
     public LocalTournamentDefinition? Tournament {get;init;}
-    public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
-        ||SelectableDifficulties.Contains(candidate.Difficulty)&&(candidate with {Difficulty=Difficulty})==this;
 }
 public interface ILocalDungeonCatalog
 {
@@ -59,10 +52,6 @@ public interface ILocalDungeonCatalog
     LocalDungeonDefinition? Get(int gate, uint id, byte level);
     LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
         =>Get(gate,id,character.Level);
-    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty)
-        =>GetForCharacter(gate,id,character,questHint,eligibleQuests);
-    LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed)
-        =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty);
     bool IsQuestDestination(int gate,uint dungeon,LocalQuestDefinition quest)=>quest.DestinationDungeons.Contains(checked((int)dungeon));
 }
 /// <summary>Connection-owned network identities. Roster/town/run resets deliberately
@@ -128,7 +117,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
-public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed }
+public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged }
 public enum LocalDungeonRejection { None, FatigueUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
@@ -136,8 +125,6 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     public LocalDungeonRejection Rejection { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
-    public LocalOculusState? Oculus { get; init; }
-    public LocalOculusEntryCounts? OculusEntryCounts { get; init; }
     public string Status => Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -146,11 +133,9 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
             if(!Apply)return [];
             ImmutableArray<IModuleState> changes=Assets is null?[Run]:[Account,Assets,Run];
             if(ActorSpace is not null)changes=changes.Add(ActorSpace);
-            if(Oculus is not null)changes=changes.Add(Oculus);
             // Starting a new run ends the previous exit/retry qualification in
             // the same publication as the committed entry and actor range.
-            if(Result is LocalDungeonStatus.EntryStarted or LocalDungeonStatus.EntryResumed)
-                changes=changes.Add(LocalDungeonSettlementState.Empty).Add(LocalDungeonPendingConfirmationState.Empty);
+            if(Result==LocalDungeonStatus.EntryStarted)changes=changes.Add(LocalDungeonSettlementState.Empty);
             return changes;
         }
     }
@@ -181,8 +166,6 @@ public static class LocalDungeonNavigation
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
-                ||r.Monsters.Any(m=>m.NativeSpawnIndex is {} source&&(source<10000||source>=20000||m.AiScriptIndex is not null
-                    ||m.Code==0||m.Level==0||m.Type>3||!m.BlocksRoom))
                 ||r.Monsters.Where(m=>m.AiScriptIndex is not null).Select(m=>m.AiScriptIndex!.Value)
                     .Concat(r.Companions.Select(c=>c.ScriptIndex)).GroupBy(index=>index).Any(group=>group.Count()!=1))
             || scenes.Sum(r=>r.Monsters.Length+r.Companions.Length)>ushort.MaxValue-402)
@@ -289,13 +272,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 // an unrelated preference must not block ordinary entry.
                 if(hint!=0&&!eligible.Contains((ushort)hint))hint=0;
                 LocalDungeonDefinition? definition;
-                uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed);}
+                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
+                uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
                 if(definition.Tournament is not null)
                 {
                     try{definition=LocalTournamentRules.Freeze(definition,seed);}
@@ -326,7 +309,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
                             if(progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
-                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost);
+                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true);
                         }
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
@@ -359,11 +342,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 try{destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty};
-                if(assetsStore is not null&&run.Definition!.RoomFatigueCost!=0&&!run.Visited.Contains((destination.X,destination.Y)))
+                if(assetsStore is not null&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
-                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:run.Definition.RoomFatigueCost);
+                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,assets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,assets);return new("LocalDungeon",Prepared:new EntryPrepared(write,changed,LocalDungeonStatus.RoomStarted,account,assets,run));}catch{write.Dispose();throw;}
