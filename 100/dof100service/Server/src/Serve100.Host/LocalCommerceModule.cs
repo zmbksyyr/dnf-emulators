@@ -86,7 +86,10 @@ public static class LocalCommerceModule
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
-            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));return new("LocalCommerce"+outcome.Result,outcome.Reason);}
+            {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
+                if(opcode is 18 or 22)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(opcode,outcome)));
+                return new("LocalCommerce"+outcome.Result,outcome.Reason);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
@@ -201,6 +204,21 @@ public static class LocalCommerceModule
                 }
             }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
+        }
+        private static string InventoryFailure(ushort opcode,LocalCommerceOutcome outcome)
+        {
+            string action=opcode==22?"出售":"丢弃";
+            string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
+            {
+                "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
+                "Sale product is unavailable or requires unsupported rules"=>"该物品不允许出售或出售规则尚未接入。",
+                "Inventory discard source template, quantity or resource permission changed"=>"该物品不允许丢弃，或物品状态已发生变化。",
+                "Asset source quantity, lock, expiry or identity changed"=>"物品已锁定、已到期或数量发生变化，请检查后重试。",
+                "Sale source is absent" or "Inventory discard source is absent"=>"该位置已没有物品，请重新打开背包。",
+                "Shop wire NPC has no visible qualified placement in the current area/story phase"=>"当前商店不可用，请重新打开可交易的NPC商店。",
+                _=>"当前物品状态不满足操作条件，请重新确认物品数量及所在位置。"
+            };
+            return action+"失败："+reason;
         }
         private LocalCommerceCommand Parse(WirePacket packet)
         {

@@ -447,6 +447,9 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 itemCount=items.Prepare(equipmentCraft.TemplateIds);
                 log.LogInformation("LocalEquipmentCraftReady Equipment={Equipment} Policy=Native100Standard Upgrade=80 Forge=430 EnchantBead=272 ClientUI=NOT_OBSERVED",craftEquipment);
             }
+            // Gift, lottery and crafting acquisition can add items after the
+            // merchant/old-inventory pass. Freeze sale values for those items too.
+            foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;

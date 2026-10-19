@@ -146,7 +146,7 @@ internal static class DungeonCommerceTests
                 ["stackable/catalog.stk"]="[price]\n5\n[value]\n10\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n",
                 ["equipment/catalog.equ"]="[price]\n100\n[value]\n100\n[rarity]\n0\n[minimum level]\n1\n[usable job]\n`[all]`\n[equipment type]\n`[weapon]`\n[durability]\n45\n",
                 ["equipment/pricetable.tbl"]="[rate]\n200\n",
-                ["etc/disjoint.etc"]="",
+                ["etc/chn_coupon.etc"]="",["etc/disjoint.etc"]="",
                 ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 3 0 0 7 `ordinary` 0 0\n[/recoveryitem]\n",
                 ["etc/chn_cerashop_multibonus.etc"]=""
             };
