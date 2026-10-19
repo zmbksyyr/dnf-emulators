@@ -104,7 +104,11 @@ public static class LocalOculusBossDropRules
     {
         if(result.OculusBossPolicy is not {} proof)
         {
-            if(LocalOculusRewardRules.Supported(run.Definition!.Id)&&!result.Drops.IsEmpty)
+            // Normal Oculus kills can also contain the independently qualified
+            // awakening seal segment. Its complete source proof is validated by
+            // the ordinary death reader after this Boss segment is separated.
+            if(LocalOculusRewardRules.Supported(run.Definition!.Id)&&!result.Drops.IsEmpty
+                &&(result.MaterialPolicy is null||result.Drops.Any(drop=>!LocalAwakeningMaterialDropRules.IsSealReward(drop.Reward))))
                 throw new InvalidDataException("Oculus ground reward lacks its dedicated Boss qualification");
             if(result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
                 throw new InvalidDataException("Time Guide Stone ground reward lacks its Boss qualification");

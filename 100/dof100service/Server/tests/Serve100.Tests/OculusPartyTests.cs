@@ -374,6 +374,7 @@ internal static partial class OculusPartyTests
         public Func<uint,LocalItemTemplate?>? BossDropItems {get;set;}
         public Func<uint,uint>? BossDropRandom {get;set;}
         public ILocalOculusBossEquipmentCatalog? BossEquipment {get;set;}
+        public ILocalAwakeningMaterialDropCatalog? MaterialDrops {get;set;}
         public Func<ICommandExecutor,ICommandExecutor>? WrapGameplay {get;set;}
         public MemorySink Sink {get;}=new();
         public TcpServer? Server {get;private set;}
@@ -452,7 +453,7 @@ internal static partial class OculusPartyTests
             {
                 entry=new LocalDungeonCombatExecutor(Store,new LocalGameplayRulesTests.QuestCatalog(),
                     new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),entry,true,
-                    questItems:BossDropItems,oculus:BossDropItems is null?null:Catalog,
+                    questItems:BossDropItems,oculus:BossDropItems is null?null:Catalog,materialDrops:MaterialDrops,
                     timeProvider:new FixtureClock(this),oculusRandom:BossDropRandom,oculusEquipment:BossEquipment);
                 entry=new LocalDungeonPickupExecutor(Store,entry);
                 entry=new LocalDungeonSettlementExecutor(Store,SettlementStore??Store,entry,timeProvider:new FixtureClock(this),oculus:Catalog,oculusRewards:Rewards);

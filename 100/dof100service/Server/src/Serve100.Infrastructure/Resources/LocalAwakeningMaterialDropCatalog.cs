@@ -21,7 +21,9 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
 {
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,LocalItemTemplate> Templates,
         ImmutableHashSet<LocalDungeonDefinition> Definitions,LocalAwakeningMaterialResource World,
-        LocalAwakeningIndependentResource Independent);
+        LocalAwakeningIndependentResource Independent,FrozenOculus Oculus);
+    private sealed record FrozenOculus(ImmutableArray<LocalOculusModeDefinition> Modes):ILocalOculusCatalog
+    {public LocalOculusModeDefinition? Get(ushort mode)=>Modes.SingleOrDefault(value=>value.Mode==mode);}
     private readonly PvfResourceProvider? _provider;
     private readonly LocalPvfItemTemplates? _items;
     private readonly object _gate=new();
@@ -33,7 +35,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Awakening material drops must be prepared before listening");
     public string Hash=>Current.Hash;
 
-    public void Prepare(IEnumerable<LocalDungeonDefinition> definitions)
+    public void Prepare(IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus=null)
     {
         lock(_gate)
         {
@@ -44,15 +46,16 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
             ValidatePinnedIndependent(independent);
             _items.Prepare(PrepareIds);
             _snapshot=Create(resource,independent,PrepareIds.Select(id=>_items.Get(id)
-                ??throw new InvalidDataException("Awakening material template is unsupported: "+id)),definitions);
+                ??throw new InvalidDataException("Awakening material template is unsupported: "+id)),definitions,oculus);
         }
     }
     public static LocalAwakeningMaterialDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
         IEnumerable<LocalDungeonDefinition> definitions)=>Parse(source,"[independent drop]\n[/independent drop]",templates,definitions);
     public static LocalAwakeningMaterialDropCatalog Parse(string world,string independent,IEnumerable<LocalItemTemplate> templates,
-        IEnumerable<LocalDungeonDefinition> definitions)=>new(Create(Parse(world),ParseIndependent(independent),templates,definitions));
+        IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus=null)
+        =>new(Create(Parse(world),ParseIndependent(independent),templates,definitions,oculus));
     private static Snapshot Create(LocalAwakeningMaterialResource resource,LocalAwakeningIndependentResource independent,IEnumerable<LocalItemTemplate> templates,
-        IEnumerable<LocalDungeonDefinition> definitions)
+        IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus)
     {
         var items=templates.ToImmutableDictionary(item=>item.TemplateId);
         if(items.Count!=2||PrepareIds.Any(id=>!items.TryGetValue(id,out var item)||!LocalAwakeningMaterialDropRules.IsSealReward(new(0,item))))
@@ -63,7 +66,13 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         string text=LocalAwakeningMaterialDropRules.Policy+"\n"+resource.Hash+"\n"+independent.Hash+"\n"
             +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key).Select(pair=>pair.Value))+"\n"
             +JsonSerializer.Serialize(sources.Select(d=>new {d.Id,d.MazeIndex,d.ResourceHash}).Distinct().OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ThenBy(d=>d.ResourceHash));
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),items,sources,resource,independent);
+        var modes=(oculus??[]).Take(4).OrderBy(mode=>mode.Mode).ToImmutableArray();
+        if(modes.Length>3||modes.Select(mode=>mode.Mode).Distinct().Count()!=modes.Length
+            ||modes.Any(mode=>mode.Mode is not (0 or 2 or 6)||!LocalOculusRewardRules.Supported(mode.Dungeon.Id)
+                ||mode.SourceHash.Length!=64||!mode.SourceHash.All(Uri.IsHexDigit)))
+            throw new InvalidDataException("Awakening material Oculus sources are invalid");
+        if(!modes.IsEmpty)text+="\nOculus\n"+JsonSerializer.Serialize(modes);
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),items,sources,resource,independent,new(modes));
     }
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
@@ -72,6 +81,24 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
             ||!(snapshot.Definitions.Contains(definition)||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
                 &&snapshot.Definitions.Contains(definition with {Difficulty=0})))
             throw new InvalidDataException("Material drop source is not a frozen dungeon definition");
+        return SampleRun(snapshot,run,actor,monster);
+    }
+    public ImmutableArray<LocalDungeonDropReward> RollOculus(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalOculusState party,LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        var snapshot=Current;
+        var mode=LocalOculusLayoutRules.Resolve(snapshot.Oculus,party)
+            ??throw new InvalidDataException("Material drop has no prepared Oculus mode");
+        // Validate the complete run-specific layout and retained-scene history,
+        // not just a matching dungeon ID or caller-supplied resource hash.
+        LocalOculusSceneRules.Validate(account,assets,party,mode,run);
+        return SampleRun(snapshot,run,actor,monster);
+    }
+    private static ImmutableArray<LocalDungeonDropReward> SampleRun(Snapshot snapshot,LocalDungeonState run,
+        ushort actor,LocalDungeonMonster monster)
+    {
+        if(run.RunId==Guid.Empty||run.Definition is not {} definition)
+            throw new InvalidDataException("Material drop requires a current dungeon run");
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
             throw new InvalidDataException("Material drop actor does not match the current room");

@@ -419,7 +419,15 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             if(rewards.Any(LocalAwakeningMaterialDropRules.IsSealReward))
                 return Result(LocalDungeonCombatStatus.Rejected,actor,"Ordinary drop prefix cannot contain an awakening seal");
-            var seals=materialDrops!.Roll(run,actor,monster);
+            ImmutableArray<LocalDungeonDropReward> seals;
+            try
+            {
+                seals=LocalOculusRewardRules.Supported(run.Definition.Id)
+                    ?materialDrops!.RollOculus(account,assets,context.Snapshot.Get<LocalOculusState>()
+                        ??throw new InvalidDataException("Oculus material drops require the current party"),run,actor,monster)
+                    :materialDrops!.Roll(run,actor,monster);
+            }
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
             try{LocalAwakeningMaterialDropRules.ValidateSelection(seals);}
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
             materialProof=new(LocalAwakeningMaterialDropRules.Policy,dropHash,materialDrops.Hash,rewards.Length,seals.Length);

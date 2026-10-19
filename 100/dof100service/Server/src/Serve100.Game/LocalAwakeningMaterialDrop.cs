@@ -8,6 +8,9 @@ public interface ILocalAwakeningMaterialDropCatalog
 {
     string Hash {get;}
     ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
+    ImmutableArray<LocalDungeonDropReward> RollOculus(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalOculusState party,LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        =>throw new InvalidDataException("Material catalog has no prepared Oculus sources");
 }
 
 public sealed record LocalAwakeningMaterialDropProof(string Policy,string OrdinaryHash,string MaterialHash,int FirstDrop,int Count);

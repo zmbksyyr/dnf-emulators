@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Infrastructure.Resources;
 using Serve100.Host;
 using Serve100.Protocol;
 
@@ -114,10 +115,27 @@ internal static class OculusLayoutTests
         for(int index=0;index<run.Room!.Monsters.Length;index++)
         {
             ushort actor=checked((ushort)(first+index));if(Run(f).DeadActors.Contains(actor))continue;
+            if(f.MaterialDrops is {} materials)
+            {
+                var source=Run(f);var monster=source.Room!.Monsters[index];
+                Check.Throws<InvalidDataException>(()=>materials.Roll(source,actor,monster));
+                Check.Throws<InvalidDataException>(()=>materials.RollOculus(f.Account,Assets(f),f.Party with {PartyId=Guid.NewGuid()},source,actor,monster));
+                Check.Throws<InvalidDataException>(()=>materials.RollOculus(f.Account,Assets(f),f.Party,source with
+                    {Definition=source.Definition! with {ResourceHash=new('F',64)}},actor,monster));
+                Check.Throws<InvalidDataException>(()=>materials.RollOculus(f.Account,Assets(f),f.Party,source,actor,monster with {Code=uint.MaxValue}));
+                Check.True(materials.RollOculus(f.Account,Assets(f),f.Party,source,actor,monster)
+                    .SequenceEqual(materials.RollOculus(f.Account,Assets(f),f.Party,source,actor,monster)));
+            }
             byte[] body=new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected!.Id);body[30]=1;
             var result=(LocalDungeonCombatOutcome)(await f.Owner.SubmitAsync(new LocalDungeonDeathCommand(actor,f.Account.Selected.Id,body.ToImmutableArray()),f.Token)).Outcome!;
             Check.Equal(LocalDungeonCombatStatus.Accepted,result.Result);
+            if(f.MaterialDrops is not null)
+            {
+                var receipt=LocalDungeonCombatRules.ReadCommittedDeath(result.Account,result.Assets!,result.Run,
+                    result.Run.Room!,actor);
+                Check.Equal(f.MaterialDrops.Hash,receipt.MaterialPolicy!.MaterialHash);
+            }
             CheckDeathRooms(result,f.Party);
             if(LocalOculusModule.NamedDeathRooms(result,f.Party) is {} snapshot)
             {
@@ -187,7 +205,15 @@ internal static class OculusLayoutTests
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true);
         if(gm)f.WrapGameplay=inner=>new LocalGmExecutor(f.Store,new LocalGameplayRulesTests.QuestCatalog(),_=>null,new LocalGmPolicy(["local"]),inner);
-        Enable(f.Catalog);OculusSettlementTests.BindSoloRewards(f);var owner=await f.EnterOwner();
+        Enable(f.Catalog);
+        if(!gm)
+        {
+            f.Catalog.Modes=f.Catalog.Modes.Select(mode=>mode with {Dungeon=mode.Dungeon with {DisableDrops=false}}).ToImmutableArray();
+            LocalItemTemplate Seal(uint id)=>new(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new('B',64));
+            f.MaterialDrops=LocalAwakeningMaterialDropCatalog.Parse(AwakeningMaterialResourceTests.Source(),
+                "[independent drop]\n[/independent drop]",new[]{Seal(3051),Seal(3052)},f.Catalog.Modes.Select(mode=>mode.Dungeon),f.Catalog.Modes);
+        }
+        OculusSettlementTests.BindSoloRewards(f);var owner=await f.EnterOwner();
         Check.Equal(LocalOculusStatus.Created,((LocalOculusOutcome)(await owner.SubmitAsync(new LocalOculusCreateCommand(modeId,8,[65],7,true),f.Token)).Outcome!).Result);
         await owner.SubmitAsync(new LocalTownChangeCommand(81,2,700,260,5,81,1),f.Token);
         await owner.SubmitAsync(new LocalOculusStartCommand(),f.Token);

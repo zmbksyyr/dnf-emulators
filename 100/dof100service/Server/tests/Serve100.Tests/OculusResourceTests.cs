@@ -111,6 +111,9 @@ internal static class OculusResourceTests
         using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
         var catalog=new LocalOculusCatalog(resources);Check.Equal(3,catalog.Prepare());
+        var seals=new LocalAwakeningMaterialDropCatalog(resources,new LocalPvfItemTemplates(resources));
+        seals.Prepare(catalog.Modes.Select(mode=>mode.Dungeon),catalog.Modes);
+        Check.Equal(64,seals.Hash.Length);
         var items=new LocalPvfItemTemplates(resources);Check.Equal(1,items.Prepare([10312874]));
         var stone=items.Get(10312874)??throw new InvalidDataException("Actual Time Guide Stone template is absent");
         foreach(uint amount in new uint[]{23,28})LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount});

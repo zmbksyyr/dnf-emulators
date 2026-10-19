@@ -406,7 +406,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             if(awakeningMaterials is not null)
             {
                 if(dungeons is not LocalDungeonCatalog materialDungeons)throw new InvalidOperationException("Awakening materials require frozen dungeon definitions");
-                awakeningMaterials.Prepare(materialDungeons.PreparedDefinitions());
+                awakeningMaterials.Prepare(materialDungeons.PreparedDefinitions(),oculus?.Modes);
                 log.LogInformation("LocalAwakeningMaterialsReady Policy={Policy} Hash={Hash} Algorithm=A21Reference WorldDenominator=100000 IndependentDenominator=1000000 ClientUI=NOT_OBSERVED",LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash);
             }
             if(dungeonCards is not null)
