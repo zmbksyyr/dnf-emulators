@@ -305,7 +305,7 @@ public static class Program
                 services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>());
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
-        executor=new LocalAssetsExecutor(assets,executor);
+        executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
         executor=new LocalSpecialAssetsExecutor(assets,executor);
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor,quests:quests,delegatedCombat:delegatedCombat);
         executor=new LocalDuelTrainingSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),quests,executor,delegatedCombat);

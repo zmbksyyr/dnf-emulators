@@ -196,11 +196,11 @@ public static partial class LocalAssetsRules
 }
 
 /// <summary>Assets use the existing session queue and account lease. No independent owner or writer.</summary>
-public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner,ILocalItemTemplates? templates=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalSharedMaterialImportCommand))return await inner.ExecuteAsync(command,context,token);
+        if(command is not (LocalAssetsReadCommand or LocalAssetsMoveCommand or LocalSharedMaterialImportCommand or LocalInventoryExpiryCommand))return await inner.ExecuteAsync(command,context,token);
         var account=context.Snapshot.Get<LocalAccountSnapshot>() ?? LocalAccountSnapshot.Empty(context.SessionId);
         var previous=context.Snapshot.Get<LocalAssetsSnapshot>();
         CommandEffect Result(LocalAssetsStatus status,string? reason=null)=>new("LocalAssets",new LocalAssetsOutcome(status,account,previous,Reason:reason));
@@ -214,6 +214,14 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                 before=before with {LastMove=previous.LastMove};
             if(command is LocalAssetsReadCommand)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+            if(command is LocalInventoryExpiryCommand)
+            {
+                var next=templates is null?before:LocalInventoryExpiryRules.Plan(account,before,templates,DateTimeOffset.UtcNow);
+                if(ReferenceEquals(next,before))return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,account,before,Apply:true));
+                var expiryWrite=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,next,token);
+                try{return new("LocalAssets",Prepared:new ImportPrepared(expiryWrite,account,before,account.Selected!,next));}
+                catch{expiryWrite.Dispose();throw;}
+            }
             if(command is LocalSharedMaterialImportCommand)
             {
                 if(account.Phase!=LocalEntryPhase.TownLoading)return Result(LocalAssetsStatus.Rejected,"Shared material import belongs to initial town projection");
