@@ -48,6 +48,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(_prepared)return _npc.Count+_dungeonNpc.Count+_cash.Count;
         var supported=new HashSet<uint>();
         PrepareTownMerchants(supported);
+        PrepareOculusMerchants(supported);
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -211,11 +212,17 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     {
         Ready();
         if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
-            || !HasDungeonMerchant(dungeon,room,npc) || !_dungeonShops.Contains((npc,shop)))
-            throw new InvalidDataException("NPC/shop is absent from the cleared dungeon room");
+            || !HasDungeonMerchant(dungeon,room,npc,shop))
+            throw new InvalidDataException("NPC/shop has no supported binding in the declared dungeon room");
     }
-    private static bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
+    private bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
     {
+        // Dynamic Oculus placement only establishes the resource edge. Game
+        // separately proves rescue and the current scene from committed deaths.
+        // A static NPC row must never bypass this exact actual-dungeon binding.
+        if(npc is 100000277 or 400001123)
+            return _oculusDungeonShops.Contains((dungeon.Id,npc,shop));
+        if(!_dungeonShops.Contains((npc,shop)))return false;
         if(room.NpcTemplates.Contains(npc))return true;
         // The matched client exposes Delilah after quest3170 clears map57918,
         // although that map has no static NPC row. Keep this observed exception

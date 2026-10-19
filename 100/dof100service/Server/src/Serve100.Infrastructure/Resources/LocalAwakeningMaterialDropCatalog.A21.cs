@@ -9,8 +9,12 @@ using System.Text.RegularExpressions;
 namespace Serve100.Infrastructure.Resources;
 
 internal sealed record LocalAwakeningIndependentEntry(uint Monster,uint Item,ImmutableArray<int> Probabilities,int Difficulty);
+internal sealed record LocalIndependentInlinePool(ImmutableArray<int> Header,ImmutableArray<(uint Id,uint Weight)> Items);
 internal sealed record LocalAwakeningIndependentResource(string Hash,int RecordCount,int ReplacementCount,
-    ImmutableArray<LocalAwakeningIndependentEntry> Seals);
+    ImmutableArray<LocalAwakeningIndependentEntry> Seals)
+{
+    internal ImmutableArray<LocalIndependentInlinePool> InlinePools {get;init;}=[];
+}
 
 // Same three-step generator and modulo sampling as the explicitly requested A21 port.
 internal struct LocalAwakeningLcg(uint seed)
@@ -45,19 +49,21 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             cursor++;return value;
         }
         bool Seal(int value)=>value is 3051 or 3052;
-        void Pairs(string close)
+        ImmutableArray<(uint Id,uint Weight)> Pairs(string close)
         {
-            int count=0;
+            var pairs=ImmutableArray.CreateBuilder<(uint,uint)>();
             while(Peek()!=close)
             {
                 int item=Number(),weight=Number();
-                if(item<0||weight<0||Seal(item)||++count>4096)
+                if(item<0||weight<0||Seal(item)||pairs.Count>=4096)
                     throw new InvalidDataException("Unsupported seal pool or malformed independent-drop pair");
+                pairs.Add(((uint)item,(uint)weight));
             }
-            if(count==0)throw new InvalidDataException("Independent-drop list is empty");
-            Tag(close);
+            if(pairs.Count==0)throw new InvalidDataException("Independent-drop list is empty");
+            Tag(close);return pairs.ToImmutable();
         }
         var seals=ImmutableArray.CreateBuilder<LocalAwakeningIndependentEntry>();
+        var inline=ImmutableArray.CreateBuilder<LocalIndependentInlinePool>();
         Tag("[independent drop]");
         while(Peek()!="[/independent drop]")
         {
@@ -66,7 +72,11 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             if(row[0] is not (0 or 1)||row[1]<=0||row[2]<0||row.Skip(3).Take(12).Any(value=>value<0)
                 ||row[15] is <-1 or >4||row[16] is not (0 or 1 or 5))
                 throw new InvalidDataException("Independent-drop header is unsupported");
-            if(row[16] is 1 or 5){Tag("[list]");Pairs("[/list]");}
+            if(row[16] is 1 or 5)
+            {
+                Tag("[list]");var items=Pairs("[/list]");
+                if(row[16]==1)inline.Add(new(row.ToImmutableArray(),items));
+            }
             if(row[16]==5)
             {
                 replacements++;Tag("[replace list]");Tag("[dungeon condition]");
@@ -86,7 +96,8 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             seals.Add(new((uint)row[1],(uint)row[2],row.Skip(3).Take(5).ToImmutableArray(),row[15]));
         }
         Tag("[/independent drop]");if(cursor!=tokens.Length)throw new InvalidDataException("Independent-drop trailing data");
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),records,replacements,seals.ToImmutable());
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),records,replacements,seals.ToImmutable())
+            {InlinePools=inline.ToImmutable()};
     }
 
     private static void ValidatePinnedIndependent(LocalAwakeningIndependentResource resource)

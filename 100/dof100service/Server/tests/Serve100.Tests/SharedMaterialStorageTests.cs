@@ -167,14 +167,23 @@ internal static class SharedMaterialStorageTests
             update.Parameters.AddWithValue("$attributes",JsonSerializer.Serialize(attributes));update.Parameters.AddWithValue("$raw",raw);
             update.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));update.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(ImmutableDictionary<string,LocalRewardReceipt>.Empty.Add(receipt.Key,receipt)));update.ExecuteNonQuery();
         }
-        string original=Image(path),accounts=Rows(path,"SELECT * FROM local_entry_accounts"),characters=Rows(path,"SELECT * FROM local_entry_characters"),items=Rows(path,"SELECT * FROM local_item_assets"),weapons=Rows(path,"SELECT * FROM local_weapon_assets");
+        const string accountSql="SELECT account,owner,epoch,phase,selected_id,cera,asset_revision,cargo_capacity FROM local_entry_accounts";
+        string weaponSql;
+        using(var db=Open(path))using(var columns=db.CreateCommand())
+        {
+            columns.CommandText="PRAGMA table_info(local_weapon_assets)";using var reader=columns.ExecuteReader();var names=new List<string>();
+            while(reader.Read())names.Add("\""+reader.GetString(1).Replace("\"","\"\"")+"\"");
+            weaponSql="SELECT "+string.Join(',',names)+" FROM local_weapon_assets";
+        }
+        string original=Image(path),accounts=Rows(path,accountSql),characters=Rows(path,"SELECT * FROM local_entry_characters"),items=Rows(path,"SELECT * FROM local_item_assets"),weapons=Rows(path,weaponSql);
         var published=steps[7];steps[7]=published with {Apply=async(db,tx,token)=>
         {await published.Apply(db,tx,token);using var update=db.CreateCommand();update.Transaction=tx;update.CommandText="UPDATE local_entry_characters SET gold=0,revision=99";update.ExecuteNonQuery();throw new InvalidOperationException("shared schema DDL fault");}};
         using(var db=Open(path))await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
         Check.Equal(original,Image(path));Check.Equal(7L,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
-        await store.InitializeLocalEntryAsync(default);Check.Equal(8L,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
-        Check.Equal(accounts,Rows(path,"SELECT * FROM local_entry_accounts"));Check.Equal(characters,Rows(path,"SELECT * FROM local_entry_characters"));
-        Check.Equal(items,Rows(path,"SELECT * FROM local_item_assets"));Check.Equal(weapons,Rows(path,"SELECT * FROM local_weapon_assets"));Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_shared_material_assets"));
+        await store.InitializeLocalEntryAsync(default);Check.Equal((long)steps.Length,Number(path,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+        Check.Equal(accounts,Rows(path,accountSql));Check.Equal(characters,Rows(path,"SELECT * FROM local_entry_characters"));
+        Check.Equal(items,Rows(path,"SELECT * FROM local_item_assets"));Check.Equal(weapons,Rows(path,weaponSql));Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM local_shared_material_assets"));
+        Check.Equal(1L,Number(path,"SELECT COUNT(*) FROM local_entry_accounts WHERE length(game_options)=0 AND oculus_guide_bindings_json='[]'"));
         var account=await store.ReadLocalEntryAsync(Guid.Parse("11223344-5566-7788-99aa-bbccddeeff00"),7,default);var assets=await store.ReadAssetsAsync(account,default);
         var old=assets.Items.Single();Check.Equal(identity,old.InstanceId);Check.Equal((ushort)121,old.Slot);Check.Equal(attributes,old.Attributes);Check.Bytes(raw,old.Raw119.ToArray());Check.Bytes([0x11,0x22,0x33],old.Detail.ToArray());
         Check.True(LocalItemRules.SameReceipt(receipt,assets.Receipts[receipt.Key]));Check.Equal(profile.ReservedAssets().Single().InstanceId,account.Selected!.Gameplay.ReservedAssets().Single().InstanceId);

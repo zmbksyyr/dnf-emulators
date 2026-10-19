@@ -51,10 +51,12 @@ internal static class PersonalCargoMigrationTests
     private static async Task Upgrade()
     {
         string path=await V13();using var db=Open(path);
-        string assets=Rows(db,"SELECT rowid,* FROM local_weapon_assets"),accounts=Rows(db,"SELECT * FROM local_entry_accounts"),
+        const string accountProjection="SELECT account,owner,epoch,phase,selected_id,cera,game_options,asset_revision,cargo_capacity FROM local_entry_accounts";
+        string assets=Rows(db,"SELECT rowid,* FROM local_weapon_assets"),accounts=Rows(db,accountProjection),
             view=Rows(db,"SELECT * FROM cargo_retained_view");
         await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
-        Check.Equal(assets,Rows(db,"SELECT rowid,* FROM local_weapon_assets"));Check.Equal(accounts,Rows(db,"SELECT * FROM local_entry_accounts"));
+        Check.Equal(assets,Rows(db,"SELECT rowid,* FROM local_weapon_assets"));Check.Equal(accounts,Rows(db,accountProjection));
+        Check.Equal("[1]",Rows(db,"SELECT count(*) FROM local_entry_accounts WHERE oculus_guide_bindings_json='[]'"));
         Check.Equal(view,Rows(db,"SELECT * FROM cargo_retained_view"));Check.Equal("[40,40]",Rows(db,"SELECT personal_capacity,personal_capacity_100 FROM local_entry_characters"));
         Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
         Sql(db,"UPDATE local_entry_characters SET personal_capacity_100=264;UPDATE local_weapon_assets SET slot=263;");

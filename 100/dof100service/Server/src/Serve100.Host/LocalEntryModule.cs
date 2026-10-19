@@ -34,6 +34,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             19=>(LocalChannelKind.Town,(byte)1),
             501 when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
             252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
+            63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
+                =>(LocalChannelKind.Oculus,(byte)63),
             _=>throw new InvalidOperationException("Unsupported game channel")
         };
         await _admission.WaitAsync(token);
@@ -136,6 +138,9 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     command=new LocalPositionCommand(position.X,position.Y,position.GridDirection,position.Speed);break;
                 case LocalEntryPackets.TownChangeOpcode:
                     var townChange=LocalEntryPackets.ReadTownChangeRequest(packet.Body);
+                    if(context.Session.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus
+                        &&townChange.OpaqueTail.AsSpan().IndexOfAnyExcept((byte)0)>=0)
+                        throw new ProtocolException("Oculus lobby transfer requires the native zero extended fields");
                     command=new LocalTownChangeCommand(townChange.Town,townChange.Area,townChange.X,townChange.Y,
                         townChange.Direction,townChange.PreviousTown,townChange.PreviousArea)
                         {TransitionKind=townChange.CanonicalSeriaWarpKind,TargetNpcId=townChange.CanonicalTargetNpcId};break;
@@ -168,6 +173,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 await Reply(LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.Failure(0));
                 return new("LocalEntryRejected",outcome.Status.ToString());
             }
+            if(packet.Opcode==4&&outcome.Status==LocalEntryStatus.OculusSelectionUnavailable)
+            {
+                await Reply(4,LocalEntryPackets.Failure(0));
+                return new("LocalEntryOculusSelectionUnavailable");
+            }
             if(packet.Opcode==LocalEntryPackets.TownChangeOpcode
                 && outcome.Status is LocalEntryStatus.Invalid or LocalEntryStatus.InvalidPhase or LocalEntryStatus.TownRouteUnavailable)
             {
@@ -197,33 +207,38 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Reply(5,LocalEntryPackets.CreateAccepted(View(created)));await Roster();break;
                 case LocalEntryStatus.Selected:
                     var selected=View(state.Selected!);
-                    bool isDuel=context.Session.Snapshot.Get<LocalChannelState>()?.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
-                    await Reply(4,LocalEntryPackets.Select(selected,isDuel?10U:0U));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                    var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
+                    uint initialTown=selectedChannel?.Kind switch
+                    {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
+                    await Reply(4,LocalEntryPackets.Select(selected,initialTown));await Notice(1378,LocalEntryPackets.Level(selected));break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalEntryPackets.Mode0(duel));await Notice(2,LocalEntryPackets.Mode1(duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
                     await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.DuelReady:
                     await Sync();await Notice(2,LocalEntryPackets.Mode3(DuelView()));break;
+                case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
-                    await Sync();var loading=View(state.Selected!);
+                    await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
                     await Notice(2,LocalEntryPackets.Mode0(loading));await Notice(2,LocalEntryPackets.Mode1(loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();
                     await Notice(24,LocalEntryPackets.Town(loading));
-                    await context.RecordResultAsync("TownProjectionSent","Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
+                    await context.RecordResultAsync(outcome.Status==LocalEntryStatus.OculusLoading?"OculusProjectionSent":"TownProjectionSent",
+                        "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
+                case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalEntryPackets.Mode3(View(state.Selected!)));
+                    await Sync();await Notice(2,LocalEntryPackets.Mode3(outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
@@ -243,6 +258,11 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await context.RecordResultAsync("PENDING_QuestRejected",$"quest={((LocalRejectQuestCommand)command).QuestId}; not accepted; no state/database change");break;
                 case LocalEntryStatus.PositionSaved:break; // Native C2S35 has no class1 ACK.
                 case LocalEntryStatus.DuelMovementObserved:break; // Same silent35/623 contract; session projection only.
+                case LocalEntryStatus.OculusMovementObserved:break; // Channel position only; no native movement ACK.
+                case LocalEntryStatus.OculusAreaChanged:
+                    var oculusArea=OculusView();
+                    await Notice(LocalEntryPackets.AreaOpcode,LocalEntryPackets.Area(oculusArea));
+                    await Notice(LocalEntryPackets.TownOpcode,LocalEntryPackets.Town(oculusArea));break;
                 case LocalEntryStatus.DuelArcadeEntrance:
                 case LocalEntryStatus.DuelAreaChanged:
                     var arcadeEntrance=DuelView();
@@ -274,6 +294,14 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 var spawn=channel.Position ?? LocalDuelEntryRules.Spawn(channel.Kind);
                 return View(LocalSkillBuilds.Display(state.Selected!,LocalSkillBuilds.IsDuel(channel))) with {Town=checked((byte)spawn.Town),Area=checked((byte)spawn.Area),
                     X=spawn.X,Y=spawn.Y,Direction=spawn.Direction,AreaState=0};
+            }
+            LocalCharacterView OculusView()
+            {
+                var channel=context.Session.Snapshot.Get<LocalChannelState>();
+                if(channel is not {Kind:LocalChannelKind.Oculus,Position:{} point})
+                    throw new ProtocolException("Oculus channel position is absent");
+                return View(state.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
+                    X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
             }
         }
         private async ValueTask<RouteResult> Channel(WirePacket p,RouteContext context,CancellationToken token)

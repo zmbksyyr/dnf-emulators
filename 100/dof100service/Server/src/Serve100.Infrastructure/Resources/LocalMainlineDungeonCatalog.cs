@@ -148,7 +148,7 @@ internal sealed class LocalMainlineDungeonCatalog
         }
         return new(quests,gates.ToImmutable(),definitions.ToImmutable(),issues.ToImmutable(),blocked.ToImmutable());
     }
-    private static void RequireReachable(LocalDungeonDefinition definition)
+    internal static void RequireReachable(LocalDungeonDefinition definition)
     {
         var rooms=LocalDungeonNavigation.OrderedRooms(definition).ToDictionary(r=>((int)r.X,(int)r.Y));
         var visited=new HashSet<(int,int)>{(definition.Start.X,definition.Start.Y)};var queue=new Queue<LocalDungeonRoom>();queue.Enqueue(definition.Start);
