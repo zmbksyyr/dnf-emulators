@@ -49,7 +49,7 @@ internal static class NativePartyNoticeCompatibility
     }
     internal static void ValidateReadyFile(string project,bool configured)
     {
-        string path=Path.Combine(project,"runtime","next-ready.json");
+        string path=ReadyPath(project);
         if(!File.Exists(path))
         {
             if(configured)throw new InvalidDataException("Native party profile server readiness receipt is absent");
@@ -63,6 +63,17 @@ internal static class NativePartyNoticeCompatibility
             return !process.HasExited&&process.StartTime.ToUniversalTime().Ticks==ticks&&File.Exists(host)
                 &&Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host)))==hash;
         });
+    }
+    internal static string ReadyPath(string project)
+    {
+        var directory=new DirectoryInfo(Path.GetFullPath(project));
+        // Host prepares <server>/runtime/client-launch as the launcher project.
+        // Read the server's live receipt directly; never copy it into the bridge.
+        if(directory.Name.Equals("client-launch",StringComparison.OrdinalIgnoreCase)
+            &&directory.Parent is {Parent:not null} runtime
+            &&runtime.Name.Equals("runtime",StringComparison.OrdinalIgnoreCase))
+            directory=runtime.Parent;
+        return Path.Combine(directory.FullName,"runtime","next-ready.json");
     }
     internal static int SelfTest()
     {
@@ -87,7 +98,33 @@ internal static class NativePartyNoticeCompatibility
         Reject(()=>ValidateReady(ready.RootElement,true,(_,_,_,_)=>false));
         Reject(()=>ValidateReady(legacy.RootElement,true,(_,_,_,_)=>true));
         ValidateReady(legacy.RootElement,false,(_,_,_,_)=>throw new Exception("Legacy profile does not require native identity"));
-        Console.WriteLine("PASS Native party profile preserves 21 original N9 readers, rejects mismatched server profiles and keeps other compatibility; no game process used.");
+        string temporary=Path.Combine(Path.GetTempPath(),"serve100-native-party-"+Guid.NewGuid().ToString("N"));
+        try
+        {
+            string bridge=Path.Combine(temporary,"runtime","client-launch");
+            Directory.CreateDirectory(Path.Combine(bridge,"runtime"));
+            string receipt=Path.Combine(temporary,"runtime","next-ready.json");
+            if(ReadyPath(temporary)!=receipt||ReadyPath(bridge)!=receipt
+                ||ReadyPath(Path.Combine(temporary,"client-launch"))!=Path.Combine(temporary,"client-launch","runtime","next-ready.json"))
+                throw new Exception("Only the exact Host bridge resolves to the owning server");
+            Reject(()=>ValidateReadyFile(bridge,true));
+            ValidateReadyFile(bridge,false);
+            using var current=Process.GetCurrentProcess();
+            string ownHost=Environment.ProcessPath??throw new Exception("Self-test process image is absent");
+            string ownHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(ownHost)));
+            string Body(bool native,long started)=>JsonSerializer.Serialize(new{Schema=1,NativePartyNotices=native,LocalEntry=true,
+                ChannelPort=7001,GamePort=10019,ProcessId=current.Id,StartedUtcTicks=started,HostPath=ownHost,HostSha256=ownHash});
+            long started=current.StartTime.ToUniversalTime().Ticks;
+            File.WriteAllText(receipt,Body(true,started));
+            ValidateReadyFile(temporary,true);ValidateReadyFile(bridge,true);
+            // A stale bridge-local receipt must not override the owning server.
+            File.WriteAllText(Path.Combine(bridge,"runtime","next-ready.json"),"{}");
+            ValidateReadyFile(bridge,true);
+            File.WriteAllText(receipt,Body(true,started-1));Reject(()=>ValidateReadyFile(bridge,true));
+            File.WriteAllText(receipt,Body(false,started));Reject(()=>ValidateReadyFile(bridge,true));
+        }
+        finally{if(Directory.Exists(temporary))Directory.Delete(temporary,true);}
+        Console.WriteLine("PASS Native party profile preserves 21 original N9 readers, validates the owning server through the Host bridge, rejects absent/stale/mismatched receipts and keeps other compatibility; no game process used.");
         return 0;
     }
     private static void Reject(Action action)
