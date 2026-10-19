@@ -65,6 +65,9 @@ public static class LocalCommerceModule
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
             {
+                case LocalSkillMaterialConsumeCommand skillMaterial:
+                    await Ack(LocalInventoryDiscardPackets.SkillMaterialAccepted(skillMaterial.Rows.Select(r=>new LocalDiscardRow(r.Action,r.Slot,r.Template,r.Count)).ToArray()));
+                    await Bag();break;
                 case LocalInventoryDiscardCommand discard:
                     await Ack(LocalInventoryDiscardPackets.Accepted(discard.Rows.Select(r=>new LocalDiscardRow(r.Action,r.Slot,r.Template,r.Count)).ToArray()));
                     await Bag();break;
@@ -178,8 +181,12 @@ public static class LocalCommerceModule
         {
             switch(opcode)
             {
-                case 18:var discard=LocalInventoryDiscardPackets.Read(packet.Body);return new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,
-                    discard.Rows.Select(r=>new LocalInventoryDiscardLine(r.Action,r.Slot,r.Template,r.Count)).ToImmutableArray());
+                case 18:
+                    var discard=LocalInventoryDiscardPackets.Read(packet.Body);
+                    var rows=discard.Rows.Select(r=>new LocalInventoryDiscardLine(r.Action,r.Slot,r.Template,r.Count)).ToImmutableArray();
+                    return rows.All(r=>r.Action==2)
+                        ?new LocalSkillMaterialConsumeCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows)
+                        :new LocalInventoryDiscardCommand(packet.Sequence,discard.List,discard.Context,discard.State,rows);
                 case 23:var repair=LocalEquipmentRepairPackets.Read(packet.Body);return new LocalEquipmentRepairCommand(packet.Sequence,repair.List,repair.Slot,repair.Npc,repair.Mode,repair.Quick);
                 case 393:var unseal=LocalMagicSealPackets.ReadUnseal(packet.Body);return new LocalMagicSealCommand(packet.Sequence,unseal.EquipmentSlot,unseal.ScrollSlot);
                 case 160:var selected=LocalCommercePackets.ReadGiftBoxUse(packet.Body);return new LocalCashPackageOpenCommand(packet.Sequence,selected.Slot)

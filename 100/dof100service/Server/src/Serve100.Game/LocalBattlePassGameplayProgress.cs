@@ -3,7 +3,7 @@ namespace Serve100.Game;
 // Replayed against the original, validated gameplay plan before publishing COMMIT.
 // This proof cannot authorize a change to the operation itself or unrelated premium facts.
 public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition Definition,DateTimeOffset At,
-    LocalBattlePassCombatProof? Combat=null)
+    LocalBattlePassCombatProof? Combat=null,LocalSkillMaterialConsumePlan? SkillMaterial=null)
 {
     public LocalAssetsSnapshot Apply(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot planned)
@@ -17,6 +17,8 @@ public sealed record LocalBattlePassGameplayProgress(LocalBattlePassDefinition D
         foreach(var fact in LocalBattlePassGameplayEvents.Events(account,before,character,planned))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
         if(Combat is not null)foreach(var fact in Combat.Events(account,before,planned))
+            state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
+        if(SkillMaterial is not null)foreach(var fact in SkillMaterial.Events(account,before,planned))
             state=LocalBattlePassMissionRules.Apply(state,Definition,fact,At);
         return state==planned.Premium.BattlePass?planned:planned with {Premium=planned.Premium with {BattlePass=state}};
     }

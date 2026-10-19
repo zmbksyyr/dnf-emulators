@@ -108,6 +108,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(EquipmentCraftResourceTests),EquipmentCraftResourceTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(EquipmentEnchantResourceTests),EquipmentEnchantResourceTests.FullCases()):[])
                 .Concat(Group(nameof(InventoryDiscardTests),InventoryDiscardTests.Cases()))
+                .Concat(Group(nameof(SkillMaterialConsumptionTests),SkillMaterialConsumptionTests.Cases()))
                 .Concat(Group(nameof(BattlePassTests),BattlePassTests.Cases()))
                 .Concat(Group(nameof(BattlePassMissionTests),BattlePassMissionTests.Cases()))
                 .Concat(Group(nameof(BattlePassGameplayEventTests),BattlePassGameplayEventTests.Cases()))
