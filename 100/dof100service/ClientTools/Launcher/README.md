@@ -81,3 +81,5 @@ dotnet publish .\ClientTools\ResourceCompatibility\DNF100ResourceLauncher.csproj
 顶层 `build_*.py` 和 `protocol_stubs.py` 用于重新生成对应 C# 文件内的机器码，依赖 Python 3 和 `keystone-engine`。生成器按自身路径写入同目录的 C# 文件，重新生成会修改源码；应在确需改变 stub 时执行，并核对生成字节及匹配客户端证据。普通编译直接使用仓库中的 C# 机器码常量，不执行这些生成器。
 
 仓库不包含客户端 EXE/DLL、历史编译输出、私有运行配置或玩家数据。本目录的 `Work`、`artifacts`、`bin`、`obj` 和 Python 缓存均为本机产物，不随源码交付。
+
+剧情视频兼容只覆盖已核对原映像的视频读取器RVA `0511C433`，保留原 CreateFileW 实时IAT、七个参数、返回值与LastError；大小写不敏感匹配相对Video目录，其他路径及长度越界退回原调用。安装核对原始代码，暂停本次所属客户端并避开活动视频读取帧，失败恢复入口与页面保护，无法确认回滚时停止本次客户端；外层资源工具不拥有此入口。`--self-test-video-path` 检查签名拒绝、活动帧和回滚，`Test-VideoAbsolutePath.py` 在独立本进程验证生产包装字节的Win64调用、Unicode、路径边界、实时IAT、LastError以及工作目录变化后的真实文件读取；不启动游戏。该改动修正视频相对路径缺口，不以独立文件读取通过代替完整CG验收。
