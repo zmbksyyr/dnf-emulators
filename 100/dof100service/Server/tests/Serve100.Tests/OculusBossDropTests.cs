@@ -19,6 +19,7 @@ internal static class OculusBossDropTests
         yield return("Oculus Boss death SQL rollback keeps the same stable draw and leaves weekly qualification unconsumed",Rollback);
         yield return("Oculus legacy two-stack death remains readable and exhausts its already-paid week",Legacy);
         yield return("Oculus historical v3 double totals and equipment draw remain readable without rewriting or regrant",HistoricalDouble);
+        yield return("Oculus legacy template flag does not block the next exhausted Boss death or alter paid rewards",LegacyTemplateFlag);
         yield return("Oculus Boss reward belongs to its admission week across reset and rejects changed character proof",EntryWeek);
         yield return("Oculus real TCP max-five ground rows publish one total and every actual pickup row",Native);
     }
@@ -222,6 +223,44 @@ internal static class OculusBossDropTests
 
     private static void Sql(string path,string sql)
     {using var db=OculusPartyTests.Database(path);using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();}
+    private static async Task LegacyTemplateFlag()
+    {
+        await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
+        Configure(f);int draws=0;f.BossDropRandom=_=>{draws++;return 0;};
+        await f.EnterOwner();await FinalRoom(f,2);var first=await Kill(f);
+        Check.Equal(LocalDungeonCombatStatus.Accepted,first.Result);Check.Equal(1,draws);
+        var good=await Cold(f);var firstRun=Run(f);string key=first.Drops[0].DeathKey;
+        var receipt=good.Receipts[key];var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)!;
+        string marker=LocalOculusBossDropRules.Key(result.OculusBossPolicy!.Week,1);
+        const string field=",\"PetConsumable\":false";
+        Check.True(receipt.Result.Contains(field));
+        var historical=receipt with {Result=receipt.Result.Replace(field,"")};
+        var legacy=good.Receipts.SetItem(key,historical).SetItem(marker,historical with {Key=marker});
+        using(var db=OculusPartyTests.Database(f.Database))
+        using(var command=db.CreateCommand())
+        {
+            command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=1";
+            command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(legacy));Check.Equal(1,command.ExecuteNonQuery());
+        }
+        var cold=await Cold(f);
+        Check.Equal(23U,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,firstRun,firstRun.Room!,first.Actor)
+            .Drops.Aggregate(0U,(sum,drop)=>sum+drop.Reward.StackCount));
+        foreach(string corrupted in new[]{historical.Result.Replace(",\"CashPackage\":false",""),
+            historical.Result[..^1]+",\"UnknownRewardFlag\":false}"})
+        {
+            var invalid=cold with {Receipts=cold.Receipts.SetItem(key,historical with {Result=corrupted})
+                .SetItem(marker,historical with {Key=marker,Result=corrupted})};
+            Check.Throws<InvalidDataException>(()=>LocalDungeonCombatRules.ReadCommittedDeath(f.Account,invalid,firstRun,firstRun.Room!,first.Actor));
+        }
+        f.Clock=f.Clock.AddDays(1);await Relog(f);await FinalRoom(f,6);
+        Check.True(Plan(f) is null); // Already-paid weekly allowance stays spent.
+        var second=await Kill(f);Check.Equal(LocalDungeonCombatStatus.Accepted,second.Result);
+        Check.True(second.Run.DungeonCleared);Check.True(second.Drops.IsEmpty);Check.Equal(1,draws);
+        var after=await Cold(f);Check.Equal(historical,after.Receipts[key]);
+        Check.Equal(historical with {Key=marker},after.Receipts[marker]);
+        Check.Equal(0U,Count(after)); // No historical pickup or new grant was invented.
+    }
+
     private static async Task Rollback()
     {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);

@@ -32,6 +32,7 @@ internal static partial class OculusPartyTests
         yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);
+        yield return("Oculus native TCP fatigue refusal reports its reason and preserves entry assets across retries",NativeFatigueRefusal);
         yield return("Oculus real TCP single mode6 accepts one-slot creation and N9 then arms without admitting or charging",NativeSoloCreate);
         yield return("Oculus native party profile real TCP uses complete N9 and native town removals across replay cancel and reselection",NativePartyProfileTcp);
         yield return("Oculus real TCP lease loss closes the old owner without a late ACK or durable mutation",LeaseLoss);
@@ -152,12 +153,12 @@ internal static partial class OculusPartyTests
         await LocalEntryTests.Send(socket,1735,[],100);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,100)).Body);
         await LocalEntryTests.Send(socket,12,GuideCreate,101);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,101)).Body);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,101)).Body);await ReadFailureNotice(socket,101,"请先选择角色再创建洞察之眼队伍。");
         await f.EnterTcp(socket);
         string baseline=DatabaseImage(f.Database);
         var unsupported=NormalCreate.ToArray();unsupported[1]=1;
         await LocalEntryTests.Send(socket,12,unsupported,5);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);await Barrier(socket,6);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);await ReadFailureNotice(socket,5,"当前洞察之眼模式或建队选项不可用。");await Barrier(socket,6);
         await LocalEntryTests.Send(socket,1735,[],7);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,7)).Body);await Barrier(socket,8);
         await LocalEntryTests.Send(socket,12,NormalCreate,10);
@@ -169,7 +170,7 @@ internal static partial class OculusPartyTests
         Check.Bytes(NormalParty,(await LocalEntryTests.ReadExpected(socket,0,9,11)).Body);Check.Equal(normal,f.Party.PartyId);
         await Transfer(socket,Wait,12,2);
         await LocalEntryTests.Send(socket,1736,[],13);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,13)).Body);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,13)).Body);await ReadFailureNotice(socket,13,"队伍状态或人数不符合当前模式的入场要求。");
         await Barrier(socket,14);Check.Equal(1,f.Party.Members.Length);Check.Equal(LocalOculusPhase.Recruiting,f.Party.Phase);
         await Transfer(socket,Recruit,15,1);
         await LocalEntryTests.Send(socket,1735,[],16);
@@ -202,13 +203,13 @@ internal static partial class OculusPartyTests
         Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,1735,23)).Body);
         await Barrier(socket,24);
         await LocalEntryTests.Send(socket,1736,[],25);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,25)).Body);await Barrier(socket,26);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,25)).Body);await ReadFailureNotice(socket,25,"队伍状态或人数不符合当前模式的入场要求。");await Barrier(socket,26);
         await Transfer(socket,Recruit,27,1);Check.Equal(baseline,DatabaseImage(f.Database));
         // Return/reselect invalidates the old party even for exactly the same UID.
         await LocalEntryTests.Send(socket,7,[],28);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,7,28)).Body);
         await LocalEntryTests.ReadExpected(socket,0,2,28);await f.EnterTcp(socket,30);
         await LocalEntryTests.Send(socket,1736,[],33);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,33)).Body);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,33)).Body);await ReadFailureNotice(socket,33,"请先创建洞察之眼队伍。");
         await LocalEntryTests.Send(socket,1735,[],34);
         Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1735,34)).Body);await Barrier(socket,35);
         Check.Equal(2L,f.Owner.Snapshot.Get<LocalChannelState>()!.SelectionGeneration);
@@ -223,7 +224,7 @@ internal static partial class OculusPartyTests
         // and its full N9 response. A four-slot mode6 request remains invalid.
         var wrongSlots=SoloCreate.ToArray();wrongSlots[9]=4;
         await LocalEntryTests.Send(socket,12,wrongSlots,10);
-        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);await Barrier(socket,11);
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,12,10)).Body);await ReadFailureNotice(socket,10,"当前洞察之眼模式或建队选项不可用。");await Barrier(socket,11);
         Check.True(f.Owner.Snapshot.Get<LocalOculusState>() is null);
         var expected=Convert.FromHexString("01000F2701000000000000000000000000010000000005000000060600010001000000000000000000000000000000");
         Guid? id=null;
@@ -303,6 +304,39 @@ internal static partial class OculusPartyTests
         Check.Equal(party,f.Owner.Snapshot.Get<LocalOculusState>());Check.Equal(afterTakeover,DatabaseImage(f.Database));
         var current=await f.Store.ReadLocalEntryAsync(replacement,epoch,f.Token);Check.Equal(replacement,current.OwnerGuid);
         Check.True(current.Selected is null);Check.True(f.Sink.Count("ConnectionFailure")>=1);
+    }
+
+    private static async Task NativeFatigueRefusal()
+    {
+        await using var f=await Fixture.Create(network:true,fatigue:6,nativePartyNotices:true);
+        var socket=await f.Open();await f.EnterTcp(socket);
+        string baseline=DatabaseImage(f.Database);
+        await LocalEntryTests.Send(socket,12,GuideCreate,5);
+        Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,12,5)).Body);
+        Check.Equal(74,(await LocalEntryTests.ReadExpected(socket,0,9,5)).Body.Length);
+        await Transfer(socket,Wait,6,2);
+        var party=f.Party;var character=f.Account.Selected!;
+        foreach(ushort sequence in new ushort[]{7,9})
+        {
+            await LocalEntryTests.Send(socket,1736,[],sequence);
+            Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,sequence)).Body);
+            await ReadFailureNotice(socket,sequence,"疲劳值不足，进入洞察之眼需要30点疲劳。");
+            await Barrier(socket,checked((ushort)(sequence+1)));
+            Check.Equal(party,f.Party);Check.Equal(character,f.Account.Selected!);
+            Check.Equal((ushort)6,f.Account.Selected!.Gameplay.Progression.Fatigue);
+            Check.Equal(baseline,DatabaseImage(f.Database));
+        }
+        Check.Equal(0,f.Sink.Count("ConnectionFailure"));
+    }
+
+    private static async Task ReadFailureNotice(Socket socket,ushort sequence,string expected)
+    {
+        var notice=await LocalEntryTests.ReadExpected(socket,0,488,sequence);
+        Check.Equal((byte)0,notice.Body[0]);
+        uint bytes=BinaryPrimitives.ReadUInt32LittleEndian(notice.Body.AsSpan(1,4));
+        Check.Equal(checked((uint)(notice.Body.Length-5)),bytes);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        Check.Equal(expected,Encoding.GetEncoding(936).GetString(notice.Body,5,checked((int)bytes)));
     }
 
     private static async Task Barrier(Socket socket,ushort sequence)

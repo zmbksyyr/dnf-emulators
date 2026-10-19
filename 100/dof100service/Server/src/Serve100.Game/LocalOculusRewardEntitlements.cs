@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 
 namespace Serve100.Game;
 
@@ -141,7 +140,7 @@ public static class LocalOculusRewardEntitlements
                 ||receipt.Revision<=0||receipt.Revision>assets.Revision||receipt.Grants.IsDefault||!receipt.Grants.IsEmpty
                 ||plan.DungeonId!=input.Dungeon||plan.Week<admitted.Week||plan.Week<previousWeek
                 ||JsonSerializer.Serialize(input)!=receipt.Input
-                ||!MatchesRewardJson(result,receipt.Result)||result.FreeCardReward is not null
+                ||!LocalOculusRewardJson.Matches(result,receipt.Result)||result.FreeCardReward is not null
                 ||result.PaidCardReward is not null||result.SpecialReward is not null||result.ClearExperienceAward!=0
                 ||result.ElapsedMilliseconds!=input.ElapsedMilliseconds||result.MonsterExperienceTotals.IsDefault
                 ||!result.MonsterExperienceTotals.SequenceEqual(input.MonsterExperienceTotals))
@@ -175,7 +174,7 @@ public static class LocalOculusRewardEntitlements
             string freeKey=LocalDungeonSettlementRules.FreeCardKey(source);
             if(input.Version!=ClaimVersion||input.Owner==Guid.Empty||input.Epoch<=0||input.CharacterId!=assets.CharacterId
                 ||input.RunId==Guid.Empty||input.Member!=0||plan.Ordinal==0||pair.Key!=counter||receipt.Key!=counter
-                ||input.ResultKey!=LocalDungeonSettlementRules.ResultKey(source)||!MatchesRewardJson(input,receipt.Input)
+                ||input.ResultKey!=LocalDungeonSettlementRules.ResultKey(source)||!LocalOculusRewardJson.Matches(input,receipt.Input)
                 ||receipt.Result!=JsonSerializer.Serialize(new LocalOculusRewardClaimReceiptResult(ClaimVersion,Granted))
                 ||receipt.Revision<=0||receipt.Revision>assets.Revision
                 ||!ledger.Results.TryGetValue(input.ResultKey,out var frozen)||!SamePlan(frozen.Plan,plan)
@@ -264,23 +263,6 @@ public static class LocalOculusRewardEntitlements
         =>LocalDungeonState.Empty with {Owner=owner,Epoch=epoch,CharacterId=character,RunId=run};
     private static bool SamePlan(LocalOculusClearRewardPlan a,LocalOculusClearRewardPlan b)
         =>JsonSerializer.Serialize(a)==JsonSerializer.Serialize(b);
-    // Existing reward receipts predate LocalItemTemplate.PetConsumable. Their
-    // absent flag means false; accept that exact prior serializer shape without
-    // rewriting permanent facts or accepting missing/unknown reward fields.
-    private static readonly JsonSerializerOptions BeforePetConsumable=CreateLegacyRewardOptions();
-    private static JsonSerializerOptions CreateLegacyRewardOptions()
-    {
-        var resolver=new DefaultJsonTypeInfoResolver();
-        resolver.Modifiers.Add(info=>
-        {
-            if(info.Type==typeof(LocalItemTemplate))
-                info.Properties.Single(property=>property.Name==nameof(LocalItemTemplate.PetConsumable))
-                    .ShouldSerialize=(_,value)=>value is true;
-        });
-        return new JsonSerializerOptions {TypeInfoResolver=resolver};
-    }
-    private static bool MatchesRewardJson<T>(T value,string stored)
-        =>JsonSerializer.Serialize(value)==stored||JsonSerializer.Serialize(value,BeforePetConsumable)==stored;
     private static bool Hash(string value)=>value is {Length:64}&&value.All(Uri.IsHexDigit);
     private static bool ValidWeek(long week)=>DateOnly.TryParseExact(week.ToString(CultureInfo.InvariantCulture),"yyyyMMdd",
         CultureInfo.InvariantCulture,DateTimeStyles.None,out var date)&&date.Year is >=1999 and <=9998

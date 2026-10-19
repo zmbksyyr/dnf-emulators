@@ -57,6 +57,11 @@ public static class LocalOculusModule
         if(requestOpcode is {} request)
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,request,sequence,
                 outcome.Result==LocalOculusStatus.Rejected?LocalOculusPackets.CommandRejected():LocalOculusPackets.CommandAccepted()),token);
+        // The common failure envelope releases the pending native command but
+        // error0 has no useful explanation. Use the existing native UI503 notice;
+        // never expose an arbitrary ledger/resource exception as player text.
+        if(outcome.Result==LocalOculusStatus.Rejected&&requestOpcode is 12 or 1736)
+            await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(RejectionText(outcome,catalog)));
         if(outcome.Result is LocalOculusStatus.Created or LocalOculusStatus.CreateReplay)
         {
             var party=outcome.Party!;
@@ -91,6 +96,24 @@ public static class LocalOculusModule
         async ValueTask Notice(ushort opcode,byte[] body)=>await context.SendAsync(
             PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
     }
+
+    private static string RejectionText(LocalOculusOutcome outcome,ILocalOculusCatalog catalog)=>outcome.Reason switch
+    {
+        "Insufficient fatigue for Oculus entry"=>outcome.Party is {} party&&catalog.Get(party.Mode) is {} mode
+            ?$"疲劳值不足，进入洞察之眼需要{mode.Rules.NeedFatigue}点疲劳。":"疲劳值不足，无法开始洞察之眼任务。",
+        "Oculus shared daily or weekly entry limit is exhausted"=>"洞察之眼的每日或每周入场次数已用尽。",
+        "The account already bound four Oculus guide characters this week"=>"本周洞察之眼引导模式已绑定四个角色，请使用已绑定角色挑战。",
+        "No current Oculus party"=>"请先创建洞察之眼队伍。",
+        "Oculus start requires its unchanged prepared waiting area"=>"请进入当前队伍的等候室后再开始任务。",
+        "Oculus party does not have the resource-required real members"=>"队伍状态或人数不符合当前模式的入场要求。",
+        "Oculus party requires a selected character"=>"请先选择角色再创建洞察之眼队伍。",
+        "Oculus party requires the qualified current character in its ready channel lobby"=>"角色不满足洞察之眼的频道或入场条件。",
+        "Unsupported Oculus creation options or unavailable prepared mode"=>"当前洞察之眼模式或建队选项不可用。",
+        "Oculus parties can only be created at the prepared recruiting point"=>"请在洞察之眼招募区域创建队伍。",
+        "A different Oculus party is already active"=>"已有其他洞察之眼队伍，请先退出当前队伍。",
+        "Reconnect before creating another Oculus party"=>"请重新登录后再创建洞察之眼队伍。",
+        _=>"洞察之眼当前无法执行该操作，请稍后重试。"
+    };
 
     public static byte[] RunningState(LocalOculusState party)
     {

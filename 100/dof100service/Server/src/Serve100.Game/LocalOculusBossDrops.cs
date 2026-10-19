@@ -153,7 +153,7 @@ public static class LocalOculusBossDropRules
                 ||!markers.Add(counter)||!ledger.Runs.Add(input.RunId)
                 ||legacy&&(used!=0||proof.WeeklyOrdinal!=0||proof.WeeklyLimit!=0)
                 ||!legacy&&(proof.Policy is not (Policy or DoubleRoundPolicy or PreviousPolicy)||limit is <1 or >127||used>=limit||proof.WeeklyOrdinal!=used+1)
-                ||JsonSerializer.Serialize(input)!=death.Input||JsonSerializer.Serialize(result)!=death.Result)
+                ||JsonSerializer.Serialize(input)!=death.Input||!LocalOculusRewardJson.Matches(result,death.Result))
                 throw new InvalidDataException("Oculus Boss weekly marker differs from its unique complete committed death");
             ValidateProof(assets,input,result,death,latest);
             ledger.Used[proof.Week]=legacy?(byte)1:proof.WeeklyOrdinal;

@@ -40,6 +40,7 @@ internal static partial class OculusPartyTests
             await LocalEntryTests.ReadExpected(socket,0,2,15);await f.EnterTcp(socket,20);
             await LocalEntryTests.Send(socket,1736,[],23);
             Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1736,23)).Body);
+            await ReadFailureNotice(socket,23,"请先创建洞察之眼队伍。");
             await Barrier(socket,24);Check.Equal(before,DatabaseImage(f.Database));
             Check.Equal(0,f.Sink.Count("ConnectionFailure"));
         }
