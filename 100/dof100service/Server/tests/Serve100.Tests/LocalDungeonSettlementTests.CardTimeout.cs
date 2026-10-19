@@ -22,6 +22,7 @@ internal static partial class LocalDungeonSettlementTests
     {
         yield return("Card timeout native four-second selection arms once after layout in all five farming dungeons",CardTimeoutFarming);
         yield return("Card timeout fences old runs owners manual races and SQL rollback without paid grants",CardTimeoutFences);
+        yield return("Card timeout real TCP empty gold card preserves native participant and grants zero gold",()=>FreeGoldTcp(true,0));
         yield return("Card timeout real TCP automatically reveals free card without a client71 and releases its connection clock",()=>FreeGoldTcp(true));
     }
     private static async Task<Fixture> CardTimeoutFixture(string name,CardClock clock,uint dungeon=100000002)

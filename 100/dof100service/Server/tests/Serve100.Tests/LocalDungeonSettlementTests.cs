@@ -81,15 +81,15 @@ internal static partial class LocalDungeonSettlementTests
         var expectedProfile=new byte[91];Convert.FromHexString("026400000000000000000000000700070003000300").CopyTo(expectedProfile,0);
         Check.Bytes(expectedProfile,LocalDungeonSettlementPackets.CharacterState(2,100,7,3));
         // Independent fixed offsets documented by the native consumer, not another builder.
-        var expectedReward=new byte[261];expectedReward[4]=1;expectedReward[139]=1;expectedReward[195]=1;
+        var expectedReward=new byte[269];expectedReward[4]=1;expectedReward[139]=1;expectedReward[159]=1;expectedReward[203]=1;
         BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(143),20);
         BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(147),30);
         BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(151),40);
-        BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(197),100);
+        BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(205),100);
         var reward=LocalDungeonSettlementPackets.ClearReward(10,20,30,40);Check.Bytes(expectedReward,reward);
         Check.Bytes(GoldRewardVector(10,20,30,40,0x11223344),LocalDungeonSettlementPackets.ClearReward(10,20,30,40,0x11223344));
-        var saturatedReward=new byte[261];saturatedReward[4]=1;saturatedReward[139]=1;saturatedReward[195]=1;saturatedReward[143]=1;
-        Convert.FromHexString("FFFFFFFF").CopyTo(saturatedReward,197);
+        var saturatedReward=new byte[269];saturatedReward[4]=1;saturatedReward[139]=1;saturatedReward[159]=1;saturatedReward[203]=1;saturatedReward[143]=1;
+        Convert.FromHexString("FFFFFFFF").CopyTo(saturatedReward,205);
         Check.Bytes(saturatedReward,LocalDungeonSettlementPackets.ClearReward(uint.MaxValue,1,0,0));
         Check.Bytes(Convert.FromHexString("019000FFFFFFFFFFFFFFFFFFFFFFFFFFFF"),LocalDungeonSettlementPackets.CardLayout(144));
         Check.Bytes(EmptyCardVector(true,false),LocalDungeonSettlementPackets.FreeCard());
@@ -922,9 +922,9 @@ internal static partial class LocalDungeonSettlementTests
             BinaryPrimitives.WriteUInt32LittleEndian(expectedResult.AsSpan(11),elapsed);
             Check.Bytes(expectedResult,(await LocalEntryTests.ReadExpected(client,0,34,sequence)).Body);
             Check.Bytes(expectedExperience,(await LocalEntryTests.ReadExpected(client,0,37,sequence)).Body);
-            var expectedReward=new byte[261];expectedReward[4]=1;expectedReward[139]=1;expectedReward[195]=1;
+            var expectedReward=new byte[269];expectedReward[4]=1;expectedReward[139]=1;expectedReward[159]=1;expectedReward[203]=1;
             BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(151),80);
-            BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(197),100);
+            BinaryPrimitives.WriteUInt32LittleEndian(expectedReward.AsSpan(205),100);
             Check.Bytes(expectedReward,(await LocalEntryTests.ReadExpected(client,0,35,sequence)).Body);
             await LocalEntryTests.ReadExpected(client,0,36,sequence);sequence++;
             await LocalEntryTests.Send(client,69,[],sequence);
@@ -1718,10 +1718,10 @@ internal static partial class LocalDungeonSettlementTests
         }
     }
     private static Task FreeGoldTcp()=>FreeGoldTcp(false);
-    private static async Task FreeGoldTcp(bool automatic)
+    private static async Task FreeGoldTcp(bool automatic,uint gold=37)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
-        var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();var rewards=new CardRewards();
+        var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();var rewards=new CardRewards(gold);
         await using var owner=new GameSession(8,bootstrap);
         var f=await Seed("free-tcp",owner:owner.Id,token:deadline.Token);
         var quests=new LocalGameplayRulesTests.QuestCatalog();
@@ -1737,7 +1737,7 @@ internal static partial class LocalDungeonSettlementTests
             bootstrap.Fixture=f;
             bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
                 new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
-                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)),rewards);
+                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)),gold==0?null:rewards);
             await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort seq=1;
             foreach(var (actor,experience) in new (ushort,ulong)[]{(402,20),(403,100)})
             {
@@ -1753,9 +1753,9 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(16,(await LocalEntryTests.ReadExpected(client,0,34,seq)).Body.Length);
             var resultGrowth=await LocalEntryTests.ReadExpected(client,0,37,seq);Check.Equal(91,resultGrowth.Body.Length);
             Check.Equal(100UL,BinaryPrimitives.ReadUInt64LittleEndian(resultGrowth.Body.AsSpan(1)));
-            Check.Bytes(GoldRewardVector(20,0,0,80,37),(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body);
+            Check.Bytes(GoldRewardVector(20,0,0,80,gold),(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body);
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
-            Check.Equal(0L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(1,rewards.Calls.Count);
+            Check.Equal(0L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(gold==0?0:1,rewards.Calls.Count);
             await LocalEntryTests.Send(client,69,[],seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,69,seq)).Body);seq++;
             await LocalEntryTests.Send(client,70,[],seq);
             Check.Bytes(Convert.FromHexString("019000FFFFFFFFFFFFFFFFFFFFFFFFFFFF"),(await LocalEntryTests.ReadExpected(client,1,70,seq)).Body);seq++;
@@ -1775,15 +1775,15 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(before.Selected!.Revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             Check.Equal(run,owner.Snapshot.Get<LocalDungeonState>()!);Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>()!.ExitOption is null);
             Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(before)!=true);Check.True(owner.Snapshot.Active);Check.Equal(1,server.ActiveConnections);
-            var wallet=new byte[122];wallet[1]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(9),37);
+            var wallet=new byte[122];wallet[1]=1;BinaryPrimitives.WriteUInt32LittleEndian(wallet.AsSpan(9),gold);
             // This positive response barrier also catches premature23/24 caused by preview.
             if(!automatic)await LocalEntryTests.Send(client,71,[0,0],seq);Check.Bytes(EmptyCardVector(true,true),(await LocalEntryTests.ReadExpected(client,1,71,automatic?(ushort)0:seq)).Body);
-            Check.Bytes(wallet,(await LocalEntryTests.ReadExpected(client,0,14,automatic?(ushort)0:seq)).Body);seq++;
+            if(gold!=0)Check.Bytes(wallet,(await LocalEntryTests.ReadExpected(client,0,14,automatic?(ushort)0:seq)).Body);seq++;
             long claimedRevision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
             await LocalEntryTests.Send(client,71,[0],seq);Check.Bytes(EmptyCardVector(true,true),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
-            Check.Bytes(wallet,(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
+            if(gold!=0)Check.Bytes(wallet,(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
             Check.Equal(claimedRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
-            Check.Equal(37L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(1,rewards.Calls.Count);
+            Check.Equal((long)gold,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(gold==0?0:1,rewards.Calls.Count);
             await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);seq++;
             await LocalEntryTests.Send(client,69,[],seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,69,seq)).Body);seq++;
             Check.Equal(claimedRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
@@ -1791,7 +1791,7 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.ReadExpected(client,0,23,seq);await LocalEntryTests.ReadExpected(client,0,24,seq);
             Check.Equal(LocalDungeonPhase.Idle,owner.Snapshot.Get<LocalDungeonState>()!.Phase);Check.True(owner.Snapshot.Active);
             var saved=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);var assets=await f.Store.ReadAssetsAsync(saved,deadline.Token);
-            Check.Equal(37L,assets.Gold);Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
+            Check.Equal((long)gold,assets.Gold);Check.Equal(gold==0?0:1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
             Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-empty-paid-card:",StringComparison.Ordinal)));
             Check.Equal(100UL,saved.Selected!.Gameplay.Progression.Experience);
         }

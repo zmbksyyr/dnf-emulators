@@ -65,7 +65,12 @@ public static class LocalDungeonSettlementPackets
         freeItems??=[];
         if(freeItems.Count>126||freeItems.Any(row=>row is null||row.TemplateId is 0 or uint.MaxValue||row.Quantity==0))
             throw new ProtocolException("Free special card requires bounded ordinary item quantities");
-        int ownCount=(freeGold==0?0:1)+freeItems.Count;
+        // A zero-length member group is absent, not an empty selectable card:
+        // native033D3BDF counts only nonempty groups for04D402B0's completion
+        // guard. Preserve the local member with the native item0/gold0 tuple
+        // when its frozen reward is empty. This is UI data, never an asset grant.
+        bool goldRow=freeGold!=0||freeItems.Count==0;
+        int ownCount=(goldRow?1:0)+freeItems.Count;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
         var w=new PacketWriter(261+8*ownCount).U32(0).U32(1).U32(0).U32(0).U8(0);
@@ -80,7 +85,7 @@ public static class LocalDungeonSettlementPackets
             w.U8(i==0?(byte)ownCount:(byte)0);
             if(i==0)
             {
-                if(freeGold!=0)w.U32(0).U32(freeGold);
+                if(goldRow)w.U32(0).U32(freeGold);
                 foreach(var item in freeItems)w.U32(item.TemplateId).U32(item.Quantity);
             }
         }

@@ -648,7 +648,7 @@ internal static partial class GameplayFullFlowTests
     {
         await LocalEntryTests.Send(socket,46,body,seq);Check.Equal(16,(await LocalEntryTests.ReadExpected(socket,0,34,seq)).Body.Length);
         var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal((ulong)experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));
-        Check.Equal(261,(await LocalEntryTests.ReadExpected(socket,0,35,seq)).Body.Length);Check.Equal(10,(await LocalEntryTests.ReadExpected(socket,0,36,seq)).Body.Length);
+        Check.Equal(269,(await LocalEntryTests.ReadExpected(socket,0,35,seq)).Body.Length);Check.Equal(10,(await LocalEntryTests.ReadExpected(socket,0,36,seq)).Body.Length);
     }
     private static async Task CardsAndExit(Fixture f,Socket socket,ushort seq)
     {
