@@ -305,8 +305,8 @@ public static class Program
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
         routes=LocalBattlePassModule.Routes(routes,()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
-        return LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
-            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>());
+        return LocalInventoryAcquisitionModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
+            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()));
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {

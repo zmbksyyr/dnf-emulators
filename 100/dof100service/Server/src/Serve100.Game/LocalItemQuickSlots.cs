@@ -1,17 +1,22 @@
 namespace Serve100.Game;
 
-/// <summary>The six native consumable positions share list0 and the same real item UID.</summary>
+/// <summary>The six native quick positions share list0 and the same real item UID.</summary>
 public static class LocalItemQuickSlots
 {
     public static bool Slot(ushort slot)=>slot is >=3 and <=8;
-    // Existing ordinary65..120 templates are the admitted plain consumables.
-    // Special boxes/lifetimes and the dedicated unlimited communicator keep
-    // their own source contracts; moving them here is not implied by this fix.
-    public static bool Eligible(LocalItemTemplate template)=>template.Kind==LocalItemKind.Stackable
-        &&template.FirstBagSlot==65&&template.LastBagSlot==120
-        &&!template.CashPackage&&!template.CashPackageReward&&!template.PvfGiftItem
-        &&!template.FateCollection&&!template.AccountCommonInventory
-        &&template.TemplateId!=LocalCommunicatorRules.ItemId;
+    // Container eligibility follows the inventory page, independently of use
+    // effects, binding and lifetime. Those contracts remain with each command.
+    public static bool Eligible(LocalItemTemplate template)
+        =>!template.FateCollection&&!template.AccountCommonInventory&&!template.PetConsumable
+        &&(template.Kind==LocalItemKind.Stackable&&template.FirstBagSlot==65&&template.LastBagSlot==120
+            ||template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment&&template.FirstBagSlot==9&&template.LastBagSlot==64);
+    public static bool PreferOnGrant(LocalItemTemplate template)=>Eligible(template)&&template.Kind==LocalItemKind.Stackable;
+    public static IEnumerable<int> AcquisitionSlots(LocalItemTemplate template,LocalAssetsSnapshot assets)
+    {
+        if(PreferOnGrant(template))
+            for(int slot=3;slot<=8;slot++)yield return slot;
+        for(int slot=template.FirstBagSlot;slot<=LocalItemRules.BagLastSlot(template,assets);slot++)yield return slot;
+    }
     public static bool InventorySlot(LocalItemTemplate template,ushort slot)
         =>slot>=template.FirstBagSlot&&slot<=template.LastBagSlot || Slot(slot)&&Eligible(template);
     public static bool OpenInventory(LocalItemAsset row,LocalAssetsSnapshot assets)=>row.Location==0

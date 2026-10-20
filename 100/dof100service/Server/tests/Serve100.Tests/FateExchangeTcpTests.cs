@@ -43,11 +43,11 @@ internal static class FateExchangeTcpTests
             byte[] request=Buy(490023506,400001285,400000197);Check.Equal(17,request.Length);
             await Send(socket,21,request,21,deadline.Token);
             var frames=await Purchase(socket,21,deadline.Token);
-            Check.Bytes(Ack(67,490023506),frames[0].Body);
+            Check.Bytes(Ack(5,490023506),frames[0].Body);
             Check.Bytes(Counts(490023506,490023509,490023510),frames[1].Body);
             Check.Bytes(Common(765),frames[2].Body);
-            Check.Bytes(Bag((65,490023510,1),(66,490023509,1),(67,490023506,1)),frames[3].Body);
-            AssertSaved(seed.Path,owner,3,765,490023506,67,materialUid,revision+1,sharedRevision+1);
+            Check.Bytes(Bag((3,490023510,1),(4,490023509,1),(5,490023506,1)),frames[3].Body);
+            AssertSaved(seed.Path,owner,3,765,490023506,5,materialUid,revision+1,sharedRevision+1);
             string committed=Durable(seed.Path);
             await Send(socket,21,request,21,deadline.Token);
             var replay=await Purchase(socket,21,deadline.Token);
@@ -79,8 +79,8 @@ internal static class FateExchangeTcpTests
         {
             await Send(socket,21,request,30,deadline.Token);
             var blocked=await gate.Entered.Task.WaitAsync(deadline.Token);
-            Check.Equal(oldOwner.Id,blocked.Owner.Id);Check.Bytes(Ack(65,490023504),blocked.Ack.Body);
-            AssertSaved(seed.Path,oldOwner,1,700,490023504,65,materialUid,revision+1,sharedRevision+1);
+            Check.Equal(oldOwner.Id,blocked.Owner.Id);Check.Bytes(Ack(3,490023504),blocked.Ack.Body);
+            AssertSaved(seed.Path,oldOwner,1,700,490023504,3,materialUid,revision+1,sharedRevision+1);
             committed=Durable(seed.Path);
             // The hook has reached the actual committed Host reply, before
             // calling TcpServer's send delegate. Real peer FIN cancels its wait.
@@ -96,7 +96,7 @@ internal static class FateExchangeTcpTests
         {
             Check.True(newOwner.Id!=oldOwner.Id);Check.True(newOwner.Snapshot.Get<LocalCommerceReplay>() is null);
             Check.Equal(committed,Durable(seed.Path));
-            AssertSaved(seed.Path,newOwner,1,700,490023504,65,materialUid,revision+1,sharedRevision+1);
+            AssertSaved(seed.Path,newOwner,1,700,490023504,3,materialUid,revision+1,sharedRevision+1);
             await Send(reconnected,707,U32(400001286),31,deadline.Token);
             Check.Bytes(Counts(490023504),(await Expected(reconnected,1,707,31,deadline.Token)).Body);
             // Same sequence/request cannot recreate the lost reply's purchase;
@@ -135,7 +135,7 @@ internal static class FateExchangeTcpTests
     private static byte[] Bag(params (ushort Slot,uint Product,uint Count)[] items)
     {
         var bytes=new byte[5+(items.Length+2)*119];BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(3),(ushort)(items.Length+2));
-        Row(1,1,0).CopyTo(bytes,124);
+        Row(1,1,10).CopyTo(bytes,124);
         for(int index=0;index<items.Length;index++)Row(items[index].Slot,items[index].Product,items[index].Count).CopyTo(bytes,243+index*119);
         return bytes;
     }

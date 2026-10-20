@@ -129,6 +129,7 @@ internal static class Program
                 .Concat(Group(nameof(BattlePassCombatProofTests),BattlePassCombatProofTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(BattlePassTests),BattlePassTests.FullCases()):[])
                 .Concat(Group(nameof(ItemQuickSlotsTests),ItemQuickSlotsTests.Cases()))
+                .Concat(Group(nameof(ItemQuickSlotMigrationTests),ItemQuickSlotMigrationTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(ItemQuickSlotsTests),ItemQuickSlotsTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(InventoryDiscardTests),InventoryDiscardTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(EquipmentRepairTests),EquipmentRepairTests.FullCases()):[])

@@ -275,6 +275,9 @@ internal static class PotionTests
                 Gameplay=c.Gameplay with {Progression=c.Gameplay.Progression with {Hp=1000,Mp=500}}});
             var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,new uint[]{10,11,12,13}
                 .Select(id=>new LocalAssetGrant(Template(id),3,new(0,0))).ToArray());
+            // Use tests start with explicit bag positions; acquisition ordering
+            // is covered by ItemQuickSlotsTests, independently of this fixture.
+            next=LocalItemRules.WithItems(next,LocalItemRules.All(next).Select(row=>row with {Slot=checked((ushort)(65+row.Template.TemplateId-10))}));
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             return new(){F=f,Store=new(f.Store)};

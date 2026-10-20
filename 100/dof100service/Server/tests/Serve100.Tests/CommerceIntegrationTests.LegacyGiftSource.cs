@@ -45,7 +45,7 @@ internal static partial class CommerceIntegrationTests
             var source=before.Items.Single();Check.True(!source.Template.WeaponQualification.Verified);
             Check.True(source.Template!=definition.Template);string original=CashCartFacts(path);
             Sql(path,"CREATE TRIGGER fail_legacy_gift BEFORE INSERT ON local_weapon_assets WHEN NEW.template_id=20 BEGIN SELECT RAISE(ABORT,'legacy gift rollback'); END");
-            byte[] body=Convert.FromHexString("4100010000000000140000000000");
+            byte[] body=Convert.FromHexString("0300010000000000140000000000");
             await Send(socket,160,body,951);Check.Equal((byte)0,(await Expected(socket,1,160,951)).Body[0]);await CashCartBarrier(socket,952);
             Check.Equal(original,CashCartFacts(path));
             Check.True(LocalItemRules.Same(source,(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Items.Single()));

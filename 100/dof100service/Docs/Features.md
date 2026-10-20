@@ -26,7 +26,7 @@
 | NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；已知改造字段仅准入已核对全1倍率，不含契约/快捷或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |
 | EQUIPMENT-CRAFT | 标准强化、增幅、普通武器锻造和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含升级券/保护券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；强化、锻造、附魔及其余UI项目仍为UI_PENDING，锻造按用户要求暂缓 |
 | INVENTORY-DISCARD | 城镇普通自由交易装备、药剂和材料的整件/指定数量丢弃 | LocalInventoryDiscard/LocalCommerce；[范围](Modules/Assets.md#普通背包丢弃) | 原生C18与完整ACK、来源UID/数量/锁/冻结资源许可、共同事务和背包同步；不含任务/特殊容器或地面扔物 | 单件护肩丢弃ACCEPTED：用户确认物品删除、重选后仍消失且无断线；堆叠指定数量和批量UI_PENDING |
-| ITEM-QUICK-SLOTS | 普通消耗品快捷格3～8、双向移动、交换/拆分合并及保存，接通药剂使用和丢弃 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#消耗品快捷栏) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
+| ITEM-QUICK-SLOTS | 装备/消耗品快捷格3～8、双向移动、交换/拆分合并及保存；获取先堆叠、消耗品优先空快捷格，接入原生新增分类提示 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#物品快捷栏与获取落位) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
 | AVATAR-DYE | 单色染色剂/洗色剂购买与C490使用，保持装扮完整身份 | LocalAvatarDye；[合同](Modules/SpecialAssets.md#装扮染色) | 70商城SKU/176来源解析、grade与颜色校验、SQLite回滚/未知提交/重连和真实TCP | NOT_OBSERVED；第二颜色层非0的目标未接入 |
 | CASH-AVATAR-PERIOD | 7天、30天和永久装扮按原型号售价取得，原生重复能力块与缺省none选项 | LocalCashAvatar；[合同](Modules/Commerce.md#时装购买与固定期限) | 全量资源、一次冻结期限、混合购物车原子性、重放/重连及TCP | NOT_OBSERVED；未新增到期自动删除任务 |
 | PET-HATCH | 永久宠物蛋按PVF输出映射孵化，保留完整实例身份 | LocalPetHatch；[合同](Modules/SpecialAssets.md#宠物蛋孵化102) | 实际PVF映射、SQLite回滚、TCP包序与冷重连 | NOT_OBSERVED；喂食改名另行接入 |

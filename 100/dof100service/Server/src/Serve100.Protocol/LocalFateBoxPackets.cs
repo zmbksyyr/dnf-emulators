@@ -28,7 +28,7 @@ public static class LocalFateBoxPackets
     // flagA0; neither value belongs in Raw119's equipment Binding field.
     public static byte[] OpenedStackable(uint source,ushort slot,uint consumed,uint reward,uint count,byte attachType)
     {
-        if(source is 0 or uint.MaxValue || reward is 0 or uint.MaxValue || slot is <65 or >120
+        if(source is 0 or uint.MaxValue || reward is 0 or uint.MaxValue || slot is not (>=3 and <=8 or >=65 and <=120)
             || consumed is 0 or >int.MaxValue || count is 0 or >int.MaxValue || attachType is not (1 or 5))
             throw new ProtocolException("Invalid activity default stackable result");
         return new PacketWriter(28).U8(1).U8(0).U32(source).U16(slot).U32(consumed).U32(0).U16(1)
