@@ -190,6 +190,7 @@ internal static partial class MainlineDungeonResourceTests
         MainlineQuestDropTests.ActualResources(quests,items);
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
         Check.True(drops.PreparedLevels.Contains(100));
+        AssertOrdinaryBossDrops(drops,definitions);
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         GhentActual(resources,catalog,drops,paid);
         MemoryLandActual(resources,catalog,drops,paid);
@@ -202,5 +203,31 @@ internal static partial class MainlineDungeonResourceTests
             ClientUI="NOT_OBSERVED"
         },new JsonSerializerOptions{WriteIndented=true}));
         return Task.CompletedTask;
+    }
+
+    private static void AssertOrdinaryBossDrops(LocalDungeonDropCatalog drops,IEnumerable<LocalDungeonDefinition> definitions)
+    {
+        var selected=definitions.Where(definition=>definition.UsesOrdinaryRewards
+            &&definition.Id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
+        Check.Equal(10,selected.Length);
+        foreach(var definition in selected)
+        {
+            var room=definition.Rooms.Single(row=>row.X==definition.BossX&&row.Y==definition.BossY);
+            var bosses=room.Monsters.Where(monster=>monster.Type==3&&!monster.Dummy).ToArray();
+            Check.True(bosses.Length>0,"Prepared ordinary dungeon has no live Boss: "+definition.Id);
+            foreach(var boss in bosses)
+            {
+                int index=Array.IndexOf(room.Monsters.ToArray(),boss);
+                bool found=false;
+                for(uint seed=0;seed<128&&!found;seed++)
+                {
+                    var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
+                        [definition.Id],definition,seed){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
+                    var actor=checked((ushort)(LocalDungeonNavigation.ActorBase(run)+index));
+                    found=!drops.Roll(run,actor,boss).IsEmpty;
+                }
+                Check.True(found,"Prepared ordinary Boss has no PVF ground reward path: "+definition.Id+"/"+boss.Code);
+            }
+        }
     }
 }

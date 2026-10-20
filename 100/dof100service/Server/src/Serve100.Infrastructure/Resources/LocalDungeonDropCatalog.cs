@@ -80,7 +80,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                     candidates.Add(row.Template is null?row:row with {Template=_items.Get(row.Id)});
             }
             var snapshot=Create(common,ground,candidates.ToImmutable(),frozen);
-            var farming=frozen.Where(definition=>definition.Id is 100000178 or 100000179 or 100000180 or 100000181).ToArray();
+            var farming=frozen.Where(definition=>definition.Id is 100000002 or 100000176 or 100000177
+                or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
             if(farming.Length>0)
             {
                 var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);

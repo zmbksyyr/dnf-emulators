@@ -36,7 +36,7 @@ internal static class FarmingBossDropTests
         Check.True(catalog.Roll(run,402,monster).SequenceEqual(catalog.Roll(run,402,monster)));
         Check.True(catalog.Roll(run,403,definition.Start.Monsters[1],_=>throw new InvalidOperationException()).IsEmpty);
         Check.True(catalog.Roll(run,404,definition.Start.Monsters[2],_=>throw new InvalidOperationException()).IsEmpty);
-        Check.True(catalog.Roll(run with {Definition=run.Definition! with {Id=100000176}},402,monster).IsEmpty);
+        Check.Throws<InvalidDataException>(()=>catalog.Roll(run with {Definition=run.Definition! with {Id=100000176}},402,monster));
         Check.Throws<InvalidDataException>(()=>catalog.Roll(run,402,monster,bound=>bound));
         return Task.CompletedTask;
     }
@@ -77,9 +77,12 @@ internal static class FarmingBossDropTests
 
     public static void ActualResources(PvfResourceProvider provider,LocalPvfItemTemplates items,IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var selected=definitions.Where(definition=>definition.Id is 100000178 or 100000179 or 100000180 or 100000181).ToArray();
+        var all=definitions.Where(definition=>definition.Id is 100000002 or 100000176 or 100000177
+            or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
+        Check.Equal(10,all.Length);
+        var catalog=LocalFarmingBossDropCatalog.Prepare(provider,items,all);Check.Equal(59,catalog.TemplateCount);
+        var selected=all.Where(definition=>definition.Id is 100000178 or 100000179 or 100000180 or 100000181).ToArray();
         Check.Equal(4,selected.Length);
-        var catalog=LocalFarmingBossDropCatalog.Prepare(provider,items,selected);Check.Equal(59,catalog.TemplateCount);
         foreach(var definition in selected)
         {
             var room=definition.Rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);
