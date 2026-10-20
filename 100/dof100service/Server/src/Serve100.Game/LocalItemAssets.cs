@@ -31,6 +31,10 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool AccountCommonInventory { get; init; }
     public bool PetConsumable { get; init; }
     public LocalWeaponQualification WeaponQualification { get; init; } = LocalWeaponQualification.Unknown;
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? MythologyHash {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte MythologyOptions {get;init;}
     public uint RelativeLifetimeSeconds { get; init; }
     public bool DailyDeletion { get; init; }
     public byte? WeeklyDeletionDay { get; init; }
@@ -42,6 +46,8 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     public byte EnchantUpgradeCount {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMagicSealState? MagicSeal { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalMythologyState? Mythology {get;init;}
 }
 public sealed record LocalItemAsset(Guid InstanceId,LocalItemTemplate Template,uint Count,byte Location,ushort Slot,
     LocalItemAttributes Attributes,ImmutableArray<byte> Raw119,ImmutableArray<byte> Detail);
@@ -87,6 +93,8 @@ public static class LocalItemRules
         && (t.WeeklyDeletionDay is null || t.PvfGiftItem && t.WeeklyDeletionDay<=6)
         && (t.CashPackage || t.CashPackageReward || t.PvfGiftItem || t.ResourceExpiration is null)
         && t.WeaponQualification is {Valid:true} && (t.Kind==LocalItemKind.Weapon || t.WeaponQualification.Jobs.IsEmpty)
+        && (t.MythologyHash is null?t.MythologyOptions==0:t.Kind==LocalItemKind.Equipment&&t.MinimumLevel==100
+            &&t.MythologyOptions is 3 or 4&&t.MythologyHash.Length==64&&t.MythologyHash.All(Uri.IsHexDigit))
         && (t.Kind!=LocalItemKind.Weapon || !t.WornSlotIsNative)
         && (!t.FateCollection || t.Kind==LocalItemKind.Stackable && t.StackLimit==1)
         && (!t.AccountCommonInventory || t.Kind==LocalItemKind.Stackable && !t.FateCollection)
@@ -134,10 +142,12 @@ public static class LocalItemRules
         && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail);
     public static bool Stack(LocalItemAsset a,LocalItemAsset b)=>a.Template.Kind==LocalItemKind.Stackable && a.Attributes==b.Attributes
         && (LocalSharedMaterialRules.TrySlot(a.Template.TemplateId,out _)?LocalSharedMaterialRules.Stack(a,b)
-            :a.Template==b.Template && Bytes(a.Raw119,b.Raw119) && Bytes(a.Detail,b.Detail));
+            :a.Template==b.Template && a.Raw119.Length==119 && b.Raw119.Length==119
+                && a.Raw119.AsSpan()[10..].SequenceEqual(b.Raw119.AsSpan()[10..]) && Bytes(a.Detail,b.Detail));
     public static bool Bytes(ImmutableArray<byte> a,ImmutableArray<byte> b)=>(a.IsDefault?[]:a).AsSpan().SequenceEqual((b.IsDefault?[]:b).AsSpan());
     public static void Validate(LocalItemAsset item,LocalAssetsSnapshot assets,bool pending=false)
     {
+        LocalMythologyRules.Validate(item);
         LocalMagicSealRules.ValidateState(item);
         if((!pending && item.InstanceId==Guid.Empty) || !ValidTemplate(item.Template) || item.Count==0 || item.Count>StackCapacity(item.Template)
             || !Position(item,assets) || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault
@@ -178,7 +188,7 @@ public static class LocalItemRules
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
     public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
-        && SameCashPurchases(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
+        && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
@@ -193,17 +203,18 @@ public static class LocalItemRules
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new
-            {row.Template,row.Attributes,row.Raw119,row.Detail})).ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
+            {row.Template,row.Attributes,Raw119=row.Template.Kind==LocalItemKind.Stackable?row.Raw119.Skip(10).ToImmutableArray():row.Raw119,row.Detail}))
+            .ToDictionary(group=>group.Key,group=>group.Sum(row=>(long)row.Count));
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
     // The native core packs the upgrade into the low five bits of byte10.
     // This admits only a complete ordinary PVF gift core with that one typed change.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || UpgradedGiftNew(row);
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || UpgradedGiftNew(row) || LocalMythologyRules.SupportedNew(row);
     private static bool UpgradedGiftNew(LocalItemAsset row)=>row.Template.PvfGiftItem
         && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
-    public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+    public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding
@@ -243,7 +254,7 @@ public static class LocalAssetMutations
             }
         if(left>0)
         {
-            int slot=Enumerable.Range(shared?sharedSlot:source.Template.FirstBagSlot,shared?1:LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
+            int slot=(shared?Enumerable.Repeat((int)sharedSlot,1):LocalItemQuickSlots.AcquisitionSlots(source.Template,before))
                 .FirstOrDefault(n=>rows.All(a=>a.Location!=destination || a.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException(DestinationFullReason);
             rows.Add(source with {Location=destination,Slot=checked((ushort)slot),Count=left});
@@ -301,7 +312,8 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
-                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):Enumerable.Range(first,last-first+1)
+                int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
+                    (grant.Template.AccountCommonInventory?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

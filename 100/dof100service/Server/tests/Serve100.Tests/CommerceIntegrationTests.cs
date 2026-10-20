@@ -97,7 +97,7 @@ internal static partial class CommerceIntegrationTests
         Check.Equal(LocalCommerceStatus.CashBought,cash.Result);Check.Equal(43L,cash.Assets!.Cera);Check.Equal(460L,cash.Assets.Gold);
         Check.Equal(11L,LocalItemRules.All(cash.Assets).Sum(i=>(long)i.Count));
         var saved=await store.ReadAssetsAsync(Account(owner),default);Check.True(LocalItemRules.SameAssets(cash.Assets,saved));
-        var sold=await Run(owner,new LocalSellCommand(32,1,2,[new(0,65,2)]));Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(464L,sold.Assets!.Gold);
+        var sold=await Run(owner,new LocalSellCommand(32,1,2,[new(0,3,2)]));Check.Equal(LocalCommerceStatus.Sold,sold.Result);Check.Equal(464L,sold.Assets!.Gold);
         Check.Equal(9L,LocalItemRules.All(sold.Assets).Sum(i=>(long)i.Count));
         var insufficient=await Run(owner,new LocalNpcBuyCommand(33,10,65535,1,2));Check.Equal(LocalCommerceStatus.Rejected,insufficient.Result);
         Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,new LocalSellCommand(34,1,2,default))).Result);
@@ -309,7 +309,7 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
@@ -322,6 +322,7 @@ internal static partial class CommerceIntegrationTests
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
             routes=LocalFateBoxModule.Routes(routes);
             if(cashPolicies)routes=LocalCommerceModule.WithCatalog(routes,commerce??CommerceTests.FixtureCatalog());
+            if(acquisitionProjection)routes=LocalInventoryAcquisitionModule.Routes(routes);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {

@@ -46,6 +46,7 @@ internal static partial class TownTransitionTests
         yield return("Town West Coast real TCP quest and level refusals keep connection and other areas reconnect in place",WestCoastRefusalAndAreaReconnect);
         yield return("Town Seria Warp real TCP refusal cannot bypass menu quests through ordinary edges and opaque legacy tails remain compatible",SeriaWarpEligibility);
         yield return("Town Seria Warp real TCP three destinations preserve menu bounds and Five Tombs return point across reconnect",SeriaWarpRoundTrip);
+        yield return("Town Seria Warp four additional menu targets preserve qualification native kind replay and reconnect",SeriaWarpAdditionalTargets);
         yield return("Town transition complete invalid saved return point never silently falls back or commits",InvalidSavedReturnPoint);
         yield return("Town transition real SQLite prepare and deferred COMMIT rollback preserve published character",Rollback);
         yield return("Town transition prepared SQLite write cancels on peer close and server stop with bounded queues",CanceledPrepare);

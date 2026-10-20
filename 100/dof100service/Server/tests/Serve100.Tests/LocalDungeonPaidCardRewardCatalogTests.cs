@@ -8,7 +8,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class LocalDungeonPaidCardRewardCatalogTests
+internal static partial class LocalDungeonPaidCardRewardCatalogTests
 {
     private const string CommonHash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string ClearHash="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
@@ -71,6 +71,9 @@ internal static class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        foreach(var row in FarmingPremiumCases())yield return row;
+        yield return("Ghent premium source exact chance boundary booster weights prepared variants and legacy fallback",GhentPremiumPlan);
+        yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
         yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);

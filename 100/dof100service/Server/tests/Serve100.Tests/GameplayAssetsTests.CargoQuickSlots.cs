@@ -49,8 +49,7 @@ internal static partial class GameplayAssetsTests
             // Explicitly selecting a free quick slot remains valid when bag is full.
             Check.Equal(quick,LocalAssetsRules.Plan(account,noStack,Move(source,0,quick,3)).Result.DestinationSlot);
         }
-        // These are valid warehouse/bag instances. Rejection must be caused by
-        // the quick-slot category, not a malformed template or invalid source.
+        // Native quick positions accept ordinary categories, including weapons.
         foreach(byte vault in new byte[]{2,12})
         foreach(var category in new[]{Weapon,Weapon with {Kind=LocalItemKind.Equipment,WornSlot=16,WornSlotIsNative=true},
             template with {FirstBagSlot=121,LastBagSlot=176},
@@ -64,7 +63,11 @@ internal static partial class GameplayAssetsTests
             Check.Equal(category.FirstBagSlot,ordinary.Result.DestinationSlot);
             Check.True(LocalItemRules.SameQuantities(before,ordinary.Next));
             foreach(ushort quick in Enumerable.Range(3,6).Select(n=>(ushort)n))
-                await Throws<InvalidDataException>(()=>Task.Run(()=>LocalAssetsRules.Plan(account,before,Move(source,0,quick,1))));
+            {
+                var moved=LocalAssetsRules.Plan(account,before,Move(source,0,quick,1)).Next;
+                Check.True(LocalItemRules.Same(source with {Location=0,Slot=quick},LocalItemRules.All(moved).Single()));
+                Check.True(LocalItemRules.SameQuantities(before,moved));
+            }
             Check.Equal(source,before.Items.Single());
         }
     }

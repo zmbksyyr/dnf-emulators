@@ -219,6 +219,8 @@ items['SceneRaw71']=asm('mov edx,0x47; mov rax,0x1111111111111111; jmp rax')
 items['ActorRaw16']=asm('mov edx,16; mov rax,0x1111111111111111; jmp rax')
 items['Experience32']=asm('mov qword ptr [rcx],0; mov rax,0x1111111111111111; jmp rax')
 items['Absent8']=asm('mov byte ptr [rcx],0; mov eax,1; ret')
+# Reserved native-reader slots preserve paired experience offsets without patching.
+items['OriginalOnly']=''
 items['Absent16']=asm('mov word ptr [rcx],0; mov eax,1; ret')
 items['Absent32']=asm('mov dword ptr [rcx],0; mov eax,1; ret')
 items['ItemRaw119']=asm('mov edx,0x77; mov rax,0x1111111111111111; jmp rax')
@@ -261,19 +263,24 @@ compat=[
  (0x34022A7,'ItemRaw119',0x5078CC0), # old item record ends at 0x77; keep new constructor defaults
  (0x3418486,'ItemRaw119',0x5078CC0), # op14 incremental inventory has the same row, native default reads 0x99
  (0xB79B86,'ItemRaw119',0x5078CC0), # item detail path also receives the legacy row
- (0x34071BD,'Absent8',0x5078B10),(0x34071CD,'Absent8',0x5078B10), # op9 added two flags after actor kind
- (0x34075A8,'Absent8',0x5078B10),(0x34075C7,'Absent8',0x5078B10),(0x34075E6,'Absent8',0x5078B10),
- (0x3407605,'Absent8',0x5078B10),(0x3407627,'Absent32',0x5078CA0),(0x3407648,'Absent8',0x5078B10),
- (0x340766A,'Absent8',0x5078B10),(0x340768C,'Absent8',0x5078B10),(0x34076AE,'Absent8',0x5078B10),(0x34076D0,'Absent8',0x5078B10),
- (0x3408354,'Absent8',0x5078B10),(0x3408373,'Absent8',0x5078B10),(0x3408392,'Absent8',0x5078B10),
- (0x34083B1,'Absent8',0x5078B10),(0x34083D0,'Absent8',0x5078B10),(0x34083F6,'Absent8',0x5078B10),(0x3408418,'Absent8',0x5078B10), # op9 new party display extension
- (0x34080F6,'Absent8',0x5078B10), # new observer list: old 1D657DF proceeds directly to leader data
- (0x34088B0,'Absent32',0x5078CA0), # new per-member list: old 1D65CB8 proceeds directly to final mode byte
+ (0x34071BD,'OriginalOnly',0x5078B10),(0x34071CD,'OriginalOnly',0x5078B10), # native N9 readers: reserved positions, original calls retained
+ (0x34075A8,'OriginalOnly',0x5078B10),(0x34075C7,'OriginalOnly',0x5078B10),(0x34075E6,'OriginalOnly',0x5078B10),
+ (0x3407605,'OriginalOnly',0x5078B10),(0x3407627,'OriginalOnly',0x5078CA0),(0x3407648,'OriginalOnly',0x5078B10),
+ (0x340766A,'OriginalOnly',0x5078B10),(0x340768C,'OriginalOnly',0x5078B10),(0x34076AE,'OriginalOnly',0x5078B10),(0x34076D0,'OriginalOnly',0x5078B10),
+ (0x3408354,'OriginalOnly',0x5078B10),(0x3408373,'OriginalOnly',0x5078B10),(0x3408392,'OriginalOnly',0x5078B10),
+ (0x34083B1,'OriginalOnly',0x5078B10),(0x34083D0,'OriginalOnly',0x5078B10),(0x34083F6,'OriginalOnly',0x5078B10),(0x3408418,'OriginalOnly',0x5078B10), # native N9 display fields remain in the complete server body
+ (0x34080F6,'OriginalOnly',0x5078B10), # native N9 observer count reader retained
+ (0x34088B0,'OriginalOnly',0x5078CA0), # native N9 per-member list count reader retained
  (0x34218E7,'TownByte',0x5078CA0), # op24 legacy town:u8, modern town:u32
  (0x342230C,'AbsentFlagOne',0x5078B10), # added row flag keeps the native default 1
  (0x375209B,'ActorPanelRaw8',0x5078CC0), # mode3 raw8 precedes actor key; modern raw13
  (0x37523A3,'Absent32',0x5078CA0),(0x3752407,'Absent32',0x5078CA0), # mode3 additions, like mode1
  (0x33FB3EB,'Experience32',0x4FB40F0), # op37 cumulative EXP widened to u64 in modern reader
+ (0x25CAD46,'OriginalOnly',0x25D24C0), # native cell-state call retained; no compatibility code
+ (0x25CAD76,'OriginalOnly',0x62EB1A0), # native cookie call retained; no default-state writer
+ (0x4D3302A,'OriginalOnly',0x62EB1A0), # native result cookie call retained; no return bridge
+ (0x4D32DE1,'OriginalOnly',0x4D40430), # native result guard retained; no return bridge
+ (0x4D41FC3,'OriginalOnly',0x4D40430), # native button guard retained; no return bridge
 ]
 
 def write_scene_sites(path):

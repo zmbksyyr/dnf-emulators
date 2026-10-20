@@ -18,7 +18,8 @@ internal static class EquipmentRepairTests
     {
         public void RequireNpc(LocalCharacter character,uint npc)
         {if(character.Town!=town || character.Area!=0 || npc!=1)throw new InvalidDataException("Synthetic NPC absent");}
-        public void RequireRepair(LocalCharacter character,uint npc)=>RequireNpc(character,npc==ushort.MaxValue?1:npc);
+        public void RequireRepair(LocalCharacter character,uint sourceContext)
+        {if(sourceContext!=ushort.MaxValue)throw new InvalidDataException("Synthetic repair-item source unsupported");RequireNpc(character,1);}
         public LocalEquipmentRepairDefinition? FindRepair(uint id)
         {
             if(id is not (20 or 30))return null;
@@ -72,7 +73,7 @@ internal static class EquipmentRepairTests
         var before=f.Assets;var command=new LocalEquipmentRepairCommand(1,0,65535,65535,0,0);var catalog=new Catalog();
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,command,new Catalog(38)));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account with {Selected=f.Account.Selected! with {Area=1}},before,command,catalog));
-        var single=LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,1,0,0),catalog);
+        var single=LocalEquipmentRepairRules.Plan(f.Account,before,new(2,3,14,65535,0,0),catalog);
         Check.Equal(933L,single.Gold);Check.Equal((ushort)50,LocalItemRules.All(single).Single(row=>row.Location==3).Attributes.Durability);
         Check.Equal((ushort)10,LocalItemRules.All(single).Single(row=>row.Location==0).Attributes.Durability);
         var plan=LocalEquipmentRepairRules.Plan(f.Account,before,command,catalog);
@@ -81,7 +82,7 @@ internal static class EquipmentRepairTests
         Check.True(LocalItemRules.All(before).Select(row=>row.InstanceId).Order().SequenceEqual(LocalItemRules.All(plan).Select(row=>row.InstanceId).Order()));
         using(var aborted=await f.Store.PrepareEquipmentRepairAsync(f.Account,before,plan,catalog,default)){}
         Check.True(LocalItemRules.SameAssets(before,await f.Store.ReadAssetsAsync(f.Account,default)));
-        foreach(var invalid in new[]{command with {Mode=1},command with {Quick=1},command with {Npc=2},command with {List=3},command with {Slot=64}})
+        foreach(var invalid in new[]{command with {Mode=1},command with {Quick=1},command with {Npc=0},command with {Npc=1},command with {Npc=2},command with {List=3},command with {Slot=64}})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before,invalid,catalog));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentRepairRules.Plan(f.Account,before with {Gold=154},command,catalog));
         foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]

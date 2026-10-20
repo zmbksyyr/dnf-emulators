@@ -53,7 +53,7 @@ internal static partial class CommerceIntegrationTests
         {
             await Enter(socket);await Send(socket,64,CommerceTests.CashCartBody(900001),930);
             await Expected(socket,1,64,930);await Expected(socket,0,53,930);await Expected(socket,0,13,930);
-            string original=CashCartFacts(path);byte[] body=Convert.FromHexString("4100010000000000140000000000");
+            string original=CashCartFacts(path);byte[] body=Convert.FromHexString("0300010000000000140000000000");
             Sql(path,"CREATE TRIGGER fail_upgrade BEFORE INSERT ON local_weapon_assets WHEN NEW.template_id=20 BEGIN SELECT RAISE(ABORT,'upgrade rollback'); END");
             await Send(socket,160,body,931);Check.Equal((byte)0,(await Expected(socket,1,160,931)).Body[0]);await CashCartBarrier(socket,932);
             Check.Equal(original,CashCartFacts(path));Sql(path,"DROP TRIGGER fail_upgrade");

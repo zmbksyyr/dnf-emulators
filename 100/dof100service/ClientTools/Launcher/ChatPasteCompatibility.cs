@@ -144,10 +144,17 @@ internal static partial class Program
             using(thread)
             {
                 IntPtr handle=OpenThread(0x48,false,checked((uint)thread.Id));
-                if(handle==IntPtr.Zero)throw new Win32Exception(Marshal.GetLastWin32Error());
+                if(handle==IntPtr.Zero)
+                {
+                    int error=Marshal.GetLastWin32Error();
+                    if(error==87)return false;
+                    throw new Win32Exception(error);
+                }
                 IntPtr allocation=Marshal.AllocHGlobal(0x4E0);
                 try
                 {
+                    bool active=OwnedThreadInspection.HasActiveFrame(
+                        () => ReadOwnedThreadExitCode(handle,thread.Id), () => {
                     if(GetProcessIdOfThread(handle)!=target.Process.Id)throw new InvalidDataException("聊天粘贴线程不属于当前客户端。");
                     IntPtr context=(IntPtr)((allocation.ToInt64()+15)&~15L);
                     Marshal.Copy(new byte[0x4D0],0,context,0x4D0);Marshal.WriteInt32(context,0x30,0x100001);
@@ -161,7 +168,9 @@ internal static partial class Program
                     long top=BitConverter.ToInt64(bounds),bottom=BitConverter.ToInt64(bounds,8);
                     if(sp<bottom||sp>top||top-sp>int.MaxValue)throw new InvalidDataException("聊天粘贴线程栈指针越界。");
                     byte[] stack=Read(target.Handle,sp,checked((int)(top-sp)))??throw new InvalidDataException("无法读取聊天粘贴活动帧。");
-                    if(hasActiveFrame(target.Base,ip,stack))return false;
+                    return hasActiveFrame(target.Base,ip,stack);
+                    });
+                    if(active)return false;
                 }
                 finally{Marshal.FreeHGlobal(allocation);Native.CloseHandle(handle);}
             }

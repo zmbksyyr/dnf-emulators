@@ -71,7 +71,7 @@ public static partial class LocalGiftBoxRules
             || definition.UsableFrom is {} start && start>now.ToUnixTimeSeconds()
             || character.Level<source.Template.MinimumLevel || character.Level>definition.MaximumLevel
             || character.Job>=16 || (source.Template.UsableJobs&(1<<character.Job))==0
-            || slot<source.Template.FirstBagSlot || slot>LocalItemRules.BagLastSlot(source,before))
+            || !LocalItemQuickSlots.OpenInventory(source,before))
             throw new InvalidDataException("Gift box source, expiry or character is unavailable");
         if(selections.IsDefault || selections.Length>255 || selections.Any(s=>s is null || s.TemplateId==uint.MaxValue || s.Option!=0)
             || selections.Select(s=>s.TemplateId).Distinct().Count()!=selections.Length

@@ -15,6 +15,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     private readonly Dictionary<uint,uint> _sale=[];
     private readonly Dictionary<uint,LocalDisassemblyRecipe> _disassembly=[];
     private bool _prepared;
+    public LocalAccountCargoDefinition? AccountCargo {get;private set;}
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
@@ -47,6 +48,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         if(_prepared)return _npc.Count+_dungeonNpc.Count+_cash.Count;
         var supported=new HashSet<uint>();
         PrepareTownMerchants(supported);
+        PrepareOculusMerchants(supported);
         // Only the matched native clear-visible Delilah role is admitted.
         // Placement remains a fact of the current parsed dungeon room.
         if(_resources.TryResolve("npc",1000) is {} delilahPath)
@@ -110,6 +112,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in LocalPvfInventoryExpansionCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalCashCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalCashAccountCargoCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        if(_cash.Values.Any(o=>o.TargetAccountCargoCapacity!=0))AccountCargo=LocalAccountCargoUpgradeCatalog.Parse(_resources.Text("etc/accountcargo.etc"));
         foreach(var offer in LocalCashAvatarCapacityCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         var nameTags=new LocalCashNameTagCatalog(_resources);nameTags.Prepare();
         foreach(var offer in nameTags.Offers)_cash.Add(offer.Commodity,new(offer.Commodity,offer.Template.TemplateId,1,offer.Cera){NameTag=offer});
@@ -209,11 +212,17 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     {
         Ready();
         if(string.IsNullOrWhiteSpace(dungeon.ResourceHash) || !LocalDungeonNavigation.OrderedRooms(dungeon).Contains(room)
-            || !HasDungeonMerchant(dungeon,room,npc) || !_dungeonShops.Contains((npc,shop)))
-            throw new InvalidDataException("NPC/shop is absent from the cleared dungeon room");
+            || !HasDungeonMerchant(dungeon,room,npc,shop))
+            throw new InvalidDataException("NPC/shop has no supported binding in the declared dungeon room");
     }
-    private static bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
+    private bool HasDungeonMerchant(LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
     {
+        // Dynamic Oculus placement only establishes the resource edge. Game
+        // separately proves rescue and the current scene from committed deaths.
+        // A static NPC row must never bypass this exact actual-dungeon binding.
+        if(npc is 100000277 or 400001123)
+            return _oculusDungeonShops.Contains((dungeon.Id,npc,shop));
+        if(!_dungeonShops.Contains((npc,shop)))return false;
         if(room.NpcTemplates.Contains(npc))return true;
         // The matched client exposes Delilah after quest3170 clears map57918,
         // although that map has no static NPC row. Keep this observed exception

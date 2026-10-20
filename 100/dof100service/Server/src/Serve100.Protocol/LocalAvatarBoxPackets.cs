@@ -10,7 +10,7 @@ public static class LocalAvatarBoxPackets
     {
         if(body.Length!=91)throw new ProtocolException("Avatar box requires its complete nine-piece request");
         var r=new PacketReader(body);ushort slot=r.U16();uint quantity=r.U32();byte category=r.U8(),color=r.U8();
-        if(slot is <65 or >344 || quantity!=1 || category>=16 || color>1)
+        if(slot is not (>=3 and <=8 or >=65 and <=344) || quantity!=1 || category>=16 || color>1)
             throw new ProtocolException("Avatar box slot, quantity or category is invalid");
         var ids=new uint[9];for(int i=0;i<ids.Length;i++)ids[i]=r.U32();
         if(ids.Any(id=>id is 0 or uint.MaxValue) || ids.Distinct().Count()!=9 || r.U8()!=9)

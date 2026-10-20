@@ -9,11 +9,17 @@ public enum LocalEntryStatus
     LoggedIn, List, AccountInfo, Heartbeat, NameAvailable, NameTaken, Created, Selected, TownLoading, TownReady, AlreadyTownReady, TownSyncIgnored,
     PositionSaved, Returned, Exited, EmptyRosterProbeRejected, Invalid, InvalidPhase, JobUnavailable, CapacityReached, LeaseLost, PersistenceFailure,
     PendingQuestRejected, MotionSaved, TownAreaChanged, RoomReturned, TownAreaReplay, RoomReturnReplay, TownRouteUnavailable, DungeonMotionObserved,
-    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged
+    DuelChannelInfo, DuelChannelInfoUnavailable, DuelLoading, DuelReady, OptionsSaved, DuelMovementObserved, DuelArcadeEntrance, DuelAreaChanged,
+    OculusSelectionUnavailable, OculusLoading, OculusReady, OculusMovementObserved, OculusAreaChanged
 }
-public enum LocalChannelKind { Town, FreeDuel, RankedDuel }
+public enum LocalChannelKind { Town, FreeDuel, RankedDuel, Oculus }
 public sealed record LocalChannelState(LocalChannelKind Kind,bool Ready=false,LocalTownPoint? Position=null,
-    LocalSceneTransition? LastTransition=null) : IModuleState;
+    LocalSceneTransition? LastTransition=null) : IModuleState
+{
+    // Session-only selection identity. A successful Oculus re-selection must
+    // not inherit a party created for the previous selection of the same UID.
+    public long SelectionGeneration { get; init; }
+}
 public static class LocalDuelEntryRules
 {
     public const byte MinimumLevel=50;
@@ -146,7 +152,7 @@ public static class LocalEntryRules
 
 /// <summary>One local account and the character/town entry loop only. No inventory, skill, quest or shop migration.</summary>
 public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTemplates templates,ILocalTownRoutes? towns=null,
-    ILocalQuestCatalog? quests=null) : ICommandExecutor
+    ILocalQuestCatalog? quests=null,ILocalOculusCatalog? oculus=null) : ICommandExecutor
 {
     private readonly FoundationExecutor _foundation=new();
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -170,7 +176,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             var current=await store.ReadLocalEntryAsync(context.SessionId,before.Epoch,token);
             token.ThrowIfCancellationRequested();
             var channel=context.Snapshot.Get<LocalChannelState>() ?? new(LocalChannelKind.Town);
-            bool duel=channel.Kind!=LocalChannelKind.Town;
+            bool duel=channel.Kind is LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel;
+            bool oculusChannel=channel.Kind==LocalChannelKind.Oculus;
             bool arcade=context.Snapshot.Get<LocalArcadeState>() is {Closed:false} arcadeRun && arcadeRun.BelongsTo(before);
             switch(command)
             {
@@ -221,10 +228,12 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var selected=current.Characters.FirstOrDefault(c=>c.Id==displayed.Id);
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
                     if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
+                    if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
+                        return Result(LocalEntryStatus.OculusSelectionUnavailable);
                     // Character selection starts in the resource-backed home room.
                     // Preserve the last outdoor position as the room's exit point;
                     // dungeon movement and an interrupted login cannot choose it.
-                    if(!duel && towns?.RoomEntry(selected) is {} home
+                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home
                         && !towns.IsRoom(selected.Town,selected.Area))
                     {
                         var outdoor=LocalTownRules.Point(selected);
@@ -237,7 +246,9 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                             Revision=checked(selected.Revision+1)};
                         current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
                     }
-                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,channel:channel with {Ready=false,Position=null,LastTransition=null});
+                    return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
+                        channel:channel with {Ready=false,Position=null,LastTransition=null,
+                            SelectionGeneration=oculusChannel?checked(channel.SelectionGeneration+1):channel.SelectionGeneration});
                 case LocalTownSyncCommand sync:
                     if(!LocalEntryRules.CanTownSync(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(duel && arcade)return Result(LocalEntryStatus.TownSyncIgnored);
@@ -248,11 +259,20 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(sync.BootstrapOnly && before.Phase is LocalEntryPhase.TownLoading or LocalEntryPhase.TownReady)return Result(LocalEntryStatus.TownSyncIgnored);
                     if(before.Phase==LocalEntryPhase.TownReady)return Result(LocalEntryStatus.AlreadyTownReady);
                     var phase=before.Phase==LocalEntryPhase.Selected?LocalEntryPhase.TownLoading:LocalEntryPhase.TownReady;
+                    if(oculusChannel)
+                    {
+                        var recruit=LocalOculusLobbyRules.RecruitPoint(oculus);
+                        if(recruit is null||!LocalOculusLobbyRules.Eligible(before.Selected!))return Result(LocalEntryStatus.InvalidPhase);
+                        return Prepared(await store.PrepareSaveAsync(before,before with {Phase=phase},false,token),before,
+                            phase==LocalEntryPhase.TownLoading?LocalEntryStatus.OculusLoading:LocalEntryStatus.OculusReady,
+                            channel:channel with {Ready=phase==LocalEntryPhase.TownReady,Position=channel.Position??recruit});
+                    }
                     return Prepared(await store.PrepareSaveAsync(before,before with {Phase=phase},false,token),before,
                         phase==LocalEntryPhase.TownLoading?LocalEntryStatus.TownLoading:LocalEntryStatus.TownReady);
                 case LocalPositionCommand position:
                     if(!LocalEntryRules.ValidPosition(position))return Result(LocalEntryStatus.Invalid);
                     if(duel)return MoveDuel(position.X,position.Y);
+                    if(oculusChannel)return MoveOculus(position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns!=null && !towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
@@ -264,6 +284,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalMotionCommand motion:
                     if(!LocalTownRules.ValidMotion(motion))return Result(LocalEntryStatus.Invalid);
                     if(duel)return MoveDuel(motion.X,motion.Y);
+                    if(oculusChannel)return MoveOculus(motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     if(!towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
@@ -272,6 +293,52 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);
                 case LocalTownChangeCommand change:
                     if(!LocalTownRules.ValidChangeFields(change))return Result(LocalEntryStatus.Invalid);
+                    // Oculus lobby transitions must use the channel projection
+                    // and the current party; never fall through to SaveTown.
+                    if(oculusChannel)
+                    {
+                        if(!channel.Ready||channel.Position is not {} oculusOrigin
+                            ||before.Phase!=LocalEntryPhase.TownReady||before.Selected is not {} oculusCharacter
+                            ||context.Snapshot.Get<LocalDungeonState>()?.Phase is not (null or LocalDungeonPhase.Idle))
+                            return Result(LocalEntryStatus.InvalidPhase);
+                        if(change.NativeNpc||change.TransitionKind!=0||change.TargetNpcId!=0
+                            ||oculusOrigin.Town!=81||oculusOrigin.Area is not (1 or 2)||change.Town!=81
+                            ||change.Area is not (1 or 2)||!LocalOculusLobbyRules.Eligible(oculusCharacter))
+                            return Result(LocalEntryStatus.Invalid);
+                        var party=context.Snapshot.Get<LocalOculusState>();
+                        bool currentParty=party?.Current(before,channel)==true;
+                        var completed=context.Snapshot.Get<LocalDungeonSettlementState>();
+                        bool endedExit=currentParty&&change.Area==1&&(party!.Phase==LocalOculusPhase.Failed
+                            ||party.Phase==LocalOculusPhase.Cleared&&completed is {ResultSent:true}
+                                &&completed.RunId==party.PartyId&&completed.Exited(before,
+                                    context.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty));
+                        if(!endedExit&&(currentParty&&party!.Phase!=LocalOculusPhase.Recruiting
+                            ||(oculusOrigin.Area==2||change.Area==2)&&(!currentParty||party!.Phase!=LocalOculusPhase.Recruiting)))
+                            return Result(LocalEntryStatus.InvalidPhase);
+                        var expectedPoint=change.Area==1?LocalOculusLobbyRules.RecruitPoint(oculus)
+                            :LocalOculusLobbyRules.WaitingPoint(oculus,party!.Mode);
+                        if(expectedPoint is null||towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                        var oculusTarget=new LocalTownPoint(81,change.Area,change.X,change.Y,change.Direction);
+                        // The resource supplies town/area/X/Y, not facing. The
+                        // command's already validated native facing is retained;
+                        // direction5 is only the initial local spawn projection.
+                        if(oculusTarget.Town!=expectedPoint.Town||oculusTarget.Area!=expectedPoint.Area
+                            ||oculusTarget.X!=expectedPoint.X||oculusTarget.Y!=expectedPoint.Y)
+                            return Result(LocalEntryStatus.Invalid);
+                        bool sameOrigin=change.PreviousTown==oculusOrigin.Town&&change.PreviousArea==oculusOrigin.Area;
+                        bool replay=channel.LastTransition is {} prior&&prior.CharacterId==oculusCharacter.Id
+                            &&prior.To==oculusTarget&&oculusOrigin==oculusTarget
+                            &&prior.From.Town==change.PreviousTown&&prior.From.Area==change.PreviousArea;
+                        if(!sameOrigin&&!replay||sameOrigin&&oculusOrigin.Area==oculusTarget.Area
+                            &&(oculusOrigin.X!=oculusTarget.X||oculusOrigin.Y!=oculusTarget.Y))
+                            return Result(LocalEntryStatus.Invalid);
+                        var routeOrigin=replay?channel.LastTransition!.From:oculusOrigin;
+                        if(!towns.AllowsPosition(oculusCharacter,routeOrigin)||!towns.AllowsPosition(oculusCharacter,oculusTarget))
+                            return Result(LocalEntryStatus.Invalid);
+                        return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusAreaChanged,before)
+                            {Channel=channel with {Position=oculusTarget,LastTransition=replay?channel.LastTransition:
+                                new(oculusCharacter.Id,oculusOrigin,oculusTarget,false)}});
+                    }
                     if(duel)
                     {
                         if(arcade)return Result(LocalEntryStatus.InvalidPhase);
@@ -317,6 +384,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     return await SaveTown(before.Selected! with {Town=target.Town,Area=target.Area,X=target.X,Y=target.Y,
                         Direction=target.Direction,State=0,RoomReturnPoint=returnPoint,Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.TownAreaChanged);
                 case LocalRoomReturnCommand:
+                    if(oculusChannel)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
                     var room=LocalTownRules.Point(before.Selected!);
@@ -354,6 +422,19 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 // Only the channel owner projection moves. The persisted town,
                 // return point, character revision and account phase stay intact.
                 return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.DuelMovementObserved,before)
+                    {Channel=channel with {Position=point}});
+            }
+            CommandEffect MoveOculus(ushort x,ushort y)
+            {
+                if(!channel.Ready||channel.Position is not {} origin||before.Phase!=LocalEntryPhase.TownReady
+                    ||before.Selected is not {} character)return Result(LocalEntryStatus.InvalidPhase);
+                if(origin.Area==2&&context.Snapshot.Get<LocalOculusState>()?.Current(before,channel)!=true)
+                    return Result(LocalEntryStatus.InvalidPhase);
+                if(towns is null)return Result(LocalEntryStatus.TownRouteUnavailable);
+                var point=origin with {X=x,Y=y};
+                if(!LocalOculusLobbyRules.Eligible(character)||origin.Town!=81||origin.Area is not (1 or 2)
+                    ||!towns.AllowsPosition(character,point))return Result(LocalEntryStatus.Invalid);
+                return new("LocalEntry",new LocalEntryOutcome(LocalEntryStatus.OculusMovementObserved,before)
                     {Channel=channel with {Position=point}});
             }
             async ValueTask<CommandEffect> SaveTown(LocalCharacter character,LocalEntryStatus status)
@@ -398,7 +479,8 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
             var trace=status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ? new LocalSceneTransition(next.Selected!.Id,LocalTownRules.Point(before.Selected!),LocalTownRules.Point(next.Selected),status==LocalEntryStatus.RoomReturned)
                     {TransitionKind=transitionKind,TargetNpcId=targetNpcId,NativeNpc=nativeNpc}
-                : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady or LocalEntryStatus.OptionsSaved
+                : status is LocalEntryStatus.PositionSaved or LocalEntryStatus.MotionSaved or LocalEntryStatus.TownLoading or LocalEntryStatus.TownReady
+                    or LocalEntryStatus.OculusLoading or LocalEntryStatus.OculusReady or LocalEntryStatus.OptionsSaved
                     ? before.LastSceneTransition : null;
             Success=new("LocalEntry",new LocalEntryOutcome(status,next with {EmptyRosterProbe=probe,LastSceneTransition=trace},ApplyState:true){Channel=channel});
         }

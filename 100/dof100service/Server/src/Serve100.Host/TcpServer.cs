@@ -40,13 +40,15 @@ public sealed class TcpServer : IAsyncDisposable
     public int AvailableConnectionSlots => _slots.CurrentCount;
     public long ClosedConnections => Interlocked.Read(ref _closed);
     public string RunId => _runId;
+    public bool NativePartyNotices { get; }
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
-        Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null)
+        Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false)
     {
         options.Validate(); _options=options; _routes=routes;_diagnostics=diagnostics;_log=log;
         _sessionFactory=sessionFactory ?? (()=>new GameSession(options.SessionQueueCapacity,new FoundationExecutor()));
         _lifecycle=lifecycle;
         _runId=runId ?? RuntimeLogging.ProcessRunId;
+        NativePartyNotices=nativePartyNotices;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -220,6 +222,7 @@ public sealed class TcpServer : IAsyncDisposable
         private readonly FrameAccumulator _frames;
         private readonly string? _localEndpoint,_remoteEndpoint;
         private int _canceled;
+        private readonly TaskCompletionSource _cancelCompleted=new(TaskCreationOptions.RunContinuationsAsynchronously);
         private Exception? _cancelSecondary;
         private byte[] _dispatchRaw=[];
         private ushort? _dispatchSequence;
@@ -346,10 +349,14 @@ public sealed class TcpServer : IAsyncDisposable
             // COMMIT retirement can synchronously resume dispatch cancellation; holding a second
             // lock here would invert its order with the owner's publication gate.
             if(Interlocked.Exchange(ref _canceled,1)!=0)return;
-            Exception? failure=null;
-            try {_session.Cancel();}catch(Exception error){failure=error;}
-            try {_closed.Cancel();}catch(Exception error){if(failure==null)failure=error;else _cancelSecondary=error;}
-            if(failure!=null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            try
+            {
+                Exception? failure=null;
+                try {_session.Cancel();}catch(Exception error){failure=error;}
+                try {_closed.Cancel();}catch(Exception error){if(failure==null)failure=error;else _cancelSecondary=error;}
+                if(failure!=null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            }
+            finally {_cancelCompleted.TrySetResult();}
         }
         private bool IsExpectedClose(Exception error)=>!ReferenceEquals(error,Volatile.Read(ref _server._diagnosticFailure))
             && IsClosing && error is OperationCanceledException or ChannelClosedException or ObjectDisposedException or SocketException;
@@ -435,7 +442,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             if (_server._lifecycle != null)
                 await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
-                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId},_closed.Token);
+                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices},_closed.Token);
             await DispatchAsync();
         }
         private async Task ReceiveAsync()
@@ -499,7 +506,7 @@ public sealed class TcpServer : IAsyncDisposable
                         using var scope=_server._log.BeginScope(RuntimeLogging.Context(_server._runId,_session.Id,frame.Correlation.TraceId,
                             frame.Correlation.RequestTraceId,_localEndpoint,_remoteEndpoint,packet.Class,packet.Opcode,
                             _kind==TransportKind.Game ? packet.Sequence : null,_session.Snapshot));
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId},_closed.Token);
+                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices},_closed.Token);
                         await Trace(raw,result.Outcome,result.Detail,payload:payload);
                         await DispatchCompleted(raw,result.Outcome,result.Detail,payload);
                     }
@@ -587,6 +594,15 @@ public sealed class TcpServer : IAsyncDisposable
             catch(Exception ex) when(IsClosing && ex is OperationCanceledException or SocketException or ObjectDisposedException) { }
             finally { Cancel(); }
         }
-        public async ValueTask DisposeAsync() { Cancel();_socket.Dispose();await _session.DisposeAsync();_closed.Dispose(); }
+        public async ValueTask DisposeAsync()
+        {
+            Cancel();
+            // Owner cancellation can synchronously finish RunAsync and enter
+            // this cleanup before the first Cancel reaches _closed.Cancel().
+            // Pin the source until both cancellations return, without holding
+            // a connection lock across owner callbacks.
+            await _cancelCompleted.Task;
+            _socket.Dispose();await _session.DisposeAsync();_closed.Dispose();
+        }
     }
 }

@@ -46,7 +46,7 @@ internal static partial class CommerceIntegrationTests
             long senderRevision=fixture.Account.Selected!.Revision,recipientRevision=receiver.Revision;
             await Send(socket,94,single,73);Check.Bytes([1],(await Expected(socket,1,94,73)).Body);AssertBag((await Expected(socket,0,13,73)).Body,9795,8);
             Check.Equal(senderRevision,fixture.Account.Selected!.Revision);Check.Equal(recipientRevision,fixture.Account.Characters.Single(c=>c.Name=="MailReceiver").Revision);
-            byte[] multi=Convert.FromHexString("0C0000004D61696C526563656976657200000000020041000A000000010000000042000A000000010000000300000074776F0000000000");
+            byte[] multi=Convert.FromHexString("0C0000004D61696C526563656976657200000000020003000A000000010000000004000A000000010000000300000074776F0000000000");
             await Send(socket,315,multi,74);Check.Bytes([1],(await Expected(socket,1,315,74)).Body);AssertBag((await Expected(socket,0,13,74)).Body,7795,6);
             var escrow=fixture.Account.Characters.Single(c=>c.Name=="MailReceiver").Gameplay.Mailbox.Mails.Single(m=>m.Attachments.Length==2);
             firstClaim=escrow.Attachments[0].ClaimId;secondClaim=escrow.Attachments[1].ClaimId;

@@ -4,7 +4,17 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Template=null,uint QualitySeed=0,ushort Durability=0);
+public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Template=null,uint QualitySeed=0,ushort Durability=0)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalMythologyState? Mythology {get;init;}
+    // Zero retains the original one-item receipt grammar. Explicit counts are
+    // currently limited to the qualified Oculus material policy below.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public uint StackCount {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public uint ItemCount=>StackCount==0?1:StackCount;
+}
 public interface ILocalDungeonDropCatalog
 {
     string Hash { get; }
@@ -23,6 +33,7 @@ public sealed record LocalDungeonPickupOutcome(LocalDungeonPickupStatus Result,L
     LocalAssetGrantResult? Granted=null,bool Apply=false,string? Reason=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public ImmutableArray<LocalAssetGrantResult> GrantedRows {get;init;}=[];
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
 }
 public sealed record LocalDungeonPickupReceiptInput(string Version,string Account,Guid OwnerGuid,long Epoch,
@@ -43,6 +54,12 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Template?.TemplateId==LocalOculusBossDropRules.TimeGuideStone)
+        {
+            if(!LocalOculusBossDropRules.IsReward(reward))throw new InvalidDataException("Oculus ground material count or template is unsupported");
+            return;
+        }
+        if(reward.StackCount!=0)throw new InvalidDataException("Explicit stack quantity lacks a supported ground policy");
         if(reward.Template is null)
         {
             if(reward.Gold==0 || reward.QualitySeed!=0 || reward.Durability!=0)
@@ -56,7 +73,7 @@ public static class LocalDungeonDropRules
                 throw new InvalidDataException("Awakening seal ground row must contain one ordinary material");
             return;
         }
-        if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)
+        if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)||!LocalMythologyRules.Valid(template,reward.Mythology)
             || template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
             || reward.Durability>template.MaximumDurability
             || reward.QualitySeed is 0 or >=999999999)
@@ -122,10 +139,12 @@ public static class LocalDungeonDropRules
                 throw new InvalidDataException("Gold pickup receipt contains an item grant");
             return null;
         }
-        if(receipt.Grants.Length!=1 || receipt.Grants[0] is not {} granted
-            || granted.InstanceId==Guid.Empty || granted.TemplateId!=drop.Reward.Template.TemplateId
-            || granted.Location!=0 || granted.Slot!=result.DestinationSlot || granted.Granted!=1
-            ||!LocalSharedMaterialRules.GrantSlot(drop.Reward.Template,granted.Slot))
+        if(receipt.Grants.IsEmpty || receipt.Grants[0] is not {} granted || granted.Slot!=result.DestinationSlot
+            ||receipt.Grants.Any(row=>row.InstanceId==Guid.Empty||row.TemplateId!=drop.Reward.Template.TemplateId
+                ||row.Location!=0||row.Granted==0||!LocalSharedMaterialRules.GrantSlot(drop.Reward.Template,row.Slot))
+            ||receipt.Grants.Select(row=>row.InstanceId).Distinct().Count()!=receipt.Grants.Length
+            ||receipt.Grants.Select(row=>row.Slot).Distinct().Count()!=receipt.Grants.Length
+            ||receipt.Grants.Aggregate(0UL,(sum,row)=>sum+row.Granted)!=drop.Reward.ItemCount)
             throw new InvalidDataException("Pickup receipt lacks its actual committed inventory identity");
         return granted;
     }
@@ -172,14 +191,15 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                     return Reject("The published ground object conflicts with its committed source");
                 // Historical grants only describe the original result; publish no old snapshot or new asset increment.
                 return new("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Replay,
-                    account,assets,run,drop,granted));
+                    account,assets,run,drop,granted){GrantedRows=prior.Grants});
             }
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
-                ?[new(template,1,new(drop.Reward.QualitySeed,drop.Reward.Durability))]:[];
+                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability){Mythology=drop.Reward.Mythology},
+                    LocalMythologyRules.Raw(drop.Reward.Mythology))]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
-            ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next).Single().Slot;
+            ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));
             next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new(key,input,result));
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
@@ -189,7 +209,8 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 LocalPreparedGameplayProof.Validate(write,account,assets,character,next);
                 var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision);
                 var success=new CommandEffect("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Accepted,
-                    write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true));
+                    write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true)
+                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants});
                 return new("LocalDungeonPickup",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Pickup commit rolled back")));
             }
             catch{write.Dispose();throw;}
