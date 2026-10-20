@@ -214,7 +214,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(duel));await Notice(2,LocalEntryPackets.Mode1(duel));
+                    await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,duel)));await Notice(2,LocalEntryPackets.Mode1(duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
                     await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
@@ -227,7 +227,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(loading));await Notice(2,LocalEntryPackets.Mode1(loading));
+                    await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,loading)));await Notice(2,LocalEntryPackets.Mode1(loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
                     await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
