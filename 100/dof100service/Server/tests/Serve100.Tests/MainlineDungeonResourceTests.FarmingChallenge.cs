@@ -23,7 +23,13 @@ internal static partial class MainlineDungeonResourceTests
             // The ordinary guide has no challenge rows. A guessed guide alias
             // would block these entries or grant another dungeon's daily card.
             var catalog=LocalDungeonCatalog.ParseFarmingResources(world,"",dungeon,_=>Room,_=>true,id,gate);
-            var character=GhentCharacter();
+            var character=GhentCharacter() with
+            {
+                Stats=GhentCharacter().Stats with
+                {
+                    Values=GhentCharacter().Stats.Values.SetItem("fame",10000)
+                }
+            };
             character=character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with
                 {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(quest,1).Add(12185,1)}}};
             Check.True(catalog.AvailableForCharacter(gate,character).SequenceEqual(new[]{id}));
@@ -53,6 +59,11 @@ internal static partial class MainlineDungeonResourceTests
                 Check.True(catalog.GetForCharacter(gate,id,character,0,[],difficulty,0,1) is null);
             foreach(ushort stage in new ushort[]{0,3,5,ushort.MaxValue})
                 Check.True(catalog.GetForCharacter(gate,id,character,0,[],4,0,stage) is null);
+            var below=character with {Stats=character.Stats with {Values=character.Stats.Values.SetItem("fame",9884)}};
+            Check.True(catalog.AvailableForCharacter(gate,below).Contains(id));
+            Check.True(catalog.GetForCharacter(gate,id,below,0,[],4,0,1) is null);
+            var at=character with {Stats=character.Stats with {Values=character.Stats.Values.SetItem("fame",9885)}};
+            Check.True(catalog.GetForCharacter(gate,id,at,0,[],4,0,1) is not null);
             Check.True(catalog.GetForCharacter(gate,id,character with {Level=99},0,[],4,0,1) is null);
             Check.True(catalog.AvailableForCharacter(gate,character with {Gameplay=character.Gameplay with
                 {Quests=character.Gameplay.Quests with {Cleared=character.Gameplay.Quests.Cleared.Remove(quest)}}}).IsEmpty);
@@ -70,7 +81,13 @@ internal static partial class MainlineDungeonResourceTests
         LocalDungeonCatalog catalog,LocalDungeonDropCatalog drops,LocalDungeonPaidCardRewardCatalog paid)
     {
         var materials=new LocalAwakeningMaterialDropCatalog(resources,items);materials.Prepare(catalog.PreparedDefinitions());
-        var character=GhentCharacter();
+        var character=GhentCharacter() with
+        {
+            Stats=GhentCharacter().Stats with
+            {
+                Values=GhentCharacter().Stats.Values.SetItem("fame",10000)
+            }
+        };
         character=character with {Gameplay=character.Gameplay with {Quests=character.Gameplay.Quests with
             {Cleared=ImmutableDictionary<ushort,byte>.Empty.Add(12121,1).Add(12143,1).Add(12185,1)}}};
         var evidence=new List<object>();

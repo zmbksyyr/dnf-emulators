@@ -60,7 +60,15 @@ internal static partial class GranForestTests
             await using var f=await Fixture.Create(new GhentTowns(gate),catalog,assetsFactory:s=>faults=new(s));
             var seeded=await SeedSky(f.Store,LocalQuestState.Empty with {Cleared=ImmutableDictionary<ushort,byte>.Empty.SetItem(requiredQuest,1).SetItem(guideQuest,1)});
             var assets=await f.Store.ReadAssetsAsync(seeded,default);
-            using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,seeded.Selected! with {Level=100},assets,default))
+            var preparedCharacter=seeded.Selected! with {Level=100};
+            if(challenge)preparedCharacter=preparedCharacter with
+            {
+                Stats=preparedCharacter.Stats with
+                {
+                    Values=preparedCharacter.Stats.Values.SetItem("fame",10000)
+                }
+            };
+            using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,preparedCharacter,assets,default))
             {write.Commit();seeded=write.ProposedAccount;}
             ushort id=seeded.Selected!.Id;await f.Store.ReleaseOwnerAsync(seeded.OwnerGuid,default);
             using var socket=await f.Open();await LocalEntryTests.List(socket);await Ready(socket,3);

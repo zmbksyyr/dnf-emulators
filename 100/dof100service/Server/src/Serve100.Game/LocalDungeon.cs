@@ -136,7 +136,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
 public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed }
-public enum LocalDungeonRejection { None, FatigueUnavailable }
+public enum LocalDungeonRejection { None, FatigueUnavailable, ChallengeFameUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
@@ -276,6 +276,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             case LocalDungeonEnterCommand enter:
                 if(!current || !enter.NormalOptions || !run.Permissions.Contains(enter.Dungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
+                if(LocalFarmingDungeonRules.Challenge(enter.Dungeon)
+                    && !LocalFarmingDungeonRules.ChallengeFameEligible(character))
+                    return Result(LocalDungeonStatus.Rejected,run,
+                        reason:$"Challenge requires fame {LocalFarmingDungeonRules.ChallengeFameRequirement}",
+                        rejection:LocalDungeonRejection.ChallengeFameUnavailable);
                 if(loading)
                     return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon&&run.Definition.Difficulty==enter.Difficulty
                         &&run.Definition.ChallengeStage==enter.ChallengeStage
