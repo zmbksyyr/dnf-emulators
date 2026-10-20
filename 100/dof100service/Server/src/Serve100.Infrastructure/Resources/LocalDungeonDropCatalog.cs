@@ -93,20 +93,17 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                 var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
                 snapshot=WithFarming(snapshot,bosses);
             }
-            LocalAreaMonsterCardGroupingCatalog? areaCards=null;
-            try
-            {
-                areaCards=LocalAreaMonsterCardGroupingCatalog.Prepare(_resources,_items);
-                snapshot=WithAreaMonsterCards(snapshot,areaCards);
-            }
+            // Read and validate the area grouping table for PVF provenance, but
+            // do not use its area-wide pool as a monster death reward. The
+            // active card source is independent_drop_card.etc below.
+            try{_ = LocalAreaMonsterCardGroupingCatalog.Prepare(_resources,_items);}
             catch(FileNotFoundException)
             {
-                // Older synthetic fixtures predate the world/dungeon card grouping table.
+                // Older synthetic fixtures predate the disabled area table.
             }
             try
             {
-                snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items,
-                    areaCards?.ItemIds));
+                snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items,null));
             }
             catch(FileNotFoundException)
             {
@@ -276,7 +273,6 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
-        if(Current.AreaMonsterCards is {} areaCards)ordinary=ordinary.AddRange(areaCards.Roll(run,actor,monster));
         if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
         return Current.FarmingBosses is {} bosses?ordinary.AddRange(bosses.Roll(run,actor,monster)):ordinary;
     }
