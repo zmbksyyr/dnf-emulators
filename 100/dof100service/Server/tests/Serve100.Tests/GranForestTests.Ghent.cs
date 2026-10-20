@@ -74,6 +74,12 @@ internal static partial class GranForestTests
                     Values=preparedCharacter.Stats.Values.SetItem("fame",fameOverride??10000)
                 }
             };
+            if(challenge&&fameOverride is {} fame&&fame<LocalFarmingDungeonRules.ChallengeFameRequirement)
+            {
+                var nativeSelection=catalog.GetForCharacter(gate,dungeonId,preparedCharacter,0,[],difficulty,(uint)0,stage);
+                Check.True(nativeSelection is not null,
+                    "Low-fame challenge must remain selectable so the native client check can run");
+            }
             using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,preparedCharacter,assets,default))
             {write.Commit();seeded=write.ProposedAccount;}
             ushort id=seeded.Selected!.Id;await f.Store.ReleaseOwnerAsync(seeded.OwnerGuid,default);

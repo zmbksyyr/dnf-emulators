@@ -65,7 +65,6 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         {
             var farming=farmingRows[seed%(uint)farmingRows.Length];
             return FarmingAllowed(farming,character)
-                &&(!LocalFarmingDungeonRules.Challenge(id)||LocalFarmingDungeonRules.ChallengeFameEligible(character))
                 &&farming.Dungeon.SelectableDifficulties.Contains(difficulty)
                 &&(farming.Dungeon.ChallengeStages.IsEmpty?challengeStage==0:farming.Dungeon.ChallengeStages.Contains(challengeStage))
                 ?farming.Dungeon with {Difficulty=difficulty,ChallengeStage=challengeStage}:null;
