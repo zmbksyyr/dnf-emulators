@@ -34,7 +34,7 @@ internal static class WestCoastSaleTests
             ["stackable/filler.stk"]="[price]\n5\n[value]\n10\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n",
             ["equipment/test.equ"]="[price]\n100\n[value]\n100\n[rarity]\n0\n[minimum level]\n1\n[equipment type]\n`[weapon]`\n",
             ["equipment/pricetable.tbl"]="[rate]\n200\n",
-            ["etc/disjoint.etc"]="",["etc/chn_cerashop_multibonus.etc"]="",
+            ["etc/chn_coupon.etc"]="",["etc/disjoint.etc"]="",["etc/chn_cerashop_multibonus.etc"]="",
             ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 1 0 0 1 `filler` 0 0\n[/recoveryitem]\n"
         };
         var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
