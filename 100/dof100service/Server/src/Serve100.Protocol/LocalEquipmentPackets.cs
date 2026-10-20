@@ -13,6 +13,7 @@ public sealed record LocalEquipmentView(byte Slot,uint TemplateId,uint QualitySe
     public byte[] LinkedRaw { get; init; } = [];
     public byte[] AvatarSockets { get; init; } = [];
     public byte[] AvatarColors { get; init; } = [];
+    public int AvatarLifetimeSeconds { get; init; }
 }
 
 public static class LocalEquipmentPackets
@@ -55,7 +56,7 @@ public static class LocalEquipmentPackets
         byte[] raw=row.Raw119;
         uint U32(int at)=>BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(at,4));
         ushort U16(int at)=>BinaryPrimitives.ReadUInt16LittleEndian(raw.AsSpan(at,2));
-        var w=new PacketWriter(160).U8(row.Slot).U32(row.TemplateId).U32(row.QualitySeed)
+        var w=new PacketWriter(160).U8(row.Slot).U32(row.TemplateId).U32(row.Slot<=11?unchecked((uint)row.AvatarLifetimeSeconds):row.QualitySeed)
             .U8(row.Reinforcement).U16(row.Durability).U32(row.LinkedTemplateId);
         if(row.LinkedTemplateId>0 && row.Slot==9)w.Block(row.LinkedRaw);
         w.U32(U32(14)).U8(raw[18]).U8(row.AmplificationType).U16(row.AmplificationValue);
