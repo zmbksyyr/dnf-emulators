@@ -49,17 +49,54 @@ internal sealed class CommerceResourceTexts
         =>_provider?.ReadWeaponRequirementTokens(path)??throw new InvalidDataException("Native weapon qualification tokens are absent");
     public static string Section(string text,string tag)
     {
-        text=text.Replace("\r","");var matches=Regex.Matches(text,@"(?im)^\["+Regex.Escape(tag)+@"\][ \t]*\n",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        if(matches.Count==0)return "";if(matches.Count!=1)throw new InvalidDataException("Ambiguous commerce field: "+tag);
-        int at=matches[0].Index+matches[0].Length;var end=Regex.Match(text[at..],@"(?m)^\[",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        return end.Success?text.Substring(at,end.Index):text[at..];
+        text=text.Replace("\r","");
+        string header="["+tag+"]";int headerStart=-1,contentStart=-1;
+        for(int at=0;at<=text.Length;)
+        {
+            int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
+            string line=text[at..lineEnd].TrimEnd(' ','\t');
+            if(line.Equals(header,StringComparison.OrdinalIgnoreCase))
+            {
+                if(headerStart>=0)throw new InvalidDataException("Ambiguous commerce field: "+tag);
+                headerStart=at;contentStart=lineEnd<text.Length?lineEnd+1:lineEnd;
+            }
+            if(lineEnd>=text.Length)break;at=lineEnd+1;
+        }
+        if(headerStart<0)return "";
+        for(int at=contentStart;at<=text.Length;)
+        {
+            int lineEnd=text.IndexOf('\n',at);if(lineEnd<0)lineEnd=text.Length;
+            if(text[at..lineEnd].TrimStart(' ','\t').StartsWith("[",StringComparison.Ordinal))
+                return text.Substring(contentStart,at-contentStart);
+            if(lineEnd>=text.Length)break;at=lineEnd+1;
+        }
+        return text[contentStart..];
     }
     public static string Block(string text,string tag)
     {
         text=text.Replace("\r","");var matches=Regex.Matches(text,@"(?ims)^\["+Regex.Escape(tag)+@"\]\s*(.*?)^\[/"+Regex.Escape(tag)+@"\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         return matches.Count switch {0=>Section(text,tag),1=>matches[0].Groups[1].Value,_=>throw new InvalidDataException("Ambiguous commerce block: "+tag)};
     }
-    public static double[] Numbers(string text)=>Regex.Matches(text,@"-?\d+(?:\.\d+)?",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Select(m=>double.Parse(m.Value,CultureInfo.InvariantCulture)).ToArray();
+    public static double[] Numbers(string text)
+    {
+        var values=new List<double>();
+        for(int at=0;at<text.Length;)
+        {
+            bool negative=text[at]=='-'&&at+1<text.Length&&char.IsDigit(text[at+1]);
+            if(!negative&&!char.IsDigit(text[at])){at++;continue;}
+            int start=at;if(negative)at++;
+            while(at<text.Length&&char.IsDigit(text[at]))at++;
+            if(at<text.Length&&text[at]=='.'&&at+1<text.Length&&char.IsDigit(text[at+1]))
+            {
+                at++;while(at<text.Length&&char.IsDigit(text[at]))at++;
+            }
+            string literal=text[start..at];
+            if(!double.TryParse(literal,NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out double value))
+                throw new InvalidDataException("PVF numeric declaration is invalid");
+            values.Add(value);
+        }
+        return values.ToArray();
+    }
     public static double Number(string text,string tag,double fallback=0)=>Numbers(Section(text,tag)).FirstOrDefault(fallback);
     // Equipment skill containers have their own [value] (for example, skill levels).
     // They are not the item's monetary value. Keep duplicate monetary fields invalid.

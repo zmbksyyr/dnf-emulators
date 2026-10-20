@@ -313,11 +313,20 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private static ushort Jobs(string value)
     {
         if(value.Trim().Length==0)throw new InvalidDataException("Item usable-job policy absent");
-        int consumed=0;ushort jobs=0;foreach(Match token in Regex.Matches(value,@"\G\s*`\[([^\]]+)\]`"))
+        int consumed=0;ushort jobs=0;
+        while(consumed<value.Length)
         {
-            string label=token.Groups[1].Value;if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
+            while(consumed<value.Length&&char.IsWhiteSpace(value[consumed]))consumed++;
+            if(consumed>=value.Length)break;
+            if(value[consumed++]!='`'||consumed>=value.Length||value[consumed++]!='[')
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            int close=value.IndexOf(']',consumed);if(close<0||close==consumed)
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            string label=value[consumed..close];consumed=close+1;
+            if(consumed>=value.Length||value[consumed++]!='`')
+                throw new InvalidDataException("Item usable-job grammar unsupported");
+            if(label.Equals("all",StringComparison.OrdinalIgnoreCase))jobs=ushort.MaxValue;
             else {int index=Array.FindIndex(JobLabels,x=>x.Equals(label,StringComparison.OrdinalIgnoreCase));if(index<0)throw new InvalidDataException("Item usable-job label unknown");jobs|=(ushort)(1<<index);}
-            consumed=token.Index+token.Length;
         }
         if(jobs==0 || !string.IsNullOrWhiteSpace(value[consumed..]))throw new InvalidDataException("Item usable-job grammar unsupported");return jobs;
     }
