@@ -15,8 +15,19 @@ internal static class LocalDungeonFlow
             Monsters=(outcome.Run.Room??outcome.Run.Definition?.Start)?.Monsters.Length,UI="NOT_OBSERVED"}));
         if(outcome.Result==LocalDungeonStatus.Rejected)
         {
-            if(packet.Opcode==16)await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
-                ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
+            if(packet.Opcode==16)
+            {
+                await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
+                    ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
+                // C16's generic error body only releases the pending entry
+                // request.  The matching client renders opcode 488 through
+                // its native right-side system-notice bar, so send the fame
+                // explanation through that existing server channel instead
+                // of inventing an unsupported C16 tail.
+                if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
+            }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
             else throw new ProtocolException("Loading completion rejected: "+outcome.Reason);

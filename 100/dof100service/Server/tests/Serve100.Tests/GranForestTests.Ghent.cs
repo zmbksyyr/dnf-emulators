@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
+using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
@@ -107,6 +108,12 @@ internal static partial class GranForestTests
             {
                 await LocalEntryTests.Send(socket,16,body,81);
                 Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,81)).Body);
+                if(challenge&&fameOverride is {} lowFame&&lowFame<LocalFarmingDungeonRules.ChallengeFameRequirement)
+                {
+                    var notice=await LocalEntryTests.ReadExpected(socket,0,LocalServerNoticePackets.Opcode,81);
+                    Check.Bytes(LocalServerNoticePackets.Announcement(
+                        $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"),notice.Body);
+                }
                 Check.Equal(before,f.Account);Check.True(f.Owner.Snapshot.Get<LocalDungeonActorSpace>() is null);
                 return;
             }
