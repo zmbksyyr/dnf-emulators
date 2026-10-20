@@ -1,20 +1,13 @@
 using System.Collections.Immutable;
-using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
 // Skills/Progression own the active ordinary page. DuelSkills remains a
 // separate channel build; the complete ordinary CommandLocks belongs to both
 // native pages together and is never swapped or copied into Other.
-public sealed record LocalSkillStyleState(byte Active,LocalSkillBuild Other);
 public sealed record LocalSkillStyleOffer(string ResourceHash);
 public sealed record LocalSkillStylePurchase(ImmutableArray<LocalCashBuySelection> Lines,DateTimeOffset PurchasedAt,
     ImmutableArray<uint> QualitySeeds);
-public sealed partial record LocalGameplayProfile
-{
-    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
-    public LocalSkillStyleState? SkillStyles { get; init; }
-}
 public static class LocalSkillStyles
 {
     public const uint Commodity=100494,TemplateId=821,Cera=5800;
