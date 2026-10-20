@@ -272,6 +272,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
+        if(Current.AreaMonsterCards is {} areaCards)ordinary=ordinary.AddRange(areaCards.Roll(run,actor,monster));
         if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
         return Current.FarmingBosses is {} bosses?ordinary.AddRange(bosses.Roll(run,actor,monster)):ordinary;
     }

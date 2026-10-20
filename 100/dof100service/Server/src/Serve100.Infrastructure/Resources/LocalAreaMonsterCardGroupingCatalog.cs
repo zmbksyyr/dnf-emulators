@@ -16,7 +16,8 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalAreaMonsterCardGroupingCatalog
 {
     public const string ResourcePath="etc/areamonstercardgrouping.etc";
-    public const string Policy="AreaMonsterCardGrouping/scoped-world-dungeon-lists;preserve-scope-duplicates/v1";
+    public const string Policy="AreaMonsterCardGrouping/scoped-world-dungeon-lists;preserve-scope-duplicates;million-trigger/area-weighted-card/v2";
+    public const uint ProbabilityScale=1_000_000;
     private const int Budget=1024*1024,MaximumGroups=4096,MaximumItemsPerGroup=4096;
 
     public sealed record Group(string Scope,uint Index,int BaseDropRatio,
@@ -111,7 +112,7 @@ public sealed class LocalAreaMonsterCardGroupingCatalog
                     switch(tag)
                     {
                         case "[index]":index=checked((uint)Number());hasIndex=true;break;
-                        case "[base drop ratio]":baseRatio=Number();if(baseRatio<0)throw new InvalidDataException("Area base drop ratio is negative");hasBase=true;break;
+                        case "[base drop ratio]":baseRatio=Number();if(baseRatio<0||baseRatio>ProbabilityScale)throw new InvalidDataException("Area base drop ratio is outside the million-scale range");hasBase=true;break;
                         case "[card item list]":items=Items();hasItems=true;break;
                         case "[exclude dungeon index]":excluded=Excluded();break;
                         default:throw new InvalidDataException("Unknown area monster-card grouping tag: "+tag);
@@ -133,4 +134,90 @@ public sealed class LocalAreaMonsterCardGroupingCatalog
     public ImmutableHashSet<uint> ItemIdsForScope(string scope,uint index)
         =>_groups.Where(group=>group.Scope==scope&&group.Index==index)
             .SelectMany(group=>group.Items).Select(pair=>pair.Item).ToImmutableHashSet();
+
+    /// <summary>
+    /// Binds the parsed area groups to the already prepared PVF card templates.
+    /// The normal provider path uses Prepare; this overload keeps the parser and
+    /// the actual weighted roll independently testable without a second PVF scan.
+    /// </summary>
+    public static LocalAreaMonsterCardGroupingCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates)
+    {
+        var parsed=Parse(source);
+        var bound=templates.ToImmutableDictionary(template=>template.TemplateId);
+        foreach(uint id in parsed.ItemIds)
+            if(!bound.TryGetValue(id,out var template)||template.Kind!=LocalItemKind.Stackable
+                ||!template.MonsterCard||!LocalItemRules.ValidTemplate(template))
+                throw new InvalidDataException("Area monster-card template is unavailable or invalid: "+id);
+        return new(source,parsed.Groups,bound);
+    }
+
+    /// <summary>Rolls one area-card trigger for the current monster death.</summary>
+    public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        if(run.RunId==Guid.Empty||run.Definition is not {} definition)
+            throw new InvalidDataException("Area monster-card roll requires a prepared run definition");
+        Group? group=FindGroup(definition);
+        if(group is null||Excluded(group,definition))return [];
+        var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
+        if(random.Next(ProbabilityScale)>=(ulong)group.BaseDropRatio)return [];
+        ulong total=0;
+        foreach(var item in group.Items)total=checked(total+item.Weight);
+        ulong weighted=random.Next(total);
+        foreach(var item in group.Items)
+        {
+            if(weighted<item.Weight)
+            {
+                if(!_templates.TryGetValue(item.Item,out var template))
+                    throw new InvalidDataException("Area monster-card template is not prepared: "+item.Item);
+                return [new LocalDungeonDropReward(0,template){StackCount=1}];
+            }
+            weighted-=item.Weight;
+        }
+        throw new InvalidDataException("Area monster-card weights are inconsistent");
+    }
+
+    private Group? FindGroup(LocalDungeonDefinition definition)
+    {
+        var direct=_groups.FirstOrDefault(group=>group.Scope=="dungeon"&&group.Index==definition.Id);
+        if(direct is not null)return direct;
+        uint? world=definition.Id switch
+        {
+            // The ordinary Ghent entry is backed by the native world49 card
+            // pool; selector gate183 is a world-map navigation gate, not the
+            // area-card scope stored in areamonstercardgrouping.etc.
+            100000002=>49,
+            _ when LocalFarmingDungeonRules.Supported(definition.Id)=>(uint)LocalFarmingDungeonRules.Gate(definition.Id),
+            _=>null
+        };
+        return world is {} index?_groups.FirstOrDefault(group=>group.Scope=="world"&&group.Index==index):null;
+    }
+
+    private static bool Excluded(Group group,LocalDungeonDefinition definition)
+    {
+        if(group.ExcludedDungeonIndexes.IsEmpty)return false;
+        // The native list stores a dungeon id followed by maze indexes. A
+        // lone id is also treated as an exclusion for every maze variant.
+        for(int at=0;at<group.ExcludedDungeonIndexes.Length;)
+        {
+            uint dungeon=group.ExcludedDungeonIndexes[at++];
+            if(dungeon!=definition.Id)
+            {
+                while(at<group.ExcludedDungeonIndexes.Length
+                    &&group.ExcludedDungeonIndexes[at] is not (>=1 and <=255))at++;
+                while(at<group.ExcludedDungeonIndexes.Length
+                    &&group.ExcludedDungeonIndexes[at] is >=1 and <=255)at++;
+                continue;
+            }
+            if(at==group.ExcludedDungeonIndexes.Length)return true;
+            bool hasMaze=false;
+            while(at<group.ExcludedDungeonIndexes.Length
+                &&group.ExcludedDungeonIndexes[at] is >=1 and <=255)
+            {
+                hasMaze=true;
+                if(group.ExcludedDungeonIndexes[at++]==definition.MazeIndex)return true;
+            }
+            if(!hasMaze)return true;
+        }
+        return false;
+    }
 }

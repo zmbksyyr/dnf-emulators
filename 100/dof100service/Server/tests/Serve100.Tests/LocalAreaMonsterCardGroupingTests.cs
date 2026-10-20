@@ -1,4 +1,5 @@
 using Serve100.Infrastructure.Resources;
+using Serve100.Game;
 
 namespace Serve100.Tests;
 
@@ -56,6 +57,7 @@ internal static class LocalAreaMonsterCardGroupingTests
     {
         yield return ("Area monster-card grouping keeps world and dungeon scopes and repeated payloads",ParseScopes);
         yield return ("Area monster-card grouping rejects malformed or repeated scopes",RejectMalformed);
+        yield return ("Area monster-card grouping rolls the bound Ghent pool on the existing million scale",RollGhentPool);
     }
 
     public static IEnumerable<(string,Func<Task>)> FullCases()
@@ -85,6 +87,33 @@ internal static class LocalAreaMonsterCardGroupingTests
         Check.Throws<InvalidDataException>(()=>LocalAreaMonsterCardGroupingCatalog.Parse(Source.Replace("[index]\n183","[index]\n49")));
         Check.Throws<InvalidDataException>(()=>LocalAreaMonsterCardGroupingCatalog.Parse(Source.Replace("100 600 101 400","100 0 101 400")));
         Check.Throws<InvalidDataException>(()=>LocalAreaMonsterCardGroupingCatalog.Parse(Source.Replace("[/card item list]","[/card item list]\n[unknown]\n1",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+
+    private static Task RollGhentPool()
+    {
+        string source=Source.Replace("[base drop ratio]\n143","[base drop ratio]\n1000000",StringComparison.Ordinal);
+        var templates=new[]{
+            new LocalItemTemplate(100,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,new('A',64))
+                {MonsterCard=true,WeaponQualification=LocalWeaponQualification.None},
+            new LocalItemTemplate(101,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,new('B',64))
+                {MonsterCard=true,WeaponQualification=LocalWeaponQualification.None},
+            new LocalItemTemplate(200,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,new('D',64))
+                {MonsterCard=true,WeaponQualification=LocalWeaponQualification.None},
+            new LocalItemTemplate(201,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,new('E',64))
+                {MonsterCard=true,WeaponQualification=LocalWeaponQualification.None}
+        };
+        var catalog=LocalAreaMonsterCardGroupingCatalog.Parse(source,templates);
+        var room=new LocalDungeonRoom(0,0,100,[new(1,5,0)]);
+        var definition=new LocalDungeonDefinition(100000002,1,0,0,0,room)
+            {Rooms=[room],ResourceHash=new('C',64)};
+        var run=new LocalDungeonState(Guid.Parse("12345678-1234-5678-90ab-1234567890ab"),1,1,
+            LocalDungeonPhase.Ready,183,[],definition,7)
+            {RunId=Guid.Parse("87654321-4321-8765-4321-abcdefabcdef"),Room=room,ActorFirst=402};
+        var reward=catalog.Roll(run,402,room.Monsters[0]);
+        Check.Equal(1,reward.Length);
+        Check.True(reward[0].Template is {MonsterCard:true,TemplateId:100 or 101});
+        Check.Equal(1U,reward[0].StackCount);
         return Task.CompletedTask;
     }
 
