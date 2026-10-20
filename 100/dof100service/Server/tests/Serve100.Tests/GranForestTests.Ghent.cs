@@ -22,13 +22,19 @@ internal static partial class GranForestTests
         foreach(uint id in LocalFarmingDungeonRules.ChallengeIds)
             await FarmingEntryLoop(id,LocalFarmingDungeonRules.Gate(id),id==100000214?(ushort)12121:(ushort)12143,100,[4,4],true);
     }
+    private static async Task FarmingChallengeLowFameSelector()
+    {
+        foreach(uint id in LocalFarmingDungeonRules.ChallengeIds)
+            await FarmingEntryLoop(id,LocalFarmingDungeonRules.Gate(id),id==100000214?(ushort)12121:(ushort)12143,100,[4,4],true,9884,true);
+    }
     private static async Task LosChestFarmingEntryLoops()
     {
         await FarmingEntryLoop(100000176,184,12143,98,[1,2]);
         foreach(uint dungeon in new uint[]{100000178,100000179,100000180,100000181})
             await FarmingEntryLoop(dungeon,184,12143,100,[2,3]);
     }
-    private static async Task FarmingEntryLoop(uint dungeonId,int gate,ushort requiredQuest,byte minimumLevel,byte[] difficulties,bool challenge=false)
+    private static async Task FarmingEntryLoop(uint dungeonId,int gate,ushort requiredQuest,byte minimumLevel,byte[] difficulties,
+        bool challenge=false,long? fameOverride=null,bool selectorOnly=false)
     {
         const string world="[dungeon]\n100000002 [is clear quest] 12121\n[/dungeon]\n";
         const string guide="[dungeon info]\n[dungeon index]\n100000002\n[difficulty]\n0\n[necessary questindex]\n12121\n[fatigue]\n8\n[/dungeon info]\n"
@@ -65,7 +71,7 @@ internal static partial class GranForestTests
             {
                 Stats=preparedCharacter.Stats with
                 {
-                    Values=preparedCharacter.Stats.Values.SetItem("fame",10000)
+                    Values=preparedCharacter.Stats.Values.SetItem("fame",fameOverride??10000)
                 }
             };
             using(var write=await f.Store.PrepareGameplayChangeAsync(seeded,assets,preparedCharacter,assets,default))
@@ -92,6 +98,13 @@ internal static partial class GranForestTests
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(5),stage);
             BinaryPrimitives.WriteUInt32LittleEndian(body,dungeonId);
             var before=f.Account;ushort fatigue=before.Selected!.Gameplay.Progression.Fatigue;
+            if(selectorOnly)
+            {
+                await LocalEntryTests.Send(socket,16,body,81);
+                Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,81)).Body);
+                Check.Equal(before,f.Account);Check.True(f.Owner.Snapshot.Get<LocalDungeonActorSpace>() is null);
+                return;
+            }
             if(challenge)
             {
                 byte[] invalidStage=body.ToArray();BinaryPrimitives.WriteUInt16LittleEndian(invalidStage.AsSpan(5),3);
