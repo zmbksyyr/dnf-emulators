@@ -43,6 +43,11 @@ internal static partial class MainlineDungeonResourceTests
                 byte[] body=new byte[21];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(body,id);
                 body[4]=4;body[5]=(byte)stage;body[9]=255;body[10]=255;
                 Check.True(LocalDungeonPackets.SupportedOptions(RequestParser.Enter(body)));
+                // Actual native challenge entry carries Field7=6; it must
+                // remain accepted while ordinary mode keeps the zero marker.
+                body[7]=6;
+                Check.True(LocalDungeonPackets.SupportedOptions(RequestParser.Enter(body)));
+                body[7]=0;
             }
             foreach(byte difficulty in new byte[]{0,1,2,3,255})
                 Check.True(catalog.GetForCharacter(gate,id,character,0,[],difficulty,0,1) is null);

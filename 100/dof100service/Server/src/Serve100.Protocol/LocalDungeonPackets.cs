@@ -40,8 +40,15 @@ public static class LocalDungeonPackets
         && request.Difficulty==0 && request.Field5==0 && request.Field7==0 && request.Field8==0
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
         && request.Flag==0 && request.NativeExtension is null or 0;
-    public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&request.Field5<=5
-        &&NormalOptions(request with {Difficulty=0,Field5=0});
+    public static bool SupportedOptions(EnterDungeonRequest request)
+    {
+        if(request.Difficulty>4||request.Field5>5)return false;
+        // The native challenge selector keeps the ordinary option fields but
+        // sets Field7=6. It is a mode marker, not an unsupported extension;
+        // every other nonzero field remains rejected by NormalOptions.
+        if(request.Field7!=0&&!(request.Difficulty==4&&request.Field7==6))return false;
+        return NormalOptions(request with {Difficulty=0,Field5=0,Field7=0});
+    }
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
     public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
