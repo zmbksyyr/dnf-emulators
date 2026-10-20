@@ -83,13 +83,13 @@ internal static partial class GranForestTests
             var selectorPermissions=await LocalEntryTests.ReadExpected(socket,0,5,80);
             if(challenge)
             {
-                // A low-fame challenge remains on the native PVF quest
-                // visibility path.  The zero permission byte must not grant
-                // entry; C16 remains the authoritative server rejection path.
+                // The low-fame challenge remains native-selectable so the
+                // client can run its PVF anti-evil/fame check. The permission
+                // bit does not grant entry; C16 remains authoritative.
                 var expected=new byte[7];
                 BinaryPrimitives.WriteUInt16LittleEndian(expected,(ushort)1);
                 BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(2),dungeonId);
-                expected[6]=0;
+                expected[6]=1;
                 Check.Bytes(expected,selectorPermissions.Body);
             }
             await LocalEntryTests.ReadExpected(socket,0,27,80);
