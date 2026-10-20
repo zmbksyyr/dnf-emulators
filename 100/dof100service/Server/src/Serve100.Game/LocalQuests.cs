@@ -42,6 +42,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
     public bool FateIntroduction {get;init;}
+    public bool LegacyUpperAwakening {get;init;}
     public uint GoldAward {get;init;}
     public ushort TpAward {get;init;}
 }
@@ -101,7 +102,12 @@ public static class LocalQuestsRules
             || q.Grow>=0&&q.Grow!=(c.Gameplay.Progression.GrowType&15))return "Quest level or character branch does not match";
         if(LocalQuestAdvancement.AcceptanceIssue(c,q) is {} advancement)return advancement;
         if(!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c)) || q.NonTargets.Any(t=>t.Matches(c)))return "Quest target character does not match";
-        if(!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
+        // The exact archived upper-stage resource survives after6410..6412
+        // were removed. Reopen only that ordinary objective; never fabricate
+        // predecessor completion, reward, or a completed map.
+        bool retiredUpper=q.LegacyUpperAwakening&&q.Id==6413
+            &&catalog.Get(6410) is null&&catalog.Get(6411) is null&&catalog.Get(6412) is null;
+        if(!retiredUpper&&!q.Required.IsEmpty&&!q.Required.Any(group=>group.All(id=>catalog.Get(id) is not null&&state.Cleared.GetValueOrDefault(id)!=0)))return "Quest prerequisite is not cleared";
         if(q.Answers.Any(a=>state.Cleared.GetValueOrDefault(a.Quest)!=a.Answer+1))return "Quest answer branch does not match";
         if(q.Collisions.Any(id=>state.Cleared.GetValueOrDefault(id)!=0 || state.Active.ContainsKey(id)))return "Quest collision is active or cleared";
         if(q.Parent!=0)
