@@ -14,6 +14,7 @@ public static class LocalSkillsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,29),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,28),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,260),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,439),new CommandLocksHandler());
     }
     private sealed class CommandLocksHandler : IFrameHandler
@@ -62,7 +63,9 @@ public static class LocalSkillsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             SessionCommand command;byte tree=0,source=0,destination=0,resetAction=0;
-            if(packet.Opcode==29)
+            if(packet.Opcode==260)
+            {var dto=LocalSkillStylePackets.ReadSwitch(packet.Body);command=new LocalSkillStyleSwitchCommand(dto.Current);}
+            else if(packet.Opcode==29)
             {var dto=LocalSkillsPackets.ReadTraining(packet.Body);command=new LocalSkillTrainCommand(new(dto.Tree,dto.Mode,dto.Entries.Select(r=>new LocalSkillTrainingEntry(r.Id,r.Levels,r.Refund)).ToImmutableArray()));}
             else if(packet.Opcode==483)
             {var dto=LocalSkillsPackets.ReadReset(packet.Body);tree=dto.Tree;resetAction=dto.Action;command=new LocalSkillResetCommand(tree,resetAction);}
@@ -72,6 +75,16 @@ public static class LocalSkillsModule
             var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill executor returned an unexpected result");
             await context.RecordResultAsync("LocalSkills"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new {outcome.Reason,outcome.Error,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            if(packet.Opcode==260)
+            {
+                bool switched=outcome.Result==LocalGameplayStatus.SkillStyleSwitched;
+                // Publish complete committed pages before ACK activates the target pointers.
+                if(switched)await ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,260,packet.Sequence,
+                    switched?LocalSkillStylePackets.Accepted(LocalSkillStyles.NativeIndex(outcome.Account.Selected!.Gameplay))
+                        :LocalSkillsPackets.Rejected(outcome.Error)),token);
+                return new("LocalSkills"+outcome.Result,outcome.Reason);
+            }
             if(packet.Opcode==483 && outcome.Account.Selected is {Gameplay.Initialized:true} resetCharacter)
             {
                 // The native ACK arms the UI's PVF auto-allocation and subsequent
@@ -124,7 +137,10 @@ public static class LocalSkillsModule
             character=character with {Gameplay=training.Profile};
         return context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,19,sequence,SkillsBody(character)),token);
     }
-    public static byte[] SkillsBody(LocalCharacter character)=>LocalSkillsPackets.Skills(character.Gameplay.Progression.Sp,
-        character.Gameplay.Progression.Tp,Rows(character.Gameplay.Skills));
+    public static byte[] SkillsBody(LocalCharacter character)
+    {
+        var a=LocalSkillStyles.Page(character.Gameplay,0);var b=LocalSkillStyles.Page(character.Gameplay,1);
+        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills),b.Sp,b.Tp,Rows(b.Skills));
+    }
     private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows)=>rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level)).ToArray();
 }
