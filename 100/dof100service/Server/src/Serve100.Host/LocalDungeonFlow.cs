@@ -29,7 +29,14 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
-                await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
+                // Keep challenge rows visible so the native selector can
+                // evaluate its PVF fame rule.  A below-threshold row must
+                // carry the native permission bit 0; sending 1 makes the
+                // client treat it as enterable and leaves only the generic
+                // C16 rejection path.
+                await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions,
+                    id=>!LocalFarmingDungeonRules.Challenge(id)
+                        ||LocalFarmingDungeonRules.ChallengeFameEligible(selected)));
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;

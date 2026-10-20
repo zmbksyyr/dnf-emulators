@@ -86,7 +86,14 @@ public static class LocalDungeonPackets
     public static byte[] DeathRejected(uint actor)=>new PacketWriter(3).U8(0).U16(actor<ushort.MaxValue?(ushort)actor:ushort.MaxValue).Bytes();
     public static byte[] DeathNotice(ushort actor)=>new PacketWriter(8).U16(actor).U16(0).Raw([0,0,255,0]).Bytes();
     public static byte[] Permissions(IReadOnlyList<uint> ids)
-    {if(ids.Count>ushort.MaxValue)throw new ProtocolException("Too many dungeon permissions");var w=new PacketWriter(2+ids.Count*5).U16((ushort)ids.Count);foreach(uint id in ids)w.U32(id).U8(1);return w.Bytes();}
+        =>Permissions(ids,static _=>true);
+    public static byte[] Permissions(IReadOnlyList<uint> ids,Func<uint,bool> allowed)
+    {
+        if(ids.Count>ushort.MaxValue)throw new ProtocolException("Too many dungeon permissions");
+        var w=new PacketWriter(2+ids.Count*5).U16((ushort)ids.Count);
+        foreach(uint id in ids)w.U32(id).U8(allowed(id)?(byte)1:(byte)0);
+        return w.Bytes();
+    }
     public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
         .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(255).U8(255).U8(0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();

@@ -99,6 +99,8 @@ internal static partial class GranForestTests
         Check.Equal((ushort)403,BinaryPrimitives.ReadUInt16LittleEndian(map.AsSpan(46)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(map.AsSpan(48)));
         Check.Equal((byte)3,map[53]);Check.Bytes([0,0,0,255],map[61..]);
         Check.Bytes([1,3,7,0],LocalDungeonPackets.EntryAccepted(7));Check.Bytes([0,4,0,0],LocalDungeonPackets.EntryRejected());
+        Check.Bytes(Convert.FromHexString("0100D6E1F50501"),LocalDungeonPackets.Permissions([100000214]));
+        Check.Bytes(Convert.FromHexString("0100D6E1F50500"),LocalDungeonPackets.Permissions([100000214],static _=>false));
         Check.Bytes([0,22,0,0],LocalDungeonPackets.EntryFatigueRejected());
         Check.Equal(91,LocalDungeonPackets.Loaded(1,0).Length);
         Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(EntryBody())));
