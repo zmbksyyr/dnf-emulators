@@ -87,8 +87,8 @@ public static class LocalCommerceModule
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
-                if(opcode is 18 or 22)
-                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(opcode,outcome)));
+                if(command is LocalInventoryDiscardCommand or LocalSellCommand)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(InventoryFailure(command,outcome)));
                 return new("LocalCommerce"+outcome.Result,outcome.Reason);}
             var assets=outcome.Assets??throw new ProtocolException("Commerce result omitted its committed assets");
             switch(command)
@@ -205,9 +205,13 @@ public static class LocalCommerceModule
             }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);
         }
-        private static string InventoryFailure(ushort opcode,LocalCommerceOutcome outcome)
+        private static string InventoryFailure(LocalCommerceCommand command,LocalCommerceOutcome outcome)
         {
-            string action=opcode==22?"出售":"丢弃";
+            string action=command switch
+            {
+                LocalSellCommand=>"出售",LocalInventoryDiscardCommand=>"丢弃",
+                _=>throw new InvalidOperationException("Unsupported inventory failure command")
+            };
             string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"物品保存失败，请稍后重试。":outcome.Reason switch
             {
                 "Carried gold would exceed the prepared level limit"=>"角色携带金币已达到上限，请先存入金库或减少携带金币。",
