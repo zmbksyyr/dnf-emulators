@@ -111,6 +111,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             >=2520000 and <=2520004=>"`[C socket]`",>=2530000 and <=2530004=>"`[D socket]`",_=>null};
         bool emblem=emblemTarget is not null;
         bool questWeapon=LocalPvfQuestRewardWeapons.Validate(id,equipment,definition);
+        bool monsterCard=!equipment&&MonsterCard(definition);
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
             if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
                 && !(questWeapon && tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase))
@@ -179,7 +180,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         {
             string type=CommerceResourceTexts.Section(definition,"stackable type").Trim();
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|8|10)$");if(!match.Success)throw new InvalidDataException("Stackable type grammar unsupported");
-            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && awakeningMaterialGroup is null &&
+            if(match.Groups[2].Value=="1" && !elementCrystal && !craftMaterial && !oculusCard && !monsterCard && awakeningMaterialGroup is null &&
                 !(match.Groups[1].Value.Equals("waste",StringComparison.OrdinalIgnoreCase)&&BasicRecoveryPotion(definition)))
                 throw new InvalidDataException("Stackable subtype requires a verified ordinary material template");
             if(sharedMaterial && (!match.Groups[1].Value.Equals("material",StringComparison.OrdinalIgnoreCase)
@@ -203,15 +204,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         }
         var qualification=ParseQualification(definition,kind,tokens);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
-            {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification};
-        if(oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
+            {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification,MonsterCard=monsterCard};
+        if(monsterCard||oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
         {
             string trade=CommerceResourceTexts.Section(definition,"trade limit").Trim();
             if(trade.Length!=0)
             {
                 if(!Regex.IsMatch(trade,@"^1\s+`\[account\]`$")
                     || CommerceResourceTexts.Section(definition,"attach type").Trim() is not ("" or "`[free]`"))
-                    throw new InvalidDataException("Enchant bead trade policy requires its existing verified fresh-instance shape");
+                    throw new InvalidDataException(monsterCard?"Monster card trade policy requires its native account-bound shape":"Enchant bead trade policy requires its existing verified fresh-instance shape");
                 template=template with {PvfGiftItem=true,AccountAfterFirstTrade=true};
             }
         }
@@ -221,6 +222,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     // bag and fresh-instance first-trade policy. Card use/upgrading is a separate
     // owner; this does not turn cards into directly usable enchant beads.
     internal static bool IsOculusMonsterCard(uint id)=>OculusMonsterCardIndex(id)!=0;
+    internal static bool IsMonsterCard(string definition)=>MonsterCard(definition);
+    private static bool MonsterCard(string definition)
+        =>CommerceResourceTexts.Section(definition,"item category").Trim()=="`monster card`"
+            &&CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[material expert job]` 1"
+            &&CommerceResourceTexts.Section(definition,"sub type").Trim()=="1"
+            &&CommerceResourceTexts.Section(definition,"attach type").Trim().Length==0;
     private static uint OculusMonsterCardIndex(uint id)=>id switch {10312955=>526,10312957=>527,10312959=>528,
         10312985=>530,10312987=>529,10312989=>532,10312991=>531,10312993=>533,10312995=>534,_=>0};
     private static bool OculusMonsterCard(uint id,string definition,uint minimum,ushort jobs)

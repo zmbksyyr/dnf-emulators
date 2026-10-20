@@ -34,6 +34,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         ImmutableArray<byte> Levels,int Candidates,int Unsupported)
     {
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
+        internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
+        internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
     }
     public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
     {_resources=resources;_items=items;}
@@ -43,6 +45,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
     public int FarmingBossTemplateCount=>Current.FarmingBosses?.TemplateCount??0;
+    public int AreaMonsterCardGroupCount=>Current.AreaMonsterCards?.GroupCount??0;
+    public int AreaMonsterCardItemCount=>Current.AreaMonsterCards?.ItemCount??0;
+    public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
+    public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
@@ -87,6 +93,26 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                 var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
                 snapshot=WithFarming(snapshot,bosses);
             }
+            LocalAreaMonsterCardGroupingCatalog? areaCards=null;
+            try
+            {
+                areaCards=LocalAreaMonsterCardGroupingCatalog.Prepare(_resources,_items);
+                snapshot=WithAreaMonsterCards(snapshot,areaCards);
+            }
+            catch(FileNotFoundException)
+            {
+                // Older synthetic fixtures predate the world/dungeon card grouping table.
+            }
+            try
+            {
+                snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items,
+                    areaCards?.ItemIds));
+            }
+            catch(FileNotFoundException)
+            {
+                // Synthetic resource fixtures predating the global card table
+                // remain valid; a production PVF must provide the file.
+            }
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -99,6 +125,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 
     private static Snapshot WithFarming(Snapshot snapshot,LocalFarmingBossDropCatalog? bosses)=>bosses is null?snapshot:
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
+    private static Snapshot WithAreaMonsterCards(Snapshot snapshot,LocalAreaMonsterCardGroupingCatalog cards)=>snapshot with
+        {AreaMonsterCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
+    private static Snapshot WithIndependentCards(Snapshot snapshot,LocalIndependentCardDropCatalog cards)=>snapshot with
+        {IndependentCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
 
     public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash)
     {
@@ -242,6 +272,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
+        if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
         return Current.FarmingBosses is {} bosses?ordinary.AddRange(bosses.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
