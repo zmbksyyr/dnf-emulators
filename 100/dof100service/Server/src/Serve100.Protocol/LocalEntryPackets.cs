@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace Serve100.Protocol;
 
@@ -46,6 +46,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public LocalNameTagView? NameTag { get; init; }
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public byte EquipmentSlotMask { get; init; }
+    public bool RenamePending {get;init;}
+    public bool PurchasedRename {get;init;}
 }
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
@@ -323,7 +325,9 @@ public static class LocalEntryPackets
         {
             var character=characters[index];Validate(character);
             if(!ids.Add(character.Id))throw new ProtocolException("Roster contains a duplicate character identity");
-            String(writer.U16((ushort)index),character.Name).Raw(new byte[2]).U8(character.Job)
+            if(character.PurchasedRename&&!character.RenamePending)throw new ProtocolException("Purchased rename projection requires pending entitlement");
+            String(writer.U16((ushort)index),character.Name).U8(character.RenamePending?(byte)1:(byte)0)
+                .U8(character.PurchasedRename?(byte)1:(byte)0).U8(character.Job)
                 .U8(character.GrowType).U8(character.Level).Raw(new byte[2]);
             var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
             foreach(var row in worn)writer.Raw(LocalEquipmentPackets.Summary(row));

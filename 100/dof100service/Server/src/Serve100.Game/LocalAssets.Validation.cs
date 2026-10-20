@@ -12,6 +12,7 @@ public static partial class LocalAssetsRules
             freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
         var previous=account.Selected!;
+        LocalCharacterRenameRules.RequireUnchanged(previous,character);
         if(before.Premium!=next.Premium)throw new InvalidDataException("Activity state changes require their dedicated proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
         LocalSkillBuilds.Validate(character.Gameplay);

@@ -103,6 +103,8 @@ public interface ILocalEntryStore
 {
     Task InitializeLocalEntryAsync(CancellationToken token);
     Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token);
+    Task<bool> IsLocalNameAvailableAsync(LocalAccountSnapshot expected,string name,CancellationToken token)
+        =>Task.FromResult(!expected.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(name)));
     ValueTask<IPreparedLocalEntryWrite> PrepareLoginAsync(Guid owner,CancellationToken token);
     ValueTask<IPreparedLocalEntryWrite> PrepareCreateAsync(LocalAccountSnapshot expected,string name,
         LocalCharacterTemplate template,uint created,CancellationToken token);
@@ -208,7 +210,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalNameCheckCommand check:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(check.Name))return Result(LocalEntryStatus.Invalid);
-                    return Result(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(check.Name))?LocalEntryStatus.NameTaken:LocalEntryStatus.NameAvailable);
+                    return Result(await store.IsLocalNameAvailableAsync(current,check.Name,token)?LocalEntryStatus.NameAvailable:LocalEntryStatus.NameTaken);
                 case LocalListCommand:
                     if(!LocalEntryRules.CanManageRoster(before))return Result(LocalEntryStatus.InvalidPhase);
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.CharacterList,Selected=null},false,token),before,LocalEntryStatus.List,channel:channel with {Ready=false,Position=null});
@@ -227,6 +229,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     var displayed=before.Characters[select.DisplayIndex];
                     var selected=current.Characters.FirstOrDefault(c=>c.Id==displayed.Id);
                     if(selected==null || selected.Revision!=displayed.Revision)return Result(LocalEntryStatus.LeaseLost);
+                    if(LocalCharacterRenameRules.State(selected).Pending)return Result(LocalEntryStatus.InvalidPhase);
                     if(duel && selected.Level<LocalDuelEntryRules.MinimumLevel)return Result(LocalEntryStatus.Invalid);
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
