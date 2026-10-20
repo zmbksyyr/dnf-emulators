@@ -73,7 +73,21 @@ internal static partial class GranForestTests
             ushort id=seeded.Selected!.Id;await f.Store.ReleaseOwnerAsync(seeded.OwnerGuid,default);
             using var socket=await f.Open();await LocalEntryTests.List(socket);await Ready(socket,3);
             await LocalEntryTests.Send(socket,15,new byte[4],80);await LocalEntryTests.ReadExpected(socket,1,15,80);
-            foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,80);
+            await LocalEntryTests.ReadExpected(socket,0,36,80);
+            var selectorPermissions=await LocalEntryTests.ReadExpected(socket,0,5,80);
+            if(challenge)
+            {
+                // A low-fame challenge remains native-selectable.  The client
+                // needs permission=1 to run its PVF anti-evil check and render
+                // the native warning; C16 remains the authoritative server
+                // rejection path below.
+                var expected=new byte[7];
+                BinaryPrimitives.WriteUInt16LittleEndian(expected,(ushort)1);
+                BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(2),dungeonId);
+                expected[6]=1;
+                Check.Bytes(expected,selectorPermissions.Body);
+            }
+            await LocalEntryTests.ReadExpected(socket,0,27,80);
             byte[] body=Convert.FromHexString("02E1F5050100000000FFFF00000000000000000000");body[4]=difficulty;
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(5),stage);
             BinaryPrimitives.WriteUInt32LittleEndian(body,dungeonId);
