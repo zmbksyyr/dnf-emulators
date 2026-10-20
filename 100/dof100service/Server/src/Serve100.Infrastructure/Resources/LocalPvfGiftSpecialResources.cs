@@ -20,7 +20,7 @@ public static class LocalPvfGiftSpecialResources
         var abilities=ImmutableDictionary<byte,ushort>.Empty;string petName="";
         if(template.Kind==LocalSpecialItemKind.Avatar)
         {
-            template=AvatarModel(template,definition,model,ref period);
+            template=AvatarModel(template,definition,model,ref period,gmDirect);
             abilities=LocalCashAvatarCatalog.ParseSelectedAbilities(definition,cases??ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty,gmDirect);
         }
         else
@@ -38,7 +38,7 @@ public static class LocalPvfGiftSpecialResources
             _=>throw new InvalidDataException("Gift special attachment requires its verified native mapping")});
         return new(template,abilities,model,period,attachment){InitialPetName=petName};
     }
-    private static LocalSpecialTemplate AvatarModel(LocalSpecialTemplate template,string definition,uint model,ref long resourcePeriod)
+    private static LocalSpecialTemplate AvatarModel(LocalSpecialTemplate template,string definition,uint model,ref long resourcePeriod,bool gmDirect)
     {
         if(model==0)throw new InvalidDataException("Gift avatar needs an explicit resource creation model");
         string models=CommerceResourceTexts.Block(definition,"avatar type select");
@@ -51,7 +51,9 @@ public static class LocalPvfGiftSpecialResources
         {
             var selected=rows[checked((int)model)-1];
             foreach(int field in new[]{2,3,5,6})
-                if(selected.Groups[field].Value!="0")throw new InvalidDataException("Gift avatar creation model flags are unsupported");
+                // Direct GM creation does not purchase the declared gold-priced model.
+                // Its period and socket columns remain subject to the complete factory.
+                if(selected.Groups[field].Value!="0"&&!(gmDirect&&field==2))throw new InvalidDataException("Gift avatar creation model flags are unsupported");
             if(!long.TryParse(selected.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out long selectedPeriod) || selectedPeriod>int.MaxValue)
                 throw new InvalidDataException("Gift avatar creation period is invalid");
             if(selectedPeriod!=0)

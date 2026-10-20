@@ -18,7 +18,7 @@ internal static partial class LocalGmHostTests
         using var socket=await h.Connect();ushort sequence=110;bool hasFood=false;
         foreach(var (id,count,special) in new (uint,uint,bool)[]{(490701707,111,false),(607,2,false),(3600,1,false),
             (10600191,2,false),(90000,2,false),(2050,2,false),(26001,1,false),(33900,1,false),(24,7,false),
-            (106530427,1,true),(412580025,1,true),(53180,1,true),(100330962,1,true),(400960001,1,true)})
+            (106530427,1,true),(412580025,1,true),(53180,1,true),(100330962,1,true),(400960001,1,true),(39113,1,true)})
         {
             await Send(socket,$"//item {id} {count}",sequence);
             await h.Dispatched(sequence);
@@ -39,6 +39,11 @@ internal static partial class LocalGmHostTests
             Check.True(details.All(row=>row.InstanceId!=Guid.Empty&&LocalSpecialAssetsRules.DetailIdentity(row)!=Guid.Empty));
             if(id==106530427)Check.True(details.Single().Attributes.ExpiresAt>DateTimeOffset.UtcNow.AddDays(299).ToUnixTimeSeconds());
             if(id==412580025)Check.Equal((byte)2,details.Single().Template.InitialAvatarSocketCount);
+            if(id==39113)
+            {
+                long? expiry=details.Single().Attributes.ExpiresAt;
+                Check.True(expiry>DateTimeOffset.UtcNow.AddDays(6).ToUnixTimeSeconds()&&expiry<=DateTimeOffset.UtcNow.AddDays(7).ToUnixTimeSeconds());
+            }
             sequence++;
         }
         await NoReply(socket);
