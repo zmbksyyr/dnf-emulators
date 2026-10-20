@@ -7,6 +7,7 @@ internal static partial class GameplayAssetsTests
 {
     private static async Task CargoDragRules()
     {
+        await CargoQuickSlotRules();
         var (_,_,account)=await New("cargo-drag-rules");
         var template=Stack with {FirstBagSlot=65,LastBagSlot=120,StackLimit=10};
         LocalItemAsset Item(byte list,ushort slot,uint count)=>new(Guid.NewGuid(),template,count,list,slot,new(0,0),new byte[119].ToImmutableArray(),[]);

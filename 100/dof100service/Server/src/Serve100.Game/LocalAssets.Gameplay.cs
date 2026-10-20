@@ -57,7 +57,9 @@ public static partial class LocalAssetsRules
             int first=request.DestinationList is 0 or 7?source.Template.FirstBagSlot:0;
             int last=request.DestinationList is 0 or 7?LocalItemRules.BagLastSlot(source.Template,before):(request.DestinationList==2?before.PersonalCargoCapacity:before.AccountCargoCapacity)-1;
             if(last<first)throw new InvalidDataException("Destination container has no capacity");
-            var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList && x.Slot>=first && x.Slot<=last
+            var merge=request.Count>0?rows.Where(x=>x.Location==request.DestinationList
+                && (x.Slot>=first && x.Slot<=last || request.SourceList is 2 or 12 && request.DestinationList==0
+                    && CargoMergeSlot(source.Template,request.DestinationList,x.Slot,first,last))
                 && x.InstanceId!=source.InstanceId && LocalItemRules.Stack(source,x)
                 && (request.SourceList!=request.DestinationList && request.SourceList is 0 or 2 or 12
                     && request.DestinationList is 0 or 2 or 12?x.Count<x.Template.StackLimit:request.Count<=x.Template.StackLimit-x.Count))
