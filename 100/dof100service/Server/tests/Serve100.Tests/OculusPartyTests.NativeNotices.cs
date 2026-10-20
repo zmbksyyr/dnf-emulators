@@ -9,11 +9,11 @@ internal static partial class OculusPartyTests
     {
         foreach(ushort mode in new ushort[]{2,6})
         {
-            await using var f=await Fixture.Create(network:true,nativePartyNotices:true);
+            await using var f=await Fixture.Create(network:true,nativePartyNotices:true,nativeChannelInformation:true);
             var socket=await f.Open();await f.EnterTcp(socket);
             string before=DatabaseImage(f.Database);
             byte[] expected=Convert.FromHexString("01000F2701000000000000000000000000000001000000000500000006020000000000000000000000000000010001000000000000000000000000000000000000000600000000000000");
-            expected[29]=(byte)mode;
+            expected[7]=63;expected[29]=(byte)mode;
             Guid? id=null;
             foreach(ushort sequence in new ushort[]{10,11})
             {

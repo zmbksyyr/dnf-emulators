@@ -30,9 +30,9 @@ internal static class LocalChannelTests
     private static Task Catalog()
     {
         var catalog=LocalChannelCatalog.Parse(Script);
-        Check.True(catalog.Entries.Select(c=>(c.Id,c.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(501,13),(252,8)}));
+        Check.True(catalog.Entries.Select(c=>(c.Id,c.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(251,13),(252,8)}));
         string published=Encoding.UTF8.GetString(catalog.ChannelScript);
-        Check.Equal(Prefix+"[server]\n0\n"+Town.Replace(" 1 "," 22 ",StringComparison.Ordinal)+"\n"+Free+"\n"+RankedPublished+"\n[/server]\n",published);
+        Check.Equal(Prefix+"[server]\n0\n"+Town.Replace(" 1 "," 22 ",StringComparison.Ordinal)+"\n"+Free.Replace("501 `Synthetic free`","251 `#ch.251`",StringComparison.Ordinal)+"\n"+RankedPublished+"\n[/server]\n",published);
         // Independently read the native level columns; the old 50..90 row must
         // reject level100 while the published row admits both supported edges.
         var fields=published.Split('\n').Single(line=>line.StartsWith("252 ",StringComparison.Ordinal))
@@ -67,10 +67,10 @@ internal static class LocalChannelTests
         // capacity/load U32, Fixed16 loopback, actual-port U32. No production builder for the expected bytes.
         byte[] expected=Convert.FromHexString("010000000000000003000000"+
             "2363682e31390000000000000000000000000000f4010000000000003132372e302e302e310000000000000023270000"+
-            "2363682e35303100000000000000000000000000f4010000000000003132372e302e302e310000000000000005290000"+
+            "2363682e32353100000000000000000000000000f4010000000000003132372e302e302e310000000000000005290000"+
             "2363682e32353200000000000000000000000000f4010000000000003132372e302e302e31000000000000000c280000");
         var catalog=LocalChannelCatalog.Parse(Script);
-        Check.Bytes(expected,catalog.Directory(id=>id switch {19=>10019,501=>10501,252=>10252,_=>throw new InvalidOperationException()}));
+        Check.Bytes(expected,catalog.Directory(id=>id switch {19=>10019,251=>10501,252=>10252,_=>throw new InvalidOperationException()}));
         Check.Throws<ProtocolException>(()=>catalog.Directory(_=>0));
         Check.Throws<ProtocolException>(()=>catalog.Directory(_=>65536));
         Check.Throws<ProtocolException>(()=>ChannelDirectoryPackets.Directory([new(19,10019),new(19,10501)]));
@@ -79,11 +79,11 @@ internal static class LocalChannelTests
 
     private static Task EndpointConfiguration()
     {
-        new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0}}.Validate();
+        new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0}}.Validate();
         foreach(var invalid in new[]{
-            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[501]=10019}},
-            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[501]=7001}},
-            new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=10501,[252]=10501}},
+            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[251]=10019}},
+            new ServerOptions{ChannelPort=7001,GamePort=10019,AdditionalGameChannels=new(){[251]=7001}},
+            new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=10501,[252]=10501}},
             new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[19]=0}}})
             Check.Throws<InvalidOperationException>(invalid.Validate);
         return Task.CompletedTask;
@@ -121,13 +121,13 @@ internal static class LocalChannelTests
         using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var lifecycle=new IdentityLifecycle();var sink=new MemorySink();
         var routes=new RouteRegistry([new(new(TransportKind.Game,PacketDirection.ClientToServer,1,37),lifecycle)]);
-        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0,[252]=0}},
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[251]=0,[252]=0}},
             routes,sink,NullLogger.Instance,lifecycle:lifecycle);
         var clients=new List<Socket>();
         try
         {
             await server.StartAsync(timeout.Token);
-            int[] ids=[19,501,252];int[] ports=ids.Select(server.GameChannelPort).ToArray();
+            int[] ids=[19,251,252];int[] ports=ids.Select(server.GameChannelPort).ToArray();
             Check.Equal(server.GamePort,ports[0]);Check.Equal(4,ports.Append(server.ChannelPort).Distinct().Count());Check.True(ports.All(p=>p>0));
             Check.Throws<InvalidOperationException>(()=>server.GameChannelPort(999));
             byte[] directory=LocalChannelCatalog.Parse(Script).Directory(id=>server.GameChannelPort(id));

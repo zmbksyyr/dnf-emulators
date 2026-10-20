@@ -161,7 +161,7 @@ public static class LocalCommerceModule
                     if(outcome.RefreshNameTag)
                     {
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
-                        await Notice(2,LocalEntryPackets.Mode1(actor));await Notice(2,LocalEntryPackets.Mode0(actor));
+                        await Notice(2,LocalActorProjection.Mode1(context,actor));await Notice(2,LocalActorProjection.Mode0(context,actor));
                     }
                     if(outcome.RefreshPets)
                     {
