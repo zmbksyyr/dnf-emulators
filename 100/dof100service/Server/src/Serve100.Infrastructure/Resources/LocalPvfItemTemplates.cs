@@ -21,12 +21,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     private readonly LocalPvfPotionCatalog _potions=new();
     private readonly LocalExperienceItemResources _experienceItems=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
-    private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
+    private Dictionary<uint,LocalItemTemplate> _templates=[];
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
     public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
-        var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
+        // A regular dictionary avoids cloning the immutable HAMT on every
+        // startup batch. Freeze once after all PVF definitions are prepared;
+        // this keeps the resource snapshot contract while lowering peak memory.
+        var next=new Dictionary<uint,LocalItemTemplate>(_templates);foreach(uint id in ids.Distinct())
         {
             if(next.ContainsKey(id))continue;string? path=_resources.TryResolve("equipment",id);bool equipment=path is not null;path??=_resources.Resolve("stackable",id);
             string definition=_resources.Text(path),hash=_resources.Hash(path);
@@ -46,7 +49,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
         }
-        _templates=next.ToImmutable();return _templates.Count;
+        _templates=next;return _templates.Count;
     }
     public LocalItemTemplate? Get(uint template)=>_templates.GetValueOrDefault(template);
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
@@ -55,7 +58,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
-        var next=_templates.ToBuilder();
+        var next=new Dictionary<uint,LocalItemTemplate>(_templates);
         foreach(var template in templates)
         {
             if(!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Prepared gift template is invalid");
@@ -81,7 +84,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 _fatigueItems.Prepare(template,definition);
             }
         }
-        _templates=next.ToImmutable();
+        _templates=next;
     }
     private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
         =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with

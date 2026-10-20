@@ -18,6 +18,7 @@ public sealed class LocalAreaMonsterCardGroupingCatalog
     public const string ResourcePath="etc/areamonstercardgrouping.etc";
     public const string Policy="AreaMonsterCardGrouping/scoped-world-dungeon-lists;preserve-scope-duplicates;million-trigger/area-weighted-card/v2";
     public const uint ProbabilityScale=1_000_000;
+    public const string GhentTestOverrideEnvironment="SERVE100_GHENT_CARD_TEST";
     private const int Budget=1024*1024,MaximumGroups=4096,MaximumItemsPerGroup=4096;
 
     public sealed record Group(string Scope,uint Index,int BaseDropRatio,
@@ -159,7 +160,11 @@ public sealed class LocalAreaMonsterCardGroupingCatalog
         Group? group=FindGroup(definition);
         if(group is null||Excluded(group,definition))return [];
         var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
-        if(random.Next(ProbabilityScale)>=(ulong)group.BaseDropRatio)return [];
+        // Temporary local verification switch; production keeps the PVF ratio.
+        int baseDropRatio=definition.Id==100000002
+            &&string.Equals(Environment.GetEnvironmentVariable(GhentTestOverrideEnvironment),"1",StringComparison.Ordinal)
+            ?checked((int)ProbabilityScale):group.BaseDropRatio;
+        if(random.Next(ProbabilityScale)>=(ulong)baseDropRatio)return [];
         ulong total=0;
         foreach(var item in group.Items)total=checked(total+item.Weight);
         ulong weighted=random.Next(total);

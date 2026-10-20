@@ -30,7 +30,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     private sealed record Window(int Down,int Up);
     private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
         ImmutableDictionary<(byte Level,int Rarity),ImmutableArray<LocalDungeonDropCandidate>> Pools,
-        ImmutableArray<uint> Rarity,ImmutableDictionary<(uint Id,byte Maze),LocalDungeonDefinition> Definitions,
+        ImmutableArray<uint> Rarity,ImmutableArray<LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported)
     {
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
@@ -265,8 +265,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                 room.X,room.Y,room.MapId,room.Gates,MapAliases=room.MapAliases.Order().ToArray(),room.Monsters
             }).ToArray()
         }));
+        // Keep the already frozen definition array instead of materializing a
+        // second large immutable dictionary during host startup. Drop rolls are
+        // sparse and this avoids a native-PVF process memory spike while
+        // preserving the same identity and variant checks below.
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
-            definitions.ToImmutableDictionary(d=>(d.Id,d.MazeIndex)),levels,eligible.Length,eligible.Count(row=>row.Template is null));
+            definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null));
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
@@ -279,8 +283,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var snapshot=Current;
-        if(run.RunId==Guid.Empty || run.Definition is not {} definition
-            || !snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared) || !prepared.MatchesPreparedVariant(definition))
+        if(run.RunId==Guid.Empty || run.Definition is not {} definition)
+            throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
+        var prepared=snapshot.Definitions.FirstOrDefault(row=>row.Id==definition.Id&&row.MazeIndex==definition.MazeIndex);
+        if(prepared is null||!prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
         var room=run.Room??definition.Start;
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
