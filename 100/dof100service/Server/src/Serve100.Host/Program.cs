@@ -305,8 +305,8 @@ public static class Program
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
         routes=LocalBattlePassModule.Routes(routes,()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
-        return LocalInventoryAcquisitionModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
-            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()));
+        return LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
+            services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare));
     }
     private static ICommandExecutor GameplayExecutor(IServiceProvider services,bool delegatedCombat)
     {
@@ -320,7 +320,7 @@ public static class Program
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 services.GetRequiredService<ILocalAwakeningMaterialDropCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
-                oculusEquipment:services.GetRequiredService<ILocalOculusBossEquipmentCatalog>());
+                oculusEquipment:services.GetRequiredService<ILocalOculusBossEquipmentCatalog>(),petGrowth:services.GetRequiredService<LocalCommerceCatalog>().PetGrowth);
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
@@ -347,6 +347,7 @@ public static class Program
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalBattlePassExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor,clientDelegatedCombatEnabled:delegatedCombat);
+        executor=new LocalPetCareExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetCare,executor);
         executor=new LocalFatigueItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalExperienceItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),progression,
@@ -481,6 +482,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
             commerce.PreparePetHatches(existingIds);
+            commerce.PetCare.Prepare();
+            commerce.PetGrowth.Prepare();
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
             int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates));
             if(ghentSpecial is not null)

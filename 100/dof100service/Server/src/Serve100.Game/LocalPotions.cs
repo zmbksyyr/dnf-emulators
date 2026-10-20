@@ -71,6 +71,7 @@ public sealed record LocalPotionOutcome(LocalPotionStatus Result,LocalAccountSna
     string? Reason=null,bool Apply=false,LocalPotionReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public bool PetFed {get;init;}
     public LocalDungeonState? SummonRun {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null&&Replay is not null
         ?SummonRun is null?[Account,Assets,Replay]:[Account,Assets,Replay,SummonRun]:[];

@@ -68,6 +68,9 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Skill material consumption requires its dedicated atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+        =>PrepareBattlePassCombatAsync(expected,before,character,next,proof,null,token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,LocalPetGrowthPlan? petGrowth,CancellationToken token)
         =>throw new NotSupportedException("Battle Pass combat progress requires the same death transaction and frozen run proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassMissionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalBattlePassMissionPlan plan,CancellationToken token)
@@ -83,6 +86,11 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("Premium requires its dedicated account transaction");
 
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support verified pet care transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetGrowthAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalPetGrowthPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Pet growth requires its same-death atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
