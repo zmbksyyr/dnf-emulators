@@ -295,6 +295,7 @@ public static class Program
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         routes=LocalFatigueItemModule.Routes(routes);
         routes=LocalAvatarDyeModule.Routes(routes);
+        routes=LocalQualityBoxModule.Routes(routes);
         routes=LocalPetHatchModule.Routes(routes);
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
         if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));
@@ -324,6 +325,7 @@ public static class Program
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
+        executor=new LocalQualityBoxExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().QualityBoxes,executor);
         executor=new LocalSpecialAssetsExecutor(assets,executor);
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor,quests:quests,delegatedCombat:delegatedCombat);
         executor=new LocalDuelTrainingSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),quests,executor,delegatedCombat);
@@ -511,6 +513,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Gift, lottery and crafting acquisition can add items after the
             // merchant/old-inventory pass. Freeze sale values for those items too.
             foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
+            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items);
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
