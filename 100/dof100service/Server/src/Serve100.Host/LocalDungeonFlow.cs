@@ -29,11 +29,11 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
-                // Keep the PVF challenge row visible through the native
-                // quest-visibility fallback when fame is insufficient. The
-                // client then runs its own PVF anti-evil check on click and
-                // can render the native 9885 warning. C16 remains the
-                // authoritative server rejection path below.
+                // Keep the PVF challenge row on the native selector path when
+                // fame is insufficient. If the paired client has loaded the
+                // challenge row, its own anti-evil check may render the native
+                // 9885 warning; S2C5 is not a standalone popup command.
+                // C16 remains the authoritative server rejection path below.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions,
                     id=>!LocalFarmingDungeonRules.Challenge(id)
                         ||LocalFarmingDungeonRules.ChallengeFameEligible(selected)));
