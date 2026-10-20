@@ -48,6 +48,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public string Status=>Result.ToString();
     public bool RefreshPets { get; init; }
     public bool RefreshPersonalCargo { get; init; }
+    public bool CargoStageGiftApplied { get; init; }
     public bool RefreshAccountCargo { get; init; }
     public bool RefreshAvatarCapacity { get; init; }
     public bool RefreshNameTag { get; init; }
