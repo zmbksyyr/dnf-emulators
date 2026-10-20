@@ -13,6 +13,7 @@ internal static partial class LocalGameplayRulesTests
         +"[stackable type]\n`[material]` 1\n[item group name]\n`"+(id==3150?"mineral stuff":"stuff etc")+"`\n";
     private static IEnumerable<(string,Func<Task>)> QuestMaterialCases()
     {
+        yield return("Quest timed rewards freeze complete expiry and sealed cores with SQL rollback and reconnect replay",TimedQuestRewards);
         yield return("Queen Maya parent3249 projects ready and jointly claims letter with SQL rollback and reconnect replay",()=>QueenHandIn(false));
         yield return("Queen Maya parent3249 also accepts an already claimed terminal without charging the letter again",()=>QueenHandIn(true));
         yield return("Quest hand-in materials pinned steel and hardener ordinary cores reject mismatched and unknown templates",QuestMaterialShapes);
@@ -20,6 +21,7 @@ internal static partial class LocalGameplayRulesTests
     }
     public static IEnumerable<(string,Func<Task>)> QuestMaterialFullCases()
     {
+        yield return("Wisdom product quest8722 actual PVF thirty-day box claim preserves expiry rollback and reconnect replay",WisdomProductQuest);
         yield return("Queen Maya actual PVF3249 child3609 and letter hand-in3610 match the supported town chain",QueenHandInResources);
         yield return("Quest hand-in materials actual PVF awakening dependencies preheat steel and hardener without enabling production",QuestMaterialResources);
     }

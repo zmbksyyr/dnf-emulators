@@ -741,7 +741,8 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,
+    Func<DateTimeOffset>? clock=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -877,6 +878,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 }
                 var claims=new List<(LocalQuestDefinition Quest,ImmutableArray<LocalAssetGrant> Grants,uint Award)>();
                 ImmutableArray<LocalQuestDefinition> objectives=terminal is null?[q]:[terminal,q];
+                var rewardTime=clock?.Invoke()??DateTimeOffset.UtcNow;
                 foreach(var claimed in objectives)
                 {
                     if((claimed.AdvancementChain!=0||claimed.AwakeningAward is not null)
@@ -888,7 +890,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
                         uint quality=template.Kind==LocalItemKind.Stackable?0:1+(BitConverter.ToUInt32(hash)%999_999_997);
-                        grants.Add(new(template,reward.Count,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]));
+                        grants.Add(LocalGiftBoxRules.Grant(template,reward.Count,rewardTime,quality) with {Detail=[]});
                     }
                     var beforeQuest=character.Gameplay;
                     ulong previous=character.Gameplay.Progression.Experience;byte level=character.Level;
