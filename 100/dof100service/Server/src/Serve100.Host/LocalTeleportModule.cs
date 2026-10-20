@@ -1,0 +1,33 @@
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalTeleportModule
+{
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
+    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,LocalTeleportPackets.Opcode),new Handler());}
+    private sealed class Handler:IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var use=LocalTeleportPackets.Read(packet.Body);
+            var effect=await context.Session.SubmitAsync(new LocalTeleportCommand(packet.Sequence,use.Slot,use.TemplateId,use.List,use.Town,use.Area,use.X,use.Y),token);
+            var outcome=effect.Outcome as LocalTeleportOutcome??throw new ProtocolException("Teleport owner omitted its result");
+            if(outcome.Result==LocalTeleportStatus.LeaseLost)throw new ProtocolException("Teleport account lease lost");
+            bool success=outcome.Result is LocalTeleportStatus.Used or LocalTeleportStatus.Replay;
+            var packets=new List<(byte Class,ushort Opcode,byte[] Body)>
+                {(1,237,success?LocalTeleportPackets.Accepted():LocalTeleportPackets.Rejected())};
+            if(success)
+            {
+                var actor=LocalEntryModule.View(outcome.Account.Selected!);
+                packets.Add((0,23,LocalEntryPackets.Area(actor)));packets.Add((0,24,LocalEntryPackets.Town(actor)));
+            }
+            var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
+            foreach(var frame in frames)await context.SendAsync(frame,token);
+            await context.RecordResultAsync("LocalTeleport"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {use.TemplateId,use.Slot,use.Town,use.Area,outcome.Reason,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            return new("LocalTeleport"+outcome.Result,outcome.Reason);
+        }
+    }
+}
