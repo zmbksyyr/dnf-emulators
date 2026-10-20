@@ -117,7 +117,8 @@ internal static class Level100CapsuleTests
         public Dictionary<uint,LocalLevel100CapsuleDefinition>? Definitions;
         public long Now=1_000_000;
         public LocalLevel100CapsuleReplay? Replay;
-        public LocalLevel100CapsuleCommand Request=>new(65,0,0,Definition.NativeAction,0,0,321);
+        public LocalLevel100CapsuleCommand Request=>new(LocalItemRules.All(F.Assets)
+            .Single(i=>i.Template.TemplateId==LocalLevel100CapsuleRules.TemplateId).Slot,0,0,Definition.NativeAction,0,0,321);
         public ICommandExecutor Executor=>Definitions is {} definitions
             ?new LocalLevel100CapsuleExecutor(Store,id=>definitions.GetValueOrDefault(id),SkillCatalog,ProgressionCatalog,new Towns(),F.Executor(),()=>Now)
             :new LocalLevel100CapsuleExecutor(Store,()=>Definition,SkillCatalog,ProgressionCatalog,new Towns(),F.Executor(),()=>Now);
@@ -189,10 +190,10 @@ internal static class Level100CapsuleTests
             new(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,ushort.MaxValue,Hash){PvfGiftItem=true},193,target,1000,["seria room"])
             {MaximumLevel=(byte)(target-1),CooldownGroup=0};
         var first=await f.Grant(Definition(990001,85));var second=await f.Grant(Definition(990002,95));
-        // Intact gift templates retain the existing container policy: quick slots reject PvfGiftItem.
-        Check.True(!LocalItemQuickSlots.Eligible(first.Template));
-        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(f.F.Account,f.F.Assets,
-            ItemQuickSlotsTests.Move(3,first.Slot,first.Template.TemplateId)));
+        // Acquisition metadata does not prohibit placement in the ordinary quick positions.
+        Check.True(LocalItemQuickSlots.Eligible(first.Template));
+        var quick=LocalAssetsRules.Plan(f.F.Account,f.F.Assets,ItemQuickSlotsTests.Move(8,first.Slot,first.Template.TemplateId)).Next;
+        Check.True(LocalItemRules.Same(first with {Slot=8},LocalItemRules.All(quick).Single(r=>r.InstanceId==first.InstanceId)));
         var use=f.Request with {Slot=first.Slot};await f.Apply(LocalLevel100CapsuleStatus.Used,use);
         Check.Equal((byte)85,f.F.Account.Selected!.Level);Check.Equal(7_056_000_000UL,f.F.Account.Selected.Gameplay.Progression.Experience);
         Check.Equal(1u,LocalItemRules.All(f.F.Assets).Single(i=>i.InstanceId==first.InstanceId).Count);Check.Equal(2u,f.SourceCount);
@@ -216,7 +217,7 @@ internal static class Level100CapsuleTests
         Check.Equal(checked((int)expires),BinaryPrimitives.ReadInt32LittleEndian(timed.Raw119.AsSpan(56,4)));
         Check.True(LocalItemRules.OrdinaryNew(timed));
         facts=guarded.F.Facts();saved=guarded.F.Assets;
-        foreach(var invalid in new[]{timed with {Attributes=timed.Attributes with {ExpiresAt=null}},timed with {Slot=3},timed with {Slot=120}})
+        foreach(var invalid in new[]{timed with {Attributes=timed.Attributes with {ExpiresAt=null}},timed with {Slot=2},timed with {Slot=120}})
         {
             guarded.Store.ReadOverride=LocalItemRules.WithItems(saved,LocalItemRules.All(saved).Select(i=>i.InstanceId==timed.InstanceId?invalid:i))
                 with {BagExpansion=0};
