@@ -241,6 +241,10 @@ internal static class LocalTownResourceTests
     private const string TeachingMap = "[town movable area]\n340 341 100 50 117 2 1045 163 50 100 38 1\n[/town movable area]";
     private const string WarpXui = """
         <ROOT><CONTROL>
+        <CNButton ID="STR:TeleportBtn0" townIndex="NUM:38" areaIndex="NUM:5" requireLevel="NUM:60" clearQuest="NUM:0" townXPos="NUM:530" townYPos="NUM:237" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn1" townIndex="NUM:40" areaIndex="NUM:4" requireLevel="NUM:50" clearQuest="NUM:0" townXPos="NUM:506" townYPos="NUM:268" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
+        <CNButton ID="STR:TeleportBtn5" townIndex="NUM:76" areaIndex="NUM:0" requireLevel="NUM:95" clearQuest="NUM:12121" townXPos="NUM:1040" townYPos="NUM:320" townAreaWidth="NUM:20" townAreaHeight="NUM:20" />
+        <CNButton ID="STR:TeleportBtn7" townIndex="NUM:125" areaIndex="NUM:0" requireLevel="NUM:100" clearQuest="NUM:8717" townXPos="NUM:500" townYPos="NUM:330" townAreaWidth="NUM:200" townAreaHeight="NUM:80" localizeType="STR:chn" />
         <CNButton ID="STR:TeleportBtn3" townIndex="NUM:39" areaIndex="NUM:2" requireLevel="NUM:40" clearQuest="NUM:0" townXPos="NUM:355" townYPos="NUM:204" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn2" townIndex="NUM:39" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:10100" townXPos="NUM:1737" townYPos="NUM:245" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
         <CNButton ID="STR:TeleportBtn4" townIndex="NUM:38" areaIndex="NUM:0" requireLevel="NUM:0" clearQuest="NUM:0" townXPos="NUM:570" townYPos="NUM:172" townAreaWidth="NUM:200" townAreaHeight="NUM:80" />
@@ -355,11 +359,49 @@ internal static class LocalTownResourceTests
         Check.True(!routes.IsRoom(117,1) && !routes.RecordsRoomReturnFrom(117,1));
         Check.True(routes.RecordsRoomReturnFrom(38,0) && routes.RecordsRoomReturnFrom(39,0));
     }
+    private static void AssertAdditionalSeriaWarps(LocalTownRoutes routes)
+    {
+        var source=Point(1,866,228);
+        foreach(var row in new (ushort Town,ushort Area,ushort X,ushort Y,ushort Width,ushort Height,byte Level,ushort Quest,byte Kind)[]
+            {(38,5,530,237,200,80,60,3280,5),(40,4,506,268,200,80,50,3194,5),
+             (76,0,1040,320,20,20,95,12121,6),(125,0,500,330,200,80,100,8717,5)})
+        {
+            var qualified=ConnectionCharacter(row.Level,row.Quest);
+            var first=new LocalTownPoint(row.Town,row.Area,row.X,row.Y,5);
+            Check.True(routes.AllowsSeriaWarp(qualified,source,first,row.Kind));
+            Check.True(routes.AllowsSeriaWarp(qualified,source,first with {X=(ushort)(row.X+row.Width-1),Y=(ushort)(row.Y+row.Height-1)},row.Kind));
+            Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter((byte)(row.Level-1),row.Quest),source,first,row.Kind));
+            Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(row.Level),source,first,row.Kind));
+            Check.True(!routes.AllowsSeriaWarp(qualified,source,first with {X=(ushort)(row.X+row.Width)},row.Kind));
+            Check.True(!routes.AllowsSeriaWarp(qualified,source,first,row.Kind==5?(byte)6:(byte)5));
+            Check.Equal(row.Town==76,routes.AllowsTransition(qualified,source,first));
+        }
+        Check.True(!routes.AllowsSeriaWarp(ConnectionCharacter(100),source,new(133,0,500,330,5),5),
+            "Event368 target133 has no current town resource and is not an ordinary menu grant");
+    }
     private static void AssertActualSeriaWarps(LocalTownRoutes routes)
     {
         // Full catalog uses all declared areas; focused synthetic exclusions
         // in AssertSeriaWarps are not a production whitelist.
         AssertSeriaWarpMenuRules(routes);
+        AssertAdditionalSeriaWarps(routes);
+        var airshipActor=ConnectionCharacter(100,12121);
+        var airship=new LocalTownPoint(76,0,2258,295,5);var airshipRoom=Point(1,450,210);
+        Check.True(routes.AllowsTransition(airshipActor,airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(94,12121),airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(100),airship,airshipRoom));
+        Check.True(!routes.AllowsTransition(airshipActor,airship,airshipRoom with {X=451}));
+        Check.True(routes.RoomEntry(airshipActor with {Town=76,Area=0}) is null);
+        var transportActor=ConnectionCharacter(100,12121,3427,3194,3515,3616,12102,12122,12126,12185,12143,12177,12172,12196,6071,3280);
+        foreach(var destination in new[]{new LocalTownPoint(40,4,460,250,5),new(6,0,2782,230,5),new(11,1,315,215,5),
+            new(6,5,271,247,5),new(80,1,379,258,5),new(80,1,221,188,5),new(38,5,226,323,5),new(78,0,1048,334,5)})
+        {
+            Check.True(routes.AllowsTransition(transportActor,airship,destination),$"Actual transport {destination}");
+            var adjacent=destination with {X=(ushort)(destination.X+1)};
+            Check.Equal(destination.Town==78,routes.AllowsTransition(transportActor,airship,adjacent));
+        }
+        Check.True(!routes.AllowsTransition(transportActor,airship,new(6,3,1668,213,5)),"Dock phase3 no longer selects pre-recovery Gent");
+        Check.True(!routes.AllowsTransition(ConnectionCharacter(95,12121,12102,12122),airship,new(6,5,271,247,5)));
         var actor=ConnectionCharacter(22,3156,10100,8927);
         var source=Point(1,866,228);var wuling=new LocalTownPoint(117,1,898,255,5);
         Check.True(routes.AllowsSeriaWarp(ConnectionCharacter(40,3156),source,new(39,2,499,209,5),5));
@@ -474,7 +516,7 @@ internal static class LocalTownResourceTests
         return Task.CompletedTask;
     }
 
-    private static void AssertConnection(LocalTownRoutes routes, bool sharedRoom = false)
+    private static void AssertConnection(LocalTownRoutes routes, bool sharedRoom = false,int? expectedHendonGate=null)
     {
         var character=ConnectionCharacter(20,3155,3156);
         var outdoor=Point(0,1605,337);var bridge=Point(3,176,154);var hendon=new LocalTownPoint(39,0,300,130,5);
@@ -485,7 +527,7 @@ internal static class LocalTownResourceTests
         }
         Check.True(!routes.IsRoom(39,0) && !routes.IsRoom(39,1));
         Check.Equal(sharedRoom ? Point(1,450,234) : null,routes.RoomEntry(39,20));
-        Check.True(routes.DungeonGate(39,0) is null);Check.True(!routes.AllowsPosition(39,0,20,300,130));
+        Check.Equal(expectedHendonGate,routes.DungeonGate(39,0));Check.True(!routes.AllowsPosition(39,0,20,300,130));
         Check.True(!routes.AllowsTransition(character,outdoor,hendon));
         Check.True(!routes.AllowsTransition(character,hendon,new(39,1,300,130,5)));
         Check.True(!routes.AllowsTransition(character,bridge,new(39,0,32768,130,5)));
@@ -812,7 +854,7 @@ internal static class LocalTownResourceTests
     {
         using var effective = EffectiveConfiguration.Load(Program.Root);
         using var provider = new PvfResourceProvider(effective.PvfPath, effective.ClientProfilePath);
-        var routes = new LocalTownRoutes(provider); Check.Equal(457, routes.Prepare());AssertConnection(routes,sharedRoom:true);
+        var routes = new LocalTownRoutes(provider); Check.Equal(457, routes.Prepare());AssertConnection(routes,sharedRoom:true,expectedHendonGate:102);
         TownRouteCatalogTests.ValidateActualResources(routes).GetAwaiter().GetResult();
         AssertActualSeriaWarps(routes);
         var quests=new LocalQuestCatalog(provider);Check.Equal(2,quests.Prepare([3155,3156]));
@@ -834,7 +876,7 @@ internal static class LocalTownResourceTests
         Check.Equal(new LocalTownPoint(38,1,450,234,5),routes.RoomEntry(38,1));
         Check.Equal(new LocalTownPoint(38, 0, 433, 311, 5), routes.RoomExit(38, 1, 1));
         Check.True(routes.AllowsTransition(Point(0, 519, 247), Point(1, 873, 253), 1));
-        Check.Equal(604, routes.ResourceProbes.Length);
+        Check.Equal(606, routes.ResourceProbes.Length);
         TownEpisodeTests.Actual(routes);
         Check.True(routes.AllowsTransition(Point(0, 104, 227), Point(2, 1085, 249), 1));
         Check.True(routes.AllowsTransition(Point(2, 1085, 249), Point(0, 104, 227), 1));

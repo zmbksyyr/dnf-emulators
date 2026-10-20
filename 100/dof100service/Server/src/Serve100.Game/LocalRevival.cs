@@ -31,6 +31,7 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
 {
     public LocalTownRecovery? Recovery { get; init; }
     public bool CancelledSelector { get; init; }
+    public LocalOculusState? Oculus { get; init; }
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges
     {
@@ -38,7 +39,8 @@ public sealed record LocalRevivalOutcome(LocalRevivalStatus Result,LocalAccountS
         {
             if(!Apply || Assets is null)return [];
             ImmutableArray<IModuleState> changes=Recovery is null?[Account,Assets,Run]:[Account,Assets,Run,Recovery];
-            return CancelledSelector?changes.Add(LocalDungeonSettlementState.Empty):changes;
+            if(CancelledSelector)changes=changes.Add(LocalDungeonSettlementState.Empty);
+            return Oculus is {} party?changes.Add(party):changes;
         }
     }
 }
@@ -115,8 +117,25 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
         }
         if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
-            && context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)==true)
-            return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
+            && context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement && settlement.Current(account,run))
+        {
+            if(command is not LocalPlayerDeathCommand lateDeath)
+                return Result(LocalRevivalStatus.Rejected,"The completed run is already in settlement");
+            if(lateDeath.RelatedActor!=0 && lateDeath.RelatedActor!=account.Selected!.Id)
+                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+            // Native C40 may arrive after C117/C46 when a remaining attack kills
+            // the local player. Preserve the committed clear and card plans;
+            // ignoring this report grants no death, revival or reward fact.
+            // Re-read even a cached snapshot to fence a replaced durable owner.
+            assets=await store.ReadAssetsAsync(account,token);
+            try
+            {
+                var entry=LocalDungeonSettlementRules.ReadEntry(account,assets,run);
+                if(settlement.ResultSent)LocalDungeonSettlementRules.ReadResult(assets,run,entry);
+            }
+            catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
+        }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
             return Result(LocalRevivalStatus.Ignored);
@@ -148,7 +167,12 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};break;
         }
         var nextCharacter=character with {Revision=checked(character.Revision+1),State=status==LocalRevivalStatus.Returned?(byte)0:character.State,
-            Gameplay=character.Gameplay with {Progression=progression}};
+            Gameplay=character.Gameplay with {Progression=progression,
+                // Every currently admitted potion omits cooltime maintenance;
+                // its native default is 0/0/0. N32 state1 invokes maintenance1.
+                // Clear only with the committed revival, never a death report,
+                // refused/replayed revive, or an unproved town/floor event.
+                PotionCooldowns=status==LocalRevivalStatus.Revived?ImmutableDictionary<string,long>.Empty:character.Gameplay.PotionCooldowns}};
         var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);
         var pending=status==LocalRevivalStatus.Returned?new LocalTownRecovery(account.OwnerGuid,account.Epoch,character.Id,run.RunId):null;
         try{LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);return new("LocalRevival",Prepared:new Prepared(write,nextRun,status,pending,account,assets,run));}catch{write.Dispose();throw;}

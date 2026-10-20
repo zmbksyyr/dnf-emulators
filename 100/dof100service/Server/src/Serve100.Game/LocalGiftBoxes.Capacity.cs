@@ -156,6 +156,9 @@ public static partial class LocalGiftBoxRules
             foreach(var pair in slotUpper.OrderBy(pair=>pair.Key.Last).ThenBy(pair=>pair.Key.First))
             {
                 ulong needed=Math.Min(pair.Value,distinctSlots.GetValueOrDefault(pair.Key));
+                if(pair.Key.First==65 && pair.Key.Last<=120)
+                    for(int slot=3;slot<=8 && needed>0;slot++)
+                        if(occupiedSlots.Add(slot))needed--;
                 for(int slot=pair.Key.First;slot<=pair.Key.Last && needed>0;slot++)
                     if(occupiedSlots.Add(slot))needed--;
                 if(needed!=0)throw CapacityError("Gift random ordinary destination category is full");

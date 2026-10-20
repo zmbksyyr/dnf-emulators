@@ -41,28 +41,29 @@ public static class LocalAssetsPackets
     }
     // NOTI14 uses list/count/rows, unlike the complete NOTI13 replacement.
     // Values are absolute; pickup retries never increment the client's wallet.
-    public static byte[] OrdinaryBagUpdate(uint? gold,IReadOnlyList<LocalBagItemView> items)
+    public static byte[] OrdinaryBagUpdate(uint? gold,IReadOnlyList<LocalBagItemView> items,uint? coin=null)
     {
         if(items.Count>370 || items.Select(x=>x.Slot).Distinct().Count()!=items.Count
             || items.Any(x=>!BagPosition(x)))
             throw new ProtocolException("Ordinary inventory update capacity or slot mismatch");
-        var writer=new PacketWriter(3+(items.Count+(gold is null?0:1))*119)
-            .U8(0).U16(checked((ushort)(items.Count+(gold is null?0:1))));
+        var writer=new PacketWriter(3+(items.Count+(gold is null?0:1)+(coin is null?0:1))*119)
+            .U8(0).U16(checked((ushort)(items.Count+(gold is null?0:1)+(coin is null?0:1))));
         if(gold is {} amount)writer.Raw(WalletRow(0,0,Math.Min(amount,int.MaxValue)));
+        if(coin is {} coins)writer.Raw(WalletRow(1,1,coins));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return writer.Bytes();
     }
     // Native14 03418CE6..03418CF9 deletes only this slot when template is FFFFFFFF.
     // Keep unrelated inventory objects alive while projecting committed crafting changes.
-    public static byte[] OrdinaryBagDelta(uint? gold,IReadOnlyList<LocalBagItemView> items,IReadOnlyList<ushort> clearedSlots)
+    public static byte[] OrdinaryBagDelta(uint? gold,IReadOnlyList<LocalBagItemView> items,IReadOnlyList<ushort> clearedSlots,uint? coin=null)
     {
         if(clearedSlots.Count>370 || items.Count>370-clearedSlots.Count
             || clearedSlots.Distinct().Count()!=clearedSlots.Count
             || clearedSlots.Any(slot=>slot is not (>=3 and <=360 or >=363 and <=374))
             || items.Any(item=>clearedSlots.Contains(item.Slot)))
             throw new ProtocolException("Ordinary inventory delta capacity or slot mismatch");
-        byte[] updates=OrdinaryBagUpdate(gold,items);
+        byte[] updates=OrdinaryBagUpdate(gold,items,coin);
         var body=new byte[updates.Length+clearedSlots.Count*119];updates.CopyTo(body,0);
-        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),checked((ushort)(items.Count+clearedSlots.Count+(gold is null?0:1))));
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),checked((ushort)(items.Count+clearedSlots.Count+(gold is null?0:1)+(coin is null?0:1))));
         int offset=updates.Length;
         foreach(ushort slot in clearedSlots.Order())
         {

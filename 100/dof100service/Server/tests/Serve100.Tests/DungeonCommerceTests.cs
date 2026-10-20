@@ -23,6 +23,7 @@ internal static class DungeonCommerceTests
         yield return("Dungeon commerce actual SQLite buy sale immediate replay preserve run and settlement through return",Storage);
         yield return("Dungeon commerce actual SQL purchase and sale rollback preserve full assets and scene facts",Rollback);
         yield return("Dungeon commerce actual SQLite material purchase multistack debit rollback insufficiency and exact replay",MaterialPayments);
+        yield return("Dungeon commerce synthetic cleared Oculus NPC placement cannot bypass formal admission and rescue",RecoveryPurchases);
     }
     public static void ActualResources(PvfResourceProvider provider,LocalDungeonCatalog dungeons)
     {
@@ -193,6 +194,50 @@ internal static class DungeonCommerceTests
     {
         public LocalItemTemplate? Get(uint id)=>id==30?new(30,LocalItemKind.Stackable,65,120,ushort.MaxValue,10,0,1,ushort.MaxValue,Hash)
             :new CommerceIntegrationTests.Items().Get(id);
+    }
+    private sealed class RecoveryItems(LocalItemTemplate template):ILocalItemTemplates
+    {public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:new Items().Get(id);}
+    private sealed class RecoveryCatalog(uint id):ILocalCommerceCatalog
+    {
+        public LocalNpcOffer ResolveNpc(LocalCharacter character,uint npc,uint shop,uint template)=>throw new InvalidDataException("No synthetic town offer");
+        public LocalCashOffer ResolveCash(LocalCharacter character,uint commodity)=>throw new InvalidDataException("No synthetic cash offer");
+        public uint SalePrice(uint template)=>throw new InvalidDataException("No synthetic sale offer");
+        public IReadOnlyDictionary<uint,uint> DisassemblyRewards(uint template,Random? random=null)=>throw new InvalidDataException("No synthetic disassembly");
+        public void RequireNpc(LocalCharacter character,uint npc)=>throw new InvalidDataException("No synthetic town NPC");
+        public void RequireDungeonShop(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop)
+        {
+            bool normal=id==10312870;
+            if(!room.NpcTemplates.Contains(npc)||npc!=(normal?100000277u:400001123u)||shop!=(normal?100000075u:400000105u))
+                throw new InvalidDataException("Synthetic merchant binding differs");
+        }
+        public LocalNpcOffer ResolveDungeonNpc(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc,uint shop,uint template)
+        {RequireDungeonShop(character,dungeon,room,npc,shop);return template==id?new(id,5000,false):throw new InvalidDataException("Synthetic recovery product differs");}
+    }
+    private static async Task RecoveryPurchases()
+    {
+        // Preserve the former synthetic permission as an explicit bypass
+        // refusal. Positive purchases now require the formal Oculus fixture.
+        foreach(uint dungeon in new uint[]{100000007,100002669,400000389})
+        {
+            bool normal=dungeon!=400000389;uint id=normal?10312870u:490015880u,npc=normal?100000277u:400001123u,shop=normal?100000075u:400000105u;
+            var f=await Create(settle:false);var account=f.Account;var assets=f.Assets;
+            var funded=LocalAssetMutations.PlanChange(account,assets,[],[],new(Gold:50000));
+            using(var write=await f.Store.PrepareGameplayChangeAsync(account,assets,account.Selected!,funded,default))
+            {write.Commit();f.Modules=f.Modules.SetItem(typeof(LocalAccountSnapshot),write.ProposedAccount).SetItem(typeof(LocalAssetsSnapshot),write.ProposedAssets);}
+            var room=f.Run.Room! with {NpcTemplates=ImmutableHashSet.Create(npc)};
+            var run=f.Run with {Definition=f.Run.Definition! with {Id=dungeon,Start=room,Rooms=[room]},Room=room};
+            f.Modules=f.Modules.SetItem(typeof(LocalDungeonState),run);
+            var template=new LocalItemTemplate(id,LocalItemKind.Stackable,65,120,ushort.MaxValue,5,0,1,ushort.MaxValue,Hash)
+                {PvfGiftItem=true,WeeklyDeletionDay=4};
+            var boundary=new DateTimeOffset(2026,10,22,6,0,0,TimeSpan.FromHours(8));
+            f.Commerce=new(f.Store,new RecoveryCatalog(id),new RecoveryItems(template),new FoundationExecutor(),clock:()=>boundary.AddSeconds(-1));
+            var request=new LocalNpcBuyCommand(801,id,2,npc,shop);string before=Facts(f.Database);long gold=f.Assets.Gold;
+            var wrong=await f.Commerce.ExecuteAsync(request,f.Context(run:run with {Definition=run.Definition! with {Id=1}}),default);
+            Check.True(wrong.Outcome is LocalCommerceOutcome {Result:LocalCommerceStatus.Rejected});Check.Equal(before,Facts(f.Database));
+            Check.True(LocalDungeonCommerceRules.CurrentRoom(f.Account,run) is null);
+            Check.Equal(LocalCommerceStatus.Rejected,(await f.Execute(request)).Result);Check.Equal(before,Facts(f.Database));
+            Check.Equal(gold,f.Assets.Gold);
+        }
     }
     private sealed class Experience : ILocalDungeonExperienceCatalog
     {public string Hash=>DungeonCommerceTests.Hash;public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)=>0;}
@@ -397,12 +442,13 @@ internal static class DungeonCommerceTests
         Check.True(LocalItemRules.SameAssets(f.Assets,await reopened.ReadAssetsAsync(f.Account,default)));
 
         var protectedSources=await Create(materials:true);
+        ushort paymentSlot=LocalItemRules.All(protectedSources.Assets).Where(r=>r.Template.TemplateId==10).Min(r=>r.Slot);
         // Fixture-only annotations model persisted locked/expired ordinary
         // materials. Clear/result receipts still come from the real executors.
         foreach(string attributes in new[]{"json_set(attributes_json,'$.Locked',json('true'))",
             "json_set(attributes_json,'$.Locked',json('false'),'$.ExpiresAt',0)"})
         {
-            Sql(protectedSources.Database,"UPDATE local_item_assets SET attributes_json="+attributes+" WHERE slot=65");
+            Sql(protectedSources.Database,"UPDATE local_item_assets SET attributes_json="+attributes+" WHERE location=0 AND slot="+paymentSlot);
             protectedSources.Modules=protectedSources.Modules.SetItem(typeof(LocalAssetsSnapshot),await protectedSources.Store.ReadAssetsAsync(protectedSources.Account,default));
             string before=Facts(protectedSources.Database);var prior=protectedSources.Modules;
             var denied=await protectedSources.Commerce.ExecuteAsync(buy,protectedSources.Context(),default);

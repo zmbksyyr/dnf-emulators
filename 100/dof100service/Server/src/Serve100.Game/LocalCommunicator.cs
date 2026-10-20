@@ -72,7 +72,7 @@ public static class LocalCommunicatorRules
         try{fact=JsonSerializer.Deserialize<Fact>(receipt.Input);}catch(JsonException ex){throw new InvalidDataException("Malformed communicator receipt",ex);}
         if(fact is null||fact.Character!=c.Id||fact.Quest!=q.Id||fact.QuestHash!=q.Hash
             ||fact.ItemHash!=q.CommunicatorTarget!.ItemHash||fact.SceneHash!=q.CommunicatorTarget.SceneHash
-            ||fact.Instance==Guid.Empty||fact.Slot is <65 or >120||fact.Origin.Town>255||fact.Origin.Area>255
+            ||fact.Instance==Guid.Empty||fact.Slot is not (>=3 and <=8 or >=65 and <=120)||fact.Origin.Town>255||fact.Origin.Area>255
             ||fact.Origin.X>short.MaxValue||fact.Origin.Y>short.MaxValue||fact.Origin.Direction>7||fact.Destination!=q.CommunicatorTarget.Arrival||fact.Origin.Town==76
             ||fact.UsedAt<=0||fact.UsedAt>c.Gameplay.CommunicatorUsedAt)
             throw new InvalidDataException("Communicator receipt does not match this character and resource version");

@@ -15,6 +15,13 @@ public sealed class ServerOptions
     public int ReceiveQueueCapacity { get; set; } = 16;
     public int SendQueueCapacity { get; set; } = 8;
     public int SessionQueueCapacity { get; set; } = 16;
+    public void ConfigureLocalGameChannels()
+    {
+        AdditionalGameChannels.TryAdd(LocalChannelCatalog.FreeDuelId,GamePort==0?0:10501);
+        AdditionalGameChannels.TryAdd(LocalChannelCatalog.RankedDuelId,GamePort==0?0:10252);
+        AdditionalGameChannels.TryAdd(LocalChannelCatalog.OculusId,GamePort==0?0:10063);
+        Validate();
+    }
     public void Validate()
     {
         if (!IPAddress.TryParse(Address,out var ip) || !IPAddress.IsLoopback(ip)) throw new InvalidOperationException("Local entry binds loopback only");

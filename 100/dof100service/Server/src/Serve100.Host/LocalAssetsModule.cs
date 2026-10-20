@@ -23,7 +23,7 @@ public static class LocalAssetsModule
             // Complete bag replacement belongs to this selection's first town
             // projection, whether the client begins with120 or143. Sync retries
             // keep the existing ACK/confirmation contract and never reset a bag.
-            if(result.Outcome!="LocalEntryTownLoading" || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
+            if(result.Outcome is not ("LocalEntryTownLoading" or "LocalEntryOculusLoading") || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
                 || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} selected}
                 || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=selected.Id)return result;
             var run=context.Session.Snapshot.Get<LocalDungeonState>();
@@ -32,6 +32,9 @@ public static class LocalAssetsModule
             if(run is not null && run.Owner==account.OwnerGuid && run.Epoch==account.Epoch && run.CharacterId==selected.Id
                 && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready)return result;
             var projection=await context.Session.SubmitAsync(new LocalSharedMaterialImportCommand(),token);
+            if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected})
+                throw new ProtocolException("Asset import could not prove the current character lease");
+            projection=await context.Session.SubmitAsync(new LocalInventoryExpiryCommand(),token);
             if(projection.Outcome is not LocalAssetsOutcome {Result:LocalAssetsStatus.Projected,Assets:{} assets} outcome)
                 throw new ProtocolException("Asset projection could not prove the current character lease");
             await ProjectGameplayAsync(context,packet.Sequence,outcome.Account,assets,token);

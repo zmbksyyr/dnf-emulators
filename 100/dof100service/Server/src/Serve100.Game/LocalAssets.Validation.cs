@@ -89,7 +89,7 @@ public static partial class LocalAssetsRules
                 && !transferred.Contains(old.InstanceId))
                 throw new InvalidDataException("An unclaimed reserved asset must remain saved or transfer in full to inventory");
         foreach(var old in original.Values.Where(row=>!LocalItemRules.SupportedNew(row)))
-            if(future.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>Frozen(old,row)).Sum(row=>(long)row.Count))
+            if(future.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count)>original.Values.Where(row=>QuantityCompatible(old,row)).Sum(row=>(long)row.Count))
                 throw new InvalidDataException("A preserved special asset cannot be duplicated by a new grant or stack split");
     }
 
@@ -144,7 +144,7 @@ public static partial class LocalAssetsRules
                 var retained=retainedSources.GetValueOrDefault(target.InstanceId);
                 bool batchTarget=old is null && retained is {Length:1} && LocalItemRules.Stack(retained[0].Source,receipt.Source);
                 if(target.Count==0 || row is null || row.Location!=LocalItemRules.BagLocation(receipt.Source.Template) || row.Slot!=target.Slot
-                    ||!(LocalSharedMaterialRules.IsShared(row)?LocalSharedMaterialRules.Stack(receipt.Source,row):Frozen(receipt.Source,row))
+                    ||!(target.InstanceId==receipt.Source.InstanceId?Frozen(receipt.Source,row):LocalItemRules.Stack(receipt.Source,row))
                     || target.InstanceId!=receipt.Source.InstanceId && !(old is not null && LocalItemRules.Stack(old,receipt.Source) || batchTarget)
                     || target.InstanceId==receipt.Source.InstanceId && old is not null)
                     throw new InvalidDataException("Mail transfer target is not an exact existing stack or the retained source identity");
@@ -176,9 +176,10 @@ public static partial class LocalAssetsRules
             || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
+            || !LocalOculusGuideBindingRules.Same(actual,planned)
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge)return false;
         bool shared=before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
-            || !LocalItemRules.SameCashPurchases(before,planned)
+            || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;
         var grants=LocalAssetMutations.Granted(before,actual);
@@ -191,4 +192,6 @@ public static partial class LocalAssetsRules
     }
     private static bool Frozen(LocalItemAsset a,LocalItemAsset b)=>a.Template==b.Template && a.Attributes==b.Attributes
         && LocalItemRules.Bytes(a.Raw119,b.Raw119) && LocalItemRules.Bytes(a.Detail,b.Detail);
+    private static bool QuantityCompatible(LocalItemAsset a,LocalItemAsset b)
+        =>a.Template.Kind==LocalItemKind.Stackable?LocalItemRules.Stack(a,b):Frozen(a,b);
 }

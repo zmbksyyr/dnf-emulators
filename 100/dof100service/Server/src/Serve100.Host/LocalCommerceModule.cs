@@ -8,6 +8,21 @@ namespace Serve100.Host;
 
 public static class LocalCommerceModule
 {
+    private static string AccountCargoFailure(ushort opcode,LocalCommerceOutcome outcome)
+    {
+        string reason=outcome.Result==LocalCommerceStatus.PersistenceFailure?"保存失败，请稍后重试。":outcome.Reason switch
+        {
+            "Account cargo opening state has changed"=>"账号金库状态已变化，请重新打开金库。",
+            "Account cargo opening level is insufficient"=>"角色等级未达到账号金库的开通要求。",
+            "Account cargo upgrade materials are insufficient"=>"扩容所需材料不足。",
+            "Account cargo upgrade gold is insufficient"=>"扩容所需金币不足。",
+            "Account cargo next stage requires its native cash purchase"=>"下一阶段需要在商城购买对应的扩容服务。",
+            "Account cargo is already at its maximum stage"=>"账号金库已达到最大容量。",
+            "Account cargo resource is unavailable"=>"账号金库配置暂不可用。",
+            _=>"当前账号金库操作条件不满足，请重新确认。"
+        };
+        return (opcode==305?"开通账号金库":"扩容账号金库")+"失败："+reason;
+    }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> WithCatalog(
         IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,ILocalCommerceCatalog catalog)
     {
@@ -55,7 +70,7 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{18,20,21,22,23,26,64,95,96,134,160,393,510})
+        foreach(ushort opcode in new ushort[]{18,20,21,22,23,26,64,95,96,134,160,305,306,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -85,6 +100,12 @@ public static class LocalCommerceModule
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
+            if(opcode is 305 or 306 && outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
+            {
+                await Ack(LocalCommercePackets.Rejected(outcome.Error));
+                await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(AccountCargoFailure(opcode,outcome)));
+                return new("LocalCommerce"+outcome.Result,outcome.Reason);
+            }
             if(outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(((LocalCashBuyCommand)command).Commodity,outcome.Result==LocalCommerceStatus.PersistenceFailure?(ushort)20:outcome.Error):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:outcome.Error));
                 if(command is LocalInventoryDiscardCommand or LocalSellCommand)
@@ -156,6 +177,9 @@ public static class LocalCommerceModule
                             character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                             characterPolicies:context.CharacterCashPurchasePolicies));
                     break;
+                case LocalAccountCargoUpgradeCommand:
+                    await Ack(LocalAccountCargoPackets.Accepted());await Bag();
+                    await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
                 case LocalSellCommand sale:
                     await Ack(LocalCommercePackets.Sold(checked((uint)assets.Gold),sale.Rows.Select(r=>new LocalSaleRow(r.List,r.Slot,r.Count,0)).ToArray()));await Bag();break;
                 case LocalDisassembleCommand dis:
@@ -228,6 +252,8 @@ public static class LocalCommerceModule
         {
             switch(opcode)
             {
+                case 305:case 306:
+                    LocalAccountCargoPackets.Read(packet.Body);return new LocalAccountCargoUpgradeCommand(packet.Sequence,opcode==305);
                 case 18:
                     var discard=LocalInventoryDiscardPackets.Read(packet.Body);
                     var rows=discard.Rows.Select(r=>new LocalInventoryDiscardLine(r.Action,r.Slot,r.Template,r.Count)).ToImmutableArray();

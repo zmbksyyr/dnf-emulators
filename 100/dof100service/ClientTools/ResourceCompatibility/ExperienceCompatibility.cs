@@ -19,7 +19,7 @@ internal static class ExperienceCompatibility
     internal sealed record Anchor(int Call, int Offset, byte[] Signature, string Stub);
     internal static readonly Anchor[] Anchors = [
         new(0x374DAE7, 0, Convert.FromHexString("E8D4B19201488D4C245CE80ABD92010FB774245C48833D5D94AE06000F848F0B"), "BA1000000048B81111111111111111FFE0"),
-        new(0x375209B, 0x4000, Convert.FromHexString("E8206C9201488D4C2458E856779201488D35C73BAE064889742460488BCEE892"), "BA0800000048B81111111111111111FFE0")
+        new(0x375209B, SceneCompatLayout.ActorRaw8Offset, Convert.FromHexString("E8206C9201488D4C2458E856779201488D35C73BAE064889742460488BCEE892"), "BA0800000048B81111111111111111FFE0")
     ];
     internal static readonly (int Rva, byte[] Bytes)[] NativeReaders = [
         (Reader64, Convert.FromHexString("40534883EC20488BD9488D4C2430E89D4B0C00488D4C2434E8934B0C008B44243089038B4424348943044883C4205BC3")),
@@ -84,8 +84,9 @@ internal static class ExperienceCompatibility
         if (image <= 0 || (image & 0xFFFF) != 0) throw new InvalidDataException("经验兼容映像基址不合法。");
         bool BytesAt(int rva, byte[] bytes) => Executable(query(checked(image + rva), bytes.Length), checked(image + rva), bytes.Length) &&
             read(checked(image + rva), bytes.Length)?.SequenceEqual(bytes) == true;
-        // QuestNavigation is installed only after the fixed launcher's final
-        // SceneCompat call. Native EXP seen before that marker is not readiness.
+        // This marker establishes SceneCompat ordering, not completion of all
+        // launcher installations. External mode also requires the exact owned
+        // launcher's completion handoff before entering this strict capture.
         if (!BytesAt(ReadyMarker, ReadyBytes)) return null;
         if (!NativeReaders.All(reader => BytesAt(reader.Rva, reader.Bytes))) throw new InvalidDataException("固定启动器已完成，但经验原生读取函数签名或权限不匹配。");
         var anchorAddresses = new long[Anchors.Length];
@@ -98,12 +99,12 @@ internal static class ExperienceCompatibility
             if (!LauncherPage(query, image, stub, anchor.Offset, expected.Length, i == 1) || read(stub, expected.Length)?.SequenceEqual(expected) != true) throw new InvalidDataException("固定启动器 Actor anchor stub 或分配绑定不匹配。");
             anchorAddresses[i] = stub;
         }
-        long scene = checked(anchorAddresses[1] - 0x4000);
+        long scene = checked(anchorAddresses[1] - SceneCompatLayout.ActorRaw8Offset);
         // Validate even an unreferenced old Scene EXP stub: it binds the native
         // idempotent state to the same completed, fixed launcher allocation.
         byte[] experienceStub = BoundStub(Experience32Stub, image, Reader32);
-        long sceneStub = checked(scene + 0x4300);
-        if (!LauncherPage(query, image, sceneStub, 0x4300, experienceStub.Length, true) ||
+        long sceneStub = checked(scene + SceneCompatLayout.Experience32Offset);
+        if (!LauncherPage(query, image, sceneStub, SceneCompatLayout.Experience32Offset, experienceStub.Length, true) ||
             read(sceneStub, experienceStub.Length)?.SequenceEqual(experienceStub) != true)
             throw new InvalidDataException("场景经验 stub、分配块或 U32 目标绑定不匹配。");
         var entries = new Entry[Sites.Length];
@@ -118,7 +119,7 @@ internal static class ExperienceCompatibility
             {
                 bool sceneSite = i == 1;
                 if ((sceneSite && destination != sceneStub) || (!sceneSite && destination == anchorAddresses[0]) ||
-                    !LauncherPage(query, image, destination, sceneSite ? 0x4300 : 0, experienceStub.Length, sceneSite) ||
+                    !LauncherPage(query, image, destination, sceneSite ? SceneCompatLayout.Experience32Offset : 0, experienceStub.Length, sceneSite) ||
                     read(destination, experienceStub.Length)?.SequenceEqual(experienceStub) != true)
                     throw new InvalidDataException("经验 call 未指向已绑定的原生 U64 或固定 U32 stub：" + site.Name);
                 stub = destination;

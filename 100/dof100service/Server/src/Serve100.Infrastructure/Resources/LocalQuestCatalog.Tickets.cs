@@ -7,6 +7,8 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalQuestCatalog
 {
+    private static bool IsLegacyUpperAwakening(ushort id,string text)=>id==6413
+        &&Hash(text)=="021CA57975AC6EF09EC801B313E1C453E95A3B045130A3263E1342267610AF98";
     private static readonly ImmutableHashSet<string> TicketQuestFields=ImmutableHashSet.Create(StringComparer.OrdinalIgnoreCase,
         "grade","difficulty","gold multiple","npc index","complete npc index","job","grow type","level","type","sub type","int data",
         "exception quest","reward type","reward int data","reward selection int data","name","depend message","condition message","solve message",
@@ -191,7 +193,7 @@ public sealed partial class LocalQuestCatalog
         return new(id,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,parent,children,required,answers.ToImmutable(),collisions,targets,nonTargets)
         {
             Name=TicketQuestName(script),ObjectiveType=objective,EquipmentSlotQuest=Tag("attribute") is "slot expansion" or "magic stone",
-            LegacyUpperAwakening=id==6413&&Hash(text)=="021CA57975AC6EF09EC801B313E1C453E95A3B045130A3263E1342267610AF98",
+            LegacyUpperAwakening=IsLegacyUpperAwakening(id,text),
             RewardType=reward,RewardArguments=rewardArguments,Rewards=rewards,RewardRows=rewardRows,TitleRewards=titleRewards,
             GoldAward=gold,SkillEffects=SkillEffects(text),CascadeClear=Data("casecade clear").Select(Id).Distinct().ToImmutableArray(),
             AdvancementChain=chain,AwakeningAward=award,QuestionChoices=choices,ConditionQuestHide=conditionQuestHide,ProhibitedFlags=prohibited.ToImmutable(),

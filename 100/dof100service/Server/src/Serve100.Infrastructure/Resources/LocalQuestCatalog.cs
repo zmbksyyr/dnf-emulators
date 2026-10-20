@@ -109,6 +109,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         string Tag(string name)=>LocalGameplayResourceText.Tag(LocalGameplayResourceText.Section(text,name));
         ImmutableArray<int> Data(string name)=>LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,name));
         int Scalar(string name,int fallback)=>LocalGameplayResourceText.Scalar(text,name,fallback);
+        bool legacyUpper=IsLegacyUpperAwakening(id,text);
         bool fateIntroduction=id is 8884 or 8885 && Scalar("event",0)==1 && Scalar("show quest on event",0)==4171
             && Tag("grade")=="special" && Tag("type")=="meet npc" && Scalar("npc index",0)==400001285
             && Scalar("complete npc index",0)==(id==8884?400001285:400001287)
@@ -120,9 +121,9 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
-            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
+            || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0&&!legacyUpper)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
-        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system" or "episode") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
@@ -150,7 +151,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                     &&Data("casecade clear").SequenceEqual(new[]{6413})
                     &&Data("level").SequenceEqual(new[]{100,10000})
                     &&Tag("reward type")=="item"&&Data("reward int data").SequenceEqual(new[]{10313702,1});
-                if(subtype!=-1&&!scroll||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
+                bool oculusIntroduction=id==6225&&subtype==1&&grade=="episode"
+                    &&data.SequenceEqual(new[]{100000320})&&Scalar("npc index",0)==100000327
+                    &&Scalar("complete npc index",0)==100000320&&Data("pre required quest").SequenceEqual(new[]{12167})
+                    &&Data("level").SequenceEqual(new[]{100,10000})&&Tag("reward type")=="item"
+                    &&Data("reward int data").SequenceEqual(new[]{0,0});
+                if(subtype!=-1&&!scroll&&!oculusIntroduction||data.Length!=1||data[0]<=0)throw new InvalidDataException("Invalid meet-NPC objective");
                 break;
             case LocalQuestKind.ClearMap: if(subtype!=-1||data[0]<=0||!(data.Length==1||data.Length==2&&data[1]==-1))throw new InvalidDataException("Invalid clear-map objective");break;
             case LocalQuestKind.HuntEnemy: case LocalQuestKind.HuntMonster:
@@ -271,7 +277,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,text),
+            {LegacyUpperAwakening=legacyUpper,FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,text),
                 CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     private static ImmutableArray<LocalSkillQuestEffect> SkillEffects(string text)

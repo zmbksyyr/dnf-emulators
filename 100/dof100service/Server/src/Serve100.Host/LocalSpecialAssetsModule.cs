@@ -65,7 +65,7 @@ public static class LocalSpecialAssetsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var before=context.Session.Snapshot.Get<LocalAccountSnapshot>();var result=await inner.HandleAsync(packet,context,token);var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
-            if(result.Outcome!="LocalEntryTownLoading" || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
+            if(result.Outcome is not ("LocalEntryTownLoading" or "LocalEntryOculusLoading") || before is not {Phase:LocalEntryPhase.Selected,Selected:{} prior}
                 || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} character} || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=character.Id)return result;
             var read=await context.Session.SubmitAsync(new LocalSpecialAssetsReadCommand(),token);
             if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected,Assets:{} assets})throw new ProtocolException("Special town projection lost its account lease");

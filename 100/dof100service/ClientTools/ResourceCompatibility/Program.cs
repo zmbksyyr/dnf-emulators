@@ -6,6 +6,7 @@ using System.Text.Json;
 internal static class Program
 {
     internal static readonly string LauncherHash = LauncherBuildPin.SHA256.ToUpperInvariant();
+    private static readonly bool ExternalResourcePaths = LauncherBuildPin.ResourcePathsExternal;
     internal const string ClientHash = "C1B772ACB7C4C5086A4AD64DA619DEA3547B73BFD2D06DB93A24367186DD0E8B";
     private static string logPath = "";
     internal readonly record struct Options(string Client, string Delegate, string Project, bool ServerVerified, bool CheckOnly);
@@ -108,6 +109,24 @@ internal static class Program
         internal readonly List<FileStream> Streams = [];
         public void Dispose() { foreach (var stream in Streams) stream.Dispose(); }
     }
+    internal static FileStream OpenPinnedLauncher(string path) => OpenPinnedFile(Absolute(path), LauncherHash, "固定代理启动器");
+
+    private static FileStream OpenPinnedFile(string path, string expected, string name)
+    {
+        // Retain the read-only handle on success so Windows rejects writes,
+        // deletion and replacement until ownership monitoring ends.
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
+        try
+        {
+            string actual = Convert.ToHexString(SHA256.HashData(file));
+            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+                throw new InvalidDataException($"{name} SHA256 不匹配，拒绝运行。期望={expected} 实际={actual}");
+            Log($"PIN_OK name={name} sha256={actual} path={path}");
+            return file;
+        }
+        catch { file.Dispose(); throw; }
+    }
+
     private static PinnedFiles VerifyPins(Options options)
     {
         if (!Directory.Exists(options.Client)) throw new DirectoryNotFoundException("客户端目录不存在：" + options.Client);
@@ -121,16 +140,9 @@ internal static class Program
         var pins = new PinnedFiles();
         try
         {
-            foreach (var pin in new[] { (Path: options.Delegate, Hash: LauncherHash, Name: "固定代理启动器"), (Path: Path.Combine(options.Client, "DNF.exe"), Hash: ClientHash, Name: "DNF.exe"), (Path: Path.Combine(options.Client, "fmodex64.dll"), Hash: MusicAbsolutePathCompatibility.ModuleSha256, Name: "fmodex64.dll") })
-            {
-                // Keep these read-only handles until ownership monitoring ends:
-                // Windows rejects writes, delete or replacement while pinned.
-                var file = new FileStream(pin.Path, FileMode.Open, FileAccess.Read, FileShare.Read, 128 * 1024, FileOptions.SequentialScan);
-                pins.Streams.Add(file);
-                string actual = Convert.ToHexString(SHA256.HashData(file));
-                if (!string.Equals(actual, pin.Hash, StringComparison.Ordinal)) throw new InvalidDataException($"{pin.Name} SHA256 不匹配，拒绝运行。期望={pin.Hash} 实际={actual}");
-                Log($"PIN_OK name={pin.Name} sha256={actual} path={pin.Path}");
-            }
+            pins.Streams.Add(OpenPinnedLauncher(options.Delegate));
+            foreach (var pin in new[] { (Path: Path.Combine(options.Client, "DNF.exe"), Hash: ClientHash, Name: "DNF.exe"), (Path: Path.Combine(options.Client, "fmodex64.dll"), Hash: MusicAbsolutePathCompatibility.ModuleSha256, Name: "fmodex64.dll") })
+                pins.Streams.Add(OpenPinnedFile(pin.Path, pin.Hash, pin.Name));
             return pins;
         }
         catch { pins.Dispose(); throw; }
@@ -184,7 +196,7 @@ internal static class Program
             var handle = Native.OpenProcess(Native.Query, false, delegated.Id);
             if (handle.IsInvalid) { handle.Dispose(); throw Native.Error("无法确认新启动代理的身份"); }
             var native = Native.Identity(handle);
-            if (!SamePath(native.Image, options.Delegate) || native.Created != delegatedCreated || native.Exited != 0)
+            if (native.Exited != 0 || native.Created != delegatedCreated || !SamePath(native.Image, options.Delegate))
             { handle.Dispose(); throw new InvalidDataException("新代理进程身份不匹配或已退出。"); }
             var entry = Native.Snapshot().SingleOrDefault(e => e.Pid == delegated.Id);
             if (entry.Pid != delegated.Id || entry.Parent != Environment.ProcessId)
@@ -209,7 +221,17 @@ internal static class Program
                         () => SoundPathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => NpkCompatibility.TryInstall(target, ResourceRoot(options.Client)),
                         () => MusicAbsolutePathCompatibility.TryInstall(target, ResourceRoot(options.Client)),
-                        () => ExperienceCompatibility.TryInstall(target));
+                        () => {
+                            if (!ExternalResourcePaths) { ExperienceCompatibility.TryInstall(target); return; }
+                            bool ready = LauncherStartupReadiness.RunWhenReady(options.Project,
+                                new(1, root.Identity.Pid, root.Identity.Created, target.Identity.Pid, target.Identity.Created, target.Identity.Image),
+                                () => ExperienceCompatibility.TryInstall(target));
+                            if (!ready && !target.ExperienceWaitingLogged)
+                            {
+                                target.ExperienceWaitingLogged = true;
+                                Log($"WAIT_LAUNCHER_EXPERIENCE_HANDOFF pid={target.Identity.Pid}; 等待本次固定启动器完成全部安装并交接，尚未验证或写入经验入口。");
+                            }
+                        });
                     if (!live)
                         Log($"OWNED_CLIENT_EXITED_DURING_RESOURCE_WAIT pid={target.Identity.Pid} createdFileTime={target.Identity.Created} exitFileTime={target.Exited}; 保留持有句柄用于后代归属校验，继续等待存活客户端。");
                 }

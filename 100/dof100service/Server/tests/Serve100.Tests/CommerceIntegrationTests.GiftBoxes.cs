@@ -123,13 +123,13 @@ internal static partial class CommerceIntegrationTests
         foreach(var template in new[]{source.Template with {MinimumLevel=21},source.Template with {UsableJobs=2}})
             Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,before with {Items=[GiftRow(template,65)]},65,[],definition with {Template=template},GiftNow));
         var filler=new Items().Get(10)!;
-        var full=before with {Items=before.Items.AddRange(Enumerable.Range(66,55).Select(slot=>GiftRow(filler,(ushort)slot,5)))};
+        var full=before with {Items=before.Items.AddRange(Enumerable.Range(3,6).Concat(Enumerable.Range(66,55)).Select(slot=>GiftRow(filler,(ushort)slot,5)))};
         var single=definition with {Categories=[new([new(GiftStackId,1,GiftTemplate(GiftStackId))],[])]};
         var fits=LocalGiftBoxRules.Open(account,full,65,[],single,GiftNow);
-        Check.Equal(56,fits.Items.Length);Check.Equal(GiftStackId,fits.Items.Single(row=>row.Slot==65).Template.TemplateId);
+        Check.Equal(62,fits.Items.Length);Check.Equal(GiftStackId,fits.Items.Single(row=>row.Slot==65).Template.TemplateId);
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,full,65,[],definition,GiftNow));
         Check.Throws<InvalidDataException>(()=>LocalGiftBoxRules.Open(account,full with {Items=full.Items.SetItem(0,source with {Count=2})},65,[],single,GiftNow));
-        Check.Equal(56,full.Items.Length);Check.Equal(source.InstanceId,full.Items[0].InstanceId);Check.Equal(1u,full.Items[0].Count);
+        Check.Equal(62,full.Items.Length);Check.Equal(source.InstanceId,full.Items[0].InstanceId);Check.Equal(1u,full.Items[0].Count);
         return Task.CompletedTask;
     }
 
@@ -197,6 +197,15 @@ internal static partial class CommerceIntegrationTests
         string selection=ordinary.Replace("`[waste]`","`[booster selection]`");
         var intact=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection,Hash);
         Check.True(intact.PvfGiftItem);Check.True(intact.ResourceExpiration is null);Check.Equal((ushort)65,intact.FirstBagSlot);
+        string recipe=ordinary.Replace("`[waste]` 0","`[recipe]` 1",StringComparison.Ordinal)
+            .Replace("`[account]`","`[free]`",StringComparison.Ordinal)+"[input item]\n10 2\n[/input item]\n[output item]\n20 1\n[/output item]\n";
+        var blueprint=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe,Hash);
+        Check.True(blueprint.PvfGiftItem);Check.Equal((ushort)65,blueprint.FirstBagSlot);Check.Equal((ushort)120,blueprint.LastBagSlot);
+        Check.Equal(Hash,blueprint.ResourceHash);Check.Equal(LocalItemKind.Stackable,blueprint.Kind);
+        var granted=LocalGiftBoxRules.Grant(blueprint,1,GiftNow);
+        Check.Equal(1U,granted.Count);Check.Equal(119,granted.Raw119.Length);Check.Equal((byte)0,granted.Attributes.Binding);
+        foreach(string unsupported in new[]{"`[recipe]` 0","`[recipe]` 6"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,recipe.Replace("`[recipe]` 1",unsupported,StringComparison.Ordinal),Hash));
         foreach(string attach in new[]{"`[trade limit]`","`[trade limit account]`"})
         {
             var noTrade=LocalPvfGiftItemTemplates.Parse(GiftBoxId,false,selection.Replace("`[account]`",attach)+"[trade limit max]\n0\n",Hash);
@@ -368,30 +377,30 @@ internal static partial class CommerceIntegrationTests
             await Expected(socket,1,64,930);await Expected(socket,0,53,930);await Expected(socket,0,13,930);
             var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(GiftBoxId,before.Items.Single().Template.TemplateId);
             Check.Equal((ushort)0,before.BagExpansion);string facts=CashCartFacts(path);
-            await Send(socket,510,Convert.FromHexString("410000"),931);
+            await Send(socket,510,Convert.FromHexString("030000"),931);
             Check.Bytes(Convert.FromHexString("000400"),(await Expected(socket,1,510,931)).Body);
             await CashCartBarrier(socket,932);Check.Equal(facts,CashCartFacts(path));
-            await Send(socket,160,Convert.FromHexString("410001000000020362AE0A00140000000000"),933);
+            await Send(socket,160,Convert.FromHexString("030001000000020362AE0A00140000000000"),933);
             Check.Bytes(Convert.FromHexString("000400"),(await Expected(socket,1,160,933)).Body);
             await CashCartBarrier(socket,934);Check.Equal(facts,CashCartFacts(path));
             // The existing owner helper prepares the full inventory without another NPC wire matrix.
-            var full=await Run(fixture.Sessions.Last(),new LocalNpcBuyCommand(935,10,155,1,2));Check.Equal(LocalCommerceStatus.Bought,full.Result);
-            Check.Equal(32,full.Assets!.Items.Length);facts=CashCartFacts(path);
-            byte[] open=Convert.FromHexString("410001000000020362AE0A0063AE0A000000");
+            var full=await Run(fixture.Sessions.Last(),new LocalNpcBuyCommand(935,10,185,1,2));Check.Equal(LocalCommerceStatus.Bought,full.Result);
+            Check.Equal(38,full.Assets!.Items.Length);facts=CashCartFacts(path);
+            byte[] open=Convert.FromHexString("030001000000020362AE0A0063AE0A000000");
             await Send(socket,160,open,936);Check.Bytes(Convert.FromHexString("001600"),(await Expected(socket,1,160,936)).Body);
             await CashCartBarrier(socket,937);Check.Equal(facts,CashCartFacts(path));
             Check.Equal(before.Items[0].InstanceId,(await fixture.Store.ReadAssetsAsync(fixture.Account,default)).Items.Single(row=>row.Template.TemplateId==GiftBoxId).InstanceId);
-            var cleared=await Run(fixture.Sessions.Last(),new LocalSellCommand(938,1,2,[new(0,66,5)]));Check.Equal(LocalCommerceStatus.Sold,cleared.Result);
+            var cleared=await Run(fixture.Sessions.Last(),new LocalSellCommand(938,1,2,[new(0,4,5)]));Check.Equal(LocalCommerceStatus.Sold,cleared.Result);
             await Send(socket,160,open,939);
             byte[] ack=(await Expected(socket,1,160,939)).Body;
-            Check.Bytes(Convert.FromHexString("010061AE0A0041000100000000000000030062AE0A0005000000000562AE0A0002000000000563AE0A00090000000000"),ack);
-            byte[] bag=(await Expected(socket,0,13,939)).Body;AssertBag(bag,9235,150);Check.Equal((ushort)35,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
+            Check.Bytes(Convert.FromHexString("010061AE0A0003000100000000000000030062AE0A0005000000000562AE0A0002000000000563AE0A00090000000000"),ack);
+            byte[] bag=(await Expected(socket,0,13,939)).Body;AssertBag(bag,9085,180);Check.Equal((ushort)41,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
             await CashCartBarrier(socket,940);committed=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
             Check.Equal(7L,committed.Items.Where(row=>row.Template.TemplateId==GiftStackId).Sum(row=>(long)row.Count));
             Check.Equal(9u,committed.Items.Single(row=>row.Template.TemplateId==GiftMaterialId).Count);
             Check.True(committed.Items.All(row=>row.Template.TemplateId!=GiftBoxId));
         }
-        using var reconnected=await fixture.Open();byte[] restoredBag=(await Enter(reconnected)).Body;AssertBag(restoredBag,9235,150);
+        using var reconnected=await fixture.Open();byte[] restoredBag=(await Enter(reconnected)).Body;AssertBag(restoredBag,9085,180);
         Check.True(LocalItemRules.SameAssets(committed,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
     }
     private sealed class GiftCatalog(LocalGiftBoxDefinition definition) : ILocalCommerceCatalog
@@ -419,7 +428,7 @@ internal static partial class CommerceIntegrationTests
             var command=GiftCommand(911,source.Slot,selectionCount);
             var wrongOpcode=command with {RequestOpcode=selectionCount<0?(ushort)160:(ushort)510};
             Check.Equal(LocalCommerceStatus.Rejected,(await Run(owner,wrongOpcode)).Result);Check.Equal(1,boundary.Preparations);Check.Equal(facts,CashCartFacts(path));
-            Sql(path,"CREATE TRIGGER reject_gift_reward BEFORE INSERT ON local_item_assets WHEN json_extract(NEW.template_json,'$.TemplateId')="+GiftStackId+" AND NEW.slot=66 BEGIN SELECT RAISE(ABORT,'gift reward rollback'); END");
+            Sql(path,"CREATE TRIGGER reject_gift_reward BEFORE INSERT ON local_item_assets WHEN json_extract(NEW.template_json,'$.TemplateId')="+GiftStackId+" AND NEW.slot=4 BEGIN SELECT RAISE(ABORT,'gift reward rollback'); END");
             var failed=await Run(owner,command);Check.Equal(LocalCommerceStatus.PersistenceFailure,failed.Result);
             Check.Equal(2,boundary.Preparations);Check.Equal(before.Revision,Account(owner).Selected!.Revision);Check.Equal(facts,CashCartFacts(path));
             Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(Account(owner),default)));
