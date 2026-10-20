@@ -90,7 +90,7 @@ internal static partial class GranForestTests
                 var expected=new byte[7];
                 BinaryPrimitives.WriteUInt16LittleEndian(expected,(ushort)1);
                 BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(2),dungeonId);
-                expected[6]=1;
+                expected[6]=0;
                 Check.Bytes(expected,selectorPermissions.Body);
             }
             await LocalEntryTests.ReadExpected(socket,0,27,80);

@@ -29,13 +29,14 @@ internal static class LocalDungeonFlow
             case LocalDungeonStatus.SelectorOpened:
                 await Reply(15,LocalEntryPackets.Ack());
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
-                // Keep the PVF challenge row native-selectable.  The client
-                // performs the antievil/fame check while the selector is
-                // open; the authoritative 9885 gate remains in the C16
-                // admission path below.  Sending a zero permission here
-                // skips that native selector check and leaves only the
-                // silent generic C16 cleanup response.
-                await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
+                // Keep the PVF challenge row visible through the native
+                // quest-visibility fallback when fame is insufficient. The
+                // client then runs its own PVF anti-evil check on click and
+                // can render the native 9885 warning. C16 remains the
+                // authoritative server rejection path below.
+                await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions,
+                    id=>!LocalFarmingDungeonRules.Challenge(id)
+                        ||LocalFarmingDungeonRules.ChallengeFameEligible(selected)));
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
                 await SendEntryAsync(outcome,context,packet.Sequence,true,token);break;
