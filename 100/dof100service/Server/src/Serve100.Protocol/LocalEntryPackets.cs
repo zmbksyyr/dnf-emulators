@@ -48,7 +48,9 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte EquipmentSlotMask { get; init; }
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
+    public LocalDisguiseView? Disguise { get; init; }
 }
+public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
 
@@ -225,6 +227,8 @@ public static class LocalEntryPackets
             || character.Stats.Length!=StatsBytes || character.Stats[84]>100 || character.FatigueUsed>character.FatigueLimit)
             throw new ProtocolException("Invalid local character wire projection");
         _=NameBytes(character.Name);
+        if(character.Disguise is {} disguise&&(disguise.Kind is <1 or >3||disguise.TemplateId is 0 or >int.MaxValue))
+            throw new ProtocolException("Disguise projection requires a verified native kind and template");
         if(character.NameTag is {} nameTag && (nameTag.TemplateId is 0 or uint.MaxValue || nameTag.ExpiresAt is 0 or >int.MaxValue))
             throw new ProtocolException("Name tag requires its native template and absolute deadline");
         if(character.Weapon is {} weapon && (weapon.TemplateId is 0 or uint.MaxValue
@@ -367,7 +371,11 @@ public static class LocalEntryPackets
         var pet=character.Pet;writer.U32(pet is {TownDisplay:true}?pet.TemplateId:0)
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
             .U8(0).U8(0).U32(0).U32(0).U32(0).U32(1)
-            .Raw(new byte[4]).U32(0).U8(0).U32(0).U16(0).U8(0).U8(0).U16(0);
+            .Raw(new byte[8])
+            // 0374BD8E/98 -> temporary profile+4A8/+4AC. The accepted Legacy71
+            // SceneCompatSites entry AA1E is Absent16 and consumes no bytes.
+            // BDC9/BDE3 consume U32/U16 after the form, not before it.
+            .U8(character.Disguise?.Kind??0).U32(character.Disguise?.TemplateId??0).U32(0).U16(0);
         // Native37509A5 reads this separate town-bar percentage into info+43C.
         // The town HUD uses it for both strips; the dungeon HUD reads separate
         // actor HP/MP getters. Preserve the owner's existing condition percent
