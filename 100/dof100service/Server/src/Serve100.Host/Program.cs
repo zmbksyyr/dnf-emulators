@@ -297,6 +297,7 @@ public static class Program
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         routes=LocalFatigueItemModule.Routes(routes);
         routes=LocalAvatarDyeModule.Routes(routes);
+        routes=LocalEquipmentDurabilityModule.Routes(routes);
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalDisguiseModule.Routes(routes);
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
@@ -327,6 +328,7 @@ public static class Program
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
+        executor=new LocalEquipmentDurabilityExecutor(assets,executor);
         executor=new LocalSpecialAssetsExecutor(assets,executor);
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor,quests:quests,delegatedCombat:delegatedCombat);
         executor=new LocalDuelTrainingSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),quests,executor,delegatedCombat);
