@@ -46,6 +46,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     bool Apply=false,string? Reason=null,ushort Error=4,LocalCommerceReplay? Replay=null) : IModuleOutcome
 {
     public string Status=>Result.ToString();
+    public bool RefreshSkillStyles {get;init;}
     public bool RefreshPets { get; init; }
     public bool RefreshPersonalCargo { get; init; }
     public bool CargoStageGiftApplied { get; init; }
@@ -65,7 +66,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 /// <summary>All commerce goes through the existing session and the shared actual asset prepared transaction.</summary>
 public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerceCatalog catalog,ILocalItemTemplates templates,ICommandExecutor inner,
     ILocalCashAvatarCatalog? avatars=null,Func<DateTimeOffset>? clock=null,
-    ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null) : ICommandExecutor
+    ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -135,6 +136,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             var character=account.Selected!;var nextCharacter=character;LocalAssetsSnapshot next=before;
             LocalCashFreePurchaseProof? freePurchase=null;
             LocalPremiumPurchase? premiumPurchase=null;
+            LocalSkillStylePurchase? skillStylePurchase=null;
             LocalCommerceStatus status;ImmutableArray<(long Mail,long Claim)> claims=[];long mailId=0;bool refreshPets=false;
             uint openedBoxTemplate=0;var giftAttachments=ImmutableDictionary<uint,byte>.Empty;
             ImmutableArray<LocalAssetDebit> giftDebits=[];
@@ -301,8 +303,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         if(before.Cera<cashOffer.Cera)return Failure(LocalCommerceStatus.Rejected,"Insufficient CERA",11);
                         next=LocalInventoryExpansionRules.PlanPurchase(account,before,cashOffer);status=LocalCommerceStatus.CashBought;break;
                     }
-                    var cartPlan=LocalCashCartRules.Plan(account,before,cashLines,purchaseTime,catalog,templates,avatars);
+                    var cartPlan=LocalCashCartRules.Plan(account,before,cashLines,purchaseTime,catalog,templates,avatars,skills:skills);
                     next=cartPlan.Assets;nextCharacter=cartPlan.Character;refreshPets=cartPlan.RefreshPets;
+                    if(cashOffers.Any(offer=>offer.SkillStyle is not null))
+                        skillStylePurchase=new(cashLines,purchaseTime,cartPlan.QualitySeeds);
                     if(premiumPurchase is not null)premiumPurchase=premiumPurchase with {QualitySeeds=cartPlan.QualitySeeds};
                     if(next.Cera==before.Cera&&!LocalItemRules.SameCashPurchases(before,next))
                         freePurchase=new(cashLines,purchaseTime);
@@ -351,6 +355,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
             var write=commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
                 ?await store.PrepareAccountCargoUpgradeAsync(account,before,next,cargoUpgrade.Open,catalog,token)
+                :skillStylePurchase is not null
+                ?await store.PrepareSkillStyleCartAsync(account,before,nextCharacter,next,skillStylePurchase,catalog,templates,avatars,skills!,token)
                 :premiumPurchase is not null
                 ?await store.PreparePremiumCartAsync(account,before,nextCharacter,next,premiumPurchase,catalog,templates,avatars,token)
                 :freePurchase is not null
@@ -363,7 +369,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
-        catch(LocalSkillRuleException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,ex.Code);}
+        catch(LocalSkillRuleException ex){return Failure(LocalCommerceStatus.Rejected,ex.Message,
+            commerce is LocalCashBuyCommand?(ushort)20:ex.Code);}
         catch(InvalidDataException ex)
         {
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
@@ -407,7 +414,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             var grants=LocalItemRules.All(assets).Where(r=>r.Location==0 && r.Count>prior.GetValueOrDefault(r.InstanceId))
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
-                {RefreshPets=refreshPets,RefreshPersonalCargo=assets.PersonalCargoCapacity!=before.PersonalCargoCapacity,
+                {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
+                    RefreshPets=refreshPets,RefreshPersonalCargo=assets.PersonalCargoCapacity!=before.PersonalCargoCapacity,
                     RefreshAccountCargo=assets.AccountCargoCapacity!=before.AccountCargoCapacity,
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,
                     RefreshNameTag=account.Selected!.Gameplay.NameTag!=beforeAccount.Selected!.Gameplay.NameTag,

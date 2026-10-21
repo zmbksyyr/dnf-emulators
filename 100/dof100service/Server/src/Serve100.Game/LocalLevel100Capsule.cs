@@ -6,7 +6,8 @@ namespace Serve100.Game;
 public sealed record LocalLevel100CapsuleCommand(ushort Slot,byte List,uint Reserved,uint Action,uint Argument0,uint Argument1,ushort Sequence) : SessionCommand;
 public sealed record LocalLevel100CapsuleDefinition(LocalItemTemplate Template,uint NativeAction,byte TargetLevel,
     uint CooldownMilliseconds,ImmutableArray<string> UsablePlaces)
-{public string? UnsupportedReason {get;init;} public byte MaximumLevel {get;init;}=99;public uint? CooldownGroup {get;init;}}
+{public string? UnsupportedReason {get;init;} public byte MaximumLevel {get;init;}=99;public uint? CooldownGroup {get;init;}
+public bool ForbidScene8 {get;init;}}
 public enum LocalLevel100CapsuleStatus { Used,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalLevel100CapsuleReplay(string Scene,LocalLevel100CapsuleCommand? Request,long Revision,long AccountRevision) : IModuleState
 {public static LocalLevel100CapsuleReplay Empty {get;}=new("",null,-1,-1);}
@@ -101,6 +102,7 @@ public sealed class LocalLevel100CapsuleExecutor(ILocalAssetsStore store,Func<ui
             var source=LocalItemRules.All(before).SingleOrDefault(i=>i.Location==use.List&&i.Slot==use.Slot)
                 ??throw new InvalidDataException("Level100 capsule source slot is empty");
             var capsule=definition(source.Template.TemplateId)??throw new InvalidDataException("Level capsule source resource is unavailable");
+            if(capsule.ForbidScene8)LocalNativeItemSceneRules.RequireOrdinaryTown(context,account,towns);
             long now=(clock??(()=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))();
             if(!LocalItemQuickSlots.OpenInventory(source,before))throw new InvalidDataException("Level capsule source slot is not open");
             Qualify(character,source,capsule,now,towns);

@@ -97,12 +97,12 @@ internal static class LocalDungeonFlow
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),Difficulty=definition.Difficulty};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor,context.NativePartyNotices));
+        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,context.NativePartyNotices));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
-        await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)));
-        await Notice(2,LocalEntryPackets.Mode1(actor));
+        await Notice(2,LocalActorProjection.Mode0(context,actor));
+        await Notice(2,LocalActorProjection.Mode1(context,actor));
         if(definition.Tournament is not null)
         {
             await Notice(372,LocalTournamentModule.Information(outcome.Run));
@@ -119,8 +119,8 @@ internal static class LocalDungeonFlow
             await Notice(29,LocalDungeonPackets.Start(run));
         }
         await Notice(36,LocalEntryPackets.Fatigue(actor));
-        await Notice(2,LocalEntryPackets.Mode1(actor,full:true));
-        if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayAdd(actor,context.NativePartyNotices));
+        await Notice(2,LocalActorProjection.Mode1(context,actor,full:true));
+        if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,context.NativePartyNotices));
         await Notice(120,LocalEntryPackets.TownScene());
         if(outcome.Oculus is {} party)await Notice(1771,LocalOculusModule.RunningState(party));
         if(outcome.OculusEntryCounts is {} counts)await Notice(1769,LocalOculusModule.EntryCounters(counts));

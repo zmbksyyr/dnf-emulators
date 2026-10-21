@@ -30,7 +30,7 @@ internal static partial class GameplayFullFlowTests
             await Refuse(town,33,Convert.FromHexString("21006E0A0000"),7);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        using(var free=await f.Open(501))
+        using(var free=await f.Open(251))
         {
             await Lobby(free);await Refuse(free,33,Convert.FromHexString("21006E0A0000"),7);
         }
