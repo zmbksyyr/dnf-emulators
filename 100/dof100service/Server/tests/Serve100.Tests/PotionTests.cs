@@ -415,6 +415,8 @@ internal static class PotionTests
         public Fault Next;public int Calls,Disposals;public IOException Cause {get;}=new("Synthetic uncertain potion COMMIT");
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)=>actual.PrepareAssetsAsync(expected,before,next,token);
+        public async ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
+        {var write=await actual.PreparePetCareAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         public async ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         {var write=await actual.PreparePetRenameAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)

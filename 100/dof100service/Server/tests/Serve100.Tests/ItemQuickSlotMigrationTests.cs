@@ -25,7 +25,7 @@ internal static class ItemQuickSlotMigrationTests
         while(rows.Read())lines.Add(JsonSerializer.Serialize(Enumerable.Range(0,rows.FieldCount).Select(i=>rows.IsDBNull(i)?null:rows.GetValue(i)).ToArray()));
         return string.Join('\n',lines);
     }
-    private static string Image(SqliteConnection db)
+    internal static string Image(SqliteConnection db)
     {
         var tables=new List<string>();
         using(var read=db.CreateCommand())
@@ -58,7 +58,7 @@ internal static class ItemQuickSlotMigrationTests
         insert.Parameters.AddWithValue("$input",JsonSerializer.Serialize(input));insert.Parameters.AddWithValue("$result",JsonSerializer.Serialize(result));
         insert.Parameters.AddWithValue("$grants",JsonSerializer.Serialize(grants));insert.ExecuteNonQuery();
     }
-    private static async Task<string> V24()
+    internal static async Task<string> V24()
     {
         string path=Path.Combine(Program.Work,"quickslots-v24-"+Guid.NewGuid().ToString("N")+".db");using var db=Open(path);
         Sql(db,"CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));INSERT INTO next_schema_metadata VALUES('serve100-next',1);PRAGMA user_version=1;");
@@ -140,7 +140,7 @@ internal static class ItemQuickSlotMigrationTests
             else await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
             Check.Equal(before,Image(db));Check.Equal("",Rows(db,"PRAGMA foreign_key_check"));
             await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
-            Check.Equal("[25]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+            Check.Equal($"[{SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Last().Version}]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
         }
     }
     private static async Task ExternalOwner()

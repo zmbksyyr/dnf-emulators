@@ -23,7 +23,12 @@ public static class LocalPotionModule
                 var assets=outcome.Assets??throw new ProtocolException("Potion omitted its committed inventory");
                 // Complete the native callback while its old source still exists; effect timing depends on the native item kind.
                 // Replace the bag only afterwards. A repeated request must not execute that callback again.
-                bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+                if(outcome.PetFed)
+                {
+                    var pet=outcome.Account.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Location==3&&x.Slot==26).Pet!;
+                    bodies.Add((0,103,LocalSpecialAssetsPackets.Satiety(pet.NativeSerial,pet.Satiety)));
+                }
+                bodies.Add((0,13,outcome.PetFed?LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets):LocalAssetsModule.BagPacket(assets)));
             }
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

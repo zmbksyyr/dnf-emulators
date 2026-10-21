@@ -68,6 +68,9 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Skill material consumption requires its dedicated atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+        =>PrepareBattlePassCombatAsync(expected,before,character,next,proof,null,token);
+    ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,LocalPetGrowthPlan? petGrowth,CancellationToken token)
         =>throw new NotSupportedException("Battle Pass combat progress requires the same death transaction and frozen run proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassMissionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalBattlePassMissionPlan plan,CancellationToken token)
@@ -86,6 +89,11 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacterRenameGrantPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Character rename requires its dedicated atomic entitlement proof");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support verified pet care transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PreparePetGrowthAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalPetGrowthPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Pet growth requires its same-death atomic proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetRenameAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetRenamePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet rename transactions");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
@@ -96,6 +104,11 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareCommunicatorAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCommunicatorPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support the teleport transaction");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar ability requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDurabilityAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDurabilityPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Durability requires its dedicated atomic implementation");
     Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token);

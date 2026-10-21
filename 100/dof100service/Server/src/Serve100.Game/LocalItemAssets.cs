@@ -86,7 +86,7 @@ public static class LocalItemRules
         && (!(t.CashPackage || t.CashPackageReward) || t.Kind==LocalItemKind.Stackable && t.ResourceExpiration is >0 and <=int.MaxValue)
         && (!t.PvfGiftItem || t.ResourceExpiration is null or >0 and <=int.MaxValue)
         && (!t.AccountAfterFirstTrade || t.PvfGiftItem)
-        && (!t.InitialSealed || t.PvfGiftItem && t.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment)
+        && (!t.InitialSealed || t.PvfGiftItem)
         && (t.RelativeLifetimeSeconds==0 || t.PvfGiftItem && t.RelativeLifetimeSeconds<=int.MaxValue)
         && (!t.DailyDeletion || t.PvfGiftItem)
         && (!t.FatigueTimeMonthlyDeletion || t.PvfGiftItem && t.Kind==LocalItemKind.Stackable && !t.DailyDeletion && t.WeeklyDeletionDay is null)
@@ -101,7 +101,7 @@ public static class LocalItemRules
         && (!t.PetConsumable || t.Kind==LocalItemKind.Stackable && !t.AccountCommonInventory && !t.FateCollection
             && t.FirstBagSlot==FirstPetConsumableSlot && t.LastBagSlot==LastPetConsumableSlot)
         && (t.Kind==LocalItemKind.Stackable ? t.WornSlot==ushort.MaxValue && t.MaximumDurability==0
-            : t.StackLimit==1 && t.MaximumDurability>0 && t.WornSlot is >=12 and <=32);
+            : t.StackLimit==1 && t.WornSlot is >=12 and <=37);
     public static bool Position(LocalItemAsset item,LocalAssetsSnapshot assets)=>item.Template.FateCollection
         ?item.Location==44 && item.Slot<24 && item.Count==1
         :item.Template.AccountCommonInventory
