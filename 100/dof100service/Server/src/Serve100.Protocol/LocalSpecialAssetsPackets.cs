@@ -94,5 +94,11 @@ public static class LocalSpecialAssetsPackets
         }
         return w.Bytes();
     }
+    // NOTI103, 033D5400: native serial U32, absolute satiety U32.
+    public static byte[] Satiety(uint serial,byte value)
+    {
+        if(serial==0||value>100)throw new ProtocolException("Invalid creature state notification");
+        return new PacketWriter(8).U32(serial).U32(value).Bytes();
+    }
     private static byte[] Empty(ushort slot){byte[] row=new byte[119];BinaryPrimitives.WriteUInt16LittleEndian(row,slot);BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(2),uint.MaxValue);return row;}
 }
