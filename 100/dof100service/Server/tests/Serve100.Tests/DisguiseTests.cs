@@ -53,7 +53,7 @@ internal static class DisguiseTests
         return Task.CompletedTask;
     }
     // Independent consumer cursor: 0374B690 plus existing SceneCompatSites, not writer offsets.
-    private static (byte Kind,uint Form) ReadSceneDisguise(byte[] body)
+    internal static (byte Kind,uint Form) ReadSceneDisguise(byte[] body)
     {
         var r=new PacketReader(body);Check.Equal((byte)0,r.U8());Check.Equal((ushort)1,r.U16());r.Raw(2);
         r.Raw(71);r.U16();r.Block(255);r.Raw(6);
@@ -163,7 +163,7 @@ internal static class DisguiseTests
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("DisguiseBoot"));var use=Use(f.Assets);
         var routes=LocalDisguiseModule.Routes(LocalPotionModule.Routes()).ToDictionary(x=>x.Key.Opcode,x=>x.Value);
         var frames=new List<WirePacket>();bool fail=true;
-        var context=new RouteContext(owner,(raw,_)=>{if(fail)throw new IOException("disguise send failed");frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        var context=new RouteContext(owner,(raw,_)=>{if(fail)throw new IOException("disguise send failed");frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){NativeChannelInformation=true,ChannelId=19};
         WirePacket Packet(ushort op,byte[] body)=>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,op,op,body),TransportKind.Game,PacketDirection.ClientToServer);
         var packet=Packet(44,new PacketWriter().U16(use.Slot).U8(0).U32(use.NativeReference).U32(use.TemplateId).U32(0).Bytes());
         await Check.ThrowsAsync<IOException>(async()=>await routes[44].HandleAsync(packet,context,default));Check.Equal(2u,Count(owner.Snapshot.Get<LocalAssetsSnapshot>()!));
@@ -171,13 +171,37 @@ internal static class DisguiseTests
         frames.Clear();await routes[211].HandleAsync(Packet(211,Convert.FromHexString("02020000009E9C3F1D")),context,default);
         Check.Equal(1,frames.Count);Check.Equal((ushort)2,frames[0].Opcode);Check.Equal(2u,owner.Snapshot.Get<LocalDisguiseState>()!.Form);
         Check.Equal(((byte)2,2u),ReadSceneDisguise(frames[0].Body));
+        Check.Equal((byte)0,frames[0].Body[3]);Check.Equal((byte)19,frames[0].Body[4]);
         var view=LocalEntryModule.View(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!);
         Check.Equal(2u,LocalDisguiseModule.Decorate(context,view).Disguise!.TemplateId);
         Check.Equal((byte)2,LocalDisguiseModule.Decorate(context,view).Disguise!.Kind);
+        // Merged clock identity and active disguise must coexist in the shared Host projection.
+        // Mode1/3 must retain all existing equipment/name-tag lifetime bytes as well.
+        var tagged=view with {NameTag=new(490700001,1922997600)};
+        foreach(bool native in new[]{false,true})
+        foreach(int channel in new[]{19,251,252,63})
+        {
+            var bound=context with {NativeChannelInformation=native,ChannelId=channel};
+            byte identity=native?(byte)channel:(byte)0;
+            var appearance=LocalActorProjection.Mode0(bound,tagged);
+            Check.Equal((byte)0,appearance[3]);Check.Equal(identity,appearance[4]);
+            Check.Equal(((byte)2,2u),ReadSceneDisguise(appearance));
+            appearance[4]=0;Check.Bytes(LocalEntryPackets.Mode0(tagged with {Disguise=new(2,2)}),appearance);
+            foreach(bool full in new[]{false,true})
+            {
+                var attributes=LocalActorProjection.Mode1(bound,tagged,full);
+                Check.Equal((byte)0,attributes[3]);Check.Equal(identity,attributes[4]);
+                attributes[4]=0;Check.Bytes(LocalEntryPackets.Mode1(tagged,full),attributes);
+            }
+            var ready=LocalActorProjection.Mode3(bound,tagged);
+            Check.Equal((byte)0,ready[3]);Check.Equal(identity,ready[4]);
+            ready[4]=0;Check.Bytes(LocalEntryPackets.Mode3(tagged),ready);
+        }
         Check.True(LocalDisguiseModule.Decorate(context,view with {Id=(ushort)(view.Id+1)}).Disguise is null);
         Check.True(LocalDisguiseModule.Decorate(context,view with {Area=(byte)(view.Area+1)}).Disguise is null);
         frames.Clear();await routes[212].HandleAsync(Packet(212,[]),context,default);Check.Equal(1,frames.Count);Check.Equal(0u,owner.Snapshot.Get<LocalDisguiseState>()!.Form);
         Check.True(LocalDisguiseModule.Decorate(context,view).Disguise is null);
+        Check.Equal((byte)19,frames[0].Body[4]);Check.Equal(((byte)0,0u),ReadSceneDisguise(frames[0].Body));
         Check.Equal(2u,Count(owner.Snapshot.Get<LocalAssetsSnapshot>()!));
     }
     private static Task Actual()

@@ -29,8 +29,8 @@ internal static class OculusChannelTests
         var ordinary=LocalChannelCatalog.Parse(Script);Check.Equal(3,ordinary.Entries.Count);
         Check.True(ordinary.Entries.All(row=>row.Id!=63));
         var enabled=LocalChannelCatalog.Parse(Script,includeOculus:true);
-        Check.True(enabled.Entries.Select(row=>(row.Id,row.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(501,13),(252,8),(63,63)}));
-        string expected="[server]\n0\n"+Town.Replace(" 1 `[town]`"," 22 `[town]`",StringComparison.Ordinal)+"\n"+Free+"\n"
+        Check.True(enabled.Entries.Select(row=>(row.Id,row.Type)).SequenceEqual(new (ushort,byte)[]{(19,22),(251,13),(252,8),(63,63)}));
+        string expected="[server]\n0\n"+Town.Replace(" 1 `[town]`"," 22 `[town]`",StringComparison.Ordinal)+"\n"+Free.Replace("501 `Synthetic free`","251 `#ch.251`",StringComparison.Ordinal)+"\n"
             +Ranked.Replace("50 90","50 100",StringComparison.Ordinal)+"\n"+Oculus+"\n[/server]\n";
         Check.Bytes(Encoding.UTF8.GetBytes(expected),enabled.ChannelScript);
         Check.Bytes(enabled.ChannelScript,LocalChannelCatalog.Parse(expected,includeOculus:true).ChannelScript);
@@ -57,12 +57,12 @@ internal static class OculusChannelTests
         // 10063 is this server's endpoint choice, not a recovered native port.
         byte[] directory=Convert.FromHexString("010000000000000004000000"+
             "2363682e31390000000000000000000000000000f4010000000000003132372e302e302e310000000000000023270000"+
-            "2363682e35303100000000000000000000000000f4010000000000003132372e302e302e310000000000000005290000"+
+            "2363682e32353100000000000000000000000000f4010000000000003132372e302e302e310000000000000005290000"+
             "2363682e32353200000000000000000000000000f4010000000000003132372e302e302e31000000000000000c280000"+
             "2363682e36330000000000000000000000000000f4010000000000003132372e302e302e31000000000000004F270000");
         Check.Equal(204,directory.Length);
         var catalog=LocalChannelCatalog.Parse(Script,includeOculus:true);
-        Check.Bytes(directory,catalog.Directory(id=>id switch {19=>10019,501=>10501,252=>10252,63=>10063,_=>throw new InvalidOperationException()}));
+        Check.Bytes(directory,catalog.Directory(id=>id switch {19=>10019,251=>10501,252=>10252,63=>10063,_=>throw new InvalidOperationException()}));
         byte[] login=Convert.FromHexString("0101013F01659F50DE090000003132372E302E302E314F27000000000000000001010000000000000000000000000000000000000000");
         Check.Equal(54,login.Length);Check.Bytes(login,LocalEntryPackets.Login(10063,63));
         Check.Throws<ProtocolException>(()=>LocalEntryPackets.Login(0,63));

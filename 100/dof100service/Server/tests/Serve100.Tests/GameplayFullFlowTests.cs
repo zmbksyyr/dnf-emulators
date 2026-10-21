@@ -865,7 +865,7 @@ internal static partial class GameplayFullFlowTests
             var routes=LocalRevivalModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonCombatModule.Routes(LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync)
                 .Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes())))),quests))),quests)
                 .Select(LocalClassChangeModule.WithReplacementState).Concat(new LocalClassChangeModule(quests).Routes());
-            server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
+            server=new(new(){ChannelPort=0,GamePort=0,AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,
                 ()=>
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
@@ -888,7 +888,7 @@ internal static partial class GameplayFullFlowTests
             var registration=Token.Register(socket.Dispose);_sockets.Add((socket,registration));
             int port=Server.GameChannelPort(channel);await socket.ConnectAsync(IPAddress.Loopback,port,Token);
             if(channel==19)await LocalEntryTests.ReadLogin(socket,port);
-            else Check.Bytes(LocalEntryPackets.Login((uint)port,channel==501?(byte)13:(byte)8),(await LocalEntryTests.ReadExpected(socket,1,1,0)).Body);
+            else Check.Bytes(LocalEntryPackets.Login((uint)port,channel==251?(byte)13:(byte)8),(await LocalEntryTests.ReadExpected(socket,1,1,0)).Body);
             return socket;
         }
         public async ValueTask DisposeAsync()
