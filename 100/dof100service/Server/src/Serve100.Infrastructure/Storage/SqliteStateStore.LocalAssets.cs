@@ -262,8 +262,6 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);
             if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(current,actual,auraSkin);
-            if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
-            if(hatch is not null)LocalPetHatchRules.ValidatePlan(current,actual,hatch);
             if(compound is not null)LocalAvatarCompoundRules.ValidatePlan(current,actual,compound);
             if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(current,actual,absoluteCompound);
             if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(current,actual,uniqueAvatar);
