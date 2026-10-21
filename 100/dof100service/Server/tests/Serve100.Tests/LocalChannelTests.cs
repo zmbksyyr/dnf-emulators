@@ -24,6 +24,8 @@ internal static class LocalChannelTests
         yield return("Local channel catalog preserves confirmed ids and types and refuses invalid source rows",Catalog);
         yield return("Local channel directory has independent fixed byte fields and distinct actual ports",DirectoryBytes);
         yield return("Local channel endpoints reject duplicate configured ports",EndpointConfiguration);
+        yield return("Local legacy501 configuration preserves endpoint and rejects ambiguous aliases",LegacyConfiguration);
+        yield return("Real TCP legacy501 configuration starts published251 listener only",LegacyEndpoint);
         yield return("Real TCP local channel endpoints retain their identities and disposal releases every listener",Endpoints);
     }
 
@@ -87,6 +89,60 @@ internal static class LocalChannelTests
             new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[19]=0}}})
             Check.Throws<InvalidOperationException>(invalid.Validate);
         return Task.CompletedTask;
+    }
+
+    private static Task LegacyConfiguration()
+    {
+        foreach(int port in new[]{10501,12501,0})
+        {
+            var options=new ServerOptions{AdditionalGameChannels=new(){[501]=port,[63]=12063}};
+            options.Validate(); // The same initial validation as the real startup path.
+            options.ConfigureLocalGameChannels();
+            Check.True(!options.AdditionalGameChannels.ContainsKey(501));
+            Check.Equal(port,options.AdditionalGameChannels[251]);
+            Check.Equal(12063,options.AdditionalGameChannels[63]);
+            Check.Equal(3,options.AdditionalGameChannels.Count);
+            options.ConfigureLocalGameChannels();
+            Check.Equal(port,options.AdditionalGameChannels[251]);
+            Check.Equal(3,options.AdditionalGameChannels.Count);
+        }
+        var current=new ServerOptions{AdditionalGameChannels=new(){[251]=12501}};
+        current.ConfigureLocalGameChannels();Check.Equal(12501,current.AdditionalGameChannels[251]);
+        foreach(int port in new[]{10501,12501})
+        {
+            var ambiguous=new ServerOptions{AdditionalGameChannels=new(){[501]=10501,[251]=port}};
+            Check.Throws<InvalidOperationException>(ambiguous.ConfigureLocalGameChannels);
+            Check.Equal(2,ambiguous.AdditionalGameChannels.Count);
+            Check.Equal(10501,ambiguous.AdditionalGameChannels[501]);
+            Check.Equal(port,ambiguous.AdditionalGameChannels[251]);
+        }
+        Check.Throws<InvalidOperationException>(()=>new ServerOptions{AdditionalGameChannels=new(){[501]=10019}}.ConfigureLocalGameChannels());
+        return Task.CompletedTask;
+    }
+
+    private static async Task LegacyEndpoint()
+    {
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var options=new ServerOptions{ChannelPort=0,GamePort=0,AdditionalGameChannels=new(){[501]=0}};
+        options.Validate();options.ConfigureLocalGameChannels();
+        var lifecycle=new IdentityLifecycle();var sink=new MemorySink();
+        await using var server=new TcpServer(options,new RouteRegistry([]),sink,NullLogger.Instance,
+            lifecycle:lifecycle,nativeChannelInformation:true);
+        await server.StartAsync(timeout.Token);
+        int[] ports=[server.ChannelPort,server.GamePort,server.GameChannelPort(251),server.GameChannelPort(252),server.GameChannelPort(63)];
+        Check.Equal(5,ports.Distinct().Count());
+        Check.Throws<InvalidOperationException>(()=>server.GameChannelPort(501));
+        using var client=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+        await client.ConnectAsync(IPAddress.Loopback,server.GameChannelPort(251),timeout.Token);
+        await IdentityReply(client,251,1,0,timeout.Token);
+        await server.DisposeAsync().AsTask().WaitAsync(timeout.Token);
+        Check.Equal(0,server.ActiveConnections);
+        foreach(int port in ports)
+        {
+            using var released=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
+            released.Bind(new IPEndPoint(IPAddress.Loopback,port));
+        }
+        Check.Equal(0,sink.Count("ConnectionFailure"));
     }
 
     private sealed class IdentityLifecycle:IConnectionLifecycle,IFrameHandler
