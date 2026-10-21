@@ -22,7 +22,9 @@ public static class LocalSpecialAssetsModule
         var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
         var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
         return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,true),
-            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            Skills=LocalSkillStyles.Page(c.Gameplay,0).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            SecondSkills=c.Gameplay.SkillStyles is null?null:LocalSkillStyles.Page(c.Gameplay,1).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            SkillStyle=LocalSkillStyles.NativeIndex(c.Gameplay),
             NameTag=LocalCashNameTagRules.Project(c.Gameplay,DateTimeOffset.UtcNow) is {} tag
                 ?new LocalNameTagView(tag.TemplateId,checked((uint)tag.ExpiresAt)):null};
     }

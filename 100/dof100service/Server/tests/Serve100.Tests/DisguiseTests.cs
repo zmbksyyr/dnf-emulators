@@ -53,7 +53,7 @@ internal static class DisguiseTests
         return Task.CompletedTask;
     }
     // Independent consumer cursor: 0374B690 plus existing SceneCompatSites, not writer offsets.
-    private static (byte Kind,uint Form) ReadSceneDisguise(byte[] body)
+    internal static (byte Kind,uint Form) ReadSceneDisguise(byte[] body)
     {
         var r=new PacketReader(body);Check.Equal((byte)0,r.U8());Check.Equal((ushort)1,r.U16());r.Raw(2);
         r.Raw(71);r.U16();r.Block(255);r.Raw(6);
