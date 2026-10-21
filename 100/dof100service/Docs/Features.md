@@ -20,6 +20,8 @@
 | GAMEPLAY-ASSETS | 普通装备、完整背包、钱包与个人/账号仓库 | LocalAssets/LocalItemAssets；[合同](Modules/Assets.md) | 完整实例守恒、材料化、共同事务及恢复 | NOT_OBSERVED |
 | LEVEL-CAPSULE | 原生193按来源目标升至85/95/96/100级，保留职业与任务 | [目标等级胶囊](Modules/LevelCapsules.md) | U64成长、SQLite共同提交及恢复、完整507和重放拒绝；实际19模板中14定义接入、5拒绝，期限资格仍有效 | NOT_OBSERVED；不自动觉醒或完成任务 |
 | POTION-RECOVERY | 普通自身HP/MP药剂、异常解除和已证自身临时属性，单次扣除和持久化公共组冷却 | LocalPotion/LocalPvfPotionCatalog；[范围](Modules/Potions.md) | 独立44字节、真实SQLite回滚/重启、TCP包序与重放、实际PVF专项 | NOT_OBSERVED；双击、快捷栏、实际恢复和持续时间由用户验收 |
+| GM-PVF-ACQUISITION | 按PVF获取装备、称号、完整装扮/宠物/宠物装备及完整stk来源，包含期限与零耐久武器 | [本地GM](Modules/Gm.md) | 实际PVF的111个传送药剂与多类别TCP保存、期限重放、完整detail和schema26回滚 | NOT_OBSERVED；获取不代表对应使用/穿戴玩法全部实现 |
+| POTION-TELEPORT | 490701707瞬间移动药剂的目标资格、一次扣源、落点及10秒冷却共同提交 | [药剂](Modules/Potions.md#瞬间移动药剂) | 独立237字节、真实SQLite回滚/重读、TCP包序与重放 | NOT_OBSERVED；菜单、加载与实际落点由用户验收 |
 | APC-ITEM-28 | 8008活动人偶的C44使用准入、一次扣源和15分钟组100冷却，原生5409召唤及已授权APC参与的死亡确认 | LocalPotion；[范围与原生分析边界](Modules/Potions.md#28号活动人偶) | 实际PVF、场景拒绝、SQLite回滚/重连、授权到期与重放；真实TCP覆盖44→39→38/37及未知提交 | NOT_OBSERVED；原生内部生成分支受保护，实际出现、辅助战斗、换房与到期由用户验收 |
 | DIRECT-EXP-ITEM | 普通固定、百分比及等级表经验道具，同族111个登记模板 | LocalExperienceItem；[范围](Modules/ExperienceItems.md) | 原生44消费者、三公式、全111资源、真实SQLite回滚/重连、TCP包序与重放 | NOT_OBSERVED；城镇/副本经验条、跨级成长与快捷使用由用户验收 |
 | FATIGUE-ITEM | 有限来源疲劳恢复及按角色/模板的每日使用次数，含魔界100点秘药10164964 | LocalFatigueItem；[范围与计数显示边界](Modules/FatigueItems.md) | 实际PVF、原生507真实TCP、156边界、SQLite共同扣源/恢复/计数、回滚及重连 | NOT_OBSERVED；100点恢复、道具扣除及游戏内提示由用户验收；未接N528全量次数初始化 |

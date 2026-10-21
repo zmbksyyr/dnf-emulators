@@ -17,7 +17,8 @@ public sealed class LocalGmModule(LocalGmPolicy policy,ILocalQuestCatalog quests
             avatars?.PrepareGiftBoxes(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
             commerce?.PrepareDyes(commerce.GiftTemplateIds.Append(id),items);
             items.Prepare([id]);
-            if(items.Get(id) is null)commerce?.PrepareGmSpecialItem(id);
+            items.PrepareGm(id);
+            if(items.GetGm(id) is null)commerce?.PrepareGmSpecialItem(id);
             carrying.Prepare(commerce is null?[id]:commerce.GiftTemplateIds.Append(id));
         },apcs is null?null:apcs.Prepare) { }
     private readonly object _preparation=new();
