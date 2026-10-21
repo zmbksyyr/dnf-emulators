@@ -11,7 +11,7 @@ public sealed record LocalGmSpecialAuditInput(string Source,string Version,strin
 public sealed record LocalGmSpecialAuditResult(uint Id,uint Count,LocalSpecialItemKind Kind,byte Ability);
 
 // Called only after the existing GM authorization, scene, owner and durable asset checks.
-// This explicit test-grant policy creates permanent products through the existing special factory.
+// Complete special products use the same lifetime and detail factory as ordinary rewards.
 internal static class LocalGmSpecialExecution
 {
     private const string Version="AuthorizedLocalGmSpecial/v1";
@@ -23,9 +23,8 @@ internal static class LocalGmSpecialExecution
         CommandEffect Result(LocalGmStatus status,string? reason=null)=>new("LocalGm",
             new LocalGmOutcome(status,account,before,LocalGmOperation.Item,request.Id,request.Count,reason));
         if(request.Operation!=LocalGmOperation.Item||operationId==Guid.Empty||template.TemplateId!=request.Id
-            ||!LocalSpecialAssetsRules.ValidTemplate(template)||product.ResourcePeriod!=0
-            ||template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0||template.DailyDeletion||template.WeeklyDeletionDay is not null)
-            throw new InvalidDataException("GM special grants require a fully prepared permanent product");
+            ||!LocalSpecialAssetsRules.ValidTemplate(template)||product.ResourcePeriod!=0&&template.RelativeLifetimeSeconds==0)
+            throw new InvalidDataException("GM special grants require a fully prepared product and lifetime");
         var bag=LocalSpecialAssetsRules.Bag(template.Kind,character.Gameplay.SpecialAssets.AvatarExpansion);
         if(request.Count==0||request.Count>bag.Last-bag.First+1)
             throw new InvalidDataException("GM special count exceeds its complete category capacity");
