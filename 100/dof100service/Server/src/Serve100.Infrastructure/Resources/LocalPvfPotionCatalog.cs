@@ -43,9 +43,14 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
         if(!LocalItemRules.ValidTemplate(template)||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65)
             throw new InvalidDataException("Potion requires a valid ordinary consumable template");
         var script=new GiftResourceScript(definition);
+        bool nativePercent=template.TemplateId is 1085 or 6500 or 6501;
+        // Finish-point price belongs to acquisition; the verified native use
+        // callback for these two built-in recovery sources does not charge it.
+        bool finishPrice=template.TemplateId is 6500 or 6501
+            &&script.Section("finish point price")==(template.TemplateId==6500?"30":"20");
         var oculusStats=LocalPotionRules.OculusStats(template.TemplateId);
         bool oculus=IsOculusPotion(template.TemplateId),oculusStat=oculusStats is not null;
-        if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(oculus&&OculusPermissions.Contains(f.Name))
+        if(script.Fields.Any(f=>!Allowed.Contains(f.Name)&&!(finishPrice&&f.Name=="finish point price")&&!(oculus&&OculusPermissions.Contains(f.Name))
             &&!(oculusStat&&f.Name is "stat change" or "/stat change" or "stat change duration")))
             throw new InvalidDataException("Potion has unsupported extra effects or use permissions");
         var dungeons=ImmutableHashSet<uint>.Empty;
@@ -235,6 +240,19 @@ public sealed class LocalPvfPotionCatalog : ILocalPotionCatalog
                 throw new InvalidDataException("Native built-in potion8 has an incompatible resource effect layout");
             hp=new(true,30,1000){NativeFloatPercent=true,NativeWideMaximum=true};
             mp=new(true,30,1000){NativeFloatPercent=true};
+        }
+        if(nativePercent)
+        {
+            // Factory039E3510 passes kind/percent/duration to035B1D10:
+            // 1085=(1,30,100),6500=(0,50,100),6501=(1,50,100).
+            // Vtable07EE22F8+310 ->035B4BD0 uses fields9E0/9E4/9E8.
+            string expectedType=template.TemplateId==1085?"`[waste]` 0":"`[waste]` 1";
+            if(script.Section("stackable type")!=expectedType||hp is not null||mp is not null
+                ||statusRecovery is not null||specificRecovery is not null||nativeStats is not null)
+                throw new InvalidDataException("Native percent potion has an incompatible resource effect layout");
+            var recovery=new LocalPotionRecovery(true,template.TemplateId==1085?30:50,100)
+                {NativeFloatPercent=true,NativeMultiplyThenScale=true,NativeWideMaximum=template.TemplateId==6500};
+            if(template.TemplateId==6500)hp=recovery;else mp=recovery;
         }
         byte minimum=checked((byte)Number("minimum level",1,255)),maximum=checked((byte)Number("maximum level",255,255));
         if(summon is not null&&(hp is not null||mp is not null||statusRecovery is not null||specificRecovery is not null||nativeStats is not null))
