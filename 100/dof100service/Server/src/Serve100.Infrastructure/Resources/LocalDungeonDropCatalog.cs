@@ -49,6 +49,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public int AreaMonsterCardItemCount=>Current.AreaMonsterCards?.ItemCount??0;
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
+    public bool ForceOrdinaryCardProbability=>Current.IndependentCards?.ForceOrdinaryProbability??false;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
