@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace Serve100.Protocol;
 
@@ -45,8 +45,14 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public LocalCreatureView? Pet { get; init; }
     public LocalNameTagView? NameTag { get; init; }
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
+    public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
+    public byte SkillStyle {get;init;}=255;
     public byte EquipmentSlotMask { get; init; }
+    public byte ServerGroup { get; init; }
+    public byte Channel { get; init; }
+    public LocalDisguiseView? Disguise { get; init; }
 }
+public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
 
@@ -223,6 +229,8 @@ public static class LocalEntryPackets
             || character.Stats.Length!=StatsBytes || character.Stats[84]>100 || character.FatigueUsed>character.FatigueLimit)
             throw new ProtocolException("Invalid local character wire projection");
         _=NameBytes(character.Name);
+        if(character.Disguise is {} disguise&&(disguise.Kind is <1 or >3||disguise.TemplateId is 0 or >int.MaxValue))
+            throw new ProtocolException("Disguise projection requires a verified native kind and template");
         if(character.NameTag is {} nameTag && (nameTag.TemplateId is 0 or uint.MaxValue || nameTag.ExpiresAt is 0 or >int.MaxValue))
             throw new ProtocolException("Name tag requires its native template and absolute deadline");
         if(character.Weapon is {} weapon && (weapon.TemplateId is 0 or uint.MaxValue
@@ -234,6 +242,10 @@ public static class LocalEntryPackets
         if(character.Skills is null || character.Skills.Count>255 || character.Skills.Any(s=>s.Id==0 || s.Level==0)
             || character.Skills.Select(s=>s.Id).Distinct().Count()!=character.Skills.Count || character.Skills.Select(s=>s.Slot).Distinct().Count()!=character.Skills.Count)
             throw new ProtocolException("Invalid actual learned actor skill set");
+        if(character.SkillStyle is not (0 or 1 or 255)||character.SkillStyle!=255&&character.SecondSkills is null
+            ||character.SecondSkills is {} other&&(other.Count>255||other.Any(s=>s.Id==0||s.Level==0)
+                ||other.Select(s=>s.Id).Distinct().Count()!=other.Count||other.Select(s=>s.Slot).Distinct().Count()!=other.Count))
+            throw new ProtocolException("Invalid ordinary actor skill styles");
     }
 
     public static byte[] Ack()=>[1];
@@ -265,16 +277,16 @@ public static class LocalEntryPackets
     public static byte[] ActorDisplayRemove(LocalCharacterView character,bool nativePartyNotices=false)
     {
         Validate(character);
-        if(nativePartyNotices)return LocalPartyPackets.Remove(character.Id);
+        if(nativePartyNotices)return LocalPartyPackets.Remove(character.Id,character.ServerGroup,character.Channel);
         // Fixed CharacterPackets.Display(c,true), action3. The fixed9999
         // field is preserved without assigning an unconfirmed gameplay name.
-        return new PacketWriter(10).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(3).Bytes();
+        return new PacketWriter(10).U16(1).U16(9999).U16(character.Id).U8(character.ServerGroup).U8(character.Channel).U8(0).U8(3).Bytes();
     }
     public static byte[] ActorDisplayAdd(LocalCharacterView character,bool nativePartyNotices=false)
     {
         Validate(character);
-        if(nativePartyNotices)return LocalPartyPackets.Self(character.Id);
-        var writer=new PacketWriter(128).U16(1).U16(9999).U16(character.Id).Raw(new byte[3]).U8(0).Raw(new byte[2]);
+        if(nativePartyNotices)return LocalPartyPackets.Self(character.Id,character.ServerGroup,character.Channel);
+        var writer=new PacketWriter(128).U16(1).U16(9999).U16(character.Id).U8(character.ServerGroup).U8(character.Channel).U8(0).U8(0).Raw(new byte[2]);
         return String(writer,character.Name).U8(character.Job).U8(character.Level).U32(0).U8(character.GrowType)
             .U16(0).Raw(new byte[2]).U16(0).Raw(new byte[5]).Bytes();
     }
@@ -349,7 +361,7 @@ public static class LocalEntryPackets
     {Validate(character);return new PacketWriter(4).U32(character.Level).Bytes();}
     public static byte[] Mode0(LocalCharacterView character)
     {
-        Validate(character);var writer=new PacketWriter(1024).U8(0).U16(1).U8(0).U8(0);
+        Validate(character);var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel);
         var raw=new byte[71];raw[7]=1;raw[10]=character.Level;raw[44]=1;Array.Fill(raw,(byte)255,67,4);
         String(writer.Raw(raw).U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType)
             .U8(character.Level).Raw(new byte[3]);
@@ -365,33 +377,38 @@ public static class LocalEntryPackets
         var pet=character.Pet;writer.U32(pet is {TownDisplay:true}?pet.TemplateId:0)
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
             .U8(0).U8(0).U32(0).U32(0).U32(0).U32(1)
-            .Raw(new byte[4]).U32(0).U8(0).U32(0).U16(0).U8(0).U8(0).U16(0);
+            .Raw(new byte[8])
+            // 0374BD8E/98 -> temporary profile+4A8/+4AC. The accepted Legacy71
+            // SceneCompatSites entry AA1E is Absent16 and consumes no bytes.
+            // BDC9/BDE3 consume U32/U16 after the form, not before it.
+            .U8(character.Disguise?.Kind??0).U32(character.Disguise?.TemplateId??0).U32(0).U16(0);
         // Native37509A5 reads this separate town-bar percentage into info+43C.
         // The town HUD uses it for both strips; the dungeon HUD reads separate
         // actor HP/MP getters. Preserve the owner's existing condition percent
         // (stat byte84), rather than initializing the town cache to zero.
         return writer.U32(0).U64(0).U8(6).U32(0).U8(character.Stats[84]).U16(0).U8(0).U16(0).U8(0)
-            .U16(0).U8(0).U8(0).U32(0).Bytes();
+            .U16(0).U8(character.SkillStyle).U8(0).U32(0).Bytes();
     }
     public static byte[] Mode1(LocalCharacterView character,bool full=false)
     {
-        Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(0).U8(0).Raw(new byte[16])
+        Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null);
         // Binding retains the existing actor; full creates the saved weapon.
         // Native0374B1C0 is the slot30 NameTag endpoint, not a pet template/serial pair.
-        writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(255);
-        // Both native actor trees describe the same complete learned set; shortcut slots are in the separate noti19 protobuf.
+        writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle);
+        // Both native actor trees use their own learned set; shortcut slots are in the separate noti19 protobuf.
         for(int tree=0;tree<2;tree++)
-        {writer.U8((byte)character.Skills.Count);foreach(var skill in character.Skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
+        {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
+            writer.U8((byte)skills.Count);foreach(var skill in skills.OrderBy(s=>s.Id))writer.U16(skill.Id).U8(skill.Level);}
         return writer.U8(character.Pet?.Level??0).Raw(new byte[5]).U32(0).U32(0).U32(0).U8(0).U8(0).Bytes();
     }
     public static byte[] Mode3(LocalCharacterView character)
     {
-        Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(0).U8(0).Raw(new byte[8])
+        Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[8])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,Equipment(character),character.Pet);
-        return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(255).Raw(new byte[2]).U8(character.Pet?.Level??0)
+        return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)
             .U8(0).U32(0).U8(0).U8(0).Bytes();
     }

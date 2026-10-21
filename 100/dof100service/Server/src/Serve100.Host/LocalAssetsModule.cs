@@ -71,12 +71,12 @@ public static class LocalAssetsModule
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets),token);
             var view=LocalEntryModule.View(outcome.Account.Selected!);
-            await Notice(context,packet.Sequence,2,LocalEntryPackets.Mode1(view,true),token);
+            await Notice(context,packet.Sequence,2,LocalActorProjection.Mode1(context,view,true),token);
             // Full equipment updates do not refresh the town actor's appearance.
             // Use the same appearance projection as avatar moves, including the
             // empty weapon sentinel on unequip and the committed view on replay.
             if(move.SourceList==3 && move.SourceSlot==12 || move.DestinationList==3 && move.DestinationSlot==12)
-                await Notice(context,packet.Sequence,2,LocalEntryPackets.Mode0(view),token);
+                await Notice(context,packet.Sequence,2,LocalActorProjection.Mode0(context,view),token);
             return new("LocalAssets"+outcome.Result);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,body),token);
         }

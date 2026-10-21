@@ -22,16 +22,20 @@ public static class LocalSpecialAssetsModule
         var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
         var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
         return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,true),
-            Skills=c.Gameplay.Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            Skills=LocalSkillStyles.Page(c.Gameplay,0).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            SecondSkills=c.Gameplay.SkillStyles is null?null:LocalSkillStyles.Page(c.Gameplay,1).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
+            SkillStyle=LocalSkillStyles.NativeIndex(c.Gameplay),
             NameTag=LocalCashNameTagRules.Project(c.Gameplay,DateTimeOffset.UtcNow) is {} tag
                 ?new LocalNameTagView(tag.TemplateId,checked((uint)tag.ExpiresAt)):null};
     }
-    public static LocalEquipmentView EquipmentView(LocalSpecialAsset row)
+    public static LocalEquipmentView EquipmentView(LocalSpecialAsset row)=>EquipmentView(row,DateTimeOffset.UtcNow);
+    public static LocalEquipmentView EquipmentView(LocalSpecialAsset row,DateTimeOffset now)
     {
         if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
-            AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
+            AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
+            AvatarLifetimeSeconds=AvatarLifetime(row,now)};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
     {
@@ -43,9 +47,18 @@ public static class LocalSpecialAssetsModule
         return new(row.Template.TemplateId,p.NativeSerial,p.Name,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,
             display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
     }
-    public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
+    public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
+    public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
-        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
+        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding)
+        {AvatarLifetimeSeconds=AvatarLifetime(row,now)};
+    private static int AvatarLifetime(LocalSpecialAsset row,DateTimeOffset now)
+    {
+        if(row.Avatar is null || row.Attributes.ExpiresAt is not {} expiry)return 0;
+        long remaining=expiry-now.ToUnixTimeSeconds();
+        // Zero is permanent. A negative, nonzero duration takes the native timed-expired branch.
+        return remaining>0?checked((int)Math.Min(remaining,int.MaxValue)):-1;
+    }
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
     public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
         c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),
@@ -91,9 +104,9 @@ public static class LocalSpecialAssetsModule
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
             var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets);
-            var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalEntryPackets.Mode1(view,true))};
-            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
-            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))};
+            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
         }

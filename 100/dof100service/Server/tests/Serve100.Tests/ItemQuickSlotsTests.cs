@@ -18,13 +18,15 @@ internal static class ItemQuickSlotsTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Item quick slots independent native reverse28 fields ACK11 and list0 inventory119",Wire);
-        yield return("Item quick slots all six positions swaps split merge closed capacity and forbidden categories",Rules);
+        yield return("Item quick slots all six positions swaps split merge closed capacity and dedicated containers",Rules);
+        yield return("Item quick slots ordinary weapon armor material quest and profession preserve identity across bag wear and cargo",AllTypesRules);
         yield return("Item quick slots acquisitions merge first then quick slots then bag with complete capacity and equipment policy",Acquisition);
         yield return("Inventory acquisition native delta replaces consumed slot preserves wallet and excludes movement replay and owner changes",Projection);
         yield return("Inventory acquisition mail real TCP delta rollback merge UID reopen and no false replay hint",CommerceIntegrationTests.AcquisitionMailTcp);
         yield return("Inventory acquisition equipment real TCP keeps native new-instance delta and replay full projection",CommerceIntegrationTests.AcquisitionEquipmentTcp);
         yield return("Item quick slots SQLite rollback reopen potion debit reward merge and discard preserve one UID",Storage);
         yield return("Item quick slots real TCP move use last unit clear reverse replay rollback and reconnect",CommerceIntegrationTests.ItemQuickSlotsTcp);
+        yield return("Item quick slots all ordinary types real TCP rejection rollback inventory bytes and cold reconnect",CommerceIntegrationTests.ItemQuickSlotTypesTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Item quick slots actual PVF consumables beads awakening coupons and equipment retain original templates",Actual);}
@@ -61,10 +63,14 @@ internal static class ItemQuickSlotsTests
         Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,locked,Move(3)));
         var material=source with {InstanceId=Guid.NewGuid(),Slot=121,Template=source.Template with {TemplateId=500,FirstBagSlot=121,LastBagSlot=176}};
         var materialBag=LocalItemRules.WithItems(before,LocalItemRules.All(before).Append(material));
-        Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(account,materialBag,Move(3,121,500)));
+        var materialMoved=LocalAssetsRules.Plan(account,materialBag,Move(3,121,500)).Next;
+        Check.True(LocalItemRules.Same(material with {Slot=3},LocalItemRules.All(materialMoved).Single(r=>r.InstanceId==material.InstanceId)));
         foreach(var special in new[]{source.Template with {PvfGiftItem=true},source.Template with {CashPackage=true},
             source.Template with {TemplateId=LocalCommunicatorRules.ItemId},new CommerceIntegrationTests.Items().Get(20)!})
             Check.True(LocalItemQuickSlots.Eligible(special));
+        foreach(var special in new[]{source.Template with {PetConsumable=true,FirstBagSlot=216,LastBagSlot=271},
+            source.Template with {FateCollection=true},source.Template with {AccountCommonInventory=true}})
+            Check.True(!LocalItemQuickSlots.Eligible(special));
         foreach(var equipment in new[]{new CommerceIntegrationTests.Items().Get(20)!,
             new CommerceIntegrationTests.Items().Get(20)! with {Kind=LocalItemKind.Equipment,WornSlot=14,WornSlotIsNative=true}})
         {
@@ -117,6 +123,14 @@ internal static class ItemQuickSlotsTests
         var weapon=new CommerceIntegrationTests.Items().Get(20)!;
         var equipment=LocalAssetsRules.PlanGrant(account,empty,new LocalAssetGrant(weapon,1,new(12345,45)));
         Check.Equal((ushort)9,LocalItemRules.All(equipment).Single().Slot);
+        // Broad placement eligibility must not pull materials or equipment
+        // into empty quick positions during acquisition.
+        foreach(var ordinary in OrdinaryTypes())
+        {
+            var acquired=LocalAssetsRules.PlanGrant(account,empty,new LocalAssetGrant(ordinary,1,
+                ordinary.Kind==LocalItemKind.Stackable?new(0,0):new(12345,45)));
+            Check.Equal(ordinary.FirstBagSlot,LocalItemRules.All(acquired).Single().Slot);
+        }
         foreach(var special in new[]{template with {PvfGiftItem=true},template with {TemplateId=LocalCommunicatorRules.ItemId}})
         {
             var next=LocalAssetsRules.PlanGrant(account,empty,new LocalAssetGrant(special,1,new(0,0)));
@@ -149,6 +163,46 @@ internal static class ItemQuickSlotsTests
         Check.True(!LocalInventoryAcquisitionModule.HasAcquisition(before,split));
         Check.Equal((ushort)3,LocalCommercePackets.ReadGiftBoxUse(Convert.FromHexString("030001000000")).Slot);
         Check.Equal((ushort)8,LocalCommercePackets.ReadCashPackageOpen(Convert.FromHexString("080000")));
+    }
+    internal static LocalItemTemplate[] OrdinaryTypes()=>
+    [
+        new(700,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,PotionTests.Hash){WeaponQualification=LocalWeaponQualification.None},
+        new(701,LocalItemKind.Equipment,9,64,14,1,45,1,ushort.MaxValue,PotionTests.Hash){WornSlotIsNative=true},
+        PotionTests.Template(702) with {FirstBagSlot=121,LastBagSlot=176},
+        PotionTests.Template(703) with {FirstBagSlot=177,LastBagSlot=232},
+        PotionTests.Template(704) with {FirstBagSlot=233,LastBagSlot=288}
+    ];
+    private static async Task AllTypesRules()
+    {
+        var f=await PotionTests.Fixture.Create();var account=f.F.Account;var before=f.F.Assets;
+        foreach(var template in OrdinaryTypes())
+        foreach(ushort quick in Enumerable.Range(3,6).Select(n=>(ushort)n))
+        {
+            bool equipment=template.Kind!=LocalItemKind.Stackable;
+            var row=new LocalItemAsset(Guid.NewGuid(),template,equipment?1u:7u,0,template.FirstBagSlot,
+                equipment?new(12345,44,2,1,0,0,7):new(0,0),new byte[119].ToImmutableArray(),[]);
+            var bag=LocalItemRules.WithItems(before,LocalItemRules.All(before).Append(row));
+            var moved=LocalAssetsRules.Plan(account,bag,Move(quick,row.Slot,template.TemplateId)).Next;
+            var inQuick=LocalItemRules.All(moved).Single(r=>r.InstanceId==row.InstanceId);
+            Check.True(LocalItemRules.Same(row with {Slot=quick},inQuick));
+            var nextAccount=LocalAssetsRules.ProposedAccount(account,bag,moved);
+            var back=LocalAssetsRules.Plan(nextAccount,moved,new(840,0,quick,template.TemplateId,0,0,row.Slot,0,0,uint.MaxValue,0,0)).Next;
+            Check.True(LocalItemRules.Same(row,LocalItemRules.All(back).Single(r=>r.InstanceId==row.InstanceId)));
+            foreach(byte cargo in new byte[]{2,12})
+            {
+                var stored=LocalItemRules.WithItems(before,LocalItemRules.All(before).Append(row with {Location=cargo,Slot=0}))
+                    with {AccountCargoCapacity=8};
+                var withdrawn=LocalAssetsRules.Plan(account,stored,new(841,cargo,0,template.TemplateId,row.Count,0,quick,0,0,uint.MaxValue,0,0)).Next;
+                Check.True(LocalItemRules.Same(row with {Slot=quick},LocalItemRules.All(withdrawn).Single(r=>r.InstanceId==row.InstanceId)));
+            }
+            if(equipment)
+            {
+                var worn=LocalAssetsRules.Plan(nextAccount,moved,new(842,0,quick,template.TemplateId,1,3,template.WornSlot,0,0,uint.MaxValue,0,0)).Next;
+                var wearer=LocalAssetsRules.ProposedAccount(nextAccount,moved,worn);
+                var returned=LocalAssetsRules.Plan(wearer,worn,new(843,0,quick,0,1,3,template.WornSlot,template.TemplateId,0,uint.MaxValue,0,0)).Next;
+                Check.True(LocalItemRules.Same(inQuick,LocalItemRules.All(returned).Single(r=>r.InstanceId==row.InstanceId)));
+            }
+        }
     }
     private static SqliteConnection Open(string file)
     {var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,ForeignKeys=true,Pooling=false}.ToString());db.Open();return db;}

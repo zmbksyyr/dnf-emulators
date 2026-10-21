@@ -67,16 +67,21 @@ public static class LocalSkillsPackets
     public static byte[] Rejected(ushort code=7)=>new PacketWriter(3).U8(0).U16(code==0?(ushort)7:code).Bytes();
     public static byte[] SlotAccepted(byte tree,byte source,byte destination)=>new PacketWriter(4).U8(1).U8(tree).U8(source).U8(destination).Bytes();
     public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)
+        =>Skills(sp,tp,rows,sp,tp,rows);
+    public static byte[] Skills(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows,
+        ushort otherSp,ushort otherTp,IReadOnlyList<LocalSkillWireRow> otherRows)
+    {
+        byte[] normal=Tree(sp,tp,rows),other=Tree(otherSp,otherTp,otherRows);
+        byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,other).Bytes();
+        return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();
+    }
+    private static byte[] Tree(ushort sp,ushort tp,IReadOnlyList<LocalSkillWireRow> rows)
     {
         if(rows.Count>255 || rows.Any(r=>r.Slot>254 || r.Id==0 || r.Level==0) || rows.Select(r=>r.Id).Distinct().Count()!=rows.Count
             || rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count)throw new ProtocolException("Invalid learned skill projection");
         var tree=new LocalGameplayProto().UInt(1,sp).UInt(2,tp);
         foreach(var row in rows.OrderBy(r=>r.Id))tree.Message(3,new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level).Bytes());
-        // Host selects the current channel build; both native display contexts
-        // receive that build. Context indices are not storage selectors.
-        byte[] normal=tree.Bytes();
-        byte[] payload=new LocalGameplayProto().UInt(1,19).Message(2,normal).Message(2,normal).Bytes();
-        return new PacketWriter(payload.Length+4).U32(checked((uint)payload.Length)).Raw(payload).Bytes();
+        return tree.Bytes();
     }
 }
 // Small bounded protobuf encoder for the verified native100 gameplay messages.

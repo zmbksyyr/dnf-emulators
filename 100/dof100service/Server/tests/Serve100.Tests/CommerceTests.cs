@@ -23,11 +23,25 @@ internal static partial class CommerceTests
         yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
+        yield return("Commerce zero-price disposal keeps purchase prices and forbidden sale closed",()=>Run(ZeroSaleValue));
         yield return("Player mail independent94/315/324 native fields and explicit reference padding",()=>Run(PlayerMailWire));
         yield return("Mailbox97 full64bit IDs text-only rows and continuation page boundaries",()=>Run(MailboxWire));
         yield return("Cash cart independent native ordinary rows and final-index24B ACK vectors",()=>Run(CashCartWire));
     }
     private static Task Run(Action action){action();return Task.CompletedTask;}
+    private static void ZeroSaleValue()
+    {
+        foreach(string suffix in new[]{"","[not for sale]\n1\n","[cannot sell]\n1\n","[price]\n-1\n"})
+        {
+            var catalog=FixtureCatalog(change:(texts,indices)=>
+            {
+                texts["stackable/local.stk"]=texts["stackable/local.stk"].Replace("[value]\n10\n","").Replace("[price]\n5\n","")+suffix;
+            });
+            catalog.PreheatItem(10);
+            if(suffix.Length==0)Check.Equal(0u,catalog.SalePrice(10));
+            else Check.Throws<InvalidDataException>(()=>catalog.SalePrice(10));
+        }
+    }
     private static void EquipmentValue()
     {
         // Matched 100070719 uses item value136960 and skill-level value2 in this container.

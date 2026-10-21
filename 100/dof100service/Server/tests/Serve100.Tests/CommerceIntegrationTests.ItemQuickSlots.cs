@@ -7,6 +7,54 @@ namespace Serve100.Tests;
 
 internal static partial class CommerceIntegrationTests
 {
+    internal static async Task ItemQuickSlotTypesTcp()
+    {
+        string folder=Path.Combine(Program.Work,"quickbar-types-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+        string database=Path.Combine(folder,"commerce.db");
+        var seed=await PotionTests.Fixture.Create();
+        var granted=LocalAssetsRules.PlanGrant(seed.F.Account,seed.F.Assets,ItemQuickSlotsTests.OrdinaryTypes()
+            .Select(t=>new LocalAssetGrant(t,t.Kind==LocalItemKind.Stackable?7u:1u,t.Kind==LocalItemKind.Stackable?new(0,0):new(12345,45))).ToArray());
+        using(var write=await seed.F.Store.PrepareGameplayChangeAsync(seed.F.Account,seed.F.Assets,seed.F.Account.Selected!,granted,default))
+        {write.Commit();seed.F.Account=write.ProposedAccount;seed.F.Assets=write.ProposedAssets;}
+        var originals=LocalItemRules.All(seed.F.Assets).Where(r=>r.Template.TemplateId is >=700 and <=704).OrderBy(r=>r.Template.TemplateId).ToArray();
+        await seed.F.Store.ReleaseOwnerAsync(seed.F.Account.OwnerGuid,default);
+        using(var source=Open(seed.F.File))using(var destination=Open(database))source.BackupDatabase(destination);
+        await using var fixture=await Fixture.Create(folder);
+        using(var socket=await fixture.Open())
+        {
+            await Enter(socket);
+            for(int i=0;i<originals.Length;i++)
+            {
+                var original=originals[i];ushort quick=checked((ushort)(3+i)),sequence=checked((ushort)(850+i));
+                byte[] move=new PacketWriter().U8(0).U16(quick).U32(0).U32(0).U8(0).U16(original.Slot)
+                    .U32(original.Template.TemplateId).U32(0).U32(uint.MaxValue).U8(0).U8(0).Bytes();
+                if(i==0)
+                {
+                    var before=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+                    Sql(database,"CREATE TRIGGER fail_quick_weapon BEFORE UPDATE OF slot ON local_weapon_assets WHEN NEW.slot=3 BEGIN SELECT RAISE(ABORT,'quick weapon rollback'); END");
+                    await Send(socket,19,move,849);Check.Equal((byte)0,(await Expected(socket,1,19,849)).Body[0]);
+                    Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
+                    Sql(database,"DROP TRIGGER fail_quick_weapon");
+                }
+                await Send(socket,19,move,sequence);
+                Check.Bytes(LocalAssetsPackets.MoveAccepted(0,quick,0,0,original.Slot),(await Expected(socket,1,19,sequence)).Body);
+                byte[] inventory=(await Expected(socket,0,13,sequence)).Body;
+                int count=BinaryPrimitives.ReadUInt16LittleEndian(inventory.AsSpan(3));
+                int at=Enumerable.Range(0,count).Select(n=>5+n*119).Single(n=>BinaryPrimitives.ReadUInt16LittleEndian(inventory.AsSpan(n))==quick);
+                Check.Equal(original.Template.TemplateId,BinaryPrimitives.ReadUInt32LittleEndian(inventory.AsSpan(at+2)));
+                Check.Equal(original.Template.Kind==LocalItemKind.Stackable?original.Count:original.Attributes.QualitySeed,
+                    BinaryPrimitives.ReadUInt32LittleEndian(inventory.AsSpan(at+6)));
+                await Expected(socket,0,14,sequence);await Expected(socket,0,2,sequence);
+                var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+                Check.True(LocalItemRules.Same(original with {Slot=quick},LocalItemRules.All(saved).Single(r=>r.InstanceId==original.InstanceId)));
+            }
+            await Send(socket,3,[0],860);await Expected(socket,1,3,860);
+        }
+        using var reconnect=await fixture.Open();await Enter(reconnect);
+        var restored=await fixture.Store.ReadAssetsAsync(fixture.Account,default);
+        for(int i=0;i<originals.Length;i++)
+            Check.True(LocalItemRules.Same(originals[i] with {Slot=checked((ushort)(3+i))},LocalItemRules.All(restored).Single(r=>r.InstanceId==originals[i].InstanceId)));
+    }
     internal static async Task AcquisitionEquipmentTcp()
     {
         string folder=Path.Combine(Program.Work,"acquisition-equipment-tcp");Directory.CreateDirectory(folder);

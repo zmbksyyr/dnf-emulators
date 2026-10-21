@@ -9,7 +9,7 @@ internal static partial class LocalEntryTests
     {
         // Real reported button body; its title is opaque, not an admission key.
         byte[] request=Convert.FromHexString("000C000000BEF6B6B7B3A1C1B7CFB0D6D00000000100");
-        foreach(ushort channel in new ushort[]{252,501})
+        foreach(ushort channel in new ushort[]{252,251})
         {
             LeaseReadGateStore? observed=null;
             await using var f=await Fixture.Create(duelChannels:true,towns:new SyntheticDuelRoutes(),

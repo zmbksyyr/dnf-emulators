@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
@@ -15,6 +16,7 @@ internal static class SpecialAssetsTests
         yield return("Special full instance container swap wearer expiry lock and detail conservation",Moves);
         yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
         yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
+        yield return("Avatar native lifetime replaces quality in bag worn and actor without mutating stored identity",AvatarLifetime);
     }
     internal static LocalSpecialTemplate Template(LocalSpecialItemKind kind,ushort slot=0,uint id=100)=>new(id,kind,kind==LocalSpecialItemKind.Pet?(ushort)26:kind==LocalSpecialItemKind.PetArtifact?(ushort)27:slot,
         kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)45,1,ushort.MaxValue,Hash);
@@ -49,6 +51,38 @@ internal static class SpecialAssetsTests
         Check.Throws<ProtocolException>(()=>LocalSpecialAssetsPackets.PetWorn(new(27,200,0,0,new byte[153],Pet:pet)));
         var artifacts=LocalSpecialAssetsPackets.ArtifactWorn([new(27,300,1234567,37,new byte[153])]);Check.Equal(360,artifacts.Length);Check.Equal((ushort)27,BinaryPrimitives.ReadUInt16LittleEndian(artifacts.AsSpan(3)));
         Check.Equal(uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(artifacts.AsSpan(3+119+2)));return Task.CompletedTask;
+    }
+    private static Task AvatarLifetime()
+    {
+        var now=new DateTimeOffset(2026,10,20,12,0,0,TimeSpan.Zero);
+        var original=Asset(LocalSpecialItemKind.Avatar);
+        var raw=original.Core153.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),482811653);
+        var permanent=original with {Attributes=original.Attributes with {QualitySeed=482811653},Core153=raw.ToImmutableArray()};
+        foreach(int seconds in new[]{0,604800,2592000,1,-1,-86400})
+        {
+            long? expiry=seconds==0?null:now.ToUnixTimeSeconds()+seconds;
+            var saved=raw.ToArray();BinaryPrimitives.WriteInt32LittleEndian(saved.AsSpan(56),checked((int)(expiry??0)));
+            var row=permanent with {Attributes=permanent.Attributes with {ExpiresAt=expiry},Core153=saved.ToImmutableArray()};
+            int expected=seconds<0?-1:seconds;
+            var item=LocalSpecialAssetsModule.ItemView(row,now);
+            var core=LocalSpecialAssetsPackets.Core(item);
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(core.AsSpan(6)));
+            Check.Equal(expiry??0,(long)BinaryPrimitives.ReadInt32LittleEndian(core.AsSpan(56)));
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalSpecialAssetsPackets.AvatarBag([item]).AsSpan(11)));
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(LocalSpecialAssetsPackets.AvatarWorn([item]).AsSpan(9)));
+            var actor=LocalEquipmentPackets.ActorRow(LocalSpecialAssetsModule.EquipmentView(row with {Location=3},now));
+            Check.Equal(expected,BinaryPrimitives.ReadInt32LittleEndian(actor.AsSpan(5)));
+            Check.Bytes(saved,row.Core153.ToArray());Check.Equal(permanent.InstanceId,row.InstanceId);Check.Equal(permanent.Avatar,row.Avatar);
+            Check.Equal(482811653u,row.Attributes.QualitySeed);
+            int later=seconds==0?0:seconds>60?seconds-60:-1;
+            Check.Equal(later,LocalSpecialAssetsModule.ItemView(row,now.AddSeconds(60)).AvatarLifetimeSeconds);
+        }
+        var atDeadline=permanent with {Attributes=permanent.Attributes with {ExpiresAt=now.ToUnixTimeSeconds()}};
+        Check.Equal(-1,LocalSpecialAssetsModule.ItemView(atDeadline,now).AvatarLifetimeSeconds);
+        var artifact=Asset(LocalSpecialItemKind.PetArtifact);
+        Check.Equal(artifact.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(LocalSpecialAssetsPackets.Core(LocalSpecialAssetsModule.ItemView(artifact,now)).AsSpan(6)));
+        return Task.CompletedTask;
     }
     private static Task Moves()
     {

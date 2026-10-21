@@ -52,8 +52,8 @@ public static class LocalEquipmentCraftModule
                 {
                     var target=assets.Worn.SingleOrDefault(row=>row.Slot==command.Slot);
                     wornDelta=LocalAssetsPackets.OrdinaryWornUpdate(command.Slot,target is null?null:LocalAssetsModule.ItemView(target));
-                    actorDelta=LocalEntryPackets.Mode1(LocalEntryModule.View(outcome.Account.Selected!),true);
-                    if(command.Slot==12)appearanceDelta=LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!));
+                    actorDelta=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);
+                    if(command.Slot==12)appearanceDelta=LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!));
                 }
                 // ACK80 changes the existing native item. NOTI13 would destroy
                 // that object and invalidate the still-open upgrade window.
@@ -64,8 +64,8 @@ public static class LocalEquipmentCraftModule
                 return new("LocalEquipmentCrafted");
             }
             byte[] bag=LocalAssetsModule.BagPacket(assets),worn=LocalAssetsModule.WornPacket(assets);
-            byte[] actor=LocalEntryPackets.Mode1(LocalEntryModule.View(outcome.Account.Selected!),true);
-            byte[]? appearance=command.List==3 && command.Slot==12?LocalEntryPackets.Mode0(LocalEntryModule.View(outcome.Account.Selected!)):null;
+            byte[] actor=LocalActorProjection.Mode1(context,LocalEntryModule.View(outcome.Account.Selected!),true);
+            byte[]? appearance=command.List==3 && command.Slot==12?LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!)):null;
             if(opcode!=272)await Send(1,opcode,ack);
             await Send(0,13,bag);await Send(0,14,worn);await Send(0,2,actor);
             if(appearance is not null)await Send(0,2,appearance);
