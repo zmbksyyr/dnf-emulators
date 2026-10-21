@@ -26,7 +26,7 @@ internal static partial class GameplayFullFlowTests
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         Sql("UPDATE local_entry_characters SET level=50");
-        using(var socket=await f.Open(501))
+        using(var socket=await f.Open(251))
         {
             await EnterDuel(socket,20,normal);
             await Save(socket,duel,22,true);

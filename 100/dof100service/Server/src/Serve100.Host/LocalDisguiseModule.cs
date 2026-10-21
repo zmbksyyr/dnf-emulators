@@ -48,13 +48,12 @@ public static class LocalDisguiseModule
             else if(outcome.Result is LocalDisguiseStatus.Applied or LocalDisguiseStatus.Cancelled or LocalDisguiseStatus.Replay)
             {
                 var view=LocalEntryModule.View(outcome.Account.Selected!);
-                view=Decorate(context,view);
                 // Native211/212 have no registered ACK. Reuse the proven Mode0 profile consumer;
                 // this local projection choice does not claim an original-server packet capture.
                 var run=context.Session.Snapshot.Get<LocalDungeonState>();
                 if(outcome.Account.Phase==LocalEntryPhase.TownReady
                     &&(run is null||!run.Current(outcome.Account)||run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting))
-                    await Send(0,2,LocalEntryPackets.Mode0(view));
+                    await Send(0,2,LocalActorProjection.Mode0(context,view));
             }
             await context.RecordResultAsync("LocalDisguise"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {packet.Opcode,outcome.Reason,Revision=outcome.Assets?.Revision,ClientUI="NOT_OBSERVED"}));

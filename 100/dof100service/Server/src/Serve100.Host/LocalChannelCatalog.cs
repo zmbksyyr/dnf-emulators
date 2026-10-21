@@ -11,7 +11,7 @@ public sealed record LocalChannelCatalogEntry(ushort Id,byte Type);
 /// <summary>Readonly local channel identities from the matching external script; no session state.</summary>
 public sealed class LocalChannelCatalog
 {
-    public const ushort TownId=19,FreeDuelId=501,RankedDuelId=252,OculusId=63;
+    public const ushort TownId=19,FreeDuelId=251,RankedDuelId=252,OculusId=63;
     private static readonly LocalChannelCatalogEntry[] Required=
         [new(TownId,22),new(FreeDuelId,13),new(RankedDuelId,8)];
     private readonly byte[] _channelScript;
@@ -39,14 +39,19 @@ public sealed class LocalChannelCatalog
         if(end<0)throw new InvalidDataException("Channel script has an unterminated server section");
         string body=text[bodyStart..end];
         var rows=new Dictionary<ushort,(byte Type,string Text)>();
-        string identities=includeOculus?@"(?m)^[\t ]*(19|501|252|63)(?=\s|$)[^\r\n]*":@"(?m)^[\t ]*(19|501|252)(?=\s|$)[^\r\n]*";
+        string identities=includeOculus?@"(?m)^[\t ]*(19|501|251|252|63)(?=\s|$)[^\r\n]*":@"(?m)^[\t ]*(19|501|251|252)(?=\s|$)[^\r\n]*";
         foreach(Match candidate in Regex.Matches(body,identities))
         {
             ushort id=ushort.Parse(candidate.Groups[1].Value,CultureInfo.InvariantCulture);
             var row=Regex.Match(candidate.Value.Trim(),@"^\d+\s+`[^`\r\n]*`\s+(\d+)\s+`[^`\r\n]*`[^\r\n]*$");
             if(!row.Success)throw new InvalidDataException("Malformed local channel row "+id);
-            if(!byte.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte type)
-                || !rows.TryAdd(id,(type,row.Value.Trim())))
+            if(!byte.TryParse(row.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte type))
+                throw new InvalidDataException("Invalid channel type");
+            // Original251 is an unrelated source row. A previously published251/type13
+            // is accepted for idempotent parsing; duplicate501/251 free rows are rejected.
+            if(id==FreeDuelId && type!=13)continue;
+            if(id==501)id=FreeDuelId;
+            if(!rows.TryAdd(id,(type,row.Value.Trim())))
                 throw new InvalidDataException("Invalid or duplicate local channel identity "+id);
         }
         foreach(var required in Required)
@@ -84,6 +89,8 @@ public sealed class LocalChannelCatalog
 
     private static string PublishRow(string row,LocalChannelCatalogEntry channel)
     {
+        if(channel.Id==FreeDuelId)
+            row=Regex.Replace(row,@"^\d+\s+`[^`]*`",_=>"251 `#ch.251`");
         row=Regex.Replace(row,@"^(\d+\s+`[^`]*`\s+)\d+",
             match=>match.Groups[1].Value+channel.Type.ToString(CultureInfo.InvariantCulture));
         if(channel.Id!=RankedDuelId)return row;

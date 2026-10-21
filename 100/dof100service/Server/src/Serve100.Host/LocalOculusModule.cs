@@ -70,7 +70,8 @@ public static class LocalOculusModule
             // Raw3 is the native slot-loop bound, not the actual member count.
             // Title style0 deliberately uses the proven fixed-title branch;
             // the original requested title remains in the owner state.
-            var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,0,0,party.CharacterId,0,5,0,6,party.Mode,
+            var view=new LocalOculusPartySelfView(9999,party.PartyIndex,0,
+                context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0,0,party.CharacterId,0,5,0,6,party.Mode,
                 new(0,0,0),new(0,0,party.Mode is 2 or 6?(byte)1:(byte)4,0,0,0,0,0,0,0,0,0,0,0,0),
                 new(0,0,0,0,0,0,0),new(0,0,0,0,0,0,0,0,0));
             await Notice(9,context.NativePartyNotices?LocalOculusPackets.PartySelf(view):LocalOculusPackets.PartySelfLauncher(view));

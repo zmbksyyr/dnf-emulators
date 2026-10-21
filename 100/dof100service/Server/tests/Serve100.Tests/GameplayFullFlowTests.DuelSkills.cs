@@ -19,7 +19,7 @@ internal static partial class GameplayFullFlowTests
         var executor=new LocalSkillsExecutor(f.Store,new LocalGameplayRulesTests.SkillsCatalog(),
             new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
         CommandContext? old=null;string saved="";
-        foreach(int channelId in new[]{501,252})
+        foreach(int channelId in new[]{251,252})
         {
             using var duel=await f.Open(channelId);
             await LocalEntryTests.Send(duel,4,[0,0],2);await LocalEntryTests.ReadExpected(duel,1,4,2);
@@ -28,7 +28,7 @@ internal static partial class GameplayFullFlowTests
             // busy flag with the current snapshot and never refunds SP.
             string before=CharacterFacts(f.Database);
             await Reset(duel,[0,1],[0,7,0],3);Check.Equal(before,CharacterFacts(f.Database));
-            if(channelId==501)
+            if(channelId==251)
             {
                 Check.True(f.Character.Gameplay.DuelSkills is null);
                 Sql("CREATE TRIGGER fail_duel_copy BEFORE UPDATE OF gameplay_json ON local_entry_characters WHEN NEW.gameplay_json<>OLD.gameplay_json BEGIN SELECT RAISE(ABORT,'migration rollback'); END");
@@ -105,7 +105,7 @@ internal static partial class GameplayFullFlowTests
             Check.Equal(1,f.Character.Gameplay.Skills.Length);saved=CharacterFacts(f.Database);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        using(var duel=await f.Open(501))
+        using(var duel=await f.Open(251))
         {
             await EnterDuel(duel,40,Convert.FromHexString("2E00000008131214080310031A06080D100A18011A060800100C18011214080310031A06080D100A18011A060800100C1801"));
             Check.Equal(saved,CharacterFacts(f.Database));

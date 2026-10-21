@@ -1,4 +1,4 @@
-using Serve100.Game;
+﻿using Serve100.Game;
 using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 
@@ -20,7 +20,7 @@ internal static class Level100CapsuleResourceTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return("Level capsule actual PVF all19 exposes14 verified definitions and rejects five unclosed resources",ActualFamily);
+        yield return("Level capsule actual PVF all19 exposes18 definitions retains scene8 restriction and rejects malformed action",ActualFamily);
     }
 
     private static Task Definitions()
@@ -69,11 +69,13 @@ internal static class Level100CapsuleResourceTests
                 +"[item category]\n`event`\n[/item category]\n[impossible contents]\n`ban redeemitem` `hardcore mode`\n[/impossible contents]\n[cooltime group]\n0\n";
             var template=LocalPvfGiftItemTemplates.Parse(row.Id,false,text,Hash);var parsed=LocalLevel100CapsuleResources.Parse(template,text);
             Check.True(parsed.UnsupportedReason is null);Check.Equal(row.Target,parsed.TargetLevel);Check.Equal(row.Maximum,parsed.MaximumLevel);
+            var restricted=LocalLevel100CapsuleResources.Parse(template,text.Replace("[seria room]`","[seria room]` `[dont use assult]`",StringComparison.Ordinal));
+            Check.True(restricted.ForbidScene8);Check.True(restricted.UsablePlaces.SequenceEqual(new[]{"seria room"}));Check.True(!parsed.ForbidScene8);
             Check.Equal(row.Minimum,parsed.Template.MinimumLevel);Check.Equal(1296000u,parsed.Template.RelativeLifetimeSeconds);
             Check.True(parsed.Template.ResourceExpiration is null);Check.Equal(0u,parsed.CooldownGroup!.Value);
             Check.Equal(row.Id==490708220?(ushort)(1<<5):ushort.MaxValue,parsed.Template.UsableJobs);
             Check.Throws<InvalidDataException>(()=>LocalLevel100CapsuleResources.Parse(template with {RelativeLifetimeSeconds=86400},text));
-            foreach(string bad in new[]{text.Replace("[seria room]`","[seria room]` `[dont use assult]`",StringComparison.Ordinal),
+            foreach(string bad in new[]{text.Replace("[seria room]`","[seria room]` `[unknown place]`",StringComparison.Ordinal),
                 text.Replace("[/action type]","[action type]",StringComparison.Ordinal),
                 text.Replace("[/increase status type]\n","",StringComparison.Ordinal),
                 text.Replace("`event`","`disible limit dungeon`",StringComparison.Ordinal),
@@ -100,22 +102,24 @@ internal static class Level100CapsuleResourceTests
             (490704508,1,17,85,ushort.MaxValue),(490704541,85,94,95,ushort.MaxValue),(490705505,1,85,95,ushort.MaxValue),
             (490705633,1,85,95,ushort.MaxValue),(490707237,1,20,95,ushort.MaxValue),(490017380,1,85,100,ushort.MaxValue),
             (490020132,80,95,96,ushort.MaxValue),(490022571,80,95,96,ushort.MaxValue),(490023260,80,95,96,ushort.MaxValue),
-            (490708220,50,95,96,1<<5),(490709666,1,20,95,ushort.MaxValue)};
-        uint[] blocked=[10314785,490708329,490708748,490708886,490708927];
+            (490708220,50,95,96,1<<5),(490709666,1,20,95,ushort.MaxValue),
+            (490708329,50,95,96,1<<12),(490708748,50,95,96,1<<13),(490708886,50,95,96,1<<15),(490708927,50,95,96,(1<<9)|(1<<10))};
+        uint[] blocked=[10314785];
         var roots=expected.Select(r=>r.Id).Concat(blocked).ToArray();var catalog=new LocalPvfGiftBoxCatalog(provider);catalog.Prepare(roots);
-        Check.Equal(14,catalog.LevelCapsules.Count);Check.Equal(5,catalog.UnavailableReasons.Count);
+        Check.Equal(18,catalog.LevelCapsules.Count);Check.Equal(1,catalog.UnavailableReasons.Count);
         foreach(var row in expected)
         {
             var parsed=catalog.GetLevelCapsule(row.Id)??throw new InvalidDataException("Verified level capsule did not prepare: "+row.Id);
             Check.True(parsed.UnsupportedReason is null);Check.Equal(row.Target,parsed.TargetLevel);Check.Equal(row.Minimum,parsed.Template.MinimumLevel);
             Check.Equal(row.Maximum,parsed.MaximumLevel);Check.Equal(row.Jobs,parsed.Template.UsableJobs);
+            Check.Equal(row.Id is 490708329 or 490708748 or 490708886 or 490708927,parsed.ForbidScene8);
             Check.Equal(0u,parsed.CooldownMilliseconds);Check.True(parsed.CooldownGroup is null);
             Check.True(parsed.UsablePlaces.SequenceEqual(new[]{"seria room"}));Check.True(parsed.Template.PvfGiftItem);
         }
         foreach(uint id in blocked){Check.True(catalog.GetLevelCapsule(id) is null);Check.True(catalog.UnavailableReasons.ContainsKey(id));}
         Check.True(ReferenceEquals(catalog.GetLevelCapsule(CapsuleId),catalog.Level100Capsule));
         Check.Equal(3,catalog.LevelCapsules.Values.Count(d=>d.Template.RelativeLifetimeSeconds==1296000));
-        Check.Equal(10,catalog.LevelCapsules.Values.Count(d=>d.Template.ResourceExpiration is not null));
+        Check.Equal(14,catalog.LevelCapsules.Values.Count(d=>d.Template.ResourceExpiration is not null));
         Check.True(catalog.GetLevelCapsule(490021617)!.Template.ResourceExpiration is null);
         return Task.CompletedTask;
     }
