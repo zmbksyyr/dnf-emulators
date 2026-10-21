@@ -52,7 +52,7 @@ public sealed class LocalClassChangeModule(ILocalQuestCatalog quests)
                 // Native03384450 reads the current player's branch on success.
                 // Publish committed identity/skills before acknowledging1880.
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
-                    LocalEntryPackets.Mode0(LocalEntryModule.View(character))),token);
+                    LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,LocalEntryModule.View(character)))),token);
                 if(replacement)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
                     LocalEntryPackets.Mode1(LocalSpecialAssetsModule.Decorate(character,LocalEntryModule.View(character)),true)),token);
                 await LocalSkillsModule.ProjectAsync(context,packet.Sequence,character,token);
