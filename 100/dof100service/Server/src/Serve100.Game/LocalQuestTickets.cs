@@ -67,7 +67,9 @@ public sealed class LocalQuestTicketExecutor(ILocalAssetsStore store,Func<uint,L
                 if(ticket.NativeAction!=request.Action)throw new InvalidDataException("Quest ticket action does not match the source");
             }
             Qualify(c,source,ticket,now,towns);
-            var plan=LocalQuestTicketRules.Complete(c,ticket,quests.TicketQuests,skills,token);
+            var plan=LocalQuestTicketRules.Complete(c,ticket,quests.TicketQuests,skills,token,
+                !LocalSkillBuilds.IsDuel(context.Snapshot.Get<LocalChannelState>())
+                &&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.FromUnixTimeMilliseconds(now))>0);
             if(plan.Completed.IsEmpty)throw new InvalidDataException("No eligible unfinished quest for this ticket");
             if(command is LocalQuestTicketPreviewCommand)
                 return new("LocalQuestTicket",new LocalQuestTicketOutcome(LocalQuestTicketStatus.Preview,account,before));

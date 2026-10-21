@@ -304,7 +304,10 @@ public static class Program
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>()).Routes());
         routes=routes.Concat(LocalRandomBoxModule.Routes());
         routes=LocalAncientHeroLuckyBoxModule.Routes(routes);
-        routes=LocalBattlePassModule.Routes(routes,()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
+        routes=LocalBattlePassModule.Routes(LocalPremiumModule.Routes(routes),()=>services.GetRequiredService<LocalCommerceCatalog>().BattlePass);
+        routes=LocalAutomaticRepairModule.Routes(routes);
+        routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
+        routes=LocalCrystalContractModule.Routes(routes);
         return LocalInventoryAcquisitionModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()));
     }
@@ -345,7 +348,11 @@ public static class Program
         executor=new LocalRandomBoxExecutor(assets,services.GetRequiredService<LocalPvfRandomBoxCatalog>(),executor);
         executor=new LocalAncientHeroLuckyBoxExecutor(assets,services.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);
+        executor=new LocalAutomaticRepairExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>(),executor);
+        executor=new LocalSevenBuffExecutor(assets,executor);
+        executor=new LocalCrystalContractExecutor(assets,executor);
         executor=new LocalBattlePassExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().BattlePass,services.GetRequiredService<ILocalItemTemplates>(),executor);
+        executor=new LocalHpMpRecoveryExecutor(assets,executor);
         executor=new LocalPotionExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),executor,clientDelegatedCombatEnabled:delegatedCombat);
         executor=new LocalFatigueItemExecutor(assets,services.GetRequiredService<LocalPvfItemTemplates>(),
             services.GetRequiredService<ILocalTownRoutes>(),executor);

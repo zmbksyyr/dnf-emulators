@@ -30,6 +30,8 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool FateCollection { get; init; }
     public bool AccountCommonInventory { get; init; }
     public bool PetConsumable { get; init; }
+    // Energy items must never be repaired as ordinary equipment.
+    public bool CharmEnergy { get; init; }
     public LocalWeaponQualification WeaponQualification { get; init; } = LocalWeaponQualification.Unknown;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? MythologyHash {get;init;}

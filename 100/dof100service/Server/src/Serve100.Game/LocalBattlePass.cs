@@ -54,7 +54,7 @@ public static class LocalBattlePassRules
         var pass=offer.BattlePass??throw new InvalidDataException("Battle Pass quote is absent");
         pass.Definition.Schedule.RequireActive(DateTimeOffset.UtcNow);
         if(!LocalServerActivities.Current.Contains((ushort)2520)||offer.TemplateId!=(pass.Deluxe?pass.Definition.Package:pass.Definition.Certificate)
-            ||offer.Count!=1||offer.Cera==0||offer.Gold!=0||offer.PetTemplate is not null
+            ||offer.Count!=1||offer.Cera==0||offer.Gold!=0||offer.Premium is not null||offer.PetTemplate is not null
             ||offer.NameTag is not null||offer.RevivalCoins||offer.NativeFreePointOnly||!offer.BonusItems.IsEmpty||!offer.RequiredCouponTemplates.IsEmpty
             ||offer.AccountRestriction!=0||offer.CharacterRestriction!=0||offer.TargetBagExpansion!=0||offer.TargetPersonalCargoCapacity!=0
             ||offer.TargetAccountCargoCapacity!=0||offer.TargetAvatarExpansion!=0||offer.OriginalCommodity!=0)

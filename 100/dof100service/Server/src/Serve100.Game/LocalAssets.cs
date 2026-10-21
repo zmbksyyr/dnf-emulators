@@ -82,9 +82,23 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PreparePremiumAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("Premium requires its dedicated account transaction");
-
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMasterExpiryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalSkillMasterExpiry expiry,ILocalSkillCatalog skills,CancellationToken token)
+        =>throw new NotSupportedException("Contract expiry requires exact skill refund proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetHatchAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetHatchPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated pet hatching");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAutomaticRepairAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAutomaticRepairPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Automatic repair requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareHpMpRecoveryAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalHpMpRecoveryPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("HP/MP recovery writer unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalSelectionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCrystalSelectionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Crystal selection requires its dedicated atomic proof");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSevenBuffAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalSevenBuffPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Seven buffs require exact character usage proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated avatar dye transactions");
@@ -137,6 +151,8 @@ public static partial class LocalAssetsRules
             throw new LocalEntryLeaseException();
         var selected=account.Selected!;
         LocalSkillBuilds.Validate(selected.Gameplay);
+        LocalCrystalContractRules.Validate(selected.Gameplay);
+        LocalCharacterServiceRules.Validate(account.Premium.Services,selected.Gameplay.CharacterServices);
         LocalGoldExpansionRules.Validate(selected.Gameplay.GoldExpansion);
         var instances=new HashSet<Guid>();var positions=new HashSet<(byte,ushort)>();
         foreach(var row in assets.Weapons)
@@ -146,13 +162,13 @@ public static partial class LocalAssetsRules
                 || row.Raw119.IsDefault || row.Raw119.Length!=119 || !instances.Add(row.Weapon.InstanceId)
                 || !positions.Add((row.Location,row.Slot))
                 || row.Attributes is {} attributes && (attributes.QualitySeed!=row.Weapon.QualitySeed || attributes.Durability!=row.Weapon.Durability)
-                || row.Location==3 && !row.Weapon.IsValidFor(selected.Job,selected.Level))
+                || row.Location==3 && !row.Weapon.IsValidFor(selected.Job,byte.MaxValue))
                 throw new InvalidDataException("Invalid ordinary weapon instance or position");
         }
         foreach(var row in assets.Items)
         {
             LocalItemRules.Validate(row,assets);
-            if(row.Location==3 && (selected.Job>15 || selected.Level<row.Template.MinimumLevel || (row.Template.UsableJobs&(1<<selected.Job))==0))
+            if(row.Location==3 && (selected.Job>15 || (row.Template.UsableJobs&(1<<selected.Job))==0))
                 throw new InvalidDataException("Saved ordinary equipment is incompatible with its character");
             if(!instances.Add(row.InstanceId)||!positions.Add((row.Location,row.Slot)))throw new InvalidDataException("Asset identity or position is duplicated");
         }
@@ -243,7 +259,8 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)
                 return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Replayed,account,before,receipt.Result,Apply:true));
-            var plan=LocalAssetsRules.Plan(account,before,request);
+            var plan=LocalAssetsRules.PlanContainerMove(account,before,request,
+                context.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town});
             var write=await store.PrepareAssetsAsync(account,before,plan.Next,token);
             try{return new("LocalAssets",Prepared:new Prepared(write,account,before,plan.Next,plan.Result));}
             catch{write.Dispose();throw;}

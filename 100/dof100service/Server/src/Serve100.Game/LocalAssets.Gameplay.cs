@@ -39,7 +39,7 @@ public static partial class LocalAssetsRules
         =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter);
 
     public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) PlanContainerMove(LocalAccountSnapshot account,
-        LocalAssetsSnapshot before,LocalAssetMove request)
+        LocalAssetsSnapshot before,LocalAssetMove request,bool allowPremium=true)
     {
         Validate(before,account);
         if(request.ActorIndex!=uint.MaxValue || request.State0!=0 || request.State1!=0
@@ -98,8 +98,8 @@ public static partial class LocalAssetsRules
         {
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
-                || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
-                || (row.Template.UsableJobs&(1<<account.Selected.Job))==0
+                || list==3 && (!LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
+                || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
                 || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }

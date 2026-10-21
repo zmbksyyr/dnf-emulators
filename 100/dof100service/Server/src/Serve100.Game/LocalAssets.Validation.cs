@@ -12,8 +12,13 @@ public static partial class LocalAssetsRules
             freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
         var previous=account.Selected!;
-        if(before.Premium!=next.Premium)throw new InvalidDataException("Activity state changes require their dedicated proof");
+        LocalCrystalContractRules.RequireUnchanged(previous.Gameplay,character.Gameplay);
+        LocalCharacterServiceRules.Validate(account.Premium.Services,character.Gameplay.CharacterServices);
+        if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)
+            throw new InvalidDataException("Character service uses require their dedicated atomic proof");
+        if(before.Premium!=next.Premium)throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
+        LocalPremiumRules.ValidateNewWear(account,before,character,next);
         LocalSkillBuilds.Validate(character.Gameplay);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);

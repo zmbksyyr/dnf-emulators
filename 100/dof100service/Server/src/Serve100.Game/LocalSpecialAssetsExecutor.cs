@@ -31,7 +31,8 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             var request=((LocalSpecialAssetsMoveCommand)command).Move;
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Replayed,account,before,replay.Result,true,replay));
-            var plan=LocalSpecialMoveRules.Plan(account,account.Selected.Gameplay,request);
+            var plan=LocalSpecialMoveRules.Plan(account,account.Selected.Gameplay,request,
+                context.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town});
             if(LocalSpecialAssetsRules.SameState(account.Selected.Gameplay.SpecialAssets,plan.Next.SpecialAssets))
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Moved,account,before,plan.Result));
             var character=account.Selected with {Gameplay=plan.Next};var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);

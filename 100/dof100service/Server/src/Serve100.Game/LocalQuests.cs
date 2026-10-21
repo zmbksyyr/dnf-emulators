@@ -916,7 +916,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                             Gameplay=LocalSkillsRules.Advance(character.Job,character.Level,character.Gameplay,character.Gameplay.Progression.GrowType,skills)
                         };
                         character=character with {Gameplay=LocalSkillsRules.ApplyQuestEffects(character.Job,character.Level,
-                            beforeQuest,character.Gameplay,claimed.SkillEffects,skills)};
+                            beforeQuest,character.Gameplay,claimed.SkillEffects,skills,
+                            !LocalSkillBuilds.IsDuel(channel)&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow)>0)};
                     }
                     claims.Add((claimed,grants.ToImmutable(),checked((uint)(character.Gameplay.Progression.Experience-previous))));
                 }
