@@ -140,6 +140,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentCraftAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,ILocalEquipmentCraftCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,craftCatalog:catalog,craftTemplates:templates);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,avatarAbility:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareSkillStyleCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalSkillStylePurchase purchase,ILocalCommerceCatalog catalog,
         ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,ILocalSkillCatalog skills,CancellationToken token)
@@ -154,7 +156,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
         LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
-        LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,LocalSkillStylePurchase? skillStyle=null,ILocalSkillCatalog? skillCatalog=null,LocalEquipmentDurabilityPlan? durability=null)
+        LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,LocalAvatarAbilityChangePlan? avatarAbility=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,ILocalSkillCatalog? skillCatalog=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(next.Owner!=before.Owner||next.Epoch!=before.Epoch||next.CharacterId!=before.CharacterId||nextCharacter.Id!=before.CharacterId)
@@ -163,6 +165,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(luckyBox is not null)LocalAncientHeroLuckyBoxRules.ValidatePlan(expected,before,luckyBox,luckyBoxTowns!);
         if(skillMaterial is not null)LocalSkillMaterialConsumeRules.ValidatePlan(expected,before,skillMaterial,skillMaterialTemplates!);
         if(communicator is not null)LocalCommunicatorRules.ValidatePlan(expected,before,communicator);
+        if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(expected,before,avatarAbility);
         if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(expected,before,durability);
         if(dye is not null)LocalAvatarDyeRules.ValidatePlan(expected,before,dye);
         if(hatch is not null)LocalPetHatchRules.ValidatePlan(expected,before,hatch);
@@ -172,6 +175,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(premium is not null)LocalPremiumRules.ValidatePlan(expected,before,nextCharacter,next,premium,premiumCatalog??throw new InvalidDataException("Premium catalog is absent"),premiumAvatars,freeTemplates);
         if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(expected,before,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
         var verifiedCharacter=communicator is null?nextCharacter:LocalCommunicatorRules.RestoreOrigin(nextCharacter,expected.Selected!);
+        if(avatarAbility is not null)verifiedCharacter=LocalAvatarAbilityChangeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(dye is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(hatch is not null)verifiedCharacter=LocalPetHatchRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(petCare is not null)verifiedCharacter=LocalPetCareRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -213,6 +217,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(playerMail is not null)RevalidatePlayerMail(current,actual,playerMail);
             if(skillMaterial is not null)LocalSkillMaterialConsumeRules.ValidatePlan(current,actual,skillMaterial,skillMaterialTemplates!);
             if(communicator is not null)LocalCommunicatorRules.ValidatePlan(current,actual,communicator);
+            if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(current,actual,avatarAbility);
             if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(current,actual,durability);
             if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
             if(hatch is not null)LocalPetHatchRules.ValidatePlan(current,actual,hatch);

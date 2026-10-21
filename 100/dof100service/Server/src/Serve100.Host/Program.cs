@@ -297,6 +297,7 @@ public static class Program
         routes=new LocalLevel100CapsuleModule(quests).Routes(routes);
         routes=LocalFatigueItemModule.Routes(routes);
         routes=LocalAvatarDyeModule.Routes(routes);
+        routes=LocalAvatarAbilityChangeModule.Routes(routes);
         routes=LocalEquipmentDurabilityModule.Routes(routes);
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
@@ -329,6 +330,7 @@ public static class Program
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
+        executor=new LocalAvatarAbilityChangeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges,executor);
         executor=new LocalEquipmentDurabilityExecutor(assets,executor);
         executor=new LocalSpecialAssetsExecutor(assets,executor);
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor,quests:quests,delegatedCombat:delegatedCombat);
@@ -490,6 +492,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds),items);
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
+            commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
             commerce.PreparePetHatches(existingIds);
             commerce.PetCare.Prepare();
             commerce.PetGrowth.Prepare();
