@@ -11,7 +11,6 @@ internal static partial class Program
     internal const string UniqueAvatarResetFixed="C783140700000000000090909090";
     static void TryPatchUniqueAvatarReset(Target target)
     {
-        TryPatchUniqueAvatarResultDisplay(target);
         if(target.UniqueAvatarReset)return;
         var original=Convert.FromHexString(UniqueAvatarResetOriginal);
         long at=target.Base+UniqueAvatarResetSite;

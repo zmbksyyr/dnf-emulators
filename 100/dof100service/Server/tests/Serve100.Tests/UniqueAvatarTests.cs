@@ -47,8 +47,6 @@ internal static class UniqueAvatarTests
         Convert.FromHexString("00000000410000000100000002000000000000002C0100000400000001000000").CopyTo(b,13);
         var dto=LocalUniqueAvatarPackets.Read(b);Check.Equal(0,dto.Mode);Check.Equal(65,dto.Material);Check.Equal(300u,dto.Product);Check.Equal(1,dto.First);
         Check.Bytes(Convert.FromHexString("01012C01000001000000"),LocalUniqueAvatarPackets.Accepted(true,300,1));
-        Check.Bytes(Convert.FromHexString("01012C01000001000000554156310400"),LocalUniqueAvatarPackets.AcceptedAvatar(300,4));
-        Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.AcceptedAvatar(300,255));
         Check.Bytes(Convert.FromHexString("0100C900000005000000"),LocalUniqueAvatarPackets.Accepted(false,201,5));
         Check.Bytes([4,0,0,0],LocalUniqueAvatarPackets.Gauge(4));Check.Bytes([0,0,0],LocalUniqueAvatarPackets.Rejected());
         b.AsSpan(0,13).Fill(0xFF);Check.Equal(dto,LocalUniqueAvatarPackets.Read(b));
@@ -152,7 +150,7 @@ internal static class UniqueAvatarTests
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         await LocalEntryTests.Send(socket,1787,Body(Request(mode)),1787);
-        Check.Bytes(Convert.FromHexString("01012C01000001000000554156310400"),(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
+        Check.Bytes(Convert.FromHexString("01012C01000001000000"),(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
         await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);
         await LocalEntryTests.Send(socket,1787,Body(Request(mode)),1787);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
         await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);

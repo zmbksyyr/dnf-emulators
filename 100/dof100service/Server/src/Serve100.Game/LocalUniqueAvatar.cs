@@ -21,7 +21,6 @@ public sealed record LocalUniqueAvatarReplay(Guid Owner,long Epoch,int Character
 public sealed record LocalUniqueAvatarOutcome(LocalAvatarCompoundStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
     bool Upgraded=false,uint Product=0,uint Count=0,string? Reason=null,LocalUniqueAvatarReplay? Replay=null):IModuleOutcome
 {
-    public ushort? PreviewAbility {get;init;}
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalAvatarCompoundStatus.Used&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
 }
@@ -160,17 +159,8 @@ public sealed class LocalUniqueAvatarExecutor(ILocalAssetsStore store,ILocalUniq
                     throw new InvalidDataException("Unique avatar changed its frozen materialization");
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character with {Gameplay=actual.Gameplay},plan.Assets);
                 var next=write.ProposedAccount;var proposed=write.ProposedAssets;
-                ushort? previewAbility=null;
-                if(plan.Upgraded)
-                {
-                    var previous=account.Selected!.Gameplay.SpecialAssets.Items.Select(x=>x.InstanceId).ToHashSet();
-                    var output=actual.Gameplay.SpecialAssets.Items.Single(x=>!previous.Contains(x.InstanceId));
-                    if(output.Template.TemplateId!=plan.Result||output.Attributes.Durability>=255)
-                        throw new InvalidDataException("Unique preview differs from its materialized output");
-                    previewAbility=output.Attributes.Durability;
-                }
                 var success=new CommandEffect("LocalUniqueAvatar",new LocalUniqueAvatarOutcome(LocalAvatarCompoundStatus.Used,next,proposed,plan.Upgraded,plan.Result,plan.Count,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,proposed.Revision,proposed.AccountRevision)){PreviewAbility=previewAbility});
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,proposed.Revision,proposed.AccountRevision)));
                 return new("LocalUniqueAvatar",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAvatarCompoundStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

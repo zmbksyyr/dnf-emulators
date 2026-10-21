@@ -156,7 +156,7 @@ internal static partial class Program
      if(target.Tcls&&!target.LocalDisconnectNotice&&Read(target.Handle,target.Base+DisconnectNoticeContext,Convert.FromHexString(DisconnectNoticeOriginal).Length)?.SequenceEqual(Convert.FromHexString(DisconnectNoticeOriginal))==true)PatchLocalDisconnectNotice(target);
      if(target.Tcls&&!target.GameCodec&&GameCalls.All(site=>Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(RelativeCall(site.Rva,site.OriginalTarget))==true)&&Read(target.Handle,target.Base+0x3A41E4F,5)?.SequenceEqual(Convert.FromHexString("E85C47EE00"))==true)PatchGameCodec(target);
      if(target.GameCodec&&!target.AttackPanel)TryPatchAttackPanel(target);
-     if(target.GameCodec)TryPatchUniqueAvatarReset(target);
+     if(target.GameCodec&&!target.UniqueAvatarReset)TryPatchUniqueAvatarReset(target);
      if(target.GameCodec&&!target.SceneCompat&&SceneCompatSites.Values.All(site=>Read(target.Handle,target.Base+site.Rva,5)?.SequenceEqual(Convert.FromHexString(site.Expected))==true))PatchSceneCompat(target);
      if(target.GameCodec)TryInstallFormulaProbe(target);
      if(target.FormulaProbeContext!=0)TryInstallDamageObserver(target);
@@ -450,7 +450,7 @@ internal static partial class Program
  public bool ChainObserverChecked;public long ChainObserverNextPoll,ChainObserverStatusErrors;public string ChainObserverOutput="";public StreamWriter? ChainObserverWriter;
  public List<ChainObservation> ChainObservers=[];public List<string> ChainObserverUnavailable=[];
  public bool FormulaProbeChecked,FormulaProbeFinished;public long FormulaProbeContext,FormulaProbeDeadline,FormulaProbeNextPoll;public ulong FormulaProbeRead,FormulaProbeLost;public string FormulaProbeOutput="";
- public Process Process;public IntPtr Handle;public long Base,HookCounter,Storage,HelperDeadline,UniqueAvatarDisplayNextAttempt;
+ public Process Process;public IntPtr Handle;public long Base,HookCounter,Storage,HelperDeadline;
  public HashSet<string> Seen=new();public string CompanionReadiness="";public long BackgroundNotificationStorage;public bool HelperHook,Tcls,Channel,LocalChannels,LocalDisconnectNotice,BackgroundCallbackPatched,BackgroundDebuggerStarted,BackgroundNotificationInstalled,GameCodec,AttackPanel,AttackPanelChecked,UniqueAvatarReset,SceneCompat,QuestNavigation,QuestDungeonCompletion,DungeonVisibility,MonsterDeathVisibility,PvfRaw,StartupBuffered,CompanionChecked,InvalidParameterHandler;
  public Target(Process process){Process=process;Handle=OpenProcess(0xC3B,false,process.Id);if(Handle==IntPtr.Zero)throw new Win32Exception();}
  }

@@ -47,8 +47,7 @@ public static class LocalUniqueAvatarModule
             var result=effect.Outcome as LocalUniqueAvatarOutcome??throw new ProtocolException("Unique avatar omitted its owner result");
             if(result.Result==LocalAvatarCompoundStatus.LeaseLost)throw new ProtocolException("Unique avatar owner is retired");
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body)>
-                {(1,1787,result.Result==LocalAvatarCompoundStatus.Used?(result.Upgraded?LocalUniqueAvatarPackets.AcceptedAvatar(result.Product,result.PreviewAbility
-                    ??throw new ProtocolException("Committed avatar omitted its preview ability")):LocalUniqueAvatarPackets.Accepted(false,result.Product,result.Count)):LocalUniqueAvatarPackets.Rejected())};
+                {(1,1787,result.Result==LocalAvatarCompoundStatus.Used?LocalUniqueAvatarPackets.Accepted(result.Upgraded,result.Product,result.Count):LocalUniqueAvatarPackets.Rejected())};
             if(result.Result is LocalAvatarCompoundStatus.Used or LocalAvatarCompoundStatus.Replay)
             {
                 bodies.Add((0,1929,LocalUniqueAvatarPackets.Gauge(result.Assets!.UniqueAvatarGauge)));
