@@ -25,7 +25,10 @@ public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind K
 }
 public sealed record LocalAvatarDetail(Guid DetailId,ImmutableArray<byte> Sockets,ImmutableArray<byte> Colors,uint Option);
 public sealed record LocalPetDetail(Guid DetailId,uint NativeSerial,string Name,byte Level,uint Exp,byte Satiety,
-    long SatietyMicros,byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag);
+    long SatietyMicros,byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag)
+{
+    public LocalPetSatietyClock? SatietyClock {get;init;}
+}
 public sealed record LocalPetArtifactDetail(Guid DetailId,byte Color);
 public sealed record LocalSpecialAsset(Guid InstanceId,LocalSpecialTemplate Template,byte Location,ushort Slot,
     LocalItemAttributes Attributes,ImmutableArray<byte> Core153,LocalAvatarDetail? Avatar=null,LocalPetDetail? Pet=null,
@@ -98,7 +101,7 @@ public static class LocalSpecialAssetsRules
                     if(row.Pet is not {} p || (creating?p.NativeSerial!=0:p.NativeSerial==0 || !serials.Add(p.NativeSerial))
                         || p.Level is <1 or >100 || p.Satiety>100 || p.SatietyMicros<0 || p.ModeFlag>1 || p.TailFlag>1)
                         throw new InvalidDataException("Pet complete state or serial is invalid");
-                    Text(p.Name);break;
+                    Text(p.Name);if(p.SatietyClock is {} clock)LocalPetCareRules.ValidateClock(clock);break;
                 case LocalSpecialItemKind.PetArtifact:
                     if(row.Artifact is not {} artifact || artifact.Color!=row.Template.WornSlot)
                         throw new InvalidDataException("Pet artifact detail color does not match its native endpoint");break;
@@ -127,7 +130,7 @@ public static class LocalSpecialAssetsRules
         && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && row.Core153[13]==row.Attributes.Binding
         && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(b=>b==0)
         && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
-        && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0});
+        && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0,SatietyClock:null});
     public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next)
     {
         Validate(before.SpecialAssets);Validate(next.SpecialAssets,true);

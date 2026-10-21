@@ -19,6 +19,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
+    private LocalPetCareCatalog? _petCare;
+    public LocalPetCareCatalog PetCare=>_petCare??=new(_resources);
     private LocalPetRenameCatalog? _petRenames;
     public LocalPetRenameCatalog PetRenames=>_petRenames??=new(_resources);
     public int PreparePetRenames(IEnumerable<uint> existing)=>PetRenames.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
