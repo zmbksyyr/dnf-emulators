@@ -137,7 +137,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                 // ACK34 kind2 reads the current player grow, then applies two skill
                 // presets. Publish committed grow and SP/TP before this consumer runs.
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,
-                    LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,LocalEntryModule.View(outcome.Account.Selected!)))),token);
+                    LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
                 await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
             }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,body),token);
@@ -157,7 +157,7 @@ public sealed class LocalQuestsModule(ILocalQuestCatalog quests,
                     else if(awakening is null)
                     {
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
-                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,LocalEntryModule.View(outcome.Account.Selected!)))),token);
+                        await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,2,packet.Sequence,LocalActorProjection.Mode0(context,LocalEntryModule.View(outcome.Account.Selected!))),token);
                     }
                     // The assets module owns complete bag/worn/wallet projections.
                     await module._assetsProjection(context,packet.Sequence,outcome.Account,assets,token);

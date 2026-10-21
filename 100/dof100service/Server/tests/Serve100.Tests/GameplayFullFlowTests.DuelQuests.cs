@@ -27,7 +27,7 @@ internal static partial class GameplayFullFlowTests
             update.Parameters.AddWithValue("$id",id);Check.Equal(1,await update.ExecuteNonQueryAsync(f.Token));
         }
         string saved=CharacterFacts(f.Database),items=ItemFacts(f.Database);
-        foreach(var (channel,bootstrap) in new[]{(501,(ushort)120),(252,(ushort)143)})
+        foreach(var (channel,bootstrap) in new[]{(251,(ushort)120),(252,(ushort)143)})
         {
             using var duel=await f.Open(channel);
             await LocalEntryTests.Send(duel,4,[0,0],2);await LocalEntryTests.ReadExpected(duel,1,4,2);
@@ -42,7 +42,7 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.ReadExpected(duel,0,376,3);
             await LocalEntryTests.ReadExpected(duel,0,19,3);
             Check.True(f.Character.Gameplay.DuelSkills is not null);
-            if(channel==501)saved=CharacterFacts(f.Database); // One-time build copy, not a quest mutation.
+            if(channel==251)saved=CharacterFacts(f.Database); // One-time build copy, not a quest mutation.
             await LocalEntryTests.ReadExpected(duel,1,120,4);
             Check.Equal((byte)3,(await LocalEntryTests.ReadExpected(duel,0,2,4)).Body[0]);
             Check.Equal(LocalEntryPhase.Selected,f.Account.Phase);
