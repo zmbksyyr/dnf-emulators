@@ -164,14 +164,14 @@ public static class LocalCommerceModule
                     if(outcome.RefreshNameTag)
                     {
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
-                        await Notice(2,LocalEntryPackets.Mode1(actor));await Notice(2,LocalEntryPackets.Mode0(actor));
+                        await Notice(2,LocalEntryPackets.Mode1(actor));await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)));
                     }
                     if(outcome.RefreshSkillStyles)
                     {
                         // Native Mode1 skips the local actor style; Mode0 applies its durable entitlement.
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
                         await Notice(2,LocalEntryPackets.Mode1(actor));
-                        await Notice(2,LocalEntryPackets.Mode0(actor));
+                        await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)));
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                     }
                     if(outcome.RefreshPets)

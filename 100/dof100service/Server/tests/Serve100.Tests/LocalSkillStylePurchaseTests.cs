@@ -137,7 +137,10 @@ internal static class LocalSkillStylePurchaseTests
     }
     private sealed record PurchaseBootstrap:SessionCommand;
     private sealed record PurchaseSnapshot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
-    {public string Status=>"SyntheticSkillPurchase";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets];}
+    {public string Status=>"SyntheticSkillPurchase";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,
+        new LocalDisguiseState(Account.OwnerGuid,Account.Epoch,Account.Selected!.Id,new(44,65,0,1,LocalDisguiseRules.Book,0),
+            Assets.Revision,Assets.AccountRevision,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),Account.Selected.Town,Account.Selected.Area,
+            2,5002,DateTimeOffset.UtcNow.ToUnixTimeSeconds()+600)];}
     private sealed class PurchaseOwner(QuestCinematicTests.Fixture fixture):ICommandExecutor
     {
         private readonly LocalCommerceExecutor _executor=new(fixture.Store,new Shop(),new Items(),
@@ -166,6 +169,8 @@ internal static class LocalSkillStylePurchaseTests
         var notices=frames.Where(frame=>frame.Opcode==2).ToArray();Check.Equal(2,notices.Length);
         Check.Equal((byte)1,notices[0].Body[0]);Check.Equal((byte)0,notices[0].Body[144]);
         Check.Equal((byte)0,notices[1].Body[0]);Check.Equal((byte)0,notices[1].Body[^6]);
+        // Buying the second skill page must not erase an already active disguise.
+        Check.Equal(((byte)2,5002u),DisguiseTests.ReadSceneDisguise(notices[1].Body));
         int mode0=frames.FindIndex(frame=>frame.Opcode==2&&frame.Body[0]==0),tree=frames.FindIndex(frame=>frame.Opcode==19);
         Check.True(mode0>0&&tree>mode0);
         // Independent protobuf vector: A17/11 with10r3(slot9),20r2(slot1),30r2(slot2); B152/16 with10r1(slot0).

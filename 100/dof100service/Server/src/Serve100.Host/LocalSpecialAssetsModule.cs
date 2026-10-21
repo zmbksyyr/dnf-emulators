@@ -105,8 +105,8 @@ public static class LocalSpecialAssetsModule
                 throw new ProtocolException("Special move omitted its committed complete projection");
             var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets);
             var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalEntryPackets.Mode1(view,true))};
-            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
-            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalEntryPackets.Mode0(view)));}
+            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,view))));}
+            if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,view))));}
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);
         }
