@@ -1,5 +1,20 @@
 # 普通技能、快捷栏与成长
 
+## 普通技能类型2：已保存状态与未开通拒绝
+
+`Gameplay.SkillStyles` 缺席表示未开通。登录的N2模式0、1、3统一投影FF，不因客户端提示或切换请求授予资格。模式0过去固定发送0，会提前触发原生“可以使用技能类型2”；后续模式1、3的FF不会撤销该客户端标志。现在三种通知都读取同一保存事实。
+
+已存在的双页存档用 `SkillStyles.Active` 表示当前页，当前技能及SP/TP仍归 `Gameplay`，另一页归 `SkillStyles.Other`。普通指令锁定512字节配置由两页共享，决斗配置仍独立。C260携带当前页，经原串行owner与资产事务切换；旧页请求返回原生19，未开通返回原生1，保存失败不发布。成功先投影两套完整N19，再发ACK260目标页。学习、重置与快捷位只操作活动页，成长、转职及任务退款分别保留各页已消费等级和余额。
+
+首次购买821服务通过商城100494接入，按当前匹配PVF报价5800点券购买即开通，不生成背包券。资格由角色已保存的双页状态控制，不通过清空限购记录重复开通。扣费、完整购物篮及第二页在同一资产事务保存；提交失败不发布，重登读取已提交状态。
+
+购买后的本地开通必须补发N2模式0，不能仅发送跳过本地style应用的模式1。开通通知随后配合N19恢复两页数据。重复购买等业务拒绝使用商城C64错误20；不能直接复用技能切换错误19，否则商城编码器会抛协议异常而断线。Host级购买回归覆盖首次解锁通知、第二次不同序号的拒绝，以及同一会话继续切换成功；既有已购角色不清资格、不重复扣款。
+
+首次点数采用用户2026-10-21确认的“两套各自使用全部点数、总额度1:1”行为。第一套技能、位置及余额原样保留；第二套的未分配SP/TP由第一套现存余额加按本版PVF可退还的已消费点数计算，保留任务折扣，不按角色等级追补历史点数。第二套免费技能取当前职业初始和转职/觉醒授予，不复制第一套付费等级。此预算实现是依据用户确认行为及现有资源退款规则构造，不声称取得原服首次购买的服务端源码。两套后续学习、重置、快捷位置与剩余点数独立，普通指令锁定仍共享。来源不明的已学技能拒绝购买，避免无法核算点数时扣费。
+
+独立字节、Host路由、SQLite提交失败与重连验证由 `LocalSkillStyleStateTests` / `LocalSkillStyleIntegrationTests` / `LocalSkillStylePurchaseTests` 覆盖；合成存档与实际PVF验证分别记录，自动验证不模拟客户端画面；用户已于2026-10-21验收通过。字节依据见[技能类型切换](../Protocol.md#技能类型切换260与角色资格投影)。
+
+
 当前角色的已学技能、SP/TP、经验、职业分支、疲劳和HP/MP保存在同一个 `LocalCharacter.Gameplay`。技能请求经过已有 `GameSession` 串行owner，以共享资产事务保存；普通频道使用原有技能集合与SP/TP；自由、无双决斗频道共用角色内独立的 `DuelSkills`（等级、快捷位、SP/TP），仍只有一个角色owner与事务。
 
 入口：[技能规则](../../Server/src/Serve100.Game/LocalSkills.cs)、[初始化与执行器](../../Server/src/Serve100.Game/LocalGameplayExecution.cs)、[技能PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalSkillCatalog.cs)、[成长规则](../../Server/src/Serve100.Game/LocalProgression.cs)、[成长PVF目录](../../Server/src/Serve100.Infrastructure/Resources/LocalProgressionCatalog.cs)、[Host](../../Server/src/Serve100.Host/LocalSkillsModule.cs)和[协议](../../Server/src/Serve100.Protocol/LocalSkillsPackets.cs)。

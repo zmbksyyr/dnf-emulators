@@ -33,6 +33,8 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
+        yield return("Native channel clock real TCP admission reconnect and all published identities precede ACK1",NativeClockConnections);
         yield return("Game options native vectors and malformed save boundaries",GameOptionVectors);
         yield return("Game options TCP save reconnect disable and duplicate preserve character",GameOptionRoundTrip);
         yield return("Game options prepare COMMIT rollback and retired owner fence",GameOptionRollback);
@@ -525,7 +527,7 @@ internal static partial class LocalEntryTests
             r.Dword(0);r.Zero(4);r.Dword(uint.MaxValue);r.Dword(uint.MaxValue);r.Byte(0);r.Dword(0);r.Byte(0);
             r.Dword(0);r.Block(31);r.Byte(0);r.Byte(0);r.Byte(0);r.Dword(0);r.Block(1024);r.Dword(0);r.Dword(1);
             r.Zero(4);r.Dword(0);r.Byte(0);r.Dword(0);r.Word(0);r.Byte(0);r.Byte(0);r.Word(0);
-            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Byte(0);r.Dword(0);
+            r.Dword(0);Check.Equal(0UL,r.U64());r.Byte(6);r.Dword(0);Check.True(r.U8()<=100,"Native town bar percentage");r.Word(0);r.Byte(0);r.Word(0);r.Byte(0);r.Word(0);r.Byte(255);r.Byte(0);r.Dword(0);
         }
         else
         {
@@ -712,7 +714,7 @@ internal static partial class LocalEntryTests
             await CounterTests.Write(channel,PacketCodec.EncodeChannel(PacketDirection.ClientToServer,17,new byte[24]));
             var packet=await Read(channel,TransportKind.Channel);Expect(packet,0x7C,18);
             byte[] body=ChannelProtection.Unprotect(packet.Body,key);Check.Equal(4U,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(8)));
-            ushort[] ids=[19,501,252,63];
+            ushort[] ids=[19,251,252,63];
             for(int index=0;index<ids.Length;index++)
             {
                 int port=f.Server.GameChannelPort(ids[index]);Check.True(port>0);
@@ -1181,7 +1183,7 @@ internal static partial class LocalEntryTests
         public IEnumerable<GameSession> GameSessions=>Sessions.Where(s=>s.Snapshot.Get<LocalAccountSnapshot>()!=null);
         private int _disposed;
         public static async Task<Fixture> Create(string? database=null,Func<ILocalEntryStore,ILocalEntryStore>? storeFactory=null,TraceGate? traceGate=null,bool duelChannels=false,ILocalTownRoutes? towns=null,
-            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false)
+            ILocalArcadeCatalog? arcadeCatalog=null,bool delegatedCombat=true,ILocalCharacterTemplates? templates=null,bool oculusChannels=false,bool nativeChannelInformation=false)
         {
             string folder=Path.Combine(Program.Work,"entry-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             database ??=Path.Combine(folder,"entry.db");var store=new SqliteStateStore(database);await store.InitializeLocalEntryAsync(default);
@@ -1191,13 +1193,13 @@ internal static partial class LocalEntryTests
             var catalog=duelChannels||oculusChannels?LocalChannelCatalog.Parse(channelSource.Replace("[/server]","501 `free` 13 `[pvp]`\n252 `ranked` 8 `[pvp]` 0 0 0 0 0 50 90 0 0 0 0 ``\n[/server]",StringComparison.Ordinal),includeOculus:oculusChannels):null;
             var module=new LocalEntryModule(executorStore,catalog?.ChannelScript ?? Encoding.UTF8.GetBytes(SyntheticChannelScript),()=>server!.GamePort,catalog,id=>server!.GameChannelPort(id));
             var options=new ServerOptions{ChannelPort=0,GamePort=0,ReceiveQueueCapacity=1,SendQueueCapacity=1,SessionQueueCapacity=1,
-                AdditionalGameChannels=duelChannels?new(){[501]=0,[252]=0}:[]};
+                AdditionalGameChannels=duelChannels?new(){[251]=0,[252]=0}:[]};
             if(oculusChannels)options.ConfigureLocalGameChannels();
             server=new(options,
                 RouteRegistry.Foundation(arcadeCatalog is null?module.Routes():LocalArcadeModule.Routes(module.Routes()),preserveEntryEvidence:false),sink,NullLogger.Instance,
                 ()=>{ICommandExecutor executor=new LocalEntryExecutor(executorStore,templates??new SyntheticTemplates(),towns);
                     if(arcadeCatalog is not null)executor=new LocalArcadeExecutor(executorStore,arcadeCatalog,executor,delegatedCombat);
-                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module);
+                    var session=new GameSession(1,new ChannelEntryExecutor(executor));result!.Sessions.Enqueue(session);return session;},module,nativePartyNotices:nativeChannelInformation,nativeChannelInformation:nativeChannelInformation);
             result=new(){Store=store,Server=server,Module=module,Sink=sink,Database=database,TracePath=trace};await server.StartAsync();return result;
         }
         public async ValueTask DisposeAsync(){if(Interlocked.Exchange(ref _disposed,1)!=0)return;await Server.DisposeAsync();Module.Dispose();await Sink.DisposeAsync();}

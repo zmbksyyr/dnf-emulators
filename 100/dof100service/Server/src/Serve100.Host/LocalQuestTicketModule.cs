@@ -46,8 +46,8 @@ public sealed class LocalQuestTicketModule(ILocalQuestCatalog quests)
                         throw new ProtocolException("Quest ticket omitted its committed character or assets");
                     LocalAssetsRules.Validate(assets,outcome.Account);
                     var actor=LocalEntryModule.View(character);
-                    bodies.Add((0,2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)),false));
-                    bodies.Add((0,2,LocalEntryPackets.Mode1(actor,true),false));
+                    bodies.Add((0,2,LocalActorProjection.Mode0(context,actor),false));
+                    bodies.Add((0,2,LocalActorProjection.Mode1(context,actor,true),false));
                     bodies.Add((0,19,LocalSkillsModule.SkillsBody(character),false));
                     // Publish the committed clear set before rebuilding current
                     // active/available views. Nothing here grants rewards again.

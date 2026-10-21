@@ -39,7 +39,7 @@
 
 ## 验证
 
-[规则/存储测试](../../Server/tests/Serve100.Tests/Level100CapsuleTests.cs)覆盖四目标、职业选择、成长和任务保留、真实源槽、共享组冷却、快捷格拒绝、期限、回滚及恢复；[资源测试](../../Server/tests/Serve100.Tests/Level100CapsuleResourceTests.cs)覆盖原/派生100级资源、购买字段、职业与期限，full逐项核对19个登记模板的14允许/5拒绝；[协议测试](../../Server/tests/Serve100.Tests/Level100CapsuleProtocolTests.cs)验证完整507及提交后通知、重放失败ACK和发送失败。
+[规则/存储测试](../../Server/tests/Serve100.Tests/Level100CapsuleTests.cs)覆盖四目标、职业选择、成长和任务保留、真实源槽、共享组冷却、快捷格拒绝、期限、回滚及恢复；[资源测试](../../Server/tests/Serve100.Tests/Level100CapsuleResourceTests.cs)覆盖原/派生100级资源、购买字段、职业与期限，full逐项核对19个登记模板的18允许/1拒绝；[协议测试](../../Server/tests/Serve100.Tests/Level100CapsuleProtocolTests.cs)验证完整507及提交后通知、重放失败ACK和发送失败。
 
 ```powershell
 .\Tool\Commands\TEST.bat --group Level100CapsuleTests,Level100CapsuleResourceTests,Level100CapsuleProtocolTests
@@ -47,3 +47,7 @@
 ```
 
 运行结果以绑定源码和程序集身份的测试报告为准；客户端UI为**NOT_OBSERVED**。用户验收四个目标、未转职窗口及取消、职业限制、实际使用等级、期限、最后一个单位、重连后的经验/物品；代码和资源测试不能替代游戏内结果。
+
+## 禁用场景补齐
+
+`[dont use assult]` 是原生 scene8 排除条件，不代表未知的正向使用地点。四款带此标签的升级胶囊保留赛丽亚房间和职业/等级限制，并在当前普通城镇 owner、频道、坐标及无进行中活动均一致时允许使用；加载中、副本及活动场景拒绝。

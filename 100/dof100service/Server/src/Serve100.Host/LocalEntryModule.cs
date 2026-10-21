@@ -32,7 +32,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         var (kind,type)=context.ChannelId switch
         {
             19=>(LocalChannelKind.Town,(byte)1),
-            501 when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
+            LocalChannelCatalog.FreeDuelId when _channels!=null=>(LocalChannelKind.FreeDuel,(byte)13),
             252 when _channels!=null=>(LocalChannelKind.RankedDuel,(byte)8),
             63 when _channels?.Entries.Any(row=>row.Id==LocalChannelCatalog.OculusId&&row.Type==63)==true
                 =>(LocalChannelKind.Oculus,(byte)63),
@@ -49,6 +49,15 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             var outcome=(LocalEntryOutcome)result.Outcome!;
             await context.RecordResultAsync("LocalAccount"+outcome.Status,$"session={context.Session.Id}; account={outcome.State.Account}; epoch={outcome.State.Epoch}");
             if(outcome.Status!=LocalEntryStatus.LoggedIn)throw new IOException("Local account could not be durably admitted: "+outcome.Status);
+            if(context.NativeChannelInformation)
+            {
+                // One initial notification per admitted connection, before ACK1.
+                // The same checked identity is used by every later actor projection.
+                byte channel=LocalActorProjection.Channel(context);
+                byte[] material=System.Security.Cryptography.RandomNumberGenerator.GetBytes(LocalChannelInformationPackets.CodecMaterialLength);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalChannelInformationPackets.Opcode,0,
+                    LocalChannelInformationPackets.Create(channel,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),material)),token);
+            }
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1,0,
                 LocalEntryPackets.Login(checked((uint)_channelPort(context.ChannelId)),type)),token);
             if(!outcome.State.GameOptions.IsDefaultOrEmpty)
@@ -215,22 +224,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,duel)));await Notice(2,LocalEntryPackets.Mode1(duel));
+                    await Notice(2,LocalActorProjection.Mode0(context,duel));await Notice(2,LocalActorProjection.Mode1(context,duel));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalDuelEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(duel,context.NativePartyNotices));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,duel,context.NativePartyNotices));
                     await Notice(22,LocalEntryPackets.Position(duel));await Notice(23,LocalEntryPackets.Area(duel));
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
                     await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalEntryPackets.Mode3(DuelView()));break;
+                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,DuelView()));break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());
-                    await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,loading)));await Notice(2,LocalEntryPackets.Mode1(loading));
+                    await Notice(2,LocalActorProjection.Mode0(context,loading));await Notice(2,LocalActorProjection.Mode1(context,loading));
                     await Notice(LocalEntryPackets.SceneCompleteOpcode,LocalEntryPackets.SceneComplete());
-                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalEntryPackets.ActorDisplayRemove(loading,context.NativePartyNotices));
+                    await Notice(LocalEntryPackets.ActorDisplayOpcode,LocalActorProjection.ActorDisplayRemove(context,loading,context.NativePartyNotices));
                     await Notice(120,LocalEntryPackets.TownScene());
                     await Notice(22,LocalEntryPackets.Position(loading));await Notice(23,LocalEntryPackets.Area(loading));
                     await Wallet();
@@ -239,7 +248,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalEntryPackets.Mode3(outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
+                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
