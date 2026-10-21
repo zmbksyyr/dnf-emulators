@@ -179,6 +179,11 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         bool equipment=_resources.TryResolve("equipment",id) is {};string text=_resources.Text(_resources.Resolve(equipment?"equipment":"stackable",id));
         if(equipment)PrepareEquipmentRepair(id,_resources.Resolve("equipment",id),text);
         double raw=CommerceResourceTexts.ItemValue(text);
+        // Intact stackable items without monetary fields have a native zero sale
+        // value (for example the account-bound avatar binder). Do not change
+        // ItemValue's missing-price result used by purchase validation.
+        if(!equipment && CommerceResourceTexts.Section(text,"value").Trim().Length==0
+            && CommerceResourceTexts.Section(text,"price").Trim().Length==0)raw=0;
         if(raw<0 || raw>uint.MaxValue || raw!=Math.Truncate(raw) || CommerceResourceTexts.Number(text,"not for sale")!=0 || CommerceResourceTexts.Number(text,"cannot sell")!=0)return;
         long value=(long)raw;if(equipment)
         {var rates=CommerceResourceTexts.Numbers(CommerceResourceTexts.Section(_resources.Text("equipment/pricetable.tbl"),"rate"));if(rates.Length==0 || rates[0] is <=0 or >1000 || rates[0]!=Math.Truncate(rates[0]))throw new InvalidDataException("Equipment sell rate invalid");_sale[id]=(uint)Math.Max(1,checked(value*(long)rates[0])/1000);

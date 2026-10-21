@@ -147,7 +147,7 @@ internal static class DungeonCommerceTests
                 ["stackable/catalog.stk"]="[price]\n5\n[value]\n10\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n",
                 ["equipment/catalog.equ"]="[price]\n100\n[value]\n100\n[rarity]\n0\n[minimum level]\n1\n[usable job]\n`[all]`\n[equipment type]\n`[weapon]`\n[durability]\n45\n",
                 ["equipment/pricetable.tbl"]="[rate]\n200\n",
-                ["etc/disjoint.etc"]="",
+                ["etc/chn_coupon.etc"]="",["etc/disjoint.etc"]="",
                 ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 3 0 0 7 `ordinary` 0 0\n[/recoveryitem]\n",
                 ["etc/chn_cerashop_multibonus.etc"]=""
             };
@@ -442,12 +442,13 @@ internal static class DungeonCommerceTests
         Check.True(LocalItemRules.SameAssets(f.Assets,await reopened.ReadAssetsAsync(f.Account,default)));
 
         var protectedSources=await Create(materials:true);
+        ushort paymentSlot=LocalItemRules.All(protectedSources.Assets).Where(r=>r.Template.TemplateId==10).Min(r=>r.Slot);
         // Fixture-only annotations model persisted locked/expired ordinary
         // materials. Clear/result receipts still come from the real executors.
         foreach(string attributes in new[]{"json_set(attributes_json,'$.Locked',json('true'))",
             "json_set(attributes_json,'$.Locked',json('false'),'$.ExpiresAt',0)"})
         {
-            Sql(protectedSources.Database,"UPDATE local_item_assets SET attributes_json="+attributes+" WHERE slot=65");
+            Sql(protectedSources.Database,"UPDATE local_item_assets SET attributes_json="+attributes+" WHERE location=0 AND slot="+paymentSlot);
             protectedSources.Modules=protectedSources.Modules.SetItem(typeof(LocalAssetsSnapshot),await protectedSources.Store.ReadAssetsAsync(protectedSources.Account,default));
             string before=Facts(protectedSources.Database);var prior=protectedSources.Modules;
             var denied=await protectedSources.Commerce.ExecuteAsync(buy,protectedSources.Context(),default);

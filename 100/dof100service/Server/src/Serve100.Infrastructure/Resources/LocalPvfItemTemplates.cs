@@ -64,6 +64,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 if(!AddsGiftLifetime(existing,template))throw new InvalidDataException("Gift acquisition differs from the prepared ordinary template");
                 // Gift definitions own their complete creation policy. Keep existing shop/quest acquisition
                 // contracts and saved templates intact instead of changing every unrelated grant path.
+                PrepareDiscard(existing);
                 continue;
             }
             if(existing is null && template.Kind!=LocalItemKind.Stackable)
@@ -73,6 +74,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 _magicSeal.Prepare(template.TemplateId,_resources.Text(path),_resources.Hash(path));
             }
             next[template.TemplateId]=template;
+            PrepareDiscard(template);
             if(template.Kind==LocalItemKind.Stackable && template.FirstBagSlot==65)
             {
                 string definition=_resources.Text(_resources.Resolve("stackable",template.TemplateId));
@@ -82,6 +84,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             }
         }
         _templates=next.ToImmutable();
+    }
+    private void PrepareDiscard(LocalItemTemplate template)
+    {
+        string path=_resources.Resolve(template.Kind==LocalItemKind.Stackable?"stackable":"equipment",template.TemplateId);
+        if(LocalPvfInventoryDiscard.Parse(template,_resources.Text(path)) is {} discard)
+            _discard=_discard.SetItem(template.TemplateId,discard);
     }
     private static bool AddsGiftLifetime(LocalItemTemplate existing,LocalItemTemplate gift)
         =>!existing.PvfGiftItem && gift.PvfGiftItem && gift with
