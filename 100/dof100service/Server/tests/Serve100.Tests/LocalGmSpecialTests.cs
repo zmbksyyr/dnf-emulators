@@ -68,8 +68,8 @@ internal static class LocalGmSpecialTests
         var f=await LocalGmGameTests.New("special-refusals");var command=Intent(Pet);
         var denied=await f.Executor(policy:new LocalGmPolicy([]),specialItems:Product).ExecuteAsync(command,f.Context,default);
         Check.Equal(LocalGmStatus.Forbidden,((LocalGmOutcome)denied.Outcome!).Result);
-        foreach(var invalid in new[]{Product(Pet)! with {Template=Product(Pet)!.Template with {ResourceExpiration=2000000000}},
-            Product(Pet)! with {ResourcePeriod=7},Product(Pet)! with {Template=Product(Pet)!.Template with {RelativeLifetimeSeconds=60}}})
+        foreach(var invalid in new[]{Product(Pet)! with {Template=Product(Pet)!.Template with {ResourceExpiration=1}},
+            Product(Pet)! with {ResourcePeriod=7}})
             Check.Equal(LocalGmStatus.Rejected,(await Grant(f,command,_=>invalid)).Result);
         Check.Equal(LocalGmStatus.Rejected,(await Grant(f,Intent(Pet,161))).Result);
         Check.True(f.Account.Selected!.Gameplay.SpecialAssets.Items.IsEmpty&&f.Assets.Receipts.IsEmpty);

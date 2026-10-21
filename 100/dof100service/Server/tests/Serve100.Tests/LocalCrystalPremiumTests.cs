@@ -9,12 +9,14 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class LocalCrystalPremiumTests
+internal static partial class LocalCrystalPremiumTests
 {
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Crystal97 purchase exact quote atomic rollback renewal expiry and cold restore",Purchase);
-        yield return("Crystal97 schema26 preserves old deadlines rowids auxiliary objects and rolls back upgrade failures",Migration);
+        yield return("Crystal97 schema27 preserves old deadlines rowids auxiliary objects and rolls back upgrade failures",Migration);
+        yield return("Crystal schema27 accepts main26 and exact legacy Crystal26 with full asset preservation and read-only foreign module validation",MigrationCompatibility);
+        yield return("Crystal legacy26 strict catalog mismatch and missing main26 failure cancellation roll back every fact",MigrationCompatibilityFailure);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 Crystal103061 seven-day gold quote and premium source",Actual);}
@@ -91,19 +93,15 @@ internal static class LocalCrystalPremiumTests
         while(rows.Read())lines.Add(JsonSerializer.Serialize(Enumerable.Range(0,rows.FieldCount).Select(i=>rows.IsDBNull(i)?null:rows.GetValue(i)).ToArray()));
         return string.Join('\n',lines);
     }
-    private static string Image(SqliteConnection db)=>Rows(db,"SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name")+
-        Rows(db,"SELECT * FROM next_schema_modules ORDER BY module")+Rows(db,"SELECT * FROM local_entry_accounts")+
-        Rows(db,"SELECT rowid,* FROM local_account_premium ORDER BY rowid")+Rows(db,"SELECT * FROM crystal_audit");
+    private static string Image(SqliteConnection db)=>ItemQuickSlotMigrationTests.Image(db);
     private static async Task<SqliteConnection> V25()
     {
-        string path=Path.Combine(Program.Work,"crystal-v25-"+Guid.NewGuid().ToString("N")+".db");
-        _=new SqliteStateStore(path);
+        string path=await ItemQuickSlotMigrationTests.V24();
         var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,ForeignKeys=true,Pooling=false}.ToString());db.Open();
-        Sql(db,"CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));INSERT INTO next_schema_metadata VALUES('serve100-next',1);PRAGMA user_version=1;");
         using(var tx=db.BeginTransaction())
         {
-            foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(25))await step.Apply(db,tx,default);
-            Sql(db,"INSERT INTO next_schema_modules VALUES('local-entry',25)",tx);tx.Commit();
+            await SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry)[24].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=25 WHERE module='local-entry'",tx);tx.Commit();
         }
         Sql(db,"""
             INSERT INTO local_account_premium(rowid,account,premium_type,expires_at) VALUES(73,'local',22,1800000001),(91,'local',27,1800000002);
@@ -124,7 +122,7 @@ internal static class LocalCrystalPremiumTests
             await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
             Check.Equal(prior,Rows(db,"SELECT rowid,* FROM local_account_premium ORDER BY rowid"));Check.Equal(account,Rows(db,"SELECT * FROM local_entry_accounts"));
             Check.Equal(extras,Rows(db,"SELECT type,name,sql FROM sqlite_schema WHERE name GLOB 'crystal_*' ORDER BY type,name"));
-            Check.Equal("[26]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));Check.Equal("",Rows(db,"SELECT * FROM crystal_audit"));
+            Check.Equal("[27]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));Check.Equal("",Rows(db,"SELECT * FROM crystal_audit"));
             Sql(db,"INSERT INTO local_account_premium VALUES('local',97,1800000003)");
             Check.Equal("[97]",Rows(db,"SELECT * FROM crystal_audit"));Check.Equal("[97,1800000003]",Rows(db,"SELECT * FROM crystal_indirect_view WHERE premium_type=97"));
             foreach(int invalid in new[]{0,84,96,98})Check.Throws<SqliteException>(()=>Sql(db,$"INSERT INTO local_account_premium VALUES('local',{invalid},1)"));
@@ -134,8 +132,8 @@ internal static class LocalCrystalPremiumTests
         foreach(bool cancel in new[]{false,true})
         {
             using var db=await V25();string prior=Image(db);using var cts=new CancellationTokenSource();
-            var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[25];
-            steps[25]=published with {Apply=async(connection,tx,token)=>
+            var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var published=steps[26];
+            steps[26]=published with {Apply=async(connection,tx,token)=>
             {
                 await published.Apply(connection,tx,token);
                 if(cancel){cts.Cancel();token.ThrowIfCancellationRequested();}

@@ -167,7 +167,8 @@ internal static partial class SqliteSchemaMigrations
                 """),
              new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
              new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
-             new(26, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync)])
+             new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync),
+             new(27, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
@@ -208,6 +209,8 @@ internal static partial class SqliteSchemaMigrations
                 versions = IdentifyLegacy(db, transaction, tables);
             }
             string? legacyOculus=marked&&module==NextSchemaModule.LocalEntry ? await NormalizeLegacyOculusBranchAsync(db,transaction,versions,token) : null;
+            if(marked&&module==NextSchemaModule.LocalEntry)
+                await NormalizeLegacyCrystalBranchAsync(db,transaction,versions,steps,token);
             ValidateCatalog(db, transaction, versions, marked);
             if (!marked)
             {
@@ -354,13 +357,20 @@ internal static partial class SqliteSchemaMigrations
     {
         if (versions.ContainsKey("adjustment") && !versions.ContainsKey("counter")) throw Invalid("adjustment without counter tables");
         bool legacy=IsLegacyOculusBranch(db,transaction,versions);
+        bool legacyCrystal=IsLegacyCrystalBranch(db,transaction,versions);
         IReadOnlyDictionary<string,int> expectedVersions=legacy
-            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}:versions;
+            ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}
+            :legacyCrystal?new Dictionary<string,int>(versions){["local-entry"]=25}:versions;
         using var reference = Reference(expectedVersions);
         if(legacy)
         {
             using var referenceTx=reference.BeginTransaction();
             UpgradeOculusBindingsAsync(reference,referenceTx,CancellationToken.None).GetAwaiter().GetResult();referenceTx.Commit();
+        }
+        if(legacyCrystal)
+        {
+            using var referenceTx=reference.BeginTransaction();
+            UpgradeCrystalPremiumAsync(reference,referenceTx,CancellationToken.None).GetAwaiter().GetResult();referenceTx.Commit();
         }
         ValidateCatalogAgainst(db,transaction,reference,marked);
     }

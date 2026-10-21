@@ -199,10 +199,25 @@ public sealed partial class SqliteStateStore
     public async Task ReleaseOwnerAsync(Guid owner,CancellationToken token)
     {
         if(owner==Guid.Empty)return;
-        using var db=await OpenLocal(token);using var command=db.CreateCommand();
+        using var db=await OpenLocal(token);using var transaction=db.BeginTransaction();
+        var current=await ReadLocalSnapshot(db,transaction,token);
+        if(current.OwnerGuid!=owner)return;
+        if(current.Selected is {} selected)
+        {
+            var frozen=LocalPetCareRules.Freeze(selected.Gameplay,owner,current.Epoch,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if(!LocalSpecialAssetsRules.SameState(frozen.SpecialAssets,selected.Gameplay.SpecialAssets))
+            {
+                using var pet=db.CreateCommand();pet.Transaction=transaction;
+                pet.CommandText="UPDATE local_entry_characters SET gameplay_json=$profile,revision=revision+1 WHERE id=$id AND revision=$revision";
+                pet.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(frozen));pet.Parameters.AddWithValue("$id",selected.Id);
+                pet.Parameters.AddWithValue("$revision",selected.Revision);
+                if(await pet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+            }
+        }
+        using var command=db.CreateCommand();command.Transaction=transaction;
         command.CommandText="UPDATE local_entry_accounts SET owner=NULL,phase=$phase,selected_id=NULL WHERE account='local' AND owner=$owner";
         command.Parameters.AddWithValue("$phase",(int)LocalEntryPhase.Exited);command.Parameters.AddWithValue("$owner",owner.ToString("N"));
-        await command.ExecuteNonQueryAsync(token);
+        await command.ExecuteNonQueryAsync(token);token.ThrowIfCancellationRequested();transaction.Commit();
     }
     private async Task<SqliteConnection> OpenLocal(CancellationToken token)
     {

@@ -4,6 +4,36 @@ namespace Serve100.Infrastructure.Storage;
 
 internal static partial class SqliteSchemaMigrations
 {
+    private const string CrystalPremiumTableSql="""
+        CREATE TABLE local_account_premium (
+            account TEXT NOT NULL REFERENCES local_entry_accounts(account),
+            premium_type INTEGER NOT NULL CHECK(premium_type IN (22,27,97)),
+            expires_at INTEGER NOT NULL CHECK(expires_at BETWEEN 1 AND 253402300799),
+            PRIMARY KEY(account,premium_type))
+        """;
+
+    // Previously deployed contract branch used 26 for Crystal, before main published
+    // its independent weapon migration at 26. Identification never trusts the marker alone.
+    private static bool IsLegacyCrystalBranch(SqliteConnection db,SqliteTransaction tx,IReadOnlyDictionary<string,int> versions)
+        =>versions.GetValueOrDefault("local-entry")==26
+            &&NormalizeDefinition(TableSql(db,tx,"local_account_premium"))==NormalizeDefinition(CrystalPremiumTableSql);
+
+    private static async Task NormalizeLegacyCrystalBranchAsync(SqliteConnection db,SqliteTransaction tx,
+        Dictionary<string,int> versions,IReadOnlyList<SqliteSchemaMigration> steps,CancellationToken token)
+    {
+        if(!IsLegacyCrystalBranch(db,tx,versions))return;
+        // Check every protected table/column/CHECK/unique key/view/trigger and foreign key
+        // against exactly v25 + the published Crystal rebuild before touching durable data.
+        // Other modules may validate this history read-only without changing its marker.
+        ValidateCatalog(db,tx,versions,marked:true);
+        token.ThrowIfCancellationRequested();
+        await steps[25].Apply(db,tx,token); // Missing canonical v26, with normal rollback/failure injection.
+        await MarkAsync(db,tx,"local-entry",26,27,token);
+        versions["local-entry"]=27;
+        // Crystal rows (including 97), rowids and deadlines already have canonical v27 shape.
+        // Do not downgrade/rebuild their table or replay their insert triggers.
+    }
+
     private static async Task UpgradeCrystalPremiumAsync(SqliteConnection db,SqliteTransaction tx,CancellationToken token)
     {
         const string table="local_account_premium";
@@ -36,13 +66,7 @@ internal static partial class SqliteSchemaMigrations
         // Historical copying must not replay any business or audit trigger.
         foreach(var extra in extras.Where(row=>row.Type is "view" or "trigger"))
             await ExecuteAsync(db,tx,"DROP "+extra.Type+" IF EXISTS "+Quote(extra.Name)+";",token);
-        await ExecuteAsync(db,tx,"""
-            ALTER TABLE local_account_premium RENAME TO next_crystal_premium_v25;
-            CREATE TABLE local_account_premium (
-                account TEXT NOT NULL REFERENCES local_entry_accounts(account),
-                premium_type INTEGER NOT NULL CHECK(premium_type IN (22,27,97)),
-                expires_at INTEGER NOT NULL CHECK(expires_at BETWEEN 1 AND 253402300799),
-                PRIMARY KEY(account,premium_type));
+        await ExecuteAsync(db,tx,"ALTER TABLE local_account_premium RENAME TO next_crystal_premium_v25;"+CrystalPremiumTableSql+";"+"""
             INSERT INTO local_account_premium(rowid,account,premium_type,expires_at)
                 SELECT rowid,account,premium_type,expires_at FROM next_crystal_premium_v25;
             DROP TABLE next_crystal_premium_v25;
