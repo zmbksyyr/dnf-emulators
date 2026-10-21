@@ -37,7 +37,7 @@ public static class LocalDuelTrainingSkillRules
         byte boundary=Level(questId);
         if(!character.Gameplay.Initialized||character.Job>15||character.Level<50)
             throw new InvalidDataException("Training skills require an initialized eligible character");
-        var profile=character.Gameplay with {DuelSkills=null,Skills=skills.Initial(character.Job).Where(row=>Admitted(skills,character.Job,row.Id,boundary)).ToImmutableArray(),
+        var profile=character.Gameplay with {DuelSkills=null,SkillStyles=null,Skills=skills.Initial(character.Job).Where(row=>Admitted(skills,character.Job,row.Id,boundary)).ToImmutableArray(),
             Progression=character.Gameplay.Progression with {Sp=Budget,Tp=0}};
         LocalSkillsRules.Validate(profile.Skills);
         return LocalSkillsRules.Advance(character.Job,character.Level,profile,profile.Progression.GrowType,new TrainingGrants(skills,boundary));
