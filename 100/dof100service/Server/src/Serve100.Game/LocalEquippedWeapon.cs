@@ -6,7 +6,7 @@ public sealed record LocalEquippedWeapon(Guid InstanceId,uint TemplateId,uint Qu
 {
     public LocalWeaponQualification Qualification { get; init; } = LocalWeaponQualification.Unknown;
     public bool IsValidFor(byte job,byte level)=>InstanceId!=Guid.Empty && TemplateId is >0 and <uint.MaxValue
-        && QualitySeed is >0 and <999_999_999 && MaximumDurability>0 && Durability<=MaximumDurability
+        && QualitySeed is >0 and <999_999_999 && Durability<=MaximumDurability
         && MinimumLevel>0 && level>=MinimumLevel && job<16 && (UsableJobs & (1<<job))!=0
         && ResourceHash is {Length:64} && ResourceHash.All(Uri.IsHexDigit) && Qualification is {Valid:true};
 }
