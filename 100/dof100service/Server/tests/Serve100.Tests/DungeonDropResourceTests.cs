@@ -74,9 +74,12 @@ internal static class DungeonDropResourceTests
                 var rewards=catalog.Roll(run,actor,room.Monsters[index]);
                 Check.True(rewards.SequenceEqual(catalog.Roll(run,actor,room.Monsters[index])));
                 foreach(var reward in rewards)
-                    Check.True(reward.Gold>0 && reward.Template is null || reward.Gold==0 && reward.Template is {} template
-                        && LocalItemRules.ValidTemplate(template) && template.Kind!=LocalItemKind.Stackable
-                        && reward.Durability==template.MaximumDurability);
+                    Check.True(reward.PvfDungeonReward
+                        ?reward.Gold==0&&reward.Template is {Kind:LocalItemKind.Stackable} pvf
+                            &&LocalItemRules.ValidTemplate(pvf)&&reward.StackCount is >0 and <=16
+                        :reward.Gold>0&&reward.Template is null || reward.Gold==0&&reward.Template is {} template
+                            &&LocalItemRules.ValidTemplate(template)&&template.Kind!=LocalItemKind.Stackable
+                            &&reward.Durability==template.MaximumDurability);
             }
         }
     }

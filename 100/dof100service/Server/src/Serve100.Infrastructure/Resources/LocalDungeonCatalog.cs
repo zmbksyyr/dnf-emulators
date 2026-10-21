@@ -420,8 +420,35 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
-                EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue};
+                EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue,
+                DifficultyDropItems=DifficultyDropItems(text)};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
+    }
+    private static ImmutableArray<ImmutableArray<uint>> DifficultyDropItems(string text)
+    {
+        string body=Block(text,"difficulty dropitem list",optional:true);
+        if(string.IsNullOrWhiteSpace(body))return [];
+        long[] enabled=Numbers(Section(text,"difficulty level",optional:true));
+        if(enabled.Length!=5||enabled.Any(value=>value is not (0 or 1)))
+            throw new InvalidDataException("Dungeon difficulty drop list requires five native difficulty flags");
+        var rows=LocalGameplayResourceText.Blocks(body,"item info");
+        int expected=enabled.Count(value=>value==1);
+        if(rows.Length!=expected||rows.Length>5)
+            throw new InvalidDataException("Dungeon difficulty drop list rows do not match enabled difficulties");
+        var result=Enumerable.Range(0,5).Select(_=>ImmutableArray<uint>.Empty).ToArray();
+        int rowIndex=0;
+        for(int difficulty=0;difficulty<enabled.Length;difficulty++)
+        {
+            if(enabled[difficulty]==0)continue;
+            var values=LocalGameplayResourceText.Integers(rows[rowIndex++]);
+            if(values.IsEmpty||values.Length>256||values.Any(value=>value<=0))
+                throw new InvalidDataException("Dungeon difficulty drop list contains an invalid item row");
+            var items=values.Select(value=>checked((uint)value)).ToImmutableArray();
+            if(items.Distinct().Count()!=items.Length)
+                throw new InvalidDataException("Dungeon difficulty drop list repeats an item");
+            result[difficulty]=items;
+        }
+        return result.ToImmutableArray();
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");
     private static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,

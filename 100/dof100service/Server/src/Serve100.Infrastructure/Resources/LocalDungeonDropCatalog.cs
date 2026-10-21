@@ -34,6 +34,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         ImmutableArray<byte> Levels,int Candidates,int Unsupported)
     {
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
+        internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
     }
@@ -45,6 +46,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
     public int FarmingBossTemplateCount=>Current.FarmingBosses?.TemplateCount??0;
+    public int PvfRewardDungeonCount=>Current.PvfRewards?.DungeonCount??0;
+    public int PvfRewardGroupCount=>Current.PvfRewards?.GroupCount??0;
     public int AreaMonsterCardGroupCount=>Current.AreaMonsterCards?.GroupCount??0;
     public int AreaMonsterCardItemCount=>Current.AreaMonsterCards?.ItemCount??0;
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
@@ -94,6 +97,15 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
                 var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
                 snapshot=WithFarming(snapshot,bosses);
             }
+            try
+            {
+                var rewards=LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,frozen);
+                snapshot=WithPvfRewards(snapshot,rewards);
+            }
+            catch(FileNotFoundException)
+            {
+                // Synthetic/older PVF fixtures may not contain secretshop.etc.
+            }
             // Read and validate the area grouping table for PVF provenance, but
             // do not use its area-wide pool as a monster death reward. The
             // active card source is independent_drop_card.etc below.
@@ -123,6 +135,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
 
     private static Snapshot WithFarming(Snapshot snapshot,LocalFarmingBossDropCatalog? bosses)=>bosses is null?snapshot:
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
+    private static Snapshot WithPvfRewards(Snapshot snapshot,LocalDungeonPvFRewardCatalog rewards)=>snapshot with
+        {PvfRewards=rewards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+rewards.Hash)))};
     private static Snapshot WithAreaMonsterCards(Snapshot snapshot,LocalAreaMonsterCardGroupingCatalog cards)=>snapshot with
         {AreaMonsterCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
     private static Snapshot WithIndependentCards(Snapshot snapshot,LocalIndependentCardDropCatalog cards)=>snapshot with
@@ -275,7 +289,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     {
         var ordinary=RollOrdinary(run,actor,monster);
         if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
-        return Current.FarmingBosses is {} bosses?ordinary.AddRange(bosses.Roll(run,actor,monster)):ordinary;
+        if(Current.FarmingBosses is {} bosses)ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
+        return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {

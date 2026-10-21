@@ -12,6 +12,11 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     // currently limited to the qualified Oculus material policy below.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint StackCount {get;init;}
+    // A PVF [dungeon cash item] row is a stackable completion reward.  Keep
+    // its qualification explicit so it cannot be confused with the separate
+    // Oculus weekly material policy or ordinary monster-card quantities.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PvfDungeonReward {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public uint ItemCount=>StackCount==0?1:StackCount;
 }
@@ -54,12 +59,27 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.PvfDungeonReward)
+        {
+            if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
+                ||reward.StackCount==0||reward.Template is not {Kind:LocalItemKind.Stackable} pvfTemplate
+                ||!LocalItemRules.ValidTemplate(pvfTemplate)||reward.StackCount>pvfTemplate.StackLimit)
+                throw new InvalidDataException("PVF dungeon reward has an invalid stack or template");
+            return;
+        }
         if(reward.Template?.TemplateId==LocalOculusBossDropRules.TimeGuideStone)
         {
             if(!LocalOculusBossDropRules.IsReward(reward))throw new InvalidDataException("Oculus ground material count or template is unsupported");
             return;
         }
-        if(reward.StackCount!=0)throw new InvalidDataException("Explicit stack quantity lacks a supported ground policy");
+        if(reward.StackCount!=0)
+        {
+            if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
+                ||reward.Template is not {Kind:LocalItemKind.Stackable,MonsterCard:true} cardTemplate
+                ||!LocalItemRules.ValidTemplate(cardTemplate)||reward.StackCount>cardTemplate.StackLimit)
+                throw new InvalidDataException("Explicit stack quantity lacks a supported ground policy");
+            return;
+        }
         if(reward.Template is null)
         {
             if(reward.Gold==0 || reward.QualitySeed!=0 || reward.Durability!=0)

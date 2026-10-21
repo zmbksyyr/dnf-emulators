@@ -48,6 +48,10 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public ushort EntryFatigueCost { get; init; }=1;
     public ushort RoomFatigueCost { get; init; }=1;
     public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];
+    // PVF's [difficulty dropitem list] is a five-slot table.  Empty slots are
+    // retained so the selected native difficulty can be checked without
+    // inferring a row from its position in a shortened guide table.
+    public ImmutableArray<ImmutableArray<uint>> DifficultyDropItems { get; init; }=[];
     public ImmutableArray<ushort> ChallengeStages {get;init;}=[];
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public ushort ChallengeStage {get;init;}
