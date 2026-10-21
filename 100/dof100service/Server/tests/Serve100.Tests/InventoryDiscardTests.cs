@@ -16,12 +16,13 @@ internal static class InventoryDiscardTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Inventory discard independent native18 protobuf request and deletion callback",Wire);
-        yield return("Inventory discard resource restrictions do not authorize quest cash or locked lifecycle",ResourceRules);
+        yield return("Inventory discard preserves explicit restrictions and admits known account-bound lifetimes",ResourceRules);
         yield return("Inventory discard exact UID partial stack batch rollback and reconnect",Storage);
+        yield return("Inventory discard bound timed gift partial stack persists and zero sale works above gold limit",GiftStorage);
         yield return("Inventory discard real TCP18 Fate wrapper replay rejection SQL rollback and reconnect",CommerceIntegrationTests.InventoryDiscardTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Inventory discard actual PVF rusty shoulder katana and ordinary potion permissions",Actual);}
+    {yield return("Inventory discard actual PVF gift-registered weapon binder coupons and zero sale values",Actual);}
     private static Task Wire()
     {
         byte[] body=Convert.FromHexString("1200000010001A0C0801102B18CFD5E9BE012001200000");
@@ -51,11 +52,46 @@ internal static class InventoryDiscardTests
         foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[quest]\n1","[lock]\n1","[usable period]\n1"})
             Check.True(LocalPvfInventoryDiscard.Parse(template,plain+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(template,"[attach type]\n`[sealing]`\n") is null);
-        Check.True(LocalPvfInventoryDiscard.Parse(template with {PvfGiftItem=true},plain) is null);
-        Check.True(LocalPvfInventoryDiscard.Parse(template with {RelativeLifetimeSeconds=60},plain) is null);
+        Check.True(LocalPvfInventoryDiscard.Parse(template with {PvfGiftItem=true},plain) is not null);
+        Check.True(LocalPvfInventoryDiscard.Parse(template with {RelativeLifetimeSeconds=60},plain+"[usable period]\n1") is not null);
+        Check.True(LocalPvfInventoryDiscard.Parse(template with {ResourceExpiration=1922997600},"[attach type]\n`[account]`\n[expiration date]\n`2030-12-09 06:00:00`") is not null);
         Check.True(LocalPvfInventoryDiscard.Parse(new Items().Get(10)! with {FirstBagSlot=177,LastBagSlot=232},plain) is null);
         return Task.CompletedTask;
     }
+    private sealed class GiftItems(LocalItemTemplate template) : ILocalItemTemplates,ILocalInventoryDiscardCatalog
+    {
+        public LocalItemTemplate? Get(uint id)=>id==template.TemplateId?template:null;
+        public LocalInventoryDiscardDefinition? GetDiscard(uint id)=>Get(id) is {} t?new(t.TemplateId,t.ResourceHash):null;
+    }
+    private static async Task GiftStorage()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("gift-disposal");await f.Position(38,0,100,100);
+        var template=new Items().Get(10)! with {PvfGiftItem=true,ResourceExpiration=1922997600};
+        var items=new GiftItems(template);
+        var seeded=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[LocalGiftBoxRules.Grant(template,5,DateTimeOffset.UtcNow)],new(Gold:500));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,seeded,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        var source=LocalItemRules.All(f.Assets).Single();
+        var catalog=CommerceTests.FixtureCatalog(change:(texts,_)=>texts["stackable/local.stk"]=texts["stackable/local.stk"].Replace("[value]\n10\n","").Replace("[price]\n5\n",""));
+        catalog.PreheatItem(10);
+        var executor=new LocalCommerceExecutor(f.Store,catalog,items,new FoundationExecutor());
+        var effect=await executor.ExecuteAsync(new LocalInventoryDiscardCommand(1,0,0,0,[new(1,source.Slot,10,2)]),f.Context(),default);
+        using(var prepared=effect.Prepared)
+        {Check.True(prepared is not null);Check.True(prepared!.Commit() is null);var result=(LocalCommerceOutcome)prepared.Success.Outcome!;f.Account=result.Account;f.Assets=result.Assets!;}
+        var remaining=LocalItemRules.All(f.Assets).Single();Check.Equal(3u,remaining.Count);Check.Equal(source.InstanceId,remaining.InstanceId);
+        Check.Equal(source.Attributes,remaining.Attributes);Check.Bytes(source.Raw119.ToArray(),remaining.Raw119.ToArray());
+        // A zero-price sale is a debit, not a positive gold credit. It remains
+        // possible even when the inherited balance is above the carry limit.
+        var high=f.Assets with {CarryLimits=new(new ZeroGoldPolicy(),long.MaxValue)};
+        var plan=LocalAssetMutations.PlanChange(f.Account,high,[new(remaining.InstanceId,1,remaining)],[],new(Gold:catalog.SalePrice(10)));
+        Check.Equal(high.Gold,plan.Gold);
+        var sold=await executor.ExecuteAsync(new LocalSellCommand(2,1,2,[new(0,remaining.Slot,1)]),f.Context(),default);
+        using(var prepared=sold.Prepared)
+        {Check.True(prepared is not null);Check.True(prepared!.Commit() is null);var result=(LocalCommerceOutcome)prepared.Success.Outcome!;Check.Equal(LocalCommerceStatus.Sold,result.Result);f.Account=result.Account;f.Assets=result.Assets!;}
+        await f.Reconnect(Guid.NewGuid());Check.Equal(2u,LocalItemRules.All(f.Assets).Single().Count);Check.Equal(500L,f.Assets.Gold);
+    }
+    private sealed class ZeroGoldPolicy : ILocalAssetCarryPolicy
+    {public long GoldCarryLimit(byte level)=>0;public long ItemWeight(uint id)=>0;}
     private static async Task Storage()
     {
         var f=await QuestCinematicTests.Fixture.Create("inventory-discard");var items=new Items();
@@ -99,9 +135,22 @@ internal static class InventoryDiscardTests
     private static Task Actual()
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        var items=new LocalPvfItemTemplates(provider);items.Prepare([27601,400190159,1107]);
+        var items=new LocalPvfItemTemplates(provider);items.Prepare([27601,400190159,1107,101040192]);
         foreach(uint id in new uint[]{27601,400190159,1107})
         {Check.True(items.Get(id) is not null);Check.True(items.GetDiscard(id) is {} allowed && allowed.Template==id && allowed.ResourceHash==items.Get(id)!.ResourceHash);}
+        // Gift registration precedes the ordinary startup pass. Previously it
+        // populated Get(), causing Prepare() to skip the deletion permission.
+        var gifts=new LocalPvfItemTemplates(provider);
+        gifts.RegisterGiftTemplates([items.Get(101040192)!]);
+        var commerce=new LocalCommerceCatalog(provider);commerce.Prepare();
+        foreach(uint id in new uint[]{21,490709569,490709586,490706390,490709585})
+        {
+            string path=provider.ReadCommerceIndex("stackable").Entries[id];
+            var template=LocalPvfGiftItemTemplates.Parse(id,false,provider.ReadCommerceText(path),provider.Probe(path).Sha256);
+            gifts.RegisterGiftTemplates([template]);commerce.PreheatItem(id);
+            Check.Equal(0u,commerce.SalePrice(id));Check.True(gifts.GetDiscard(id) is not null);
+        }
+        gifts.Prepare([101040192,21]);Check.True(gifts.GetDiscard(101040192) is not null);
         return Task.CompletedTask;
     }
 }

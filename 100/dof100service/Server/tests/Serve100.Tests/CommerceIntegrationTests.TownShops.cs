@@ -22,6 +22,7 @@ internal static partial class CommerceIntegrationTests
             AssertBag((await Expected(socket,0,13,31)).Body,462,7);long revision=fixture.Account.Selected!.Revision;
             await Send(socket,22,Convert.FromHexString("0200000003000000010003000100000008000000"),32);
             Check.Bytes([0,4,0],(await Expected(socket,1,22,32)).Body);Check.Equal(revision,fixture.Account.Selected!.Revision);
+            Check.Bytes(Serve100.Protocol.LocalServerNoticePackets.Announcement("出售失败：当前商店不可用，请重新打开可交易的NPC商店。"),(await Expected(socket,0,488,32)).Body);
             byte[] batch=Convert.FromHexString("0200000002000000020003000100000008000000000400020000000C000000");
             await Send(socket,22,batch,33);var ack=await Expected(socket,1,22,33);
             Check.Bytes(Convert.FromHexString("01D4010000020000000003000100000000040002000000"),ack.Body);

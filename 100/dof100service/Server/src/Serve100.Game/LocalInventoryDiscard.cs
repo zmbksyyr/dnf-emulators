@@ -26,8 +26,8 @@ public static class LocalInventoryDiscardRules
                 ??throw new InvalidDataException("Inventory discard source is absent");
             if(row.Template.TemplateId!=line.Template || line.Count>row.Count || row.Template.Kind!=LocalItemKind.Stackable && line.Count!=1
                 || !LocalItemQuickSlots.OpenInventory(row,before)
-                || row.Template.FateCollection || row.Template.AccountCommonInventory || row.Template.CashPackage || row.Template.PvfGiftItem
-                || row.Attributes.ExpiresAt is not null || !row.Detail.IsEmpty
+                || row.Template.FateCollection || row.Template.AccountCommonInventory
+                || !row.Detail.IsEmpty
                 || templates.Get(line.Template) is not {} current || !LocalItemRules.SameBoxSourceTemplate(row.Template,current)
                 || catalog.GetDiscard(line.Template) is not {} definition || definition.Template!=line.Template
                 || definition.ResourceHash!=row.Template.ResourceHash)

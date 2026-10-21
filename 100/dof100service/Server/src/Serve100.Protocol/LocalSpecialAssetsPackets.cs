@@ -8,7 +8,11 @@ public sealed record LocalCreatureView(uint TemplateId,uint NativeSerial,string 
     byte ModeFlag,byte Evolution,byte EvolutionProgress,byte TailFlag,bool TownDisplay=false,byte[]? Core119=null,int RemainingSeconds=-1);
 public sealed record LocalSpecialItemView(ushort Slot,uint TemplateId,uint QualitySeed,ushort Durability,byte[] Core153,
     LocalAvatarWireDetail? Avatar=null,LocalCreatureView? Pet=null,byte Reinforcement=0,byte Forge=0,byte AmplificationType=0,
-    ushort AmplificationValue=0,byte Binding=0);
+    ushort AmplificationValue=0,byte Binding=0)
+{
+    // Avatar Core+6 is lifetime, not equipment quality. Zero means permanent.
+    public int AvatarLifetimeSeconds {get;init;}
+}
 
 /// <summary>Avatar suffixes and creature details have separate native readers; the common row alone is insufficient.</summary>
 public static class LocalSpecialAssetsPackets
@@ -21,7 +25,9 @@ public static class LocalSpecialAssetsPackets
             throw new ProtocolException("Special row lacks its complete supported core");
         var raw=item.Core153.AsSpan(0,119).ToArray();BinaryPrimitives.WriteUInt16LittleEndian(raw,item.Slot);
         BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(2),item.TemplateId);
-        BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
+        if(item.Avatar is not null)
+            BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(6),item.AvatarLifetimeSeconds);
+        else BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(6),item.Pet?.NativeSerial??item.QualitySeed);
         if(item.Pet is not null)
         {if(item.Pet.NativeSerial==0 || item.Pet.TemplateId!=item.TemplateId)throw new ProtocolException("Pet core and serial detail disagree");
             // 038F3340 -> 03AEA491 -> 03ABD1F0: remaining seconds, not the serial. -1 is permanent.

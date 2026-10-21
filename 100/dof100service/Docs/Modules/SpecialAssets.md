@@ -30,13 +30,21 @@
 
 时装 list1 的库存行不能只有119B：`ScenePackets.Inventory` 注释的3402625/3402647无条件读socket/color RawBlock，3402661再读optionU32。穿戴 NOTI14 在有物品的avatar行后也写这三段，空行以templateFFFFFFFF显式清旧槽，来源 `AvatarPackets/NativeEquipmentFields.AvatarUpdate`；5692700/5692730的容量为30/4。宠物装备的14写三条27..29完整119B视图与空标记，原生3761B30/3AB477B/3CB4D02直接按PVF颜色type索引actor；不套旧slot偏移。
 
+### 装扮剩余期限
+
+匹配 AF04467894364A0224C6CB9ADC4C1A89663E6DCC9191C813A067B46A6CB4507E 客户端的装扮 Core+6 是有符号剩余秒，不能复用装备品质值。038EEBB5 读取该字段，经03AEA0C9保存到装扮对象+1258；虚表+1C8→03ACAD80以非零判断是否有期限，+3A8→03ABC830按本地已过秒数倒计时并有符号钳制到0。UI的04B1B217按该期限标记决定是否显示，03ABC6A0在剩余0时选择“已超过使用期限”，否则按整小时/24+1显示天数。因此482811653会显示5589天，不能通过调整持久化到期时间掩盖错误字段。
+
+Host对永久实例（ExpiresAt为空）投影0，对有效限时实例投影`ExpiresAt - 当前Unix秒`。已到期但仍保留的实例投影-1，使原生非零期限判断与剩余0分支保留“已到期”语义；-1是本服选用的兼容投影值，不声称原服采用特定哨兵。N13背包、N14穿戴和N2 Mode1/3 Actor行都使用同一投影。Actor行第二U32由033EDD48读取，经033EE334写回Core+6再交038EE5B0，含义相同。永久0不与宠物的永久-1混用。
+
+仅发送视图覆盖此字段；存档QualitySeed、Core153、Core56绝对期限、UID及装扮详情保持原值。重登、移动和穿戴从原期限重新计算剩余秒，不延长期限，不更改PVF；普通装备及宠物装备继续发送品质值，宠物保留独立serial和期限协议。
+
 宠物105由独立33F6E90读取serial、satiety、mode、exp、可选evolution/progress、level、GB18030 name和tail。宠物serial的原生库存位置为核心offset0x16（038F3340），Actor Mode1完整/Mode3的slot26行在放大字段之后额外携带U32 serial（033EDEA5/033EDEBF）。宠物独立验证，不套用普通装备quality范围；其余有界Actor行字段沿保存的核心投影。本版重新核对后，0374B1C0的专用Raw8实际是名称装饰卡 `{template,absolute expiry}`，不再写入宠物serial；宠物level仍位于其独立尾字段；Mode0的3749D90读取town显示模板、名称和alive。actorMode1另写两个实际已学技能树（U8 count + U16 id/U8 level）；快捷slot在独立NOTI19 protobuf，不能为Mode1自造12slot尾。
 
 `Decorate(character,basicView)` 纯组合普通worn、特殊worn、pet和实际skill，不会回调root View。`BuildProjection(character)` 一次构造特殊container/105/worn全部body，供原有Host恢复流程在发送前合并。公共Mode1/3预算已从旧256B扩大到8192B，Roster为32768B，容纳现有32穿戴行/255技能/32角色的有限字段；TCP已验证avatar+artifact多行不再提交后因writer预算断开。
 
 ## 验证与边界
 
-[SpecialAssetsTests](../../Server/tests/Serve100.Tests/SpecialAssetsTests.cs) 的4项包含独立时装suffix、宠物serial105及artifact向量、实际两树Mode1向量、类型/锁/期限/满包/自动卸下/完整detail守恒、明确PVF subtype解析和普通pending materialization。[SpecialAssetsIntegrationTests](../../Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs) 的2项用隔离真实文件SQLite与真实TCP：失败注入验证wallet/UID/detail/pet序列同事务回滚，保存已有socket/color/pet状态与core153未知尾字节后穿脱重启保全，28B请求成功/失败与完整必要包序，以及重连后完整投影。夹具只修改独立离线合成数据库，不碰玩家库和在线进程。
+[SpecialAssetsTests](../../Server/tests/Serve100.Tests/SpecialAssetsTests.cs) 包含独立时装suffix、宠物serial105及artifact向量、实际两树Mode1向量、类型/锁/期限/满包/自动卸下/完整detail守恒、明确PVF subtype解析和普通pending materialization；装扮期限用固定时钟核对永久、7天、30天、剩余1秒、恰好到期和已过期在背包/穿戴/Actor中的字节及原档案不变。[SpecialAssetsIntegrationTests](../../Server/tests/Serve100.Tests/SpecialAssetsIntegrationTests.cs) 的2项用隔离真实文件SQLite与真实TCP：失败注入验证wallet/UID/detail/pet序列同事务回滚，保存已有socket/color/pet状态与core153未知尾字节后穿脱重启保全，28B请求成功/失败与完整必要包序，以及重连后完整投影。夹具只修改独立离线合成数据库，不碰玩家库和在线进程。
 
 当前独立Release harness包含原Commerce8项和Special6项，实际14/14通过；受影响Host及依赖项目0warning/0error。完整真实PVF、统一候选BuildId与主任务恢复链验收由root串行执行，不把本检出结果冒充最终候选。原生/UI实际点击、动画、提示和外观显示为 **NOT_OBSERVED**；本模块未运行整库PVF或在线游戏验证。
 
