@@ -17,7 +17,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// profile and level-window interpretation are local rules over unchanged PVF values.
 /// Preparation borrows the shared provider; Roll uses only the immutable snapshot.
 /// </summary>
-public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
+public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
     public const string Policy="LocalInherited/v1;gold35-equipment8;ground-profile0;grade-upper-exclusive;minimum-level-plus2;ordinary-free-no-random-detail;no-reroll";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
@@ -53,7 +53,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public bool ForceOrdinaryCardProbability=>Current.IndependentCards?.ForceOrdinaryProbability??false;
+    public int PvfCompletionDungeonCount=>Current.PvfRewards?.CompletionDungeonCount??0;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
+
+    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
+        =>Current.PvfRewards?.Plan(run,rewardWeight);
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
     {

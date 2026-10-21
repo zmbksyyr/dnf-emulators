@@ -66,7 +66,7 @@ public static class LocalDungeonSettlementModule
             var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
                 .Select(LocalAssetsModule.ItemView).ToArray();
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
-            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.OculusReward is not null)
+            if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.CompletionReward is not null||outcome.Receipt.OculusReward is not null)
                 await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
             if(outcome.Receipt.SpecialReward is {} special)
                 await context.RecordResultAsync("LocalDungeonSpecialRewardClaim",

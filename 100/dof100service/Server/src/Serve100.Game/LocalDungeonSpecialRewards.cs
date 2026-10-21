@@ -119,7 +119,8 @@ public static class LocalDungeonSpecialRewardRules
             if(!assets.Receipts.TryGetValue(freeKey,out var free)
                 ||!LocalItemRules.SameReceipt(counter with {Key=freeKey},free))
                 throw new InvalidDataException("Special-card daily counter lacks its jointly committed free card");
-            ValidateGrants(plan,counter.Grants);used++;
+            LocalDungeonCompletionRewardPlan? completion=input.CompletionReward;
+            LocalDungeonCompletionRewardRules.ValidateCombinedGrants(plan,completion,counter.Grants);used++;
         }
         return checked((byte)used);
     }

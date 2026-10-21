@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,29 +11,39 @@ namespace Serve100.Infrastructure.Resources;
 /// Reads the PVF completion-item source instead of inventing another dungeon
 /// reward table.  The dungeon's [difficulty dropitem list] is the allow-list;
 /// etc/secretshop.etc supplies the weighted quantity rows.  This owner only
-/// contributes stackable completion materials to the final boss ground result;
-/// existing ordinary, card, awakening and Oculus reward owners remain intact.
+/// contributes ordinary stackable PVF materials to the final boss ground result;
+/// the time-guide item is retained for the separate clear-settlement owner.
+/// Existing ordinary, card, awakening and Oculus reward owners remain intact.
 /// </summary>
-public sealed class LocalDungeonPvFRewardCatalog
+public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="LocalDungeonPvFCompletion/v1;difficulty-allow-list;secretshop-cash-rows;million-weight;final-boss-only";
+    public const string Policy="LocalDungeonPvFCompletion/v2;difficulty-allow-list;secretshop-cash-rows;settlement-owned-guide-stones;final-boss-only";
     private const string ResourcePath="etc/secretshop.etc";
     private const int Budget=1024*1024;
     private const uint ProbabilityDenominator=1_000_000;
+    // These two items belong to the native settlement/premium-card owner.  The
+    // [dungeon cash item] rows describe their quantity choices, but do not make
+    // them independent final-boss ground triggers.
+    private static readonly ImmutableHashSet<uint> SettlementOwnedItems=[10312873,LocalOculusBossDropRules.TimeGuideStone];
 
     private sealed record Row(uint Item,uint Weight,uint Quantity,uint Tail);
     private sealed record Group(uint Item,ImmutableArray<Row> Rows,uint Total,LocalItemTemplate Template);
     private readonly ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Group>> _groups;
     private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> _definitions;
+    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Row>> _completionRows;
+    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalItemTemplate> _completionTemplates;
 
     public string Hash {get;}
     public int DungeonCount=>_groups.Count;
     public int GroupCount=>_groups.Values.Sum(rows=>rows.Length);
+    public int CompletionDungeonCount=>_completionRows.Count;
 
     private LocalDungeonPvFRewardCatalog(string hash,
         ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Group>> groups,
-        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions)
-    {_groups=groups;_definitions=definitions;Hash=hash;}
+        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions,
+        ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Row>> completionRows,
+        ImmutableDictionary<(uint Dungeon,byte Maze),LocalItemTemplate> completionTemplates)
+    {_groups=groups;_definitions=definitions;_completionRows=completionRows;_completionTemplates=completionTemplates;Hash=hash;}
 
     public static LocalDungeonPvFRewardCatalog Prepare(PvfResourceProvider resources,
         LocalPvfItemTemplates items,IEnumerable<LocalDungeonDefinition> definitions)
@@ -70,6 +81,12 @@ public sealed class LocalDungeonPvFRewardCatalog
             foreach(var row in filtered)needed.Add(row.Item);
         }
         items.Prepare(needed);
+        var completionRows=selected.ToImmutableDictionary(pair=>pair.Key,
+            pair=>pair.Value.Where(row=>row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone).ToImmutableArray());
+        var completionTemplates=completionRows
+            .Where(pair=>!pair.Value.IsEmpty)
+            .ToImmutableDictionary(pair=>pair.Key,_=>items.Get(LocalDungeonCompletionRewardRules.TimeGuideStone)
+                ??throw new InvalidDataException("PVF time-guide stone template is unavailable"));
         var groups=ImmutableDictionary.CreateBuilder<(uint Dungeon,byte Maze),ImmutableArray<Group>>();
         foreach(var pair in selected)
         {
@@ -77,6 +94,7 @@ public sealed class LocalDungeonPvFRewardCatalog
             foreach(var itemRows in pair.Value.GroupBy(row=>row.Item).OrderBy(group=>group.Key))
             {
                 var template=items.Get(itemRows.Key);
+                if(SettlementOwnedItems.Contains(itemRows.Key))continue;
                 // Equipment and unsupported instance-detail rows are owned by
                 // the existing equipment/special catalogs.  They remain in
                 // the PVF hash but are not silently emitted as stack rewards.
@@ -88,7 +106,9 @@ public sealed class LocalDungeonPvFRewardCatalog
             }
             if(result.Count>0)groups[pair.Key]=result.ToImmutable();
         }
-        var frozen=prepared.Where(definition=>groups.ContainsKey((definition.Id,definition.MazeIndex)))
+        var frozen=prepared.Where(definition=>groups.ContainsKey((definition.Id,definition.MazeIndex))
+                ||completionRows.TryGetValue((definition.Id,definition.MazeIndex),out var completion)
+                    &&!completion.IsEmpty)
             .ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex));
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(ResourcePath).Append('|')
             .Append(sourceHash.ToUpperInvariant()).Append('\n');
@@ -102,7 +122,14 @@ public sealed class LocalDungeonPvFRewardCatalog
                 identity.Append('\n');
             }
         }
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen);
+        foreach(var pair in completionRows.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze))
+        {
+            identity.Append("completion|").Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze).Append('|');
+            foreach(var row in pair.Value)identity.Append(row.Item).Append(',').Append(row.Weight).Append(',').Append(row.Quantity).Append(',').Append(row.Tail).Append(';');
+            identity.Append('\n');
+        }
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen,
+            completionRows.Where(pair=>!pair.Value.IsEmpty).ToImmutableDictionary(),completionTemplates);
     }
 
     private static byte PreferredMode(LocalDungeonDefinition definition)
@@ -131,6 +158,41 @@ public sealed class LocalDungeonPvFRewardCatalog
                 ?existing.AddRange(rows).Distinct().ToImmutableArray():rows.ToImmutable();
         }
         return result;
+    }
+
+    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
+    {
+        if(run.Definition is not {} definition||run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready
+            ||!run.DungeonCleared||run.Death is not null||rewardWeight==0||definition.DisableClearReward
+            ||!definition.UsesOrdinaryRewards||definition.Difficulty>=5
+            ||!_completionRows.TryGetValue((definition.Id,definition.MazeIndex),out var rows)
+            ||rows.IsEmpty||!_completionTemplates.TryGetValue((definition.Id,definition.MazeIndex),out var template)
+            ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
+            ||!prepared.MatchesPreparedVariant(definition))return null;
+        if(template.TemplateId!=LocalDungeonCompletionRewardRules.TimeGuideStone
+            ||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template))
+            throw new InvalidDataException("PVF time-guide stone template is not a valid stack material");
+        byte tier=PreferredMode(definition);
+        // The current PVF exposes the eligible settlement tier through the
+        // mode column; the approved clear range is fixed for both native tiers.
+        uint total=checked(LocalDungeonCompletionRewardRules.MinimumTotal+StableRange(run,definition,tier)%
+            (LocalDungeonCompletionRewardRules.MaximumTotal-LocalDungeonCompletionRewardRules.MinimumTotal+1));
+        var grants=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
+        var gift=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch);
+        for(uint remaining=total;remaining>0;)
+        {
+            uint count=Math.Min(LocalDungeonCompletionRewardRules.MaximumStack,remaining);
+            grants.Add(new(template,count,gift.Attributes,gift.Raw119,[]));remaining-=count;
+        }
+        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,definition.Id,
+            definition.MazeIndex,tier,total,grants.ToImmutable());
+        LocalDungeonCompletionRewardRules.Validate(plan);return plan;
+    }
+
+    private uint StableRange(LocalDungeonState run,LocalDungeonDefinition definition,byte tier)
+    {
+        var bytes=SHA256.HashData(Encoding.UTF8.GetBytes($"{Policy}|{Hash}|{run.Seed}|{run.RunId:N}|{definition.Id}|{definition.MazeIndex}|{tier}"));
+        return BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan());
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,

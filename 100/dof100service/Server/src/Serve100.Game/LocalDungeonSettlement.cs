@@ -61,12 +61,16 @@ public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMillisecond
     public LocalDungeonSpecialRewardPlan? SpecialReward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalOculusClearRewardPlan? OculusReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCompletionRewardPlan? CompletionReward { get; init; }
 }
 public sealed record LocalDungeonFreeCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,LocalDungeonCardRewardPlan Reward)
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonSpecialRewardPlan? SpecialReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCompletionRewardPlan? CompletionReward { get; init; }
 }
 public sealed record LocalDungeonFreeCardReceiptResult(uint Gold);
 public sealed record LocalDungeonPaidCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
@@ -268,26 +272,37 @@ public static class LocalDungeonSettlementRules
                 if(run.Definition?.Id!=LocalDungeonSpecialRewardRules.Dungeon(special)||result.FreeCardReward is null)
                     throw new InvalidDataException("Special-card qualification belongs to a different dungeon");
             }
+            if(result.CompletionReward is {} completion)
+            {
+                LocalDungeonCompletionRewardRules.Validate(completion);
+                if(run.Definition?.Id!=completion.DungeonId||run.Definition.MazeIndex!=completion.Maze
+                    ||result.FreeCardReward is null)
+                    throw new InvalidDataException("Completion reward belongs to a different settlement");
+            }
             if(result.OculusReward is {} oculus)
             {
                 LocalOculusRewardEntitlements.Validate(oculus);
                 if(entry.Oculus is null||oculus.DungeonId!=run.Definition?.Id||result.FreeCardReward is not null
-                    ||result.PaidCardReward is not null||result.SpecialReward is not null)
+                    ||result.PaidCardReward is not null||result.SpecialReward is not null||result.CompletionReward is not null)
                     throw new InvalidDataException("Oculus reward does not belong to its qualified clear");
             }
             else if(entry.Oculus is not null)throw new InvalidDataException("Oculus result omitted its frozen reward eligibility");
             if((run.Definition is not {} definition||definition.DisableClearReward||!definition.UsesOrdinaryRewards)
-                &&(result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null))
+                &&(result.FreeCardReward is not null||result.PaidCardReward is not null||result.SpecialReward is not null
+                    ||result.CompletionReward is not null))
                 throw new InvalidDataException("Restricted dungeon has a forbidden frozen card reward");
             return result;
         }
         catch(Exception error) when(error is JsonException or FormatException)
         {throw new InvalidDataException("Settlement result receipt is malformed",error);}
     }
-    public static LocalRewardReceipt FreeCardReceipt(LocalDungeonState run,LocalDungeonCardRewardPlan reward,LocalDungeonSpecialRewardPlan? special=null)
+    public static LocalRewardReceipt FreeCardReceipt(LocalDungeonState run,LocalDungeonCardRewardPlan reward,
+        LocalDungeonSpecialRewardPlan? special=null,LocalDungeonCompletionRewardPlan? completion=null)
     {
-        var input=new LocalDungeonFreeCardReceiptInput(special is null?"local100-free-gold-v1":LocalDungeonSpecialRewardRules.FreeVersion,
-            run.Owner,run.Epoch,run.CharacterId,run.RunId,ResultKey(run),0,reward){SpecialReward=special};
+        var version=special is not null?LocalDungeonSpecialRewardRules.FreeVersion:
+            completion is not null?LocalDungeonCompletionRewardRules.CompletionVersion:"local100-free-gold-v1";
+        var input=new LocalDungeonFreeCardReceiptInput(version,run.Owner,run.Epoch,run.CharacterId,run.RunId,
+            ResultKey(run),0,reward){SpecialReward=special,CompletionReward=completion};
         return new(FreeCardKey(run),JsonSerializer.Serialize(input),JsonSerializer.Serialize(new LocalDungeonFreeCardReceiptResult(reward.Gold)));
     }
     public static bool HasFreeCardClaim(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonSettlementReceiptResult result)
@@ -295,11 +310,11 @@ public static class LocalDungeonSettlementRules
         if(result.OculusReward is {} oculus)return LocalOculusRewardEntitlements.HasClaim(assets,run,oculus);
         if(!assets.Receipts.TryGetValue(FreeCardKey(run),out var previous))return false;
         if(result.FreeCardReward is not {} reward)throw new InvalidDataException("Free-card claim has no frozen reward");
-        var expected=FreeCardReceipt(run,reward,result.SpecialReward);
+        var expected=FreeCardReceipt(run,reward,result.SpecialReward,result.CompletionReward);
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
             || previous.Input!=expected.Input || previous.Result!=expected.Result)
             throw new InvalidDataException("Free-card claim conflicts with its original committed reward");
-        LocalDungeonSpecialRewardRules.ValidateGrants(result.SpecialReward,previous.Grants);
+        LocalDungeonCompletionRewardRules.ValidateCombinedGrants(result.SpecialReward,result.CompletionReward,previous.Grants);
         if(result.SpecialReward is {Ordinal:>0} special
             &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(special)),out var counter)
                 ||!LocalItemRules.SameReceipt(previous with {Key=counter.Key},counter)))
@@ -394,7 +409,8 @@ public static class LocalDungeonSettlementRules
 public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,ILocalAssetsStore assetsStore,ICommandExecutor next,
     ILocalDungeonCardRewardCatalog? cardRewards=null,ILocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
     ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
-    ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null) : ICommandExecutor
+    ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null,
+    ILocalDungeonCompletionRewardCatalog? completionRewards=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     // One plan under this executor's existing serial session owner, no assets
@@ -568,8 +584,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                             run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
                             run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)))
                         {SpecialReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
-                            specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),OculusReward=oculusPlan};
-                    if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null))
+                            specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),
+                          CompletionReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
+                            completionRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),
+                          OculusReward=oculusPlan};
+                    if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null
+                        ||result.SpecialReward is not null||result.CompletionReward is not null))
                         throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
                     if(result.PaidCardReward is {} paidPlan)
                     {
@@ -715,7 +735,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(result.FreeCardReward is not {} reward)return Success(account,assets);
         // Automatic [00] and manual [00,00] name the same member's entitlement.
         // The clicked visual card is retained by the client and is not on the wire.
-        var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,reward,result.SpecialReward);
+        var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,reward,result.SpecialReward,result.CompletionReward);
         if(LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))return Success(account,assets);
         if(result.SpecialReward is {} special)
         {
@@ -727,7 +747,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
         }
-        var planned=LocalAssetMutations.PlanChange(account,assets,[],LocalDungeonSpecialRewardRules.Grants(result.SpecialReward),new(Gold:reward.Gold),receipt);
+        var grants=LocalDungeonSpecialRewardRules.Grants(result.SpecialReward)
+            .AddRange(LocalDungeonCompletionRewardRules.Grants(result.CompletionReward));
+        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:reward.Gold),receipt);
         if(result.SpecialReward is {Ordinal:>0} grantedSpecial)
             planned=LocalAssetMutations.PlanChange(account,planned,[],[],new(),
                 receipt with {Key=LocalDungeonSpecialRewardRules.Key(grantedSpecial.Day,grantedSpecial.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(grantedSpecial))});

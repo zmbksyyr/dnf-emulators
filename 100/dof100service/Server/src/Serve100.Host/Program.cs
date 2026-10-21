@@ -153,6 +153,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),
                         sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
+                    builder.Services.AddSingleton<ILocalDungeonCompletionRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalAwakeningMaterialDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalAwakeningMaterialDropCatalog>(sp=>sp.GetRequiredService<LocalAwakeningMaterialDropCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>()));
@@ -356,7 +357,8 @@ public static class Program
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
             services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
-            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
+            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),
+            completionRewards:services.GetRequiredService<ILocalDungeonCompletionRewardCatalog>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
@@ -445,6 +447,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)
                     throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
                 int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
+                if(dungeonDrops.PvfCompletionDungeonCount>0)
+                    log.LogInformation("LocalDungeonCompletionRewardsReady Template={Template} Dungeons={Dungeons} Policy={Policy} Range={Minimum}-{Maximum} StackMaximum={StackMaximum} DailySpecialOwned=false ClientUI=NOT_OBSERVED",
+                        LocalDungeonCompletionRewardRules.TimeGuideStone,dungeonDrops.PvfCompletionDungeonCount,
+                        LocalDungeonCompletionRewardRules.Policy,LocalDungeonCompletionRewardRules.MinimumTotal,
+                        LocalDungeonCompletionRewardRules.MaximumTotal,LocalDungeonCompletionRewardRules.MaximumStack);
                 if(dungeonDrops.FarmingBossTemplateCount>0)
                     log.LogInformation("LocalFarmingBossDropsReady Templates={Count} Policy={Policy} IndependentDenominator=1000000 ClientUI=NOT_OBSERVED",
                         dungeonDrops.FarmingBossTemplateCount,LocalFarmingBossDropCatalog.Policy);
