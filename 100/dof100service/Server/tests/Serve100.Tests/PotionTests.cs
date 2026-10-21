@@ -421,8 +421,24 @@ internal static class PotionTests
         {var write=await actual.PreparePetRenameAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
         {var write=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAuraSkinAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAuraSkinPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAuraSkinAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDyeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDyePlan plan,CancellationToken token)
         {var write=await actual.PrepareAvatarDyeAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarCompoundPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarCompoundAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAbsoluteAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAbsoluteAvatarPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAbsoluteAvatarCompoundAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareUniqueAvatarAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalUniqueAvatarPlan plan,CancellationToken token)
+        {var write=await actual.PrepareUniqueAvatarAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDrillAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDrillPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarDrillAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarAbilityChangeAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarConversionAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
+        public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDisassemblyPlan plan,CancellationToken token)
+        {var write=await actual.PrepareAvatarDisassemblyAsync(expected,before,plan,token);var fault=Next;Next=Fault.None;return new Write(this,write,fault);}
         private sealed class Write(FaultStore owner,IPreparedLocalAssetsWrite actual,Fault fault):IPreparedLocalAssetsWrite
         {
             private bool _disposed;public LocalAccountSnapshot ProposedAccount=>actual.ProposedAccount;public LocalAssetsSnapshot ProposedAssets=>actual.ProposedAssets;

@@ -100,7 +100,12 @@ internal static class ItemQuickSlotMigrationTests
         string weapons=Rows(db,"SELECT rowid,* FROM local_weapon_assets ORDER BY rowid"),receipts=Rows(db,"SELECT rowid,* FROM local_fate_exchange_purchases ORDER BY rowid"),
             account=Rows(db,"SELECT * FROM local_entry_accounts"),character=Rows(db,"SELECT * FROM local_entry_characters"),
             objects=Rows(db,"SELECT type,name,sql FROM sqlite_schema WHERE name GLOB 'quickslots_*' ORDER BY type,name");
-        await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
+        // Isolate the published v25 rebuild for exact before/after conservation checks.
+        using(var tx=db.BeginTransaction())
+        {
+            await SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry)[24].Apply(db,tx,default);
+            Sql(db,"UPDATE next_schema_modules SET version=25 WHERE module='local-entry'",tx);tx.Commit();
+        }
         Check.Equal(weapons,Rows(db,"SELECT rowid,* FROM local_weapon_assets ORDER BY rowid"));
         Check.Equal(receipts,Rows(db,"SELECT rowid,* FROM local_fate_exchange_purchases ORDER BY rowid"));
         Check.Equal(account,Rows(db,"SELECT * FROM local_entry_accounts"));Check.Equal(character,Rows(db,"SELECT * FROM local_entry_characters"));
@@ -122,6 +127,9 @@ internal static class ItemQuickSlotMigrationTests
         Sql(db,"DELETE FROM quickslots_indirect_view WHERE instance_id='112233445566778899aabbccddeeff00'");
         Check.Equal("[1]",Rows(db,"SELECT count(*) FROM quickslots_migration_audit WHERE kind='view'"));
         Check.Equal("[2]",Rows(db,"SELECT count(*) FROM local_weapon_assets"));
+        // Complete the current chain, including the additive avatar gauge, then verify idempotence.
+        await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
+        Check.Equal("[0]",Rows(db,"SELECT unique_avatar_gauge FROM local_entry_accounts"));
         string stable=Image(db);await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);Check.Equal(stable,Image(db));
     }
     private static async Task FailureAndCancellation()
