@@ -101,7 +101,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
-        await Notice(2,LocalEntryPackets.Mode0(actor));
+        await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)));
         await Notice(2,LocalEntryPackets.Mode1(actor));
         if(definition.Tournament is not null)
         {
