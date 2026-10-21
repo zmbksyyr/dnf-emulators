@@ -45,7 +45,7 @@ public static class LocalDisguiseRules
             throw new InvalidDataException("Disguise source identity, qualification or expiration changed");
         return LocalAssetsRules.Consume(account,before,new LocalAssetDebit(source.InstanceId,1,source));
     }
-    public static LocalDisguiseState Apply(LocalAccountSnapshot account,LocalDisguiseState state,LocalDisguiseApplyCommand request,
+    public static LocalDisguiseState Apply(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDisguiseState state,LocalDisguiseApplyCommand request,
         LocalDisguiseDefinition definition,long now)
     {
         if(!state.Current(account)||account.Selected is not {} c||c.Town!=state.Town||c.Area!=state.Area
@@ -58,6 +58,9 @@ public static class LocalDisguiseRules
             return state;
         }
         if(now-state.UsedAt>PendingSeconds)throw new InvalidDataException("Disguise follow-up authorization expired");
+        LocalAssetsRules.Validate(assets,account);
+        if(state.Revision!=assets.Revision||state.AccountRevision!=assets.AccountRevision)
+            throw new InvalidDataException("Disguise pending source authorization was superseded by an asset change");
         var form=definition.Forms.First(x=>x.Kind==request.Kind&&x.Template==request.Form);
         return state with {Kind=request.Kind,Form=request.Form,EndsAt=checked(now+form.Seconds)};
     }
@@ -86,7 +89,8 @@ public sealed class LocalDisguiseExecutor(ILocalAssetsStore store,ILocalDisguise
             if(command is LocalDisguiseApplyCommand apply)
             {
                 if(receipt is null)throw new InvalidDataException("Disguise requires a committed native44 source use");
-                var next=LocalDisguiseRules.Apply(account,receipt,apply,definition,now);
+                items=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
+                var next=LocalDisguiseRules.Apply(account,items,receipt,apply,definition,now);
                 return new("LocalDisguise",new LocalDisguiseOutcome(next==receipt?LocalDisguiseStatus.Replay:LocalDisguiseStatus.Applied,account,Receipt:next));
             }
             var use=((LocalDisguiseUseCommand)command).Request;

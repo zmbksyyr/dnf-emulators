@@ -24,6 +24,7 @@ internal static class DisguiseTests
         yield return("Disguise211 independent request and Mode0 native form field vector",Wire);
         yield return("Disguise source rollback pending follow-up whitelist replay expiry and cold reload",Storage);
         yield return("Disguise native44 committed send failure suppresses duplicate callback and follows211/212",Handler);
+        yield return("Disguise pending211 fences character and account asset versions without cancelling applied form",PendingVersionFence);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 random disguise complete vectors and client-owned appendage qualifiers",Actual);}
@@ -103,15 +104,53 @@ internal static class DisguiseTests
         var replay=await executor.ExecuteAsync(new LocalDisguiseUseCommand(request),Context(f,receipt),default);
         Check.Equal(LocalDisguiseStatus.Replay,((LocalDisguiseOutcome)replay.Outcome!).Result);Check.Equal(2u,Count(f.Assets));
         var apply=new LocalDisguiseApplyCommand(211,2,5002,LocalDisguiseRules.Book);
-        var active=LocalDisguiseRules.Apply(f.Account,receipt,apply,c.Definition!,now);Check.Equal(5002u,active.Form);
+        var active=LocalDisguiseRules.Apply(f.Account,f.Assets,receipt,apply,c.Definition!,now);Check.Equal(5002u,active.Form);
         Check.Equal(now+600,active.EndsAt);
-        Check.Equal(active,LocalDisguiseRules.Apply(f.Account,active,apply,c.Definition!,now));
+        Check.Equal(active,LocalDisguiseRules.Apply(f.Account,f.Assets,active,apply,c.Definition!,now));
         foreach(var bad in new[]{apply with {Form=999},apply with {Source=1},apply with {Kind=1},apply with {Kind=3}})
-            Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,receipt,bad,c.Definition!,now));
-        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,receipt,apply,c.Definition!,now+31));
-        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,active,apply,c.Definition!,now+600));
+            Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,f.Assets,receipt,bad,c.Definition!,now));
+        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,f.Assets,receipt,apply,c.Definition!,now+31));
+        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,f.Assets,active,apply,c.Definition!,now+600));
         await f.Reconnect(Guid.NewGuid());Check.Equal(2u,Count(f.Assets));
-        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,receipt,apply,c.Definition!,now));
+        Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,f.Assets,receipt,apply,c.Definition!,now));
+    }
+    private static async Task PendingVersionFence()
+    {
+        foreach(bool accountAsset in new[]{false,true})
+        {
+            var(f,c)=await Create();long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var executor=new LocalDisguiseExecutor(f.Store,c,new Towns(),new FoundationExecutor(),()=>now);
+            var effect=await executor.ExecuteAsync(new LocalDisguiseUseCommand(Use(f.Assets)),Context(f),default);
+            LocalDisguiseState receipt;
+            using(var pending=effect.Prepared!)
+            {
+                Check.True(pending.Commit() is null);var used=(LocalDisguiseOutcome)pending.Success.Outcome!;
+                f.Account=used.Account;f.Assets=used.Assets!;receipt=used.Receipt!;
+            }
+            var request=new LocalDisguiseApplyCommand(211,2,5002,LocalDisguiseRules.Book);
+            var immediate=await executor.ExecuteAsync(request,Context(f,receipt),default);
+            var active=(LocalDisguiseOutcome)immediate.Outcome!;
+            Check.Equal(LocalDisguiseStatus.Applied,active.Result);Check.Equal(2u,Count(f.Assets));
+            // Real unrelated asset commits advance the corresponding durable version.
+            var next=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],accountAsset?new(Cera:1):new(Gold:1));
+            using(var update=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+            {update.Commit();f.Account=update.ProposedAccount;f.Assets=update.ProposedAssets;}
+            Check.True(accountAsset?receipt.AccountRevision!=f.Assets.AccountRevision:receipt.Revision!=f.Assets.Revision);
+            // Isolate each comparison too, so checking only one counter cannot pass.
+            var oneStaleVersion=accountAsset?receipt with {Revision=f.Assets.Revision}
+                :receipt with {AccountRevision=f.Assets.AccountRevision};
+            Check.Throws<InvalidDataException>(()=>LocalDisguiseRules.Apply(f.Account,f.Assets,oneStaleVersion,request,c.Definition!,now));
+            string facts=f.Facts();now++;
+            var late=await executor.ExecuteAsync(request,Context(f,receipt),default);
+            Check.True(late.Prepared is null);var denied=(LocalDisguiseOutcome)late.Outcome!;
+            Check.Equal(LocalDisguiseStatus.Rejected,denied.Result);Check.True(denied.StateChanges.IsEmpty);
+            Check.Equal(facts,f.Facts());Check.Equal(2u,Count(await f.Store.ReadAssetsAsync(f.Account,default)));
+            // Once applied, ordinary inventory changes must not cancel or extend it.
+            var repeat=await executor.ExecuteAsync(request,Context(f,active.Receipt),default);
+            var replay=(LocalDisguiseOutcome)repeat.Outcome!;
+            Check.Equal(LocalDisguiseStatus.Replay,replay.Result);Check.Equal(active.Receipt,replay.Receipt);
+            Check.True(replay.StateChanges.IsEmpty);Check.Equal(facts,f.Facts());
+        }
     }
     private sealed record Boot(LocalAccountSnapshot Account,LocalAssetsSnapshot Assets):IModuleOutcome
     {public string Status=>"DisguiseBoot";public ImmutableArray<IModuleState> StateChanges=>[Account,Assets,new LocalChannelState(LocalChannelKind.Town)];}
