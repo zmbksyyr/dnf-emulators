@@ -11,6 +11,7 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
     public LocalSkillStyleOffer? SkillStyle {get;init;}
     public LocalBattlePassOffer? BattlePass { get; init; }
     public uint Gold { get; init; }
+    public LocalPremiumOffer? Premium { get; init; }
     public bool NativeFreePointOnly { get; init; }
     public System.Collections.Immutable.ImmutableArray<LocalCashBonus> BonusItems { get; init; }=[];
     public uint OriginalCommodity { get; init; }

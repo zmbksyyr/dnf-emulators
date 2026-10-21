@@ -91,6 +91,7 @@ internal static class LocalSkillStylePurchaseTests
         Check.Throws<LocalSkillRuleException>(()=>LocalCashCartRules.Plan(funded,full,[lines[0],lines[0]],now,shop,items,null,skills:skills));
         Check.Throws<InvalidDataException>(()=>LocalCashCartRules.Plan(funded,full,lines,now,shop,items,null));
         Check.Throws<InvalidDataException>(()=>LocalCashCartRules.Plan(funded with {Cera=5799},full with {Cera=5799},lines,now,shop,items,null,skills:skills));
+        Check.Throws<InvalidDataException>(()=>LocalSkillStyles.RequireOffer(shop.ResolveCash(f.Account.Selected!,100494) with {Premium=new(22,604800,LocalSkillStyles.SourceHash)}));
         Check.True(f.Account.Selected!.Gameplay.SkillStyles is null);Check.Equal(10000L,full.Cera);
     }
     private static async Task Storage()

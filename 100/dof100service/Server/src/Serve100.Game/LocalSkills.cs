@@ -101,7 +101,7 @@ public static class LocalSkillsRules
         return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel,SkillStyles=styles};
     }
     public static LocalGameplayProfile ApplyQuestEffects(byte job,byte level,LocalGameplayProfile before,LocalGameplayProfile after,
-        ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog)
+        ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog,bool skillMaster=false)
     {
         if(!before.Initialized || !after.Initialized || effects.IsDefault)throw new InvalidDataException("Uninitialized quest skill effect");
         Validate(before.Skills);Validate(after.Skills);
@@ -142,7 +142,7 @@ public static class LocalSkillsRules
         var duel=after.DuelSkills is null?null:LocalSkillBuilds.Capture(ApplyQuestEffects(job,level,
             LocalSkillBuilds.ForDuel(before),LocalSkillBuilds.ForDuel(after),effects,catalog));
         var styles=after.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(ApplyQuestEffects(job,level,
-            LocalSkillStyles.Other(before),LocalSkillStyles.Other(after),effects,catalog))}:null;
+            LocalSkillStyles.Other(before),LocalSkillStyles.Other(after),effects,catalog,skillMaster))}:null;
         return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel,SkillStyles=styles};
     }
     public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
