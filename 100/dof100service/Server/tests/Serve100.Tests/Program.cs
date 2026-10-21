@@ -39,6 +39,8 @@ internal static class Program
                 .Concat(Group(nameof(LocalChannelTests),LocalChannelTests.Cases()))
                 .Concat(Group(nameof(EquipmentDurabilityTests),EquipmentDurabilityTests.Cases()))
                 .Concat(Group(nameof(PotionTests),PotionTests.Cases()))
+                .Concat(Group(nameof(NativePercentPotionTests),NativePercentPotionTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(NativePercentPotionTests),NativePercentPotionTests.FullCases()):[])
                 .Concat(Group(nameof(DisguiseTests),DisguiseTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(DisguiseTests),DisguiseTests.FullCases()):[])
                 .Concat(Group(nameof(BuiltInPotionTests),BuiltInPotionTests.Cases()))
