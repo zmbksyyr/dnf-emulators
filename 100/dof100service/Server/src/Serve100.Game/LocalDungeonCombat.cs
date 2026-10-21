@@ -64,6 +64,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
 {
     public string Status=>Result.ToString();
     public bool QuestItemsChanged {get;init;}
+    public LocalPetGrowthNotification? PetGrowth {get;init;}
     public uint? PassiveObjectCode {get;init;}
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
     public string DropRuleHash { get; init; }="";
@@ -348,7 +349,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     ILocalProgressionCatalog progression,ILocalDungeonExperienceCatalog experience,ICommandExecutor inner,
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
-    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null) : ICommandExecutor
+    TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null,ILocalPetGrowthCatalog? petGrowth=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -626,11 +627,18 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;
+        LocalPetGrowthPlan? growth=null;
+        if(clear&&petGrowth is not null)
+        {
+            growth=LocalPetGrowthRules.Plan(account,assets,nextCharacter,nextAssets,run,actor,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),petGrowth);
+            if(growth is not null){nextCharacter=growth.Character;nextAssets=growth.Assets;}
+        }
         var battlePassCombat=!removal&&!report.GmAuthorized&&companion==0&&summoned is null&&!monster.Dummy&&monster.AiScriptIndex is null
             ?new LocalBattlePassCombatProof(run,nextRun,room,actor):null;
         try{write=battlePassCombat is not null
-            ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,token)
-            :await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token);}
+            ?await store.PrepareBattlePassCombatAsync(account,assets,nextCharacter,nextAssets,battlePassCombat,growth,token)
+            :growth is null?await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,nextAssets,token)
+            :await store.PreparePetGrowthAsync(account,assets,growth,token);}
         catch(LocalEntryPersistenceException){return Result(LocalDungeonCombatStatus.Rejected,actor,"Preparation rolled back");}
         try
         {
@@ -638,7 +646,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             bool questChanged=!questDrop.Grants.IsEmpty||!LocalItemRules.SameProfile(character.Gameplay with {Progression=nextCharacter.Gameplay.Progression},nextCharacter.Gameplay);
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
-                {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,
+                {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,PetGrowth=growth?.Notification,
                     ProvenanceVersion=summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));

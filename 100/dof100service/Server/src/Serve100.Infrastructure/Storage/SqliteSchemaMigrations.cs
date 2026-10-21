@@ -166,7 +166,8 @@ internal static partial class SqliteSchemaMigrations
                 ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
                 """),
              new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
-             new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync)])
+             new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
+             new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

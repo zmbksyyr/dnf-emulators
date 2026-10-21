@@ -4,7 +4,10 @@ public sealed partial class SqliteStateStore
 {
     public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
-        =>PrepareGameplayChangeCore(expected,before,character,next,null,token,battlePassCombat:proof);
+        =>PrepareBattlePassCombatAsync(expected,before,character,next,proof,null,token);
+    public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,LocalPetGrowthPlan? petGrowth,CancellationToken token)
+        =>PrepareGameplayChangeCore(expected,before,character,next,null,token,petGrowth:petGrowth,battlePassCombat:proof);
     public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassMissionAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalBattlePassMissionPlan plan,CancellationToken token)
         =>PrepareGameplayChangeCore(expected,before,expected.Selected!,plan.Assets,null,token,battlePassMission:plan);

@@ -19,6 +19,8 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
+    private LocalPetCareCatalog? _petCare;
+    public LocalPetCareCatalog PetCare=>_petCare??=new(_resources);
     private LocalPetRenameCatalog? _petRenames;
     public LocalPetRenameCatalog PetRenames=>_petRenames??=new(_resources);
     public int PreparePetRenames(IEnumerable<uint> existing)=>PetRenames.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
@@ -27,6 +29,10 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId)
         .Concat(GiftTemplateIds)
         .Concat(BattlePassRewardTemplates.Select(t=>t.TemplateId)).Concat(GiftSpecialTemplateIds).Concat(existing));
+    private LocalPvfAvatarAbilityChangeCatalog? _avatarAbilityChanges;
+    public LocalPvfAvatarAbilityChangeCatalog AvatarAbilityChanges=>_avatarAbilityChanges??=new(_resources);
+    public void PrepareAvatarAbilityChanges(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
+    {AvatarAbilityChanges.Prepare(roots);items?.RegisterGiftTemplates(AvatarAbilityChanges.SourceTemplates);}
     private LocalAvatarDyeCatalog? _avatarDyes;
     public LocalAvatarDyeCatalog AvatarDyes=>_avatarDyes??=new(_resources);
     public void PrepareDyes(IEnumerable<uint> roots,LocalPvfItemTemplates? items=null)
