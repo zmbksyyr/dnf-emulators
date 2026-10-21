@@ -47,7 +47,7 @@ public static class LocalRevivalModule
                     Direction=point.Direction,AreaState=0};
             // Real C2S35 is the native teardown barrier. Construct every body
             // before writing, and keep the complete restoration contiguous.
-            (ushort Opcode,byte[] Body)[] bodies=[(2,LocalEntryPackets.Mode0(actor)),(2,LocalEntryPackets.Mode1(actor)),
+            (ushort Opcode,byte[] Body)[] bodies=[(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor))),(2,LocalEntryPackets.Mode1(actor)),
                 ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalEntryPackets.Mode1(actor,true)),
                 ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
