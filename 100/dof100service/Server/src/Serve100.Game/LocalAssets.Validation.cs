@@ -20,6 +20,7 @@ public static partial class LocalAssetsRules
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
         LocalPremiumRules.ValidateNewWear(account,before,character,next);
         LocalSkillBuilds.Validate(character.Gameplay);
+        LocalSkillStyles.ValidateTransition(previous.Gameplay,character.Gameplay,previous.Level!=character.Level);
         LocalGoldExpansionRules.ValidateTransition(account,before,character,next);
         Guid unsealed=LocalMagicSealRules.ValidateTransition(account,before,character,next);
         var repaired=LocalEquipmentRepairRules.ValidateTransition(account,before,character,next,repairCatalog);

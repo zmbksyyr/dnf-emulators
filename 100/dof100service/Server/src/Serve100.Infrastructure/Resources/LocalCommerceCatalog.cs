@@ -19,6 +19,9 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public LocalBattlePassDefinition? BattlePass {get;private set;}
     public LocalBattlePassSchedule BattlePassSchedule {get;init;}=LocalBattlePassSchedule.Disabled;
     public ImmutableArray<LocalItemTemplate> BattlePassRewardTemplates {get;private set;}=[];
+    private LocalPetRenameCatalog? _petRenames;
+    public LocalPetRenameCatalog PetRenames=>_petRenames??=new(_resources);
+    public int PreparePetRenames(IEnumerable<uint> existing)=>PetRenames.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId).Concat(GiftTemplateIds).Concat(existing));
     private LocalPetHatchCatalog? _petHatches;
     public LocalPetHatchCatalog PetHatches=>_petHatches??=new(_resources);
     public int PreparePetHatches(IEnumerable<uint> existing)=>PetHatches.Prepare(_cash.Values.Where(o=>o.PetTemplate is not null).Select(o=>o.TemplateId)
@@ -34,7 +37,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public IReadOnlyDictionary<uint,uint> CharacterCashPurchaseLimits {get;private set;}=ImmutableDictionary<uint,uint>.Empty;
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
-    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null).Select(o=>o.TemplateId))
+    public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
@@ -93,6 +96,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPremiumCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalSkillStyleCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         var pass=LocalBattlePassCatalog.Prepare(_resources,BattlePassSchedule);BattlePass=pass.Definition;
         foreach(var offer in pass.Offers)_cash.Add(offer.Commodity,offer);
         var passTemplates=ImmutableArray.CreateBuilder<LocalItemTemplate>();

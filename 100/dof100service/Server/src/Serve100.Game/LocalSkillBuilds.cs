@@ -24,6 +24,7 @@ public static class LocalSkillBuilds
     public static LocalSkillBuild Capture(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp){CommandLocks=profile.CommandLocks};
     public static void Validate(LocalGameplayProfile profile)
     {
+        LocalSkillStyles.Validate(profile);
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}
     }
@@ -38,7 +39,7 @@ public static class LocalSkillBuilds
     {
         var build=profile.DuelSkills??Capture(profile);
         LocalSkillsRules.Validate(build.Skills);
-        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null};
+        return profile with {Skills=build.Skills,CommandLocks=build.CommandLocks,Progression=profile.Progression with {Sp=build.Sp,Tp=build.Tp},DuelSkills=null,SkillStyles=null};
     }
     public static LocalCharacter Display(LocalCharacter character,bool duel)=>duel?character with {Gameplay=ForDuel(character.Gameplay)}:character;
     public static LocalGameplayProfile SaveDuel(LocalGameplayProfile original,LocalGameplayProfile planned)=>original with {DuelSkills=Capture(planned)};
@@ -50,7 +51,11 @@ public static class LocalSkillBuilds
         if(duel is not null)duel=duel with {
             Sp=checked((ushort)(duel.Sp+next.Sp-before.Progression.Sp)),
             Tp=checked((ushort)(duel.Tp+next.Tp-before.Progression.Tp))};
-        return before with {Progression=next,DuelSkills=duel};
+        var styles=before.SkillStyles;
+        if(styles is not null)styles=styles with {Other=styles.Other with {
+            Sp=checked((ushort)(styles.Other.Sp+next.Sp-before.Progression.Sp)),
+            Tp=checked((ushort)(styles.Other.Tp+next.Tp-before.Progression.Tp))}};
+        return before with {Progression=next,DuelSkills=duel,SkillStyles=styles};
     }
 }
 

@@ -21,7 +21,7 @@ internal static partial class LocalEntryTests
         // blocked by the source ranked channel's obsolete level90 ceiling.
         Sql(f.Database,"UPDATE local_entry_characters SET level=100 WHERE id="+id);
         string characters=DatabaseRows(f.Database,charactersOnly:true);
-        foreach(var (channel,type,area,kind) in new[]{(501,(byte)13,(byte)0,LocalChannelKind.FreeDuel),(252,(byte)8,(byte)0,LocalChannelKind.RankedDuel)})
+        foreach(var (channel,type,area,kind) in new[]{(251,(byte)13,(byte)0,LocalChannelKind.FreeDuel),(252,(byte)8,(byte)0,LocalChannelKind.RankedDuel)})
         {
             using var client=await Client(f.Server.GameChannelPort(channel));
             var login=await ReadExpected(client,1,1,0);
@@ -91,7 +91,7 @@ internal static partial class LocalEntryTests
         using(var seed=await Open(f)){await List(seed);await Create(seed,"DUELTOOLOW",2);}
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
         string characters=DatabaseRows(f.Database,charactersOnly:true);
-        foreach(int channel in new[]{501,252})
+        foreach(int channel in new[]{251,252})
         {
             using var client=await Client(f.Server.GameChannelPort(channel));await ReadExpected(client,1,1,0);
             int writes=observed!.PreparedWrites;var owner=f.GameSessions.Last();

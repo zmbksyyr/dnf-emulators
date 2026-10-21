@@ -10,7 +10,7 @@ public static class LocalCashCartRules
 {
     public static LocalCashCartPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalCashBuySelection> cashLines,DateTimeOffset purchaseTime,ILocalCommerceCatalog catalog,
-        ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,ImmutableArray<uint>? frozenSeeds=null)
+        ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,ImmutableArray<uint>? frozenSeeds=null,ILocalSkillCatalog? skills=null)
     {
         LocalAssetsRules.Validate(before,account);
         if(cashLines.IsDefaultOrEmpty||cashLines.Length>255||cashLines.Any(row=>row is null||row.Commodity is 0 or uint.MaxValue||row.AvatarFlag>1)
@@ -102,6 +102,13 @@ public static class LocalCashCartRules
             {premiumState=LocalBattlePassRules.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.Premium is {} premium)
             {LocalPremiumRules.RequireOffer(cashOffer);premiumState=LocalPremiumRules.Extend(premiumState,premium,purchaseTime);continue;}
+            if(cashOffer.SkillStyle is not null)
+            {
+                LocalSkillStyles.RequireOffer(cashOffer);
+                nextCharacter=nextCharacter with {Gameplay=LocalSkillStyles.Grant(nextCharacter,
+                    skills??throw new InvalidDataException("Skill style resources are unavailable"))};
+                continue;
+            }
             if(cashOffer.NameTag is not null)continue;
             if(cashOffer.RevivalCoins)
             {

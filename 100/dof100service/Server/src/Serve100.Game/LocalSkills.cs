@@ -100,7 +100,8 @@ public static class LocalSkillsRules
         }
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
         var duel=profile.DuelSkills is null?null:LocalSkillBuilds.Capture(Advance(job,level,LocalSkillBuilds.ForDuel(profile),growType,catalog));
-        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel};
+        var styles=profile.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(Advance(job,level,LocalSkillStyles.Other(profile),growType,catalog))}:null;
+        return profile with {Skills=learned,Progression=profile.Progression with {GrowType=growType},DuelSkills=duel,SkillStyles=styles};
     }
     public static LocalGameplayProfile ApplyQuestEffects(byte job,byte level,LocalGameplayProfile before,LocalGameplayProfile after,
         ImmutableArray<LocalSkillQuestEffect> effects,ILocalSkillCatalog catalog,bool skillMaster=false)
@@ -143,11 +144,14 @@ public static class LocalSkillsRules
         var learned=rows.OrderBy(s=>s.Id).ToImmutableArray();Validate(learned);
         var duel=after.DuelSkills is null?null:LocalSkillBuilds.Capture(ApplyQuestEffects(job,level,
             LocalSkillBuilds.ForDuel(before),LocalSkillBuilds.ForDuel(after),effects,catalog));
-        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel};
+        var styles=after.SkillStyles is {} style?style with {Other=LocalSkillStyles.CapturePage(ApplyQuestEffects(job,level,
+            LocalSkillStyles.Other(before),LocalSkillStyles.Other(after),effects,catalog,skillMaster))}:null;
+        return after with {Skills=learned,Progression=after.Progression with {Sp=(ushort)sp},DuelSkills=duel,SkillStyles=styles};
     }
     public static ImmutableArray<LocalLearnedSkill> SwapSlots(byte job,LocalGameplayProfile profile,byte tree,byte source,byte destination,
         ILocalSkillCatalog catalog,int contextIndex=-1,byte mode=0)
     {
+        LocalSkillStyles.RequireSelected(profile,tree);
         if(!profile.Initialized || tree is not (0 or 1 or 255) || !OrdinarySlot(source) || !OrdinarySlot(destination)
             || source==destination || contextIndex!=-1 || mode!=0)
             throw new LocalSkillRuleException("Unsupported tree or active slot move",7);
@@ -174,6 +178,7 @@ public static class LocalSkillsRules
     public static LocalSkillTrainingPlan Train(byte job,byte level,LocalGameplayProfile profile,
         LocalSkillTrainingRequest request,ILocalSkillCatalog catalog,bool skillMaster=false)
     {
+        LocalSkillStyles.RequireSelected(profile,request.Tree);
         if(!profile.Initialized || job>15 || level==0 || profile.Progression.GrowType>0x3f || (profile.Progression.GrowType&15)>5)
             throw new LocalSkillRuleException("Character gameplay is not initialized",7);
         if(request.Tree is not (0 or 1 or 255) || request.Mode>1 || request.Entries.IsDefaultOrEmpty || request.Entries.Length>255

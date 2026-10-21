@@ -38,8 +38,9 @@ public static class LocalLevel100CapsuleResources
         if(row[0]==0||row[0]>row[1]||row[1]!=maximum||row[2]<=maximum||row[2]>LocalProgressionRules.MaximumLevel
             ||minimum!=template.MinimumLevel||minimum<row[0]||minimum>maximum)
             throw new InvalidDataException("Capsule target and usable level range are inconsistent");
-        // The four reviewed dont use assult variants retain their unverified scene gate.
-        if(script.Section("action usable place")!="`[seria room]`")
+        var places=Tags(script.Section("action usable place"));
+        bool forbidScene8=places.Contains("[dont use assult]");
+        if(!places.Where(p=>p!="[dont use assult]").SequenceEqual(new[]{"[seria room]"}))
             throw new InvalidDataException("Capsule requires an unsupported scene restriction");
         foreach(string content in Tags(script.Section("impossible contents")))
             if(content is not ("ban redeemitem" or "hardcore mode"))
@@ -66,7 +67,7 @@ public static class LocalLevel100CapsuleResources
             "usable period","item category","impossible contents","need material","daily purchase limit"];
         var unknown=script.Fields.Where(f=>!known.Contains(f.Name.TrimStart('/'),StringComparer.Ordinal)).Select(f=>f.Name).Distinct().ToArray();
         return new(template,LocalLevel100CapsuleRules.NativeAction,(byte)row[2],Number("cool time",0,int.MaxValue),["seria room"])
-        {MaximumLevel=(byte)maximum,CooldownGroup=script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group"):null,
+        {MaximumLevel=(byte)maximum,ForbidScene8=forbidScene8,CooldownGroup=script.Fields.Any(f=>f.Name=="cooltime group")?Number("cooltime group"):null,
             UnsupportedReason=unknown.Length==0?null:"Unsupported capsule metadata: "+string.Join(", ",unknown)};
     }
     private static ImmutableArray<string> Tags(string text)
