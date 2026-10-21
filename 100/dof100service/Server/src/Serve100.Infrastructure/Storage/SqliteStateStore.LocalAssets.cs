@@ -145,6 +145,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalSelectionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCrystalSelectionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,crystalSelection:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDurabilityAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDurabilityPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,durability:plan);
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
@@ -155,7 +157,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalAncientHeroLuckyBoxPlan? luckyBox=null,ILocalTownRoutes? luckyBoxTowns=null,bool? accountCargoOpen=null,ILocalCommerceCatalog? accountCargoCatalog=null,
         ILocalSkillCatalog? skillCatalog=null,LocalSkillMasterExpiry? skillMasterExpiry=null,
         LocalAutomaticRepairPlan? automaticRepair=null,LocalSevenBuffPlan? sevenBuff=null,LocalHpMpRecoveryPlan? hpMpRecovery=null,
-        LocalCrystalSelectionPlan? crystalSelection=null)
+        LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(expected,before,crystalSelection);
@@ -168,6 +170,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(expected,before,automaticRepair);
         if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(expected,before,sevenBuff);
         if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(expected,before,hpMpRecovery);
+        if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(expected,before,durability);
         if(dye is not null)LocalAvatarDyeRules.ValidatePlan(expected,before,dye);
         if(hatch is not null)LocalPetHatchRules.ValidatePlan(expected,before,hatch);
         if(premium is not null)LocalPremiumRules.ValidatePlan(expected,before,nextCharacter,next,premium,premiumCatalog??throw new InvalidDataException("Premium catalog is absent"),premiumAvatars,freeTemplates);
@@ -184,6 +187,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         var verifiedAssets=premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
         if(luckyBox is not null)verifiedAssets=verifiedAssets with {TreasureGauge=before.TreasureGauge};
         if(automaticRepair is not null)verifiedAssets=LocalAutomaticRepairRules.RestoreTargets(before,verifiedAssets,automaticRepair);
+        if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
@@ -218,6 +222,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(current,actual,automaticRepair);
             if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(current,actual,sevenBuff);
             if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(current,actual,hpMpRecovery);
+            if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(current,actual,durability);
             if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
             if(hatch is not null)LocalPetHatchRules.ValidatePlan(current,actual,hatch);
             if(premium is not null)LocalPremiumRules.ValidatePlan(current,actual,nextCharacter,next,premium,premiumCatalog!,premiumAvatars,freeTemplates);

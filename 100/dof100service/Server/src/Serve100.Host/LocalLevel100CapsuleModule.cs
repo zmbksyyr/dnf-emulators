@@ -31,7 +31,7 @@ public sealed class LocalLevel100CapsuleModule(ILocalQuestCatalog quests)
                     throw new ProtocolException("Level100 capsule omitted its committed character or assets");
                 LocalAssetsRules.Validate(assets,outcome.Account);
                 var actor=LocalEntryModule.View(character);
-                bodies.Add((0,2,LocalEntryPackets.Mode0(actor),false));
+                bodies.Add((0,2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)),false));
                 bodies.Add((0,2,LocalEntryPackets.Mode1(actor,true),false));
                 bodies.Add((0,19,LocalSkillsModule.SkillsBody(character),false));
                 foreach(var projection in LocalQuestsModule.ProjectionPackets(character,assets,quests).OrderBy(p=>p.Opcode==356?0:1))
