@@ -33,8 +33,9 @@ internal static class CashAvatarSourceTests
             Check.True(Parse(Ability.Replace("2 1\n","2 "+boolean+"\n",StringComparison.Ordinal)).PvfGiftItem);
         Check.True(Parse(Ability+"[use only with period avatar]\n").PvfGiftItem);
         foreach(string fields in new[]{Gift,Ability})
+        foreach(string policy in new[]{CashOrdinaryPurchaseTests.NpcDaily,"[purchase limit]\n`account` `weekly` 1\n[/purchase limit]\n"})
         {
-            var source=Parse(fields+CashOrdinaryPurchaseTests.NpcMaterials+CashOrdinaryPurchaseTests.NpcDaily);
+            var source=Parse(fields+CashOrdinaryPurchaseTests.NpcMaterials+policy);
             Check.Equal((byte)1,source.MinimumLevel);Check.Equal(10u,source.StackLimit);
             Check.Equal((ushort)65,source.FirstBagSlot);Check.Equal((ushort)120,source.LastBagSlot);
             Check.True(LocalItemRules.ValidTemplate(source));

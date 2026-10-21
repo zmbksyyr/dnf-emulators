@@ -6,7 +6,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Validates NPC exchange metadata without turning it into a C64 charge or purchase counter.</summary>
 internal static class LocalPvfNpcSourcePurchaseMetadata
 {
-    internal static void RequireCashAcquisition(GiftResourceScript script)
+    internal static void RequireCashAcquisition(GiftResourceScript script,bool allowWeekly=false)
     {
         var purchaseFields=script.Fields.Where(field=>Regex.IsMatch(field.Name,@"(?i)purchase|buy|usable from")).ToArray();
         if(purchaseFields.Length==0)return;
@@ -16,10 +16,10 @@ internal static class LocalPvfNpcSourcePurchaseMetadata
         if(limits.Length!=1)throw new InvalidDataException("NPC source purchase limit is absent, duplicated or conflicting");
 
         var limit=limits[0];
-        string pattern=limit.Name=="daily purchase limit"?@"^`account`\s+(\d+)$":@"^`account`\s+`monthly`\s+(\d+)$";
+        string pattern=limit.Name=="daily purchase limit"?@"^`account`\s+(\d+)$":allowWeekly?@"^`account`\s+`(?:weekly|monthly|accumulate)`\s+(\d+)$":@"^`account`\s+`(?:monthly|accumulate)`\s+(\d+)$";
         var match=Regex.Match(limit.Value,pattern,RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         if(!match.Success||!int.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out int count)||count<=0)
-            throw new InvalidDataException("NPC source purchase limit requires a positive signed-I32 account daily or monthly count");
+            throw new InvalidDataException("NPC source purchase limit requires a positive signed-I32 account daily, weekly, monthly or cumulative count");
 
         var fields=script.Fields.ToArray();
         var endings=purchaseFields.Where(field=>field.Name=="/purchase limit").ToArray();

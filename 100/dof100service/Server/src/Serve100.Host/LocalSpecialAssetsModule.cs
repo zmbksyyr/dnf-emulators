@@ -52,6 +52,7 @@ public static class LocalSpecialAssetsModule
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding)
         {AvatarLifetimeSeconds=AvatarLifetime(row,now)};
+    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)=>AvatarLifetime(row,DateTimeOffset.FromUnixTimeSeconds(now));
     private static int AvatarLifetime(LocalSpecialAsset row,DateTimeOffset now)
     {
         if(row.Avatar is null || row.Attributes.ExpiresAt is not {} expiry)return 0;

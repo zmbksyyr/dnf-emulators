@@ -110,6 +110,7 @@ internal static partial class Program
     target.Process.Refresh();if(target.Process.HasExited){FinishFormulaProbeOnExit(target);FinishDamageObserverOnExit(target);FinishChainObserver(target);FinishImageLoadObserverOnExit(target);return;}
     TryPatchLocalBackgroundFromNotification(target);
     TryPatchLocalBackground(target);
+    TryPatchUniqueAvatarResultDisplay(target);
     TryInstallImageLoadObserver(target);
     PollImageLoadObserver(target);
     PollFormulaProbe(target);
