@@ -93,6 +93,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar ability requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDurabilityAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDurabilityPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Durability requires its dedicated atomic implementation");
     Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token);
