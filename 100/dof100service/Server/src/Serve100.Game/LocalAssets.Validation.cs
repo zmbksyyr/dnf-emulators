@@ -13,6 +13,8 @@ public static partial class LocalAssetsRules
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
         if(next.UniqueAvatarGauge!=before.UniqueAvatarGauge)throw new InvalidDataException("Unique avatar gauge requires its dedicated proof");
         var previous=account.Selected!;
+        if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked)
+            throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.Premium!=next.Premium)throw new InvalidDataException("Activity state changes require their dedicated proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
         LocalSkillBuilds.Validate(character.Gameplay);

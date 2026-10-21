@@ -123,6 +123,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Avatar ability requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDurabilityAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDurabilityPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Durability requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAuraSkinAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAuraSkinPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Aura skin unlock requires its dedicated ticket transaction");
     Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token);
