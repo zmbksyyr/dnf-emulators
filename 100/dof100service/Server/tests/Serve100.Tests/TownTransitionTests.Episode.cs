@@ -24,14 +24,25 @@ internal static partial class TownTransitionTests
             await Heartbeat(client,706);
         }
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        // A completed final quest revokes entry but must not trap the saved
-        // character: the resource-declared return NPC still leads outside.
+        // A completed final quest revokes entry but must retain both movement
+        // commands and the return NPC in the saved scene.
         SeedTownCharacter(f,id,100,new(82,0,383,240,5),3779,6420,6423);
         using(var client=await Open(f))
         {
             await LocalEntryTests.List(client);await EnterTown(client,2,id,82,0,383,240,5,state:0);
+            // Exact position body observed immediately after successful 6423.
+            await LocalEntryTests.Send(client,35,Convert.FromHexString("3B003C01056800"),711);await Heartbeat(client,712);
+            AssertCharacter(f,82,0,59,316,5,2);AssertSpeed(f,104);
+            await LocalEntryTests.Send(client,623,MotionBody(380,245,8,123),713);await Heartbeat(client,714);
+            AssertCharacter(f,82,0,380,245,5,3);AssertSpeed(f,123);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var client=await Open(f))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,82,0,380,245,5,state:0);
+            AssertCharacter(f,82,0,380,245,5,3);
             await LocalEntryTests.Send(client,36,Convert.FromHexString(TownEpisodeTests.ReturnBody),707);
-            await ReadAreaAndTown(client,707,id,22,4,657,242,5);AssertCharacter(f,22,4,657,242,5,2);
+            await ReadAreaAndTown(client,707,id,22,4,657,242,5);AssertCharacter(f,22,4,657,242,5,4);
             await RefusedTownChange(f,client,Convert.FromHexString(TownEpisodeTests.EnterBody),708);
             await Heartbeat(client,710);
         }

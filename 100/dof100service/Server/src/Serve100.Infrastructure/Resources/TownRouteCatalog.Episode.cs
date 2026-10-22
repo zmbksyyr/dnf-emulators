@@ -6,6 +6,19 @@ namespace Serve100.Infrastructure.Resources;
 
 internal sealed partial class TownRouteCatalog
 {
+    public bool AllowsMovement(LocalCharacter character,LocalTownPoint point)
+    {
+        if(!LocalTownRules.SameArea(LocalTownRules.Point(character),point))return false;
+        var snapshot=Current();var key=new AreaKey(point.Town,point.Area);
+        if(Position(snapshot,key,character.Level,point.X,point.Y,character))return true;
+        // Completing 6423 closes admission, not movement in the saved episode.
+        // Retain every other resource condition and signed coordinate bound.
+        return key==new AreaKey(82,0) && character.Gameplay.Quests.Cleared.GetValueOrDefault((ushort)6423)>0
+            && point.X<=short.MaxValue && point.Y<=short.MaxValue && snapshot.Areas.TryGetValue(key,out var area)
+            && area.Permission.Except.SequenceEqual(new ushort[]{6423})
+            && (area.Permission with {Except=[]}).Allows(character.Level,character)
+            && EffectiveMaps(snapshot,area,character).All(path=>snapshot.Maps.ContainsKey(path));
+    }
     private sealed record NpcWarp(AreaKey Source,AreaKey Target,uint SourceNpc,uint TargetNpc,
         ushort SourceX,ushort SourceY,LocalTownPoint Destination,bool Entering);
     private static ImmutableArray<NpcWarp> ReadNpcWarps(IReadOnlyDictionary<AreaKey,Area> areas,

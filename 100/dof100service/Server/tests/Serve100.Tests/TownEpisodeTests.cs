@@ -74,6 +74,24 @@ internal static class TownEpisodeTests
         var inside=finished with {Town=82,Area=0,X=383,Y=240};
         Check.True(routes.AllowsNpcWarp(inside,to,new(22,4,657,242,5),352));
         Check.True(!routes.AllowsPosition(inside,to));
+        Check.True(routes.AllowsMovement(inside,to with {X=59,Y=316}));
+        Check.True(routes.AllowsMovement(completed with {Town=82,Area=0},to));
+        Check.True(!routes.AllowsMovement(finished,to));
+        Check.True(!routes.AllowsMovement(inside,to with {Area=1}));
+        Check.True(!routes.AllowsMovement(inside,to with {X=32768}));
+        Check.True(!routes.AllowsMovement(inside,to with {Y=32768}));
+        Check.True(!routes.AllowsMovement(inside with {Level=94},to));
+        var unstarted=inside with {Gameplay=inside.Gameplay with {Quests=inside.Gameplay.Quests with
+            {Cleared=inside.Gameplay.Quests.Cleared.Remove(6420)}}};
+        Check.True(!routes.AllowsMovement(unstarted,to));
+        var activity=new MovementActivity();var composed=new LocalFateTownRoutes(routes,activity);
+        Check.True(composed.AllowsMovement(inside,to));
+        var camp=activity.Definition!.Town.Camp;
+        var camper=inside with {Town=camp.Town,Area=camp.Area};
+        Check.True(composed.AllowsMovement(camper,camp));
+        Check.True(!composed.AllowsMovement(inside,camp));
+        Check.True(!composed.AllowsMovement(camper,camp with {X=32768}));
+        Check.True(!composed.AllowsMovement(camper with {Level=0},camp));
         var noOutsidePermission=inside with {Gameplay=inside.Gameplay with {Quests=inside.Gameplay.Quests with
             {Cleared=inside.Gameplay.Quests.Cleared.Remove(3779)}}};
         Check.True(!routes.AllowsNpcWarp(noOutsidePermission,to,new(22,4,657,242,5),352));
@@ -88,6 +106,9 @@ internal static class TownEpisodeTests
         var finished=c with {Town=82,Area=0,X=383,Y=240,Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
             {Cleared=c.Gameplay.Quests.Cleared.Add(6423,1)}}};
         Check.True(!routes.AllowsPosition(finished,to));
+        Check.True(routes.AllowsMovement(finished,to with {X=59,Y=316}),"Actual completed episode must retain local movement");
         Check.True(routes.AllowsNpcWarp(finished,to,sourcePoint,352),"Actual completed episode must allow its explicit return NPC");
     }
+    private sealed class MovementActivity : ILocalFateCatalog
+    {public LocalFateDefinition? Definition {get;}=FateRulesTests.Definition();}
 }

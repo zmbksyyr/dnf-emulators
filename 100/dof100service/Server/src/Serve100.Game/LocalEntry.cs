@@ -277,7 +277,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(duel)return MoveDuel(position.X,position.Y);
                     if(oculusChannel)return MoveOculus(position.X,position.Y);
                     if(!LocalEntryRules.CanPosition(before,position))return Result(LocalEntryStatus.InvalidPhase);
-                    if(towns!=null && !towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
+                    if(towns!=null && !towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=position.X,Y=position.Y}))
                         return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 use the same grid-axis producer. Scene
                     // projection direction is updated by a confirmed transition,
@@ -290,7 +290,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(oculusChannel)return MoveOculus(motion.X,motion.Y);
                     if(!LocalTownRules.CanMove(before))return Result(LocalEntryStatus.InvalidPhase);
                     if(towns==null)return Result(LocalEntryStatus.TownRouteUnavailable);
-                    if(!towns.AllowsPosition(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
+                    if(!towns.AllowsMovement(before.Selected!,LocalTownRules.Point(before.Selected!) with {X=motion.X,Y=motion.Y}))return Result(LocalEntryStatus.Invalid);
                     // Native35 and623 share the 1..9 grid axis; never store it in scene direction.
                     return await SaveTown(before.Selected! with {X=motion.X,Y=motion.Y,WireTail=motion.Speed,
                         Revision=checked(before.Selected!.Revision+1)},LocalEntryStatus.MotionSaved);

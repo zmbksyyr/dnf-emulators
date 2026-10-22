@@ -19,6 +19,8 @@ public interface ILocalTownRoutes
         =>AllowsNpcTransition(from,to,character.Level,destinationNpc);
     bool AllowsPosition(LocalCharacter character, LocalTownPoint point) =>
         AllowsPosition(point.Town, point.Area, character.Level, point.X, point.Y);
+    bool AllowsMovement(LocalCharacter character, LocalTownPoint point) =>
+        LocalTownRules.SameArea(LocalTownRules.Point(character), point) && AllowsPosition(character, point);
     bool AllowsTransition(LocalCharacter character, LocalTownPoint from, LocalTownPoint to) =>
         AllowsTransition(from, to, character.Level);
     bool AllowsSeriaWarp(LocalCharacter character, LocalTownPoint from, LocalTownPoint to, byte kind) => false;
