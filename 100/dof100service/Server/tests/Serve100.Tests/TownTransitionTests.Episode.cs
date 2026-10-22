@@ -41,10 +41,23 @@ internal static partial class TownTransitionTests
         {
             await LocalEntryTests.List(client);await EnterTown(client,2,id,82,0,380,245,5,state:0);
             AssertCharacter(f,82,0,380,245,5,3);
-            await LocalEntryTests.Send(client,36,Convert.FromHexString(TownEpisodeTests.ReturnBody),707);
-            await ReadAreaAndTown(client,707,id,22,4,657,242,5);AssertCharacter(f,22,4,657,242,5,4);
+            byte[] returnBody=Convert.FromHexString(TownEpisodeTests.ObservedReturnBody);
+            byte[] forged=(byte[])returnBody.Clone();forged[7]--;
+            await RefusedTownChange(f,client,forged,715);
+            await LocalEntryTests.Send(client,36,returnBody,707);
+            await ReadAreaAndTown(client,707,id,22,4,657,254,5);AssertCharacter(f,22,4,657,254,5,4);
+            int commits=f.Boundary.SuccessfulSaveCommits;string rows=CharacterRows(f.Database);
+            await LocalEntryTests.Send(client,36,returnBody,717);
+            await ReadAreaAndTown(client,717,id,22,4,657,254,5);
+            Check.Equal(commits,f.Boundary.SuccessfulSaveCommits);Check.Equal(rows,CharacterRows(f.Database));
             await RefusedTownChange(f,client,Convert.FromHexString(TownEpisodeTests.EnterBody),708);
             await Heartbeat(client,710);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var client=await Open(f))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,22,4,657,254,5,state:0);
+            AssertCharacter(f,22,4,657,254,5,4);await Heartbeat(client,719);
         }
     }
 }
