@@ -40,6 +40,10 @@ internal static class AvatarDyeTests
         var c=f.Account.Selected!;
         var profile=LocalSpecialAssetsRules.PlanGrant(c.Gameplay,[grant]);
         var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,[LocalGiftBoxRules.Grant(catalog.Dye.Source,3,DateTimeOffset.UtcNow)]);
+        // Native acquisition prefers quick slots; this fixed C490 vector deliberately uses bag slot65.
+        var dye=assets.Items.Single();
+        Check.Equal(catalog.Dye.Source.TemplateId,dye.Template.TemplateId);
+        assets=assets with {Items=[dye with {Slot=65}]};
         using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,c with {Gameplay=profile},assets,default))
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         return(f,catalog);

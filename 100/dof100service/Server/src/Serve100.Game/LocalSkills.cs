@@ -11,13 +11,15 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
     ImmutableArray<LocalSkillRequirement> Prerequisites,byte FreeLevel,string SourceHash,bool OrdinarySp=true)
 {
     public ImmutableArray<int> TpCosts { get; init; }=[];
+    // AF044: [guild skill] resource+1B0 -> runtime+18BC excludes premium27.
+    public bool GuildSkill { get; init; }
     public bool UsesTp=>!TpCosts.IsDefaultOrEmpty;
     public bool Purchasable=>OrdinarySp || UsesTp;
     public int TpCost(int rank)=>rank>0 && UsesTp ? TpCosts[Math.Min(rank-1,TpCosts.Length-1)]
         : throw new InvalidDataException("Skill rank or TP cost is invalid");
     public LocalSkillQuestDiscount? QuestDiscount { get; init; }
     public ImmutableDictionary<int,bool> ThirdAwakeningRequirements { get; init; }=ImmutableDictionary<int,bool>.Empty;
-    public int Cap(byte level,byte growType)
+    public int Cap(byte level,byte growType,bool skillMaster=false)
     {
         int grow=growType&15,stage=growType>>4;
         if(grow>5 || stage>3)return 0;
@@ -27,7 +29,8 @@ public sealed record LocalSkillDefinition(ushort Id,bool Active,int RequiredLeve
         int primary=GrowMaximum.IsEmpty?maximum:Indexed(GrowMaximum,grow);
         int secondary=stage==0 || SecondMaximum.IsEmpty?0:SecondMaximum[grow*3+stage-1];
         int max=Math.Min(maximum,Math.Max(primary,secondary));
-        return level<RequiredLevel ? 0 : Math.Min(byte.MaxValue,Math.Min(max,Interval==0 ? max : 1+(level-RequiredLevel)/Interval));
+        int learningLevel=level+(skillMaster&&!GuildSkill?5:0);
+        return learningLevel<RequiredLevel ? 0 : Math.Min(byte.MaxValue,Math.Min(max,Interval==0 ? max : 1+(learningLevel-RequiredLevel)/Interval));
     }
     private static int Indexed(ImmutableArray<int> values,int index)=>values.Length==1 ? values[0] : index<values.Length ? values[index] : 0;
     public int Cost(int rank)=>rank>0 && !Costs.IsDefaultOrEmpty ? Costs[Math.Min(rank-1,Costs.Length-1)]
@@ -119,7 +122,7 @@ public static class LocalSkillsRules
             int at=rows.FindIndex(s=>s.Id==effect.Id);
             if(at<0)throw new InvalidDataException("Quest skill disappeared before effect planning");
             int free=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(effect.Id));
-            int cap=definition.Available(after)?definition.Cap(level,after.Progression.GrowType):0;
+            int cap=definition.Available(after)?definition.Cap(level,after.Progression.GrowType,skillMaster):0;
             int retained=effect.MaximumRefund?Math.Min(rows[at].Level,Math.Max(free,cap)):rows[at].Level;
             if(!definition.OrdinarySp && (retained<saved.Level || effect.SpDiscount))
                 throw new LocalSkillRuleException("Quest refund requires a supported SP skill",7);
@@ -173,7 +176,7 @@ public static class LocalSkillsRules
                 throw new InvalidDataException("Invalid or duplicate learned skill identity/slot");
     }
     public static LocalSkillTrainingPlan Train(byte job,byte level,LocalGameplayProfile profile,
-        LocalSkillTrainingRequest request,ILocalSkillCatalog catalog)
+        LocalSkillTrainingRequest request,ILocalSkillCatalog catalog,bool skillMaster=false)
     {
         LocalSkillStyles.RequireSelected(profile,request.Tree);
         if(!profile.Initialized || job>15 || level==0 || profile.Progression.GrowType>0x3f || (profile.Progression.GrowType&15)>5)
@@ -204,7 +207,7 @@ public static class LocalSkillsRules
             else
             {
                 if(!definition.Available(profile))throw new LocalSkillRuleException("Third awakening skill requirement is not met",217);
-                if(rank>definition.Cap(level,profile.Progression.GrowType))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",217);
+                if(rank>definition.Cap(level,profile.Progression.GrowType,skillMaster))throw new LocalSkillRuleException("Skill exceeds character level/profession maximum",217);
                 for(int i=before+1;i<=rank;i++)
                     if(definition.UsesTp)tp=checked(tp-definition.TpCost(i));
                     else sp=checked(sp-definition.Cost(i,profile.Quests));

@@ -267,7 +267,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
                     var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
                     foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
-                    if(cashOffers.Any(offer=>offer.BattlePass is not null))
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null))
                         premiumPurchase=new(cashLines,purchaseTime);
                     if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
                     {

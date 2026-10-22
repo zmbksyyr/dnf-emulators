@@ -223,7 +223,8 @@ public sealed class LocalSkillCatalog(PvfResourceProvider resources) : ILocalSki
             ParseAwakeningMaximum(text),
             ordinary?costs:costs.IsEmpty?[0]:costs,prerequisites.ToImmutable(),freeLevel,
             sourceHash??Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),ordinary)
-            {TpCosts=tp?specialCosts:[],QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
+            {TpCosts=tp?specialCosts:[],GuildSkill=Regex.IsMatch(text,@"(?im)^[ \t]*\[guild skill\]"),
+                QuestDiscount=ParseQuestDiscount(text),ThirdAwakeningRequirements=ParseThirdAwakeningRequirements(text)};
         LocalSkillsRules.ValidateDefinition(result);return result;
     }
     private static LocalSkillQuestDiscount? ParseQuestDiscount(string text)

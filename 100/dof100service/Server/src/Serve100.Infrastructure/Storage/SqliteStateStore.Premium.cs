@@ -5,6 +5,9 @@ namespace Serve100.Infrastructure.Storage;
 
 public sealed partial class SqliteStateStore
 {
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareSkillMasterExpiryAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacter character,LocalSkillMasterExpiry expiry,ILocalSkillCatalog skills,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,character,before,null,token,skillMasterExpiry:expiry,skillCatalog:skills);
     public async ValueTask<IPreparedLocalAssetsWrite> PreparePremiumCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalCharacter character,LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,
         ILocalItemTemplates templates,ILocalCashAvatarCatalog? avatars,CancellationToken token)
@@ -19,7 +22,18 @@ public sealed partial class SqliteStateStore
         =>await PrepareGameplayChangeCore(expected,before,expected.Selected!,next,null,token,premium:purchase,premiumCatalog:catalog);
     private static async Task<LocalAccountPremium> ReadPremium(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        var state=LocalAccountPremium.Empty;
+        using var query=db.CreateCommand();query.Transaction=transaction;
+        query.CommandText="SELECT premium_type,expires_at FROM local_account_premium WHERE account='local'";
+        using var rows=await query.ExecuteReaderAsync(token);var state=LocalAccountPremium.Empty;
+        while(await rows.ReadAsync(token))state=rows.GetInt32(0) switch
+        {
+            LocalPremiumRules.Conqueror=>state with {ConquerorExpiresAt=rows.GetInt64(1)},
+            LocalPremiumRules.SkillMaster=>state with {SkillMasterExpiresAt=rows.GetInt64(1)},
+            LocalPremiumRules.Crystal=>state with {CrystalExpiresAt=rows.GetInt64(1)},
+            _=>throw new InvalidDataException("Unimplemented saved account premium type")
+        };
+        await rows.DisposeAsync();
+        state=state with {Services=await ReadCharacterServices(db,transaction,token)};
         using(var pass=db.CreateCommand())
         {
             pass.Transaction=transaction;pass.CommandText="SELECT state_json FROM local_account_battle_pass WHERE account='local'";
@@ -33,6 +47,7 @@ public sealed partial class SqliteStateStore
         LocalAssetsSnapshot next,CancellationToken token)
     {
         if(before.Premium==next.Premium)return;
+        await SaveCharacterServices(db,transaction,before.Premium.Services,next.Premium.Services,token);
         if(before.Premium.BattlePass!=next.Premium.BattlePass)
         {
             LocalBattlePassRules.Validate(next.Premium.BattlePass);
@@ -40,6 +55,19 @@ public sealed partial class SqliteStateStore
             pass.CommandText="INSERT INTO local_account_battle_pass(account,state_json) VALUES('local',$state) ON CONFLICT(account) DO UPDATE SET state_json=excluded.state_json";
             pass.Parameters.AddWithValue("$state",System.Text.Json.JsonSerializer.Serialize(next.Premium.BattlePass));
             if(await pass.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+        }
+        foreach(byte type in new[]{LocalPremiumRules.Conqueror,LocalPremiumRules.SkillMaster,LocalPremiumRules.Crystal})
+        {
+            long previous=LocalPremiumRules.Deadline(before.Premium,type),expiry=LocalPremiumRules.Deadline(next.Premium,type);
+            if(previous==expiry)continue;
+            using var command=db.CreateCommand();command.Transaction=transaction;
+            command.CommandText="""
+                INSERT INTO local_account_premium(account,premium_type,expires_at) VALUES('local',$type,$expiry)
+                ON CONFLICT(account,premium_type) DO UPDATE SET expires_at=excluded.expires_at WHERE expires_at=$before;
+                """;
+            command.Parameters.AddWithValue("$type",type);command.Parameters.AddWithValue("$expiry",expiry);
+            command.Parameters.AddWithValue("$before",previous);
+            if(await command.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
         }
     }
 }

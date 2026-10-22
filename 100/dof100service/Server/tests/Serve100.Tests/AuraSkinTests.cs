@@ -84,6 +84,16 @@ internal static class AuraSkinTests
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,closed,move));
         var opened=closed with {AuraSkinUnlocked=true};var worn=LocalSpecialMoveRules.Plan(f.Account,opened,move).Next;
         Check.Equal(aura.InstanceId,worn.SpecialAssets.Items.Single().InstanceId);Check.Equal((byte)3,worn.SpecialAssets.Items.Single().Location);
+        // The merged level entitlement must not bypass the independent aura unlock.
+        var overlevel=aura with {Template=aura.Template with {MinimumLevel=checked((byte)(f.Account.Selected!.Level+10))}};
+        var premium=f.Account with {Premium=new(DateTimeOffset.UtcNow.ToUnixTimeSeconds()+3600)};
+        var higherClosed=closed with {SpecialAssets=closed.SpecialAssets with {Items=[overlevel]}};
+        var higherOpened=higherClosed with {AuraSkinUnlocked=true};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium,higherClosed,move));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,higherOpened,move));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium,higherOpened,move,allowPremium:false));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium with {Premium=new(1)},higherOpened,move));
+        Check.Equal(overlevel.InstanceId,LocalSpecialMoveRules.Plan(premium,higherOpened,move).Next.SpecialAssets.Items.Single().InstanceId);
         var original=c.Source!;c.Source=original with {ResourceHash=new('B',64)};
         Check.Throws<InvalidDataException>(()=>Plan(f,c));c.Source=original;
         foreach(var source in new[]{f.Assets.Items[0] with {Attributes=f.Assets.Items[0].Attributes with {Locked=true}},

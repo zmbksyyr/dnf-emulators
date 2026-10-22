@@ -106,10 +106,16 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 ?LocalDuelAutoAllocation.Arm(saved,quests!,automatic.Tree):LocalDuelAutoAllocation.Empty;
             if(duel && !initialize && original.DuelSkills is null)return Reject(LocalGameplayStatus.Rejected,"Duel skills are not initialized");
             var profile=duel && !initialize?LocalSkillBuilds.ForDuel(original):original;
-            LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
+            LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;LocalSkillMasterExpiry? contractExpiry=null;
+            DateTimeOffset now=(clock??(()=>DateTimeOffset.UtcNow))();
             if(initialize)
             {
-                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
+                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,now);
+                if(profile.Initialized)
+                {
+                    initialized=LocalSkillMasterRules.Expire(account,initialized,skills,now);
+                    if(!ReferenceEquals(initialized,profile))contractExpiry=new(now,duel);
+                }
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
                 if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});
                 profile=initialized;status=LocalGameplayStatus.Initialized;
@@ -136,7 +142,8 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             }
             else if(command is LocalSkillTrainCommand train)
             {
-                training=LocalSkillsRules.Train(selected.Job,selected.Level,profile,train.Request,skills);
+                training=LocalSkillsRules.Train(selected.Job,selected.Level,profile,train.Request,skills,
+                    !duel&&LocalPremiumRules.Remaining(account.Premium,LocalPremiumRules.SkillMaster,now)>0);
                 profile=profile with {Skills=training.Skills,Progression=profile.Progression with {Sp=training.Sp,Tp=training.Tp}};status=LocalGameplayStatus.Learned;
             }
             else
@@ -154,7 +161,9 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
                 character=LocalQuestDuelTraining.Advance(character,quests!.Get(pending.QuestId)!,0);
                 trainingQuest=pending.QuestId;
             }
-            var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
+            var write=contractExpiry is not null
+                ?await store.PrepareSkillMasterExpiryAsync(account,before,character,contractExpiry,skills,token)
+                :await store.PrepareGameplayChangeAsync(account,before,character,before,token);
             try{return new("LocalSkills",Prepared:new LocalGameplayPrepared(write,account,before,character,before,
                 (next,items)=>new LocalGameplayOutcome(status,next,items,training,QuestId:trainingQuest,Apply:true)
                     {TrainingSkills=commandLocks?null:LocalDuelTrainingSkills.Empty,AutoAllocation=commandLocks?null:Automatic(next)}));}
