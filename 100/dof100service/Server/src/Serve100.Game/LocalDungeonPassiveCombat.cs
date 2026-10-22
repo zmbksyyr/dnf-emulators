@@ -19,16 +19,21 @@ public static partial class LocalDungeonCombatRules
     public const string PassiveVersion="TrustedLocalClientPassiveObjectDeath/v1";
     public const string WidePassiveVersion="TrustedLocalClientQuest3205PassiveDeath/v2";
     public const string Quest3210PassiveVersion="TrustedLocalClientQuest3210PassiveDeath/v1";
-    public static string PassiveSourceVersion(uint code)=>code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
+    public const string Quest3258PassiveVersion="TrustedLocalClientQuest3258PassiveDeath/v1";
+    public static string PassiveSourceVersion(uint code)=>code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,69268=>Quest3258PassiveVersion,_=>PassiveVersion};
     public static ushort WidePassiveQuest(uint code,uint dungeon,uint map)=>(code,dungeon,map) switch
-        {(80458,25,53493)=>3205,(80456,27,53508)=>3210,_=>0};
+        {(80458,25,53493)=>3205,(80456,27,53508)=>3210,(69268,152,70092)=>3258,_=>0};
+    // The altar's native death follows the last monster and settlement entry.
+    // This exception records only its task fact; combat and settlement stay frozen.
+    public static bool IsSettlementAltar(LocalDungeonState run,LocalDungeonRoom room,uint code)
+        =>code==69268&&SupportedWidePassive(run,room,code);
     public static bool SupportedWidePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
         =>run.Definition is {} definition&&WidePassiveQuest(code,definition.Id,room.MapId) is >0 and var quest
             &&definition.QuestConnections.Contains(quest);
     public static string PassiveKey(LocalDungeonState run,LocalDungeonRoom room,uint code)=>
         $"dungeon-passive-death:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{code}";
     public static bool PassiveBodyMatches(LocalDungeonDeathCommand report)=>BodyMatches(report)
-        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456)&&report.ReportedOwnerKey==ushort.MaxValue
+        &&(report.ActorKey is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)&&report.ReportedOwnerKey==ushort.MaxValue
         &&report.CompleteBody.Length==74&&report.CompleteBody[30]==0
         &&report.CompleteBody.AsSpan(6,24).IndexOfAnyExcept((byte)0)<0;
     public static bool UniquePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
@@ -116,7 +121,8 @@ internal static class LocalDungeonPassiveCombat
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
-        if(run.DungeonCleared||run.DeadPassiveObjects.Contains((room.X,room.Y,report.ActorKey)))
+        if(run.DungeonCleared&&!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)
+            ||run.DeadPassiveObjects.Contains((room.X,room.Y,report.ActorKey)))
             return Reject("The passive event is already consumed or the run is complete");
         var character=account.Selected!;
         bool qualifying=LocalQuestDrops.HasSource(character,quests,run.Definition.Id,report.ActorKey,3,run.Definition.Difficulty);
@@ -148,7 +154,7 @@ internal static class LocalDungeonPassiveCombat
         LocalQuestDropPlan questDrop;LocalAssetsSnapshot nextAssets;
         try
         {
-            questDrop=LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,questItems);
+            questDrop=run.DungeonCleared?new([],null):LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,questItems);
             bool changed=!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty;
             if(!changed&&questDrop.Receipt is null)return Reject("The passive event cannot advance an active objective");
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,

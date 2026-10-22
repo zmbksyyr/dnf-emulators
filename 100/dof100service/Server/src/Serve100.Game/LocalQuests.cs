@@ -345,7 +345,8 @@ public static class LocalQuestsRules
         &&IsOrderedDungeonParent(parent,catalog)&&parent.Children[0]==q.Id;
     public static bool IsStandalonePassiveObjective(LocalQuestDefinition q)=>q is {Parent:0,Grade:"epic",Kind:LocalQuestKind.HuntEnemy,Subtype:-1,AwakeningAward:null,UnsupportedReason:null}
         &&q.Materials.IsEmpty&&(q.Id==3205&&q.Data.SequenceEqual(new[]{25,-1,80458,3,1})&&q.DestinationDungeons.Contains(25)
-            ||q.Id==3210&&q.Data.SequenceEqual(new[]{27,-1,80456,3,1})&&q.DestinationDungeons.Contains(27));
+            ||q.Id==3210&&q.Data.SequenceEqual(new[]{27,-1,80456,3,1})&&q.DestinationDungeons.Contains(27)
+            ||q.Id==3258&&q.Data.SequenceEqual(new[]{152,-1,69268,3,1})&&q.DestinationDungeons.Contains(152));
     public static Guid RequireCompletedTownPassive(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
     {
@@ -381,7 +382,7 @@ public static class LocalQuestsRules
                         ||input.Dungeon is 0 or >int.MaxValue||q.Data[at]!=-1&&input.Dungeon!=q.Data[at]
                         ||!q.DestinationDungeons.Contains(checked((int)input.Dungeon))||q.Data[at+1]!=-1
                         ||input.MapId==0||input.PassiveOrdinal<0||input.Class!=1||input.Opcode!=39
-                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
+                        ||!(input.Code is >0 and <ushort.MaxValue or 80458 or 80456 or 69268)||input.ResourceHash is not {Length:64}||!input.ResourceHash.All(Uri.IsHexDigit)
                         ||input.Code>=ushort.MaxValue&&(!standalone||LocalDungeonCombatRules.WidePassiveQuest(input.Code,input.Dungeon,input.MapId)!=q.Id)
                         ||key!=$"dungeon-passive-death:{input.RunId:N}:{input.MazeIndex}:{input.RoomX}:{input.RoomY}:{input.Code}"
                         ||result.Actor!=input.Code||result.ExperienceAward!=0||!result.QuestChanged)

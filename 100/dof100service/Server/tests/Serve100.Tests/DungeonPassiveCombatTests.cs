@@ -20,7 +20,7 @@ internal static partial class DungeonPassiveCombatTests
         yield return("Passive death requires one loaded frozen current-room template and native uncredited report",Qualification);
         yield return("Passive death SQLite prepare commit rollback replay reopen and old owner preserve one no-reward quest receipt",Transaction);
         yield return("Passive committed receipt rejects altered identity provenance body progress and rewards",StrictReceipt);
-        foreach(ushort id in new ushort[]{3205,3210})
+        foreach(ushort id in new ushort[]{3205,3210,3258})
         {
             ushort questId=id;
             yield return($"Passive quest{id} wide identity commits once with rollback and survives town completion without low-word alias",()=>StandaloneWide(questId));
@@ -286,7 +286,8 @@ internal static partial class DungeonPassiveCombatTests
         public CommandContext Context(LocalAccountSnapshot? account=null,LocalDungeonState? run=null,LocalAssetsSnapshot? assets=null)
             =>new(Account.OwnerGuid,new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty
                 .Add(typeof(LocalAccountSnapshot),account??Account).Add(typeof(LocalAssetsSnapshot),assets??Assets)
-                .Add(typeof(LocalDungeonState),run??Run)));
+                .Add(typeof(LocalDungeonState),run??Run).Add(typeof(LocalDungeonSettlementState),Settlement)));
+        public LocalDungeonSettlementState Settlement=LocalDungeonSettlementState.Empty;
         public LocalDungeonCombatExecutor Executor(ILocalAssetsStore? store=null,bool enabled=true,ILocalQuestCatalog? quests=null)
             =>new(store??Store,quests??Catalog,new LocalGameplayRulesTests.ProgressionCatalog(),new NoExperience(),new FoundationExecutor(),enabled);
         public ValueTask<CommandEffect> Execute(LocalDungeonDeathCommand report)=>Executor().ExecuteAsync(report,Context(),default);
@@ -316,13 +317,19 @@ internal static partial class DungeonPassiveCombatTests
             if(!standalone)accepted=LocalQuestsRules.Accept(accepted,assets,Passive,catalog);
             using(var write=await store.PrepareGameplayChangeAsync(account,assets,accepted,assets,default))
             {write.Commit();account=write.ProposedAccount;assets=write.ProposedAssets;}
-            var room=new LocalDungeonRoom(0,0,standalone?(standaloneId==3210?53508U:53493U):76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?(uint)quest.Data[2]:Code]};
+            var room=new LocalDungeonRoom(0,0,standalone?(standaloneId switch {3210=>53508U,3258=>70092U,_=>53493U}):76131U,[new(1,5,0)]){PassiveObjectCodes=[standalone?(uint)quest.Data[2]:Code]};
             var definition=new LocalDungeonDefinition(standalone?(uint)quest.Data[0]:3U,1,2,0,0,room)
                 {Rooms=[room],ResourceHash=new('A',64),QuestConnections=ImmutableHashSet.Create(standalone?standaloneId:(ushort)3146)};
             var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,account.Selected!.Id,LocalDungeonPhase.Ready,2,[definition.Id],definition)
                 {RunId=Guid.NewGuid(),RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),Room=room,
                     InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
-            return new(){File=file,Store=store,Account=account,Assets=assets,Run=run,Catalog=catalog};
+            var result=new Fixture(){File=file,Store=store,Account=account,Assets=assets,Run=run,Catalog=catalog};
+            if(standalone&&standaloneId==3258)
+            {
+                result.Run=run with {DungeonCleared=true};
+                result.Settlement=new(run.Owner,run.Epoch,run.CharacterId,run.RunId,500,ResultSent:true);
+            }
+            return result;
         }
     }
 }
