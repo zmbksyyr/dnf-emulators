@@ -105,6 +105,7 @@ internal static class DungeonDropResourceTests
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
+        yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
         yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
         yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
         yield return ("Puppet level21 ground expansion retains unsupported weights and leaves legacy level20 pool unchanged",Level21Expansion);
@@ -188,6 +189,40 @@ internal static class DungeonDropResourceTests
         Check.Equal(300U,Gold(Definition() with {Difficulty=2},1));
         Check.Equal(400U,Gold(Definition(),4));
         Check.Equal(400U,Gold(Definition(type:3),1));
+        // Native bonus tables may contain a zero slot.  It disables that
+        // multiplier without making the complete itemdropinfo snapshot invalid.
+        var zeroParty=NativeGround.Replace(
+            "[party member drop bonusrate]\n1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+            "[party member drop bonusrate]\n0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0",StringComparison.Ordinal);
+        var zeroDefinition=Definition();
+        var zeroCatalog=LocalDungeonDropCatalog.Parse(Common,zeroParty,
+            [Candidate(),StackCandidate(),StackCandidate(12,Stackable.Replace("[rarity]\n0","[rarity]\n2"))],[zeroDefinition]);
+        var zeroRewards=zeroCatalog.Roll(Run(zeroDefinition),402,zeroDefinition.Start.Monsters[0]);
+        Check.Equal(1,zeroRewards.Length);Check.True(zeroRewards[0].Gold>0);
+        return Task.CompletedTask;
+    }
+    private static Task NativeEligibility()
+    {
+        var source=Definition();
+        var catalog=LocalDungeonDropCatalog.Parse(Common,NativeGround,[Candidate()],[source]);
+        LocalDungeonDefinition Variant(LocalDungeonMonster monster)
+        {
+            var room=source.Start with {Monsters=[monster]};
+            return source with {Start=room,Rooms=[room]};
+        }
+        var friendly=Variant(new(1,5,0,false));
+        Check.True(catalog.Roll(Run(source) with {Room=friendly.Start},402,friendly.Start.Monsters[0]).IsEmpty);
+        var dummy=Variant(new(1,5,0){Dummy=true});
+        Check.True(catalog.Roll(Run(source) with {Room=dummy.Start},402,dummy.Start.Monsters[0]).IsEmpty);
+        var scripted=Variant(new(1,5,0){AiScriptIndex=1});
+        Check.True(catalog.Roll(Run(source) with {Room=scripted.Start},402,scripted.Start.Monsters[0]).IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,
+            Equipment+"\n[disable random drop]\n",DefinitionHash));
+        // The marker inside an unrelated scoped declaration is not the native
+        // top-level exclusion and therefore remains an unsupported-detail
+        // candidate rather than silently changing the candidate set.
+        var scoped=Candidate(10,Equipment+"\n[example]\n[disable random drop]\n[/example]\n");
+        Check.Equal(1U,scoped.CreationWeight);
         return Task.CompletedTask;
     }
     private static Task InvalidSources()

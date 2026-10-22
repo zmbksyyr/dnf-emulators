@@ -185,6 +185,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         int minimum=Scalar(script,"minimum level");
         if(id==0 || grade is <1 or >255 || minimum is <1 or >255 || rarity is <0 or >7 || weight<0 || !HashValid(definitionHash))
             throw new InvalidDataException("Equipment drop metadata is invalid");
+        // The native reward builder excludes a top-level [disable random drop]
+        // definition from the ordinary candidate list.  It is a qualification
+        // exclusion, rather than an unsupported item detail whose creation
+        // weight should be retained for a later failed selection.
+        RejectDisabledRandomDrop(script);
         LocalItemTemplate? template;
         try
         {
@@ -212,6 +217,49 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         catch(InvalidDataException){template=null;}
         return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template,false);
+    }
+
+    private static void RejectDisabledRandomDrop(string script)
+    {
+        var tags=new List<(string Name,int Start,int End)>();
+        for(int at=0;at<script.Length;at++)
+        {
+            if(script[at]=='`')
+            {
+                int close=script.IndexOf('`',at+1);
+                if(close<0)throw new InvalidDataException("Equipment definition contains an unterminated quoted value");
+                at=close;continue;
+            }
+            if(script[at]!='[')continue;
+            int end=script.IndexOf(']',at+1);
+            if(end<0 || end-at>130)throw new InvalidDataException("Equipment definition tag exceeds its grammar budget");
+            string name=script[(at+1)..end].Trim();
+            if(name.Length==0 || name.IndexOfAny(['[','`','\r','\n'])>=0)
+                throw new InvalidDataException("Equipment definition contains a malformed tag");
+            tags.Add((name,at,end+1));at=end;
+            if(tags.Count>4096)throw new InvalidDataException("Equipment definition exceeds its declaration budget");
+        }
+        var closes=tags.Where(tag=>tag.Name.StartsWith("/",StringComparison.Ordinal))
+            .Select(tag=>tag.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scopes=new Stack<string>();
+        for(int index=0;index<tags.Count;index++)
+        {
+            var tag=tags[index];
+            if(tag.Name.StartsWith("/",StringComparison.Ordinal))
+            {
+                if(scopes.Count>0 && scopes.Peek().Equals(tag.Name,StringComparison.OrdinalIgnoreCase))scopes.Pop();
+                continue;
+            }
+            if(scopes.Count==0 && tag.Name.Equals("disable random drop",StringComparison.OrdinalIgnoreCase))
+            {
+                int next=index+1<tags.Count?tags[index+1].Start:script.Length;
+                if(!string.IsNullOrWhiteSpace(script[tag.End..next]))
+                    throw new InvalidDataException("[disable random drop] must be a presence flag");
+                throw new InvalidDataException("Equipment is excluded from native ordinary random drops");
+            }
+            string close="/"+tag.Name;
+            if(closes.Contains(close))scopes.Push(close);
+        }
     }
 
     private static void RequireOrdinaryDrop(string script)
@@ -374,9 +422,13 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     {
         string body=LocalGameplayResourceText.Section(text,tag);
         string[] tokens=body.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
-        if(tokens.Length!=expected||tokens.Any(token=>!decimal.TryParse(token,System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.InvariantCulture,out decimal value)||value<=0))
+        // The native parser accepts integer and floating PVF numeric tokens,
+        // including an explicit zero multiplier; only negative/non-finite
+        // values are invalid.  Zero is meaningful for a disabled difficulty,
+        // party slot or monster type and must not make the whole snapshot fail.
+        if(tokens.Length!=expected||tokens.Any(token=>!decimal.TryParse(token,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out decimal value)||value<0))
             throw new InvalidDataException("PVF server drop bonus table is incomplete: "+tag);
-        return tokens.Select(token=>decimal.Parse(token,System.Globalization.CultureInfo.InvariantCulture)).ToImmutableArray();
+        return tokens.Select(token=>decimal.Parse(token,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture)).ToImmutableArray();
     }
     private static bool HasNativeGroundSections(string text)
         =>text.Contains("[drop prob count]",StringComparison.Ordinal)
@@ -404,6 +456,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(monster.Level,out var gold))
             throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
+        // Native Client100NormalRewardDefinition only prepares random rewards
+        // for hostile combat actors.  Local generated actors encode the same
+        // boundary as a blocking, non-dummy monster without a script index;
+        // cleanup, cinematic and friendly actors must never consume a drop roll.
+        if(!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null)return [];
         var random=new StableDraw(run.Seed,run.RunId,actor,monster,snapshot.Hash);
         if(snapshot.Native is {} native)
         {
