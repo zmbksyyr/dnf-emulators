@@ -132,9 +132,12 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    if(opcode==160)await GiftResult(open.Slot);
+                    if(opcode==160&&outcome.CargoStageGiftApplied)await Ack(LocalCommercePackets.CargoStageGiftOpened(open.Slot));
+                    else if(opcode==160)await GiftResult(open.Slot);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
-                    await GiftBags();break;
+                    await GiftBags();
+                    if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
+                    break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
