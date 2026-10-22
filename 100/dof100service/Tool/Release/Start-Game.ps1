@@ -200,7 +200,12 @@ function Wait-ReleaseReady([string]$PackageRoot, $Process, [string]$RunId, [int]
         if ($ready -and $ready.RunId -eq $RunId -and $ready.ProcessId -eq $Process.Id -and
             $ready.StartedUtcTicks -eq $Process.StartTime.ToUniversalTime().Ticks -and
             (Test-ReleasePath $ready.HostPath (Join-Path $PackageRoot 'Serve100.Host.dll')) -and
-            $ready.HostSha256 -eq $hostHash -and $ready.LocalEntry -and $ready.ChannelPort -eq 7001 -and $ready.GamePort -eq 10019) { return $ready }
+            $ready.HostSha256 -eq $hostHash -and $ready.LocalEntry -and $ready.ChannelPort -eq 7001 -and $ready.GamePort -eq 10019) {
+            if ($ready.NativePartyNotices -isnot [bool] -or !$ready.NativePartyNotices) {
+                throw '当前服务端未启用原生队伍通知；无法为配套启动器准备桥接配置。'
+            }
+            return $ready
+        }
         Start-Sleep -Milliseconds 200
     } while ([DateTime]::UtcNow -lt $deadline)
     throw '等待当前服务端就绪超时；未启动客户端，请查看 runtime/logs。'
@@ -229,7 +234,7 @@ function Invoke-ReleaseStart {
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') @{
             server=@{channelListen='127.0.0.1:7001';advertiseIp='127.0.0.1'}
             protocol=@{showBootstrapChannel=$true;gameOuterToken='de509f65e9ccaae621cb7278fc2b8e6c';gameUpperHeader='server16';gameUpperBodyCodec='plaintext';gameUpperClientBodyCodec='plaintext'}
-            client=@{directory=$client;initialGamePort=0;localGmCommands=$false}
+            client=@{directory=$client;initialGamePort=0;localGmCommands=$false;nativePartyNotices=$false}
         }
         $arguments = @('--client-dir',$client,'--delegate-launcher',$launcher,'--project',$bridge,'--server-verified')
         & $resource @arguments --check-only
@@ -257,6 +262,7 @@ function Invoke-ReleaseStart {
         }
         $bridgeConfig = Read-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json')
         $bridgeConfig.client.localGmCommands = ($ready.LocalGmCommands -eq $true)
+        $bridgeConfig.client.nativePartyNotices = $ready.NativePartyNotices
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') $bridgeConfig
         Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
         $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}

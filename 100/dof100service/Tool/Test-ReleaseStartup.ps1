@@ -75,6 +75,10 @@ public static class ReleaseFixture {
             if(File.Exists(Path.Combine(root,"fail-check")))return 7;
             if(!args.Contains("--check-only")) {
                 if(!File.Exists(Path.Combine(root,"runtime/next-ready.json")))return 8;
+                var instance=new JavaScriptSerializer().DeserializeObject(File.ReadAllText(Path.Combine(root,"runtime/client-launch/runtime/config/instance.json"))) as System.Collections.Generic.Dictionary<string,object>;
+                var client=instance["client"] as System.Collections.Generic.Dictionary<string,object>;
+                object native;
+                if(!client.TryGetValue("nativePartyNotices",out native)||!(native is bool)||!(bool)native)return 10;
                 File.AppendAllText(Path.Combine(root,"client-launched"),"launched\n");
             }
             return 0;
@@ -89,7 +93,7 @@ public static class ReleaseFixture {
         using(var p=Process.GetCurrentProcess())using(var sha=SHA256.Create()) {
             string host=Path.Combine(root,"Serve100.Host.dll");
             var row=new {RunId=run,ProcessId=p.Id,StartedUtcTicks=p.StartTime.ToUniversalTime().Ticks,HostPath=host,
-                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),ChannelPort=7001,GamePort=10019};
+                HostSha256=BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(host))).Replace("-",""),LocalEntry=true,LocalGmCommands=!File.Exists(Path.Combine(root,"gm-off")),NativePartyNotices=true,ChannelPort=7001,GamePort=10019};
             File.WriteAllText(Path.Combine(runtime,"next-ready.json"),new JavaScriptSerializer().Serialize(row));
         }
         DateTime deadline=DateTime.UtcNow.AddSeconds(90);
@@ -160,6 +164,20 @@ function Invoke-QuickTestPlugin {
     Assert ([IO.File]::Exists((Join-Path $testRoot 'client-launched'))) 'Client helper not invoked after readiness'
     Assert ([IO.File]::Exists((Join-Path $testRoot 'plugin-loaded'))) 'Plugin not dispatched after client startup'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $true) 'Authorized GM bridge was not enabled'
+    $native=(Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.nativePartyNotices
+    Assert ($native -is [bool] -and $native) 'Native party bridge must carry the verified boolean profile'
+    $readyPath=Join-Path $testRoot 'runtime/next-ready.json'
+    foreach($badProfile in @('missing','false','string')) {
+        $invalid=Read-ReleaseJson $readyPath
+        switch($badProfile) {
+            'missing' {$invalid.PSObject.Properties.Remove('NativePartyNotices')}
+            'false' {$invalid.NativePartyNotices=$false}
+            'string' {$invalid.NativePartyNotices='true'}
+        }
+        Save-ReleaseJson $readyPath $invalid
+        try {Must-Fail {Wait-ReleaseReady $testRoot $testServer $ready.RunId 5} ('Invalid native party profile accepted: '+$badProfile)}
+        finally {Save-ReleaseJson $readyPath $ready}
+    }
     $oldPid=$testServer.Id
     $foreignRoot=Join-Path $testRoot 'foreign'
     Assert ($null -eq (Get-ReleaseServer $ready $foreignRoot)) 'Foreign root accepted'
@@ -169,6 +187,7 @@ function Invoke-QuickTestPlugin {
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive
     Assert ($LASTEXITCODE -eq 0) 'Repeated orchestrated startup failed'
     Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.localGmCommands -eq $false) 'Disabled GM bridge was enabled'
+    Assert ((Read-ReleaseJson (Join-Path $testRoot 'runtime/client-launch/runtime/config/instance.json')).client.nativePartyNotices -eq $true) 'Restart lost the native party bridge'
     Assert ($testServer.HasExited) 'Previous server was not shut down before replacement'
     $testServer.Dispose();$testServer=$null
     $ready=Read-ReleaseJson (Join-Path $testRoot 'runtime/next-ready.json')

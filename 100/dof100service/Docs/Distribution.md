@@ -18,7 +18,7 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 
 分发时提供完整ZIP，不能只拿EXE；config/local.json和runtime不会从源码运行目录复制。当前本地发布工具仍先核对清单列出的四个运行输入，再随Data目录复制到发布输出，包含用户自行提供的Script.pvf；`IncludedInGit=false` 只限定Git跟踪，不改变本地程序包复制行为。按输出README使用“一键启动.bat”启动两端，或使用start-server.bat、stop-server.bat独立启停服务端。
 
-首次一键启动选择含 DNF.exe 的完整客户端目录，静态兼容检查通过后原子保存 config/client.local.json；路径失效重新选择，`-SelectClient` 主动更换，`-ClientDirectory` 显式指定，`-CheckOnly` 只检查和保存目录。正式启动先核对身份并关闭所选客户端目录的残留进程，正常关闭本包上次服务端及占用所需本地端口的已核对旧 Serve100 服务端，再探测端口可用性；未知占用不自动结束。等待新进程、启动时间、RunId、Host 路径/哈希和端口就绪匹配后才调用配套客户端工具。客户端 UAC 取消或启动失败保留服务端供重试。Release 不打开抓包窗口，服务端内建诊断日志继续记录。真实客户端界面与游戏流程由用户验收。
+首次一键启动选择含 DNF.exe 的完整客户端目录，静态兼容检查通过后原子保存 config/client.local.json；路径失效重新选择，`-SelectClient` 主动更换，`-ClientDirectory` 显式指定，`-CheckOnly` 只检查和保存目录。正式启动先核对身份并关闭所选客户端目录的残留进程，正常关闭本包上次服务端及占用所需本地端口的已核对旧 Serve100 服务端，再探测端口可用性；未知占用不自动结束。等待新进程、启动时间、RunId、Host 路径/哈希和端口就绪匹配后，要求就绪记录的 NativePartyNotices 为布尔 true，并将该实际值写入启动桥的 client.nativePartyNotices，再调用配套客户端工具。缺失、false 或非布尔值均在启动游戏前拒绝。客户端 UAC 取消或启动失败保留服务端供重试。Release 不打开抓包窗口，服务端内建诊断日志继续记录。真实客户端界面与游戏流程由用户验收。
 
 本地程序包与 `git archive` 源码ZIP的资源范围不同：后者不含PVF，运行或发布前按[Setup](Setup.md)自行提供并校验。此前四资源交接包属于历史范围，本次Git调整未更改那些包。
 
