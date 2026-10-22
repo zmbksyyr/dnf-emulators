@@ -42,6 +42,18 @@ public static class LocalDungeonPackets
     public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
+    public static (byte State,byte Kind) ReadSceneControl(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=2)throw new ProtocolException("Dungeon scene control must contain two bytes");
+        return(body[0],body[1]);
+    }
+    public static byte[] SceneControl(ushort actor,byte state)
+    {
+        if(state>1)throw new ProtocolException("Unsupported dungeon scene control state");
+        // AF044 N170/033D7DC0 reads actorU16, stateU8, kindU8. Kind0
+        // dispatches opposite scene-control branches for state0 and state1.
+        return [(byte)actor,(byte)(actor>>8),state,0];
+    }
     public static (byte X,byte Y,bool Layer) ReadMove(ReadOnlySpan<byte> body)
     {
         if(body.Length is not (64 or 100))throw new ProtocolException("Room movement must contain64 or100 bytes");

@@ -19,11 +19,13 @@ internal static class LocalDungeonFlow
                 ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
-            else throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
+            else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
             return new("LocalDungeonRejected",outcome.Reason);
         }
         switch(outcome.Result)
         {
+            case LocalDungeonStatus.SceneControl:
+                await Notice(170,LocalDungeonPackets.SceneControl(actor.Id,outcome.SceneControlState));break;
             case LocalDungeonStatus.SelectorAcknowledged:
                 await Reply(15,LocalEntryPackets.Ack());break;
             case LocalDungeonStatus.SelectorOpened:

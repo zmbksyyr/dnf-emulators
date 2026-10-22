@@ -128,12 +128,13 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
-public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed }
+public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl }
 public enum LocalDungeonRejection { None, FatigueUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
 {
     public LocalDungeonRejection Rejection { get; init; }
+    public byte SceneControlState { get; init; }
     public LocalAssetsSnapshot? Assets { get; init; }
     public LocalDungeonActorSpace? ActorSpace { get; init; }
     public LocalOculusState? Oculus { get; init; }
@@ -159,6 +160,7 @@ public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
 public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
 { public byte Difficulty { get; init; } }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
+public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
 public sealed record LocalDungeonMoveCommand(byte X,byte Y) : SessionCommand
 { public bool Layer { get; init; } public ushort Sequence { get; init; } }
 public static class LocalDungeonNavigation
@@ -228,7 +230,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
         var account=context.Snapshot.Get<LocalAccountSnapshot>();
         var run=context.Snapshot.Get<LocalDungeonState>() ?? LocalDungeonState.Empty;
         bool current=account is not null && run.Current(account);
-        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand;
+        bool dungeonCommand=command is LocalDungeonSelectCommand or LocalDungeonEnterCommand or LocalDungeonLoadedCommand or LocalDungeonMoveCommand or LocalDungeonSceneControlCommand;
         bool loading=current && run.Phase is LocalDungeonPhase.Loading or LocalDungeonPhase.Ready;
         if (!dungeonCommand && !(loading && command is LocalTownSyncCommand or LocalPositionCommand or LocalMotionCommand))
             return await entry.ExecuteAsync(command,context,token);
@@ -252,6 +254,13 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
             return Result(LocalDungeonStatus.Rejected,run,reason:"Awaiting the native town-position confirmation");
         switch(command)
         {
+            case LocalDungeonSceneControlCommand control:
+                if(!loading||run.Scene is null||run.Death is not null||control.State>1||control.Kind!=0)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"No current scene or unsupported scene control");
+                // Cosmetic synchronization only: repeat the notice without advancing
+                // loading, room clears, quest receipts or any persistent character data.
+                return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SceneControl,account,run)
+                    {SceneControlState=control.State});
             case LocalDungeonSelectCommand select:
                 if(loading)return Result(LocalDungeonStatus.Rejected,run,reason:"A run is already active");
                 int? gate=towns.DungeonGate(character.Town,character.Area);

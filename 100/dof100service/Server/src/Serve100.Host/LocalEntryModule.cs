@@ -20,7 +20,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
         foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,LocalEntryPackets.QuestAcceptOpcode,
-            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,
+            LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,191,
             LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
         foreach(ushort op in new ushort[]{11,9,17})
@@ -119,6 +119,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var dungeon=RequestParser.Enter(packet.Body);
                     command=new LocalDungeonEnterCommand(dungeon.Dungeon,LocalDungeonPackets.SupportedOptions(dungeon),dungeon.QuestHint){Difficulty=dungeon.Difficulty};break;
                 case 37: LocalDungeonPackets.ReadLoaded(packet.Body);command=new LocalDungeonLoadedCommand();break;
+                case 191: var control=LocalDungeonPackets.ReadSceneControl(packet.Body);command=new LocalDungeonSceneControlCommand(control.State,control.Kind);break;
                 case 45: var destination=LocalDungeonPackets.ReadMove(packet.Body);command=new LocalDungeonMoveCommand(destination.X,destination.Y){Layer=destination.Layer,Sequence=packet.Sequence};break;
                 case 8: LocalEntryPackets.ReadListRequest(packet.Body);command=new LocalListCommand();break;
                 case 679: LocalEntryPackets.ReadEmptyRosterProbeRequest(packet.Body);command=new LocalEmptyRosterProbeCommand();break;
