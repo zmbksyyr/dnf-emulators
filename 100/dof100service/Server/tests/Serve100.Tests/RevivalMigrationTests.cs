@@ -161,7 +161,7 @@ internal static partial class RevivalMigrationTests
         await using var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));
         using var entry=new LocalEntryModule(store,[1],()=>0);
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalRevivalModule.Routes(LocalAssetsModule.Routes(entry.Routes()),new LocalGameplayRulesTests.QuestCatalog(RecoveryQuest)),false),sink,NullLogger.Instance,
-            ()=>new GameSession(8,new FixtureExecutor(store)),new LocalDeathLifecycle(new FixtureLifecycle(store,quests:true)));
+            ()=>new GameSession(8,new FixtureExecutor(store)),new LocalDeathLifecycle(new FixtureLifecycle(store,quests:true)),nativePartyNotices:true);
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         await LocalEntryTests.Send(socket,40,Convert.FromHexString("BB021C010000"),50);
@@ -188,7 +188,9 @@ internal static partial class RevivalMigrationTests
         await LocalEntryTests.Send(socket,19,move,56);
         Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,1,19,56)).Body[0]);
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("BB021C01056400"),54);
-        foreach(ushort opcode in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,14,97,19})
+        await LocalEntryTests.ReadExpected(socket,0,2,54);await LocalEntryTests.ReadExpected(socket,0,2,54);
+        Check.Bytes(Convert.FromHexString("01000F270100000000030000"),(await LocalEntryTests.ReadExpected(socket,0,9,54)).Body);
+        foreach(ushort opcode in new ushort[]{13,14,53,13,2,13,13,105,14,14,14,97,19})
             await LocalEntryTests.ReadExpected(socket,0,opcode,54);
         Check.Bytes([1,0,0,0,100,0,1,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,561,54)).Body);
         Check.Bytes([6,0,0,0,8,21,16,1,32,100],(await LocalEntryTests.ReadExpected(socket,0,21,54)).Body);
@@ -212,7 +214,7 @@ internal static partial class RevivalMigrationTests
         await using var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));
         using var entry=new LocalEntryModule(store,[1],()=>0);
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalRevivalModule.Routes(LocalAssetsModule.Routes(entry.Routes())),false),sink,NullLogger.Instance,
-            ()=>new GameSession(8,new FixtureExecutor(store)),new LocalDeathLifecycle(new FixtureLifecycle(store,0)));
+            ()=>new GameSession(8,new FixtureExecutor(store)),new LocalDeathLifecycle(new FixtureLifecycle(store,0)),nativePartyNotices:true);
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         // The rejected alive revive is a processed-request barrier for lifecycle seeding.
@@ -236,7 +238,9 @@ internal static partial class RevivalMigrationTests
         await LocalEntryTests.Send(socket,19,move,62);
         Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,1,19,62)).Body[0]);Check.Equal(before,Facts());
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("BB021C01056400"),63);
-        foreach(ushort opcode in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,14,97,19,120})
+        await LocalEntryTests.ReadExpected(socket,0,2,63);await LocalEntryTests.ReadExpected(socket,0,2,63);
+        Check.Bytes(Convert.FromHexString("01000F270100000000030000"),(await LocalEntryTests.ReadExpected(socket,0,9,63)).Body);
+        foreach(ushort opcode in new ushort[]{13,14,53,13,2,13,13,105,14,14,14,97,19,120})
             await LocalEntryTests.ReadExpected(socket,0,opcode,63);
         await LocalEntryTests.Send(socket,19,move,64);
         Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,19,64)).Body[0]);

@@ -272,7 +272,7 @@ internal static class OculusRetreatTests
     private static async Task NativeContinuation()
     {
         var time=new ManualClock();await using var f=await OculusPartyTests.Fixture.Create(network:true,admission:true,
-            monotonicClock:time,sceneRooms:true,delegatedCombat:true);var socket=await f.Open();var client=new Client(socket);
+            monotonicClock:time,sceneRooms:true,delegatedCombat:true,nativePartyNotices:true);var socket=await f.Open();var client=new Client(socket);
         await NativeReady(f,socket,client);var admission=Run(f);time.Timestamp+=600000;
         foreach(uint code in new uint[]{71,70})
         {
@@ -292,6 +292,7 @@ internal static class OculusRetreatTests
         BinaryPrimitives.WriteUInt16LittleEndian(confirmation.AsSpan(2),checked((ushort)old.ActorKey));
         var obsolete=await client.Request(117,confirmation);Check.Equal(1,obsolete.Count);Check.Bytes([0,0],Only(obsolete,0,115).Body);
         var restored=await client.Request(35,LocalEntryTests.Position(700,260));Check.True(restored.Any(frame=>frame.Opcode==120));
+        Check.True(restored.All(frame=>frame.Opcode!=9)); // The real Oculus party survives retreat.
         Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
         var without=await client.Request(16,Enter25);Check.Equal(1,without.Count);Check.Bytes([0,4,0,0],without[0].Body);
         var selected=await client.Request(15,Convert.FromHexString("8585D7170000"));Check.Equal(1,selected.Count);Check.Bytes([1],selected[0].Body);
