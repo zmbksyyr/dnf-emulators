@@ -123,7 +123,7 @@ internal static partial class CommerceTests
                 string path="stackable/disguise-"+id+".stk";texts[path]=definition;
                 ((Dictionary<long,string>)indices["stackable"])[id]=path;
             }
-            texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
+            texts["etc/(r)cerashop.etc"]+="[coin]\n100000 1 10 0 0 880 `10` 0 0 100001 1 30 0 0 2480 `30` 0 0 100004 1 1 0 0 100 `countdown` 0 0\n[/coin]\n[discount list]\n100001 2640\n[/discount list]\n[creature]\n105016 63022 1 0 0 19800 `1` 0 0\n[/creature]\n";
             texts["stackable/coin.stk"]="[stackable type]\n`[etc]` 0\n[attach type]\n`[trade delete]`\n[usable job]\n`[all]`\n";
             ((Dictionary<long,string>)indices["stackable"])[1]="stackable/coin.stk";
             texts["equipment/egg.equ"]="[equipment type]\n`[creature]` 0\n[sub type]\n1\n[attach type]\n`[sealing trade]`\n[minimum level]\n1\n[usable job]\n`[all]`\n";

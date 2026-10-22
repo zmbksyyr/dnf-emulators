@@ -14,7 +14,7 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class RevivalMigrationTests
+internal static partial class RevivalMigrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -24,6 +24,8 @@ internal static class RevivalMigrationTests
         yield return("Revival full-health manual TCP return keeps durable revision and awaits real town confirmation",AliveReturn);
         yield return("Revival real SQLite death coin rollback replay and replacement owner retain facts",Storage);
         yield return("Revival real TCP exact death revive replay and idle production clock return",Tcp);
+        yield return("Revival countdown coin SQLite purchase rollback replay scene and balance gates",CountdownCoinStorage);
+        yield return("Revival countdown coin real TCP captured purchase wallet then revive",CountdownCoinTcp);
     }
     private static Task Wire()
     {
@@ -46,7 +48,7 @@ internal static class RevivalMigrationTests
         return Task.CompletedTask;
     }
     private static readonly LocalQuestDefinition RecoveryQuest=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc);
-    private sealed record Seed(byte? State=null,bool Quests=false) : SessionCommand;
+    private sealed record Seed(byte? State=null,bool Quests=false,long Coin=10,long Cera=0,Guid? RunId=null) : SessionCommand;
     private sealed class Templates : ILocalCharacterTemplates
     {
         public LocalCharacterTemplate? Get(byte job)
@@ -56,12 +58,13 @@ internal static class RevivalMigrationTests
             stats["hp_max"]=200;stats["mp_max"]=90;return new(job,new(stats.ToImmutable()),new string('A',64));
         }
     }
-    private sealed class FixtureExecutor(SqliteStateStore store,Func<long>? clock=null) : ICommandExecutor
+    private sealed class FixtureExecutor(SqliteStateStore store,Func<long>? clock=null,ILocalCommerceCatalog? commerce=null,TimeProvider? timeProvider=null) : ICommandExecutor
     {
         private readonly ICommandExecutor _inner=new LocalRevivalExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new Templates())),clock);
         public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         {
-            if(command is not Seed seed)return await _inner.ExecuteAsync(command,context,token);
+            if(command is not Seed seed)return commerce is null?await _inner.ExecuteAsync(command,context,token)
+                :await new LocalCommerceExecutor(store,commerce,new CoinTemplates(),_inner,timeProvider:timeProvider).ExecuteAsync(command,context,token);
             var account=context.Snapshot.Get<LocalAccountSnapshot>()!;
             var assets=await store.ReadAssetsAsync(account,token);
             var profile=LocalGameplayProfile.Empty with {Initialized=true,Progression=LocalProgressionState.Empty with {Hp=200,Mp=90}};
@@ -71,10 +74,10 @@ internal static class RevivalMigrationTests
             var next=account.Selected! with {Gameplay=profile,State=seed.State??account.Selected.State};
             var weapon=new LocalItemTemplate(100,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64)){WornSlotIsNative=true,WeaponQualification=LocalWeaponQualification.None};
             // Seed this revival fixture's exact starting wallet, independently of creation policy.
-            var changed=LocalAssetMutations.PlanChange(account,assets,[],[new(weapon,1,new(1234567,45))],new(Coin:10-assets.Coin));
+            var changed=LocalAssetMutations.PlanChange(account,assets,[],[new(weapon,1,new(1234567,45))],new(Coin:seed.Coin-assets.Coin,Cera:seed.Cera-assets.Cera));
             var write=await store.PrepareGameplayChangeAsync(account,assets,next,changed,token);
             var room=new LocalDungeonRoom(0,1,58548,[]);
-            var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,next.Id,LocalDungeonPhase.Ready,2,[3],new(3,1,0,0,1,room),7){RunId=Guid.Parse("12345678-1234-1234-1234-123456789abc"),Room=room};
+            var run=new LocalDungeonState(account.OwnerGuid,account.Epoch,next.Id,LocalDungeonPhase.Ready,2,[3],new(3,1,0,0,1,room),7){RunId=seed.RunId??Guid.Parse("12345678-1234-1234-1234-123456789abc"),Room=room,InitializedRooms=ImmutableHashSet.Create((room.X,room.Y))};
             return new("Fixture",Prepared:new SeedWrite(write,run));
         }
     }

@@ -79,10 +79,16 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
         bool oculusScene=LocalOculusCommerceRules.IsDungeon(run)||context.Snapshot.Get<LocalChannelState>()?.Kind==LocalChannelKind.Oculus;
         bool town=!oculusScene&&LocalAssetsRules.CanMove(account,run,recovery);
+        bool deathCoin=commerce is LocalCashBuyCommand && run is not null && LocalRevivalRules.Active(account,run)
+            && run.Death is not null && !LocalRevivalRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency)
+            && recovery?.Current(account)!=true && account.Selected!.Gameplay.Initialized && account.Selected.Gameplay.Progression.Hp==0
+            && context.Snapshot.Get<LocalDungeonSettlementState>()?.Current(account,run)!=true
+            && run.Room is {} deathRoom && run.InitializedRooms.Contains((deathRoom.X,deathRoom.Y))
+            && LocalDungeonNavigation.OrderedRooms(run.Definition!).Contains(deathRoom);
         try
         {
-            var dungeonRoom=town||oculusScene?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
-            if(!town && ((!oculusScene&&dungeonRoom is null)
+            var dungeonRoom=town||oculusScene||deathCoin?null:LocalDungeonCommerceRules.CurrentRoom(account,run,recovery);
+            if(!town && !deathCoin && ((!oculusScene&&dungeonRoom is null)
                 ||commerce is not (LocalNpcBuyCommand or LocalSellCommand)&&!(oculusScene&&commerce is LocalEquipmentRepairCommand)))
                 return Failure(LocalCommerceStatus.Rejected,"Commerce requires a ready town or qualified dungeon merchant",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);
             if(!oculusScene&&commerce is LocalEquipmentRepairCommand && (run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle
@@ -92,7 +98,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             {LocalEquipmentRepairRules.RequireRequest(repairInput);if(!oculusScene)catalog.RequireRepair(account.Selected!,repairInput.Npc);}
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);
             ILocalCommerceCatalog repairCatalog=catalog;
-            if(oculusScene)
+            if(oculusScene&&!deathCoin)
             {
                 dungeonRoom=LocalOculusCommerceRules.RequireRoom(account,before,context.Snapshot.Get<LocalChannelState>(),
                     context.Snapshot.Get<LocalOculusState>(),run,recovery,
@@ -111,7 +117,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     throw new InvalidDataException("Oculus merchant differs from this admitted mode's NPC resource");
                 catalog.RequireDungeonShop(account.Selected!,run!.Definition!,dungeonRoom,npc,shop);
             }
-            string scene=dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
+            string scene=deathCoin?$"death-coin:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.DeathCycle}"
+                :dungeonRoom is null?$"town:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}"
                 :$"dungeon:{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{run!.RunId:N}:{run.Definition!.Id}:{run.Definition.MazeIndex}:{dungeonRoom.X}:{dungeonRoom.Y}:{dungeonRoom.MapId}:{run.Definition.ResourceHash}";
             // Default ImmutableArray cannot be serialized. Reject malformed public commands before freezing their request.
             if(commerce is LocalCashPackageOpenCommand boxInput && (boxInput.Selections.IsDefault || boxInput.Selections.Length>255 || boxInput.Selections.Any(s=>s is null)
@@ -128,6 +135,10 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     || !cashInput.Selections.IsEmpty && (cashInput.Selections.Length!=cashInput.Commodities.Length
                         || cashInput.Selections.Where((row,i)=>row is null || row.Commodity!=cashInput.Commodities[i] || row.AvatarFlag>1).Any())))
                 throw new InvalidDataException("Commerce batch is unavailable");
+            // Native death-dialog C64 buys the single countdown coin, not a general dungeon shopping cart.
+            if(deathCoin && commerce is LocalCashBuyCommand deathCash && (deathCash.Lines.Length!=1
+                || deathCash.Lines[0] is not {Commodity:100004,Ordinary:true,CouponTemplate:0,CouponSlot:0}))
+                throw new InvalidDataException("Death purchase requires the single countdown revival coin");
             string request=commerce is LocalSystemMailCommand or LocalMailReadCommand?string.Empty:JsonSerializer.Serialize(commerce,commerce.GetType());
             if(commerce is not (LocalSystemMailCommand or LocalMailReadCommand) && context.Snapshot.Get<LocalCommerceReplay>() is {} replay
                 && replay.Scene==scene && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
@@ -258,6 +269,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     var cashLines=cash.Lines;
                     var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
                     var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+                    if(deathCoin && cashOffers[0] is not {RevivalCoins:true,TemplateId:1,Count:1})
+                        throw new InvalidDataException("Countdown product is not a single revival coin");
                     if(cashOffers.Where((offer,i)=>offer.Commodity!=ordinaryLines[i].Commodity || offer.Count==0
                         ||!offer.NativeFreePointOnly&&(offer.Cera==0&&offer.Gold==0||offer.Cera!=0&&offer.Gold!=0)).Any())
                         throw new InvalidDataException("Cash catalog offer differs from requested cart identity or quantity");
