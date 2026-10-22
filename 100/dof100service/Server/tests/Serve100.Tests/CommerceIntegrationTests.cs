@@ -309,7 +309,7 @@ internal static partial class CommerceIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last(s=>s.Snapshot.Get<LocalAccountSnapshot>() is not null).Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false)
+        public static async Task<Fixture> Create(string folder,ILocalQuestCatalog? quests=null,ILocalPlayerMailPolicy? mailPolicy=null,bool townMail=false,ILocalCommerceCatalog? commerce=null,ILocalCashAvatarCatalog? avatars=null,ILocalItemTemplates? items=null,ILocalPotionCatalog? potions=null,ILocalFateCatalog? fate=null,ILocalEquipmentCraftCatalog? craft=null,ILocalExperienceItemCatalog? experienceCatalog=null,bool cashPolicies=false,bool acquisitionProjection=false,LevelTicketTests.Catalog? levelTickets=null)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"commerce.db"),mailPolicy);await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
@@ -318,6 +318,7 @@ internal static partial class CommerceIntegrationTests
             if(quests is not null)routes=LocalSkillsModule.Routes(new LocalQuestsModule(quests,LocalAssetsModule.ProjectGameplayAsync).Routes(routes));
             routes=routes.Concat(LocalCommerceModule.Routes()).Concat(potions is null&&experienceCatalog is null?[]:LocalPotionModule.Routes()).Concat(LocalPlayerMailModule.Routes());
             if(experienceCatalog is not null)routes=new LocalExperienceItemModule(experienceCatalog,quests??new LocalGameplayRulesTests.QuestCatalog()).Routes(routes);
+            if(levelTickets is not null)routes=routes.Concat(new LocalLevelTicketModule(quests??new LocalGameplayRulesTests.QuestCatalog()).Routes());
             if(craft is not null)routes=routes.Concat(LocalEquipmentCraftModule.Routes());
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
             routes=LocalFateBoxModule.Routes(routes);
@@ -337,6 +338,9 @@ internal static partial class CommerceIntegrationTests
                     if(craft is not null)executor=new LocalEquipmentCraftExecutor(store,craft,items??new Items(),executor);
                     if(potions is not null||experienceCatalog is not null)executor=new LocalPotionExecutor(store,potions??new LocalPvfPotionCatalog(),executor,()=>1_000_000);
                     if(experienceCatalog is not null)executor=new LocalExperienceItemExecutor(store,experienceCatalog,
+                        new ExperienceItemProtocolTests.Progression(),new ExperienceItemProtocolTests.Skills(),
+                        new ExperienceItemProtocolTests.Towns(),executor,()=>1_000_000);
+                    if(levelTickets is not null)executor=new LocalLevelTicketExecutor(store,levelTickets,levelTickets,
                         new ExperienceItemProtocolTests.Progression(),new ExperienceItemProtocolTests.Skills(),
                         new ExperienceItemProtocolTests.Towns(),executor,()=>1_000_000);
                     if(mailPolicy is not null)executor=new LocalPlayerMailExecutor(store,mailPolicy,executor);

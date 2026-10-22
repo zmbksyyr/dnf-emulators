@@ -24,6 +24,7 @@
 | POTION-TELEPORT | 490701707瞬间移动药剂的目标资格、一次扣源、落点及10秒冷却共同提交 | [药剂](Modules/Potions.md#瞬间移动药剂) | 独立237字节、真实SQLite回滚/重读、TCP包序与重放 | NOT_OBSERVED；菜单、加载与实际落点由用户验收 |
 | APC-ITEM-28 | 8008活动人偶的C44使用准入、一次扣源和15分钟组100冷却，原生5409召唤及已授权APC参与的死亡确认 | LocalPotion；[范围与原生分析边界](Modules/Potions.md#28号活动人偶) | 实际PVF、场景拒绝、SQLite回滚/重连、授权到期与重放；真实TCP覆盖44→39→38/37及未知提交 | NOT_OBSERVED；原生内部生成分支受保护，实际出现、辅助战斗、换房与到期由用户验收 |
 | DIRECT-EXP-ITEM | 普通固定、百分比及等级表经验道具，同族111个登记模板 | LocalExperienceItem；[范围](Modules/ExperienceItems.md) | 原生44消费者、三公式、全111资源、真实SQLite回滚/重连、TCP包序与重放 | NOT_OBSERVED；城镇/副本经验条、跨级成长与快捷使用由用户验收 |
+| LEVEL-TICKET | 按PVF类型与属性识别的普通升一级券 | LocalLevelTicket；[范围](Modules/LevelTickets.md) | 原生410及完整经验/SP/TP增量回复、扣券/成长/普通外传/冷却共同事务；未知和特殊效果仍拒绝 | NOT_OBSERVED；游戏内升级、数量、外传和重登由用户验收 |
 | FATIGUE-ITEM | 有限来源疲劳恢复及按角色/模板的每日使用次数，含魔界100点秘药10164964 | LocalFatigueItem；[范围与计数显示边界](Modules/FatigueItems.md) | 实际PVF、原生507真实TCP、156边界、SQLite共同扣源/恢复/计数、回滚及重连 | NOT_OBSERVED；100点恢复、道具扣除及游戏内提示由用户验收；未接N528全量次数初始化 |
 | NPC-EQUIPMENT-REPAIR | 普通NPC单件/全部修理、基础PVF费用、金币与耐久共同保存 | LocalEquipmentRepair/LocalCommerce；[范围](Modules/Equipment.md#npc装备修理) | 独立23字节、单精度费用、目录资格、SQLite原子扣费/回滚/恢复和真实TCP；已知改造字段仅准入已核对全1倍率，不含契约/快捷或耐久消耗 | 单件护肩修理已由用户验收：扣87金币、恢复48/48、重新选角保留；全部修理及其他入口UI_PENDING |
 | EQUIPMENT-CRAFT | 标准强化、增幅、普通武器锻造和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含升级券/保护券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；强化、锻造、附魔及其余UI项目仍为UI_PENDING，锻造按用户要求暂缓 |

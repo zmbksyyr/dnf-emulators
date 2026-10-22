@@ -21,6 +21,7 @@ public static class LocalPvfGiftItemTemplates
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
         bool questTicket=!equipment&&LocalQuestTicketResources.IsTicket(definition);
+        bool levelTicket=!equipment&&LocalLevelTicketResources.CanAcquire(script);
         bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         bool reinforcementTicket=!equipment&&script.Section("stackable type")=="`[etc]` 1"
             &&(script.Fields.Any(f=>f.Name=="equipment reinforcement ticket")||script.Fields.Any(f=>f.Name=="equipment amplify reinforcement ticket"));
@@ -128,7 +129,7 @@ public static class LocalPvfGiftItemTemplates
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
                 && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
-                && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
+                && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)

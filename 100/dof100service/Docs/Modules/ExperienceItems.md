@@ -56,7 +56,7 @@ ACK44必须在完整背包13之前，使客户端仍能找到旧来源。当前�
 
 标签静态map的literal必须对应其**前面的ready快捷分支**；三类直接EXP状态1/2/5与etc的kind0B均已逐项核对跳转目标及写值字节。
 
-`[jumping lv]`action193属于既有[直升胶囊](Commerce.md#赛丽亚dpl商品与直升100胶囊)的507合同；`[level up ticket]`action39、无action的`levelUpByTable`状态6、`expPercentUp`经验倍率状态、动态CrackOfDimension及宠物/荣誉/公会/通行证经验仍分别处理。已证计算公式不能代替尚未闭合的发送和成功消费者。
+`[jumping lv]`action193属于既有[直升胶囊](Commerce.md#赛丽亚dpl商品与直升100胶囊)的507合同；`[level up ticket]`action39走独立的[升级券410入口](LevelTickets.md)。无action的`levelUpByTable`状态6、`expPercentUp`经验倍率状态、动态CrackOfDimension及宠物/荣誉/公会/通行证经验仍分别处理。已证计算公式不能代替尚未闭合的发送和成功消费者。
 
 ## 验证
 

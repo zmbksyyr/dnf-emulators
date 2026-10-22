@@ -66,7 +66,7 @@ public static class LocalQuestTicketRules
             ||character.Gameplay.Progression.GrowType>>4>3||(character.Gameplay.Progression.GrowType&15)>5)
             throw new InvalidDataException("Quest ticket requires an initialized valid character");
         if(ticket.UnsupportedReason is {} unsupported)throw new InvalidDataException(unsupported);
-        if(definitions.IsDefaultOrEmpty||definitions.Length>=30000||definitions.Any(q=>q is null||q.Id is 0 or >=30000)
+        if(definitions.IsDefault||definitions.IsEmpty&&ticket.Kind!=LocalQuestTicketKind.LevelUp||definitions.Length>=30000||definitions.Any(q=>q is null||q.Id is 0 or >=30000)
             ||definitions.Select(q=>q.Id).Distinct().Count()!=definitions.Length)
             throw new InvalidDataException("Quest ticket catalog is unavailable or invalid");
         if(character.Level<ticket.MinimumLevel||character.Level>ticket.MaximumLevel
@@ -114,7 +114,7 @@ public static class LocalQuestTicketRules
             LocalQuestTicketKind.AnyQuest=>explicitIds.Contains(q.Id),
             LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening
                 =>q.AdvancementChain==stage+1||q.AwakeningAward?.Stage==stage,
-            LocalQuestTicketKind.Quest=>q.Grade=="side",
+            LocalQuestTicketKind.Quest or LocalQuestTicketKind.LevelUp=>q.Grade=="side",
             LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side=>q.Grade is "side" or "achievement",
             LocalQuestTicketKind.All=>q.Grade is "" or "normal" or "epic" or "side" or "achievement" or "common unique",
             LocalQuestTicketKind.Epic=>q.Grade=="epic"&&q.MinimumLevel<=epicCap,
@@ -131,7 +131,7 @@ public static class LocalQuestTicketRules
             if(selectedIds.Add(childId)&&catalog.TryGetValue(childId,out var child))
                 foreach(ushort id in child.Children)children.Enqueue(id);
         }
-        bool ignoresExternalPrerequisites=ticket.Kind is LocalQuestTicketKind.AnyQuest or LocalQuestTicketKind.Quest
+        bool ignoresExternalPrerequisites=ticket.Kind is LocalQuestTicketKind.AnyQuest or LocalQuestTicketKind.Quest or LocalQuestTicketKind.LevelUp
             or LocalQuestTicketKind.FirstAwakening or LocalQuestTicketKind.SecondAwakening or LocalQuestTicketKind.ThirdAwakening;
         var current=character;var completed=new List<ushort>();long gold=0;
         var titles=new Dictionary<uint,uint>();
@@ -160,6 +160,10 @@ public static class LocalQuestTicketRules
                 ||!q.Targets.IsEmpty&&!q.Targets.Any(t=>t.Matches(c))||q.NonTargets.Any(t=>t.Matches(c)))
                 return "Quest ticket target character qualification does not match";
             if(q.UnsupportedReason is {} issue)return issue;
+            if(ticket.Kind==LocalQuestTicketKind.LevelUp&&(q.Grade!="side"||q.AdvancementChain!=0||q.AwakeningAward is not null
+                ||!q.SkillEffects.IsEmpty||q.EquipmentSlotQuest||q.RewardType is not ("" or "item")
+                ||!q.CascadeClear.IsEmpty))
+                return "Level tickets only clear ordinary side quests without functional advancement rewards";
             if((ticket.Kind is LocalQuestTicketKind.Achievement or LocalQuestTicketKind.Side)
                 &&(q.AdvancementChain!=0||q.AwakeningAward is not null||!q.SkillEffects.IsEmpty||q.RewardType=="slot expansion"))
                 return "Title-only quest tickets cannot award awakening, skills or equipment slots";
@@ -260,7 +264,7 @@ public static class LocalQuestTicketRules
                 current=next;changed=true;
             }
         }while(changed);
-        if(completed.Count==0)throw new InvalidDataException("Quest ticket has no eligible unfinished target");
+        if(completed.Count==0&&ticket.Kind!=LocalQuestTicketKind.LevelUp)throw new InvalidDataException("Quest ticket has no eligible unfinished target");
         if(stage!=0&&current.Gameplay.Progression.GrowType>>4!=stage)
             throw new InvalidDataException("Awakening ticket cannot complete the required stage from the matched quest resources");
         // Explicit resources reject unsupported matching targets even when a

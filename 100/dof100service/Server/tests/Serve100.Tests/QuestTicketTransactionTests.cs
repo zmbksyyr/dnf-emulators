@@ -8,7 +8,7 @@ namespace Serve100.Tests;
 internal static class QuestTicketTransactionTests
 {
     private const uint TicketId=990001,TitleId=990002,OrdinaryRewardId=990003;
-    private const ushort QuestId=100,Slot=65;
+    private const ushort QuestId=100;
     private static readonly string Hash=new('A',64);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -68,9 +68,10 @@ internal static class QuestTicketTransactionTests
         public required LocalQuestTicketDefinition Ticket;
         public required LocalQuestTicketQuestDefinition Quest;
         public required FaultStore Faults;
+        public required ushort SourceSlot;
         public LocalQuestTicketReplay? Replay;
         public long Now=1_000_000;
-        public LocalQuestTicketCommand Request=>new(Slot,0,0,Ticket.NativeAction,0,0,321);
+        public LocalQuestTicketCommand Request=>new(SourceSlot,0,0,Ticket.NativeAction,0,0,321);
         public ICommandExecutor Executor=>new LocalQuestTicketExecutor(Faults,id=>id==Ticket.TemplateId?Ticket:null,
             new Catalog([Quest]),new LocalGameplayRulesTests.SkillsCatalog(),new LocalGameplayRulesTests.ProgressionCatalog(),
             new Items(),new Towns(),F.Executor(),()=>Now);
@@ -95,7 +96,10 @@ internal static class QuestTicketTransactionTests
             return outcome;
         }
         public async Task Use(LocalQuestTicketStatus expected,LocalQuestTicketCommand? request=null)
-            =>Check.Equal(expected,((LocalQuestTicketOutcome)await Apply(request??Request)).Result);
+        {
+            var outcome=(LocalQuestTicketOutcome)await Apply(request??Request);
+            Check.True(expected==outcome.Result,$"Expected {expected}, got {outcome.Result}: {outcome.Reason}");
+        }
         public uint SourceCount=>LocalItemRules.All(F.Assets).Where(row=>row.Template.TemplateId==Ticket.TemplateId).Aggregate(0u,(sum,row)=>sum+row.Count);
         public async Task Unchanged(string facts,LocalAssetsSnapshot assets)
         {
@@ -125,7 +129,8 @@ internal static class QuestTicketTransactionTests
             using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
             {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
             uint action=kind switch {LocalQuestTicketKind.Quest=>77u,LocalQuestTicketKind.Achievement=>99u,_=>130u};
-            return new(){F=f,Quest=definition,Faults=new(f.Store),Ticket=new(itemId,kind,Hash,1,255,ushort.MaxValue,["village"],1000,
+            return new(){F=f,Quest=definition,Faults=new(f.Store),SourceSlot=LocalItemRules.All(f.Assets).Single(i=>i.Template.TemplateId==itemId).Slot,
+                Ticket=new(itemId,kind,Hash,1,255,ushort.MaxValue,["village"],1000,
                 upper?[6410,6411,6412,6413]:kind==LocalQuestTicketKind.AnyQuest?[QuestId]:[],false,action)};
         }
     }

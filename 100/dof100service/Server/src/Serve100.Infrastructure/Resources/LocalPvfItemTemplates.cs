@@ -8,7 +8,7 @@ namespace Serve100.Infrastructure.Resources;
 public readonly record struct LocalItemRequirementToken(byte Type,int Value,string? Text=null);
 
 /// <summary>Only ordinary typed instances with confirmed container/core semantics. Get never loads PVF.</summary>
-public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog, ILocalExperienceItemCatalog, ILocalFatigueItemCatalog
+public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSealCatalog, ILocalPotionCatalog, ILocalInventoryDiscardCatalog, ILocalExperienceItemCatalog, ILocalFatigueItemCatalog, ILocalLevelTicketCatalog
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
@@ -20,6 +20,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private readonly LocalPvfMagicSealCatalog _magicSeal;
     private readonly LocalPvfPotionCatalog _potions=new();
     private readonly LocalExperienceItemResources _experienceItems=new();
+    private readonly LocalLevelTicketResources _levelTickets=new();
     private readonly LocalFatigueItemResources _fatigueItems=new();
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
@@ -42,6 +43,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             {
                 _potions.Prepare(prepared,definition);
                 _experienceItems.Prepare(prepared,definition);
+                _levelTickets.Prepare(prepared,definition);
                 _fatigueItems.Prepare(prepared,definition);
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
@@ -52,6 +54,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     public LocalInventoryDiscardDefinition? GetDiscard(uint template)=>_discard.GetValueOrDefault(template);
     public LocalPotionDefinition? GetPotion(uint template)=>_potions.GetPotion(template);
     public LocalExperienceItemDefinition? GetExperienceItem(uint template)=>_experienceItems.GetExperienceItem(template);
+    public LocalLevelTicketDefinition? GetLevelTicket(uint template)=>_levelTickets.GetLevelTicket(template);
     public LocalFatigueItemDefinition? GetFatigueItem(uint template)=>_fatigueItems.GetFatigueItem(template);
     public void RegisterGiftTemplates(IEnumerable<LocalItemTemplate> templates)
     {
@@ -80,6 +83,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 string definition=_resources.Text(_resources.Resolve("stackable",template.TemplateId));
                 _potions.Prepare(template,definition);
                 _experienceItems.Prepare(template,definition);
+                _levelTickets.Prepare(template,definition);
                 _fatigueItems.Prepare(template,definition);
             }
         }
