@@ -20,6 +20,20 @@ public static class LocalDungeonScriptTerminal
     public static string SourceVersion(LocalScriptTerminalProof proof)=>proof.Cinematic is not null?LocalDungeonCinematicDestroy.Version
         :proof.QuestId==3213?AganzoVersion:Version;
     private static readonly uint[] Prerequisites=[25437,5449,10456];
+    // Both resource scenes declare the same logical terminal at monster index0.
+    // Reproject its existing identity; it must retain one receipt across scenes.
+    public static bool SharedAwakeningLayer(LocalDungeonDefinition? definition,LocalDungeonRoom room)
+        =>definition is {Id:100000194,MazeIndex:0}&&definition.QuestConnections.SetEquals([6422])
+            &&room is {MapId:100000355,X:1,Y:0}&&room.MapAliases.SetEquals([100000442])
+            &&room.Monsters.Length>0&&room.Monsters[0] is {Code:107009972,Level:100,Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null}
+            &&room.CinematicLayer is {MapId:100000442,X:1,Y:0} layer&&layer.Companions.IsEmpty
+            &&layer.Monsters.SequenceEqual(room.Monsters.Take(1));
+    public static bool AwakeningLayerLoaded(LocalDungeonState run)=>run.InCinematicLayer&&run.Room is {} room
+        &&SharedAwakeningLayer(run.Definition,room)&&run.InitializedLayers.Contains((room.X,room.Y));
+    public static bool AwakeningBattleEnded(LocalDungeonState run,LocalDungeonRoom room)
+        =>room.Monsters.Length==4&&room.Monsters.Skip(1).Select(m=>m.Code).SequenceEqual(Prerequisites)
+            &&Enumerable.Range(0,3).All(i=>room.Monsters[i+1].AiScriptIndex==(byte)i
+                &&run.DeadActors.Contains(checked((ushort)(LocalDungeonNavigation.ActorBase(run)+i+1))));
     public static bool IsTarget(LocalDungeonState run,LocalDungeonRoom room,LocalDungeonMonster monster)
         =>monster.Code==107009972&&run.Definition?.Id is 100000325 or 100000194
             ||monster.Code==107000909&&run.Definition?.Id==9
@@ -76,6 +90,9 @@ public static class LocalDungeonScriptTerminal
         Quest(quest,binding.Quest,binding.Target,definition.Id,quest.Hash);
         var actors=ImmutableArray.CreateBuilder<ushort>(binding.Quest==6422?3:0);
         if(binding.Quest==6422)
+        {
+            if(room.CinematicLayer is not null&&!AwakeningLayerLoaded(run))
+                throw new InvalidDataException("Awakening terminal requires its loaded layer scene");
             for(int i=0;i<Prerequisites.Length;i++)
             {
                 var matches=room.Monsters.Select((m,index)=>(m,index)).Where(row=>row.m.Code==Prerequisites[i]&&row.m.AiScriptIndex==(byte)i).ToArray();
@@ -89,6 +106,7 @@ public static class LocalDungeonScriptTerminal
                     LocalDungeonCombatRules.RoomMaps(room),definition.ResourceHash,long.MaxValue);
                 actors.Add(dependency);
             }
+        }
         return new(binding.Quest,quest.Hash,actors.MoveToImmutable());
     }
     public static void ValidateHistorical(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result,

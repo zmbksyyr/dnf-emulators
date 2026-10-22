@@ -178,7 +178,8 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty||layer.Companions.Any(c=>c.CreditsPlayerKills))))
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)
+                ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
@@ -216,7 +217,8 @@ public static class LocalDungeonNavigation
         throw new InvalidDataException("Room actor range is unavailable");
     }
     public static ushort SceneActorBase(LocalDungeonState run)=>checked((ushort)(ActorBase(run)
-        +(run.InCinematicLayer?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
+        +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,run.Room??run.Definition!.Start)
+            ?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
 }
 
 /// <summary>Transient run owned by the existing serial session. Town is the durable reconnect point;
@@ -356,6 +358,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         ||run.LastLayerSequence==move.Sequence||!run.InitializedRooms.Contains((room.X,room.Y))
                         ||!run.InCinematicLayer&&run.InitializedLayers.Contains((room.X,room.Y)))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"No new qualified cinematic layer transition");
+                    if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
+                        &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
                     return Result(LocalDungeonStatus.RoomStarted,run with {InCinematicLayer=!run.InCinematicLayer,
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,Phase=LocalDungeonPhase.Loading},true);
                 }

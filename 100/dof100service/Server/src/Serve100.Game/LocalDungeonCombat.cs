@@ -371,7 +371,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         else report=(LocalDungeonDeathCommand)command;
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
-            ||run.InCinematicLayer||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
@@ -380,10 +380,12 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
             &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
             return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
-        if(room.PassiveObjectCodes.Contains(report.ActorKey))
+        if(!run.InCinematicLayer&&room.PassiveObjectCodes.Contains(report.ActorKey))
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
+        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared awakening terminal belongs to this layer");
         if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
         {
             // Administrative temporary actors never generate monster loot, EXP,

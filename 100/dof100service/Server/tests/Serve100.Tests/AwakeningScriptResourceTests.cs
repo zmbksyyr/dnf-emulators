@@ -32,7 +32,12 @@ internal static class AwakeningScriptResourceTests
             Check.True(terminal.Monsters[0] is {Code:107009972,Level:100,Type:3,Dummy:true});
             Check.Equal(drops,definition.DisableDrops);Check.True(!definition.DisableExperience);
             Check.True(definition.QuestConnections.SetEquals([quest]));
-            if(quest==6422)Check.True(terminal.MapAliases.Contains(100000442));
+            if(quest==6422)
+            {
+                Check.True(terminal.MapAliases.Contains(100000442));
+                Check.True(terminal.CinematicLayer is {MapId:100000442});
+                Check.True(terminal.CinematicLayer!.Monsters.SequenceEqual(terminal.Monsters));
+            }
             else Check.Equal(1,terminal.Monsters.Count(monster=>monster.BlocksRoom));
         }
         string routes=provider.ReadText(cinematics.Entries[13805],1024*1024);
