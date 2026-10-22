@@ -6,7 +6,7 @@ param(
     [switch]$CheckOnly,
     [switch]$NonInteractive,
     [switch]$Library,
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 90
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds = 180
 )
 $ErrorActionPreference = 'Stop'
 if (!$Root) { $Root = $PSScriptRoot }
