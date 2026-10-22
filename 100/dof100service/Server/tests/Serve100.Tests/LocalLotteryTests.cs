@@ -134,8 +134,11 @@ internal static class LocalLotteryTests
             "[weekly delete item]\n4\n[/weekly delete item]\n","[/daily delete item]\n",
             "[daily delete item]\n1\n[weekly delete item]\n4\n"})
             Check.Throws<InvalidDataException>(()=>LocalPvfLotteryCatalog.RequireDeletionCalendar(new(text+field)));
-        var acquired=DateTimeOffset.Parse("2026-10-21T23:00:00+08:00");
-        var deadline=DateTimeOffset.Parse("2026-10-22T06:00:00+08:00");
+        // The writer also checks the real UTC clock; keep the synthetic period in the future.
+        var offset=TimeSpan.FromHours(8);var thursday=DateTimeOffset.UtcNow.AddDays(7).ToOffset(offset).Date;
+        while(thursday.DayOfWeek!=DayOfWeek.Thursday)thursday=thursday.AddDays(1);
+        var deadline=new DateTimeOffset(thursday.AddHours(6),offset);
+        var acquired=deadline.AddHours(-7);
         foreach(bool daily in new[]{true,false})
         {
             var template=Source with {DailyDeletion=daily,WeeklyDeletionDay=daily?null:(byte)4};
