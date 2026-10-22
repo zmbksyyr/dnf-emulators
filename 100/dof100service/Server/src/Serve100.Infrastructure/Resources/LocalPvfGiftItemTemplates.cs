@@ -61,7 +61,7 @@ public static class LocalPvfGiftItemTemplates
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
+        bool lotterySource=!equipment&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
