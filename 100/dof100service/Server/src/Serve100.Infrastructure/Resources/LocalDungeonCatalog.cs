@@ -313,8 +313,11 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             ||id is 0 or >int.MaxValue)throw new InvalidDataException("Invalid ordinary maze identity");
         // Explicit local deterministic placement policy: use the first listed start/boss pair.
         // Additional native random candidates are not additional simultaneous bosses.
-        var specs=Matches(Block(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)")
-            .Select(m=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)Number(m.Groups[4].Value)))).ToArray();
+        // A layered placement lists every alias after X/Y. Map/boss alternatives
+        // retain the existing deterministic first-map policy.
+        var specs=Matches(Block(selected,"map specification"),"`(map|boss|layered)`\\s+(\\d+)\\s+(\\d+)\\s+(\\d+(?:\\s+\\d+)*)")
+            .SelectMany(m=>Numbers(m.Groups[4].Value).Take(m.Groups[1].Value=="layered"?int.MaxValue:1)
+                .Select(map=>(Kind:m.Groups[1].Value,X:Number(m.Groups[2].Value),Y:Number(m.Groups[3].Value),Map:checked((uint)map)))).ToArray();
         var groups=specs.Where(row=>row.Kind!="layered").GroupBy(row=>(row.X,row.Y)).ToArray();
         if(groups.Length is 0 or >256)throw new InvalidDataException("Dungeon room count exceeds capacity");
         if(specs.Any(row=>row.Kind=="layered"&&!groups.Any(g=>g.Key==(row.X,row.Y))))

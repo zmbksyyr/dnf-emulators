@@ -156,6 +156,21 @@ internal static partial class MainlineDungeonResourceTests
         var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
         MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        var guardQuest=quests.Get(3265)!;
+        Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
+        var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));
+        var guardRoom=guardDungeon.Rooms.Single(r=>r.X==1&&r.Y==0);
+        Check.Equal(70138U,guardRoom.MapId);Check.True(guardRoom.MapAliases.SetEquals(new uint[]{70172,70173,70174}));
+        var guardActor=TownRouteCatalogTests.Character(49,3264);
+        guardActor=guardActor with {Gameplay=guardActor.Gameplay with {Initialized=true,Quests=guardActor.Gameplay.Quests with
+            {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(3265,new(guardQuest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var guardOwner=Guid.NewGuid();var guardAssets=new LocalAssetsSnapshot(guardOwner,1,guardActor.Id,guardActor.Revision,[]);
+        var guardRun=new LocalDungeonState(guardOwner,1,guardActor.Id,LocalDungeonPhase.Ready,5,[154],guardDungeon){Room=guardRoom,RunId=Guid.NewGuid()};
+        Check.Equal(1U,LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardDungeon.Start,quests).Gameplay.Quests.Active[3265].Remaining[0]);
+        var guardCleared=LocalDungeonCombatRules.AdvanceRoom(guardActor,guardAssets,guardRun,guardRoom,quests);
+        Check.Equal(0U,guardCleared.Gameplay.Quests.Active[3265].Remaining[0]);
+        Check.Equal(1,guardCleared.Gameplay.Quests.Active[3265].Receipts.Count);
+        Check.Equal(1,LocalDungeonCombatRules.AdvanceRoom(guardCleared,guardAssets,guardRun,guardRoom,quests).Gameplay.Quests.Active[3265].Receipts.Count);
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
