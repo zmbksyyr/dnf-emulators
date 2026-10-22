@@ -398,6 +398,10 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(index<0||index>=room.Monsters.Length)return Result(LocalDungeonCombatStatus.Rejected,actor,"Object is not a generated spawn in this room");
         var monster=room.Monsters[index];
         bool cinematic=LocalDungeonCinematicDestroy.Rule(room,index) is not null&&LocalDungeonCinematicDestroy.Matches(report);
+        // A cinematic control dummy may only be removed by its frozen DESTROY,
+        // never by an ordinary attributed kill (including a testing plugin).
+        if(monster.Dummy&&LocalDungeonCinematicDestroy.Rule(room,index) is not null&&!cinematic)
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Cinematic control dummy requires its native destruction report");
         bool terminal=cinematic||LocalDungeonScriptTerminal.IsTarget(run,room,monster);
         if(terminal&&!cinematic&&!LocalDungeonScriptTerminal.ReportMatches(report,run))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Script terminal report differs from its bound native source");

@@ -71,6 +71,17 @@ internal static class DplQuestTicketTests
             var definition=dungeons.GetForCharacter(185,dungeon,actor,id,[id]);
             Check.True(definition is not null,$"Quest{id} has no selectable target dungeon");
             Check.True(definition!.QuestConnections.Contains(id)&&!definition.UsesOrdinaryRewards);
+            if(id==6413)
+            {
+                Check.Equal((byte)1,definition.MazeIndex);
+                Check.True(definition.Start.Monsters.Select(m=>m.Code).SequenceEqual(new uint[]{107009972,109011017}));
+                Check.True(definition.Start.CinematicDestroys.Select(r=>r.Index).SequenceEqual(new byte[]{0,1}));
+                Check.True(definition.Start.CinematicDestroys.All(r=>r.Movie==13803&&r.TriggerIndex is null));
+                var bindings=new LocalDungeonCinematicBindings(resources);
+                foreach(var wrong in new[]{definition with {Id=100000174},definition with {MazeIndex=0},
+                    definition with {QuestConnections=ImmutableHashSet.Create((ushort)6412)}})
+                    Check.True(bindings.Bind(wrong).Start.CinematicDestroys.All(r=>r.Index!=0));
+            }
             Check.True(definition.Rooms.Any(room=>room.MapId==q.Data[0]||room.MapAliases.Contains((uint)q.Data[0])));
             Check.Throws<InvalidDataException>(()=>dungeons.GetForCharacter(185,dungeon,actor,id,[]));
         }
