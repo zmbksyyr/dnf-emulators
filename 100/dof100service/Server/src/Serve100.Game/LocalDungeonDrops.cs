@@ -9,10 +9,10 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
     // Zero retains the original one-item receipt grammar. Explicit counts are
-    // currently limited to the qualified Oculus material policy below.
+    // limited to qualified PVF final-Boss and Oculus ground policies.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint StackCount {get;init;}
-    // A PVF [dungeon cash item] row is a stackable completion reward.  Keep
+    // A PVF [dungeon cash item] row is a stackable Boss ground reward. Keep
     // its qualification explicit so it cannot be confused with the separate
     // Oculus weekly material policy or ordinary monster-card quantities.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
@@ -75,8 +75,10 @@ public static class LocalDungeonDropRules
         if(reward.StackCount!=0)
         {
             if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
-                ||reward.Template is not {Kind:LocalItemKind.Stackable,MonsterCard:true} cardTemplate
-                ||!LocalItemRules.ValidTemplate(cardTemplate)||reward.StackCount>cardTemplate.StackLimit)
+                ||reward.Template is not {Kind:LocalItemKind.Stackable} stackable
+                ||!LocalItemRules.ValidTemplate(stackable)||stackable.CashPackage||stackable.CashPackageReward
+                ||stackable.PvfGiftItem||stackable.FateCollection||stackable.AccountCommonInventory
+                ||reward.StackCount>stackable.StackLimit)
                 throw new InvalidDataException("Explicit stack quantity lacks a supported ground policy");
             return;
         }

@@ -20,6 +20,44 @@ internal static class DungeonDropResourceTests
         [basis of rarity dicision]
         1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
         """;
+    private const string NativeGround="""
+        [drop prob count]
+        1
+        [drop prob]
+        1 5 10000 10000 10000 10000 0
+        [basis of rarity dicision]
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        0 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        0 0 1000000 1000000 1000001 1000002 1000003 1000004
+        0 0 0 1000000 1000001 1000002 1000003 1000004
+        [party member drop bonusrate]
+        1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [dungeon difficulty drop bonusrate]
+        1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [monster type drop bonusrate]
+        1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [item drop ref table]
+        5 0 3
+        """;
+    private const string NativeGoldGround="""
+        [drop prob count]
+        1
+        [drop prob]
+        1 5 10000 0 0 0 0
+        [basis of rarity dicision]
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
+        [party member drop bonusrate]
+        1 2 3 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [dungeon difficulty drop bonusrate]
+        1 2 3 4 5 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [monster type drop bonusrate]
+        1 2 3 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
+        [item drop ref table]
+        5 0 3
+        """;
     private const string Equipment="""
         [grade]
         5
@@ -38,11 +76,35 @@ internal static class DungeonDropResourceTests
         [durability]
         45
         """;
+    private const string Stackable="""
+        [grade]
+        5
+        [rarity]
+        0
+        [creation rate]
+        1
+        [minimum level]
+        1
+        [attach type]
+        `[free]`
+        [usable job]
+        `[all]`
+        [stackable type]
+        `[material]` 0
+        [stack limit]
+        100
+        """;
+    private const string FixedGoldCommon="""
+        [gold drop ref table]
+        5 100 0
+        """;
     private const string DefinitionHash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private static readonly Guid RunId=Guid.Parse("12345678-1234-5678-90ab-1234567890ab");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
+        yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
+        yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
         yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
         yield return ("Puppet level21 ground expansion retains unsupported weights and leaves legacy level20 pool unchanged",Level21Expansion);
@@ -58,7 +120,7 @@ internal static class DungeonDropResourceTests
         var definitions=dungeons.PreparedDefinitions();
         var catalog=new LocalDungeonDropCatalog(provider,items);
         int count=catalog.Prepare(definitions);
-        Check.True(count is >0 and <=8014);Check.Equal(count,catalog.PoolCount);
+        Check.True(count is >0 and <=65536);Check.Equal(count,catalog.PoolCount);
         Check.True(catalog.UnsupportedCount is >=0 && catalog.UnsupportedCount<=count);
         Check.Equal(64,catalog.Hash.Length);
         var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
@@ -83,15 +145,51 @@ internal static class DungeonDropResourceTests
             }
         }
     }
-    private static LocalDungeonDefinition Definition(byte level=5,string hash=DefinitionHash)
+    private static LocalDungeonDefinition Definition(byte level=5,string hash=DefinitionHash,byte type=0)
     {
-        var room=new LocalDungeonRoom(0,0,100,[new(1,level,0)]);
+        var room=new LocalDungeonRoom(0,0,100,[new(1,level,type)]);
         return new(3,1,0,0,0,room){Rooms=[room],ResourceHash=hash};
     }
     private static LocalDungeonState Run(LocalDungeonDefinition definition,uint seed=0)=>new(Guid.NewGuid(),1,1,
         LocalDungeonPhase.Ready,2,[3],definition,seed){RunId=RunId,Room=definition.Start,ActorFirst=402};
     private static LocalDungeonDropCandidate Candidate(uint id=10,string script=Equipment)
         =>LocalDungeonDropCatalog.ParseEquipment(id,script,DefinitionHash);
+    private static LocalDungeonDropCandidate StackCandidate(uint id=11,string script=Stackable)
+        =>LocalDungeonDropCatalog.ParseStackable(id,script,DefinitionHash);
+
+    private static Task NativeChannels()
+    {
+        var definition=Definition();var catalog=LocalDungeonDropCatalog.Parse(Common,NativeGround,
+            [Candidate(10,Equipment.Replace("[rarity]\n0","[rarity]\n1")),StackCandidate(),
+                StackCandidate(12,Stackable.Replace("[rarity]\n0","[rarity]\n2"))],[definition]);
+        var rewards=catalog.Roll(Run(definition),402,definition.Start.Monsters[0]);
+        Check.Equal(4,rewards.Length);
+        Check.Equal(1,rewards.Count(reward=>reward.Template is null&&reward.Gold>0));
+        Check.Equal(1,rewards.Count(reward=>reward.Template?.Kind==LocalItemKind.Weapon&&reward.Template.TemplateId==10));
+        var stacks=rewards.Where(reward=>reward.Template?.Kind==LocalItemKind.Stackable).ToArray();
+        Check.Equal(2,stacks.Length);
+        Check.True(stacks.Any(reward=>reward.Template!.TemplateId==11));
+        Check.True(stacks.Any(reward=>reward.Template!.TemplateId==12));
+        foreach(var stack in stacks)
+        {
+            Check.Equal(1U,stack.StackCount);LocalDungeonDropRules.ValidateReward(stack);
+        }
+        return Task.CompletedTask;
+    }
+    private static Task NativeMultipliers()
+    {
+        static uint Gold(LocalDungeonDefinition definition,byte party)
+        {
+            var catalog=LocalDungeonDropCatalog.Parse(FixedGoldCommon,NativeGoldGround,[Candidate()],[definition]);
+            var run=Run(definition) with {PartyMemberCount=party};
+            return catalog.Roll(run,402,definition.Start.Monsters[0]).Single().Gold;
+        }
+        Check.Equal(100U,Gold(Definition(),1));
+        Check.Equal(300U,Gold(Definition() with {Difficulty=2},1));
+        Check.Equal(400U,Gold(Definition(),4));
+        Check.Equal(400U,Gold(Definition(type:3),1));
+        return Task.CompletedTask;
+    }
     private static Task InvalidSources()
     {
         var definition=Definition();var row=Candidate();

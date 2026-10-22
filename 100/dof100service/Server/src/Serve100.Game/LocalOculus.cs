@@ -601,7 +601,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
         // The native025CEBB0 has already prepared its common selection object
         // and sendsC16 immediately. N27 here would reset that prepared scene.
         var grant=new LocalDungeonState(context.SessionId,account.Epoch,character.Id,LocalDungeonPhase.Selecting,
-            OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId};
+            OculusSelectorGate,[mode.Dungeon.Id],mode.Dungeon){RunId=party.PartyId,PartyMemberCount=checked((byte)party.Members.Length)};
         return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorAcknowledged,account,grant,true));
     }
 
@@ -663,6 +663,7 @@ public sealed partial class LocalOculusExecutor(ILocalEntryStore store,ILocalOcu
             uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
             var started=run with {Phase=LocalDungeonPhase.Loading,Seed=seed,ActorFirst=allocation.First,
                 RewardLevel=character.Level,StartedAtTimestamp=_time.GetTimestamp(),Room=mode.Dungeon.Start,
+                PartyMemberCount=checked((byte)party.Members.Length),
                 Visited=ImmutableHashSet.Create((mode.Dungeon.Start.X,mode.Dungeon.Start.Y))};
             var plan=LocalOculusEntryRules.Plan(account,assets,party,mode,started,(clock??(()=>DateTimeOffset.UtcNow))());
             var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,plan.Character,plan.Assets,token);

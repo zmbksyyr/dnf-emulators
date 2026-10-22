@@ -112,6 +112,10 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public ImmutableArray<LocalGmApcSpawn> GmApcs {get;init;}=[];
     public ushort ActorFirst { get; init; }=402;
     public byte RewardLevel { get; init; }
+    // Native monster-drop tables select the party column from the entry party
+    // size. Ordinary local runs are single-player; Oculus carries its armed
+    // party size into the same run state.
+    public byte PartyMemberCount { get; init; }=1;
     public long StartedAtTimestamp { get; init; }
     public ImmutableHashSet<ushort> DeadActors { get; init; }=ImmutableHashSet<ushort>.Empty;
     public ImmutableDictionary<ushort,LocalDungeonPendingCleanup> PendingBossCleanup {get;init;}=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty;
