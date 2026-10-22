@@ -29,6 +29,7 @@ internal static partial class OculusPartyTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Party leave Oculus native TCP retires waiting membership replays recreates and refuses armed challenges",LeaveTcp);
         yield return("Oculus party actual one-member normal rejection and guide arm replays preserve independent SQLite",OwnerLifecycle);
         yield return("Oculus party rejects unsupported options other channels and insufficient fatigue without durable writes",OwnerRefusals);
         yield return("Oculus real TCP create N9 wait normal refusal guide arm repeated animation fail and reselection",NativeTcpLoop);

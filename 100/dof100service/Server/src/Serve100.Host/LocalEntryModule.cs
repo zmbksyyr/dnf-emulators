@@ -19,7 +19,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
     public void Dispose()=>_admission.Dispose();
     public IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,LocalEntryPackets.QuestAcceptOpcode,
+        foreach(ushort op in new ushort[]{8,679,692,5,4,120,143,63,1715,35,7,3,13,LocalEntryPackets.QuestAcceptOpcode,
             LocalEntryPackets.TownChangeOpcode,LocalEntryPackets.RoomReturnOpcode,LocalEntryPackets.MotionOpcode,15,16,37,45,191,
             LocalDuelEntryPackets.ChannelInfoOpcode,LocalGameOptionPackets.SaveOpcode})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,op),new Handler(this));
@@ -114,6 +114,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             SessionCommand command;
             switch(packet.Opcode)
             {
+                case 13: command=new LocalPartyLeaveCommand(LocalPartyPackets.ReadLeave(packet.Body));break;
                 case 15: command=new LocalDungeonSelectCommand(LocalDungeonPackets.ReadSelector(packet.Body));break;
                 case 16:
                     var dungeon=RequestParser.Enter(packet.Body);
@@ -168,6 +169,22 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                 default:throw new ProtocolException("Unregistered local entry opcode");
             }
             var result=await context.Session.SubmitAsync(command,token);
+            if(result.Outcome is LocalPartyLeaveOutcome leave)
+            {
+                await Reply(13,LocalPartyPackets.LeaveReply(leave.Accepted));
+                if(!leave.Accepted)await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    "当前无法退出队伍，请先结束挑战、返回城镇并等待加载完成。"));
+                if(leave.Accepted&&leave.PartyIndex is {} index)
+                    await Notice(9,LocalPartyPackets.Remove(index,0,context.NativeChannelInformation?LocalActorProjection.Channel(context):(byte)0));
+                if(leave.Accepted&&leave.Channel?.Position is {} point)
+                {
+                    var actor=View(leave.Account.Selected!) with {Town=checked((byte)point.Town),Area=checked((byte)point.Area),
+                        X=point.X,Y=point.Y,Direction=point.Direction,AreaState=0};
+                    await Notice(23,LocalEntryPackets.Area(actor));await Notice(24,LocalEntryPackets.Town(actor));
+                }
+                await context.RecordResultAsync("LocalPartyLeave"+leave.Status,leave.Reason);
+                return new("LocalPartyLeave"+leave.Status,leave.Reason);
+            }
             if(result.Outcome is LocalDungeonOutcome dungeonOutcome)
                 return await LocalDungeonFlow.SendAsync(packet,dungeonOutcome,context,token);
             var outcome=(LocalEntryOutcome)result.Outcome!;

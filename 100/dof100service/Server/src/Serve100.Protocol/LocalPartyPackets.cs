@@ -3,6 +3,15 @@ namespace Serve100.Protocol;
 /// <summary>Original N9 grammar for one known local member; no auxiliary or foreign members.</summary>
 public static class LocalPartyPackets
 {
+    // Observed native self-leave C13 is four zero bytes. Preserve the raw
+    // value; nonzero forms are not authority to remove another member.
+    public static uint ReadLeave(ReadOnlySpan<byte> body)
+    {
+        if(body.Length!=4)throw new ProtocolException("Party leave requires exactly four bytes");
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(body);
+    }
+    // ACK13/033B1030 has no success tail; failure uses the shared U16 error.
+    public static byte[] LeaveReply(bool accepted)=>accepted?[1]:[0,0,0];
     public static byte[] Self(ushort characterId,byte group=0,byte channel=0)
     {
         if(characterId==0)throw new ProtocolException("Native self party requires a current character");

@@ -33,6 +33,7 @@ internal static partial class LocalEntryTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Party leave native request TCP replay preserves town facts and rejects active or retired owners",PartyLeaveTcp);
         yield return("Native channel clock rejects truncated identities and preserves unrelated actor fields",NativeClockVectors);
         yield return("Native channel clock real TCP admission reconnect and all published identities precede ACK1",NativeClockConnections);
         yield return("Game options native vectors and malformed save boundaries",GameOptionVectors);
