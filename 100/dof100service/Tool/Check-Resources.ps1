@@ -45,7 +45,22 @@ try {
         $resourceFile=[IO.FileInfo]::new($resourcePath)
         if($resourceFile.Length -le 0){throw ('Required resource is empty: '+$resourcePath)}
         if($resourceName -eq 'Pvf/Script.pvf') {
-            Write-Host ('Local PVF present: '+$resourceName+' ('+$resourceFile.Length+' bytes); no pinned size/SHA256 restriction.')
+            $resourcePvfHash=Resource-SHA256 $resourcePath
+            $resourceExpectedPvf=[string](Get-RuntimeValue $resourceNext 'Resources' 'PvfSha256')
+            if(![string]::IsNullOrWhiteSpace($resourceExpectedPvf)) {
+                $resourceExpectedPvf=$resourceExpectedPvf.Trim()
+                if($resourceExpectedPvf -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Resources:PvfSha256 must be a complete SHA256 or omitted.'}
+                if($resourcePvfHash -ne $resourceExpectedPvf){throw 'Server PVF SHA256 differs from Resources:PvfSha256; check the intended local resource.'}
+            }
+            $resourceClientDirectory=[string](Get-RuntimeValue $resourceNext 'Gameplay' 'ClientDirectory')
+            if(![string]::IsNullOrWhiteSpace($resourceClientDirectory)) {
+                $resourceClientPvf=Join-Path (Resolve-Resource $resourceClientDirectory) 'Script.pvf'
+                if(![IO.File]::Exists($resourceClientPvf)){throw 'Configured client Script.pvf is missing; check Gameplay:ClientDirectory.'}
+                if(([IO.FileInfo]::new($resourceClientPvf)).Length -ne $resourceFile.Length -or (Resource-SHA256 $resourceClientPvf) -ne $resourcePvfHash) {
+                    throw 'Client and server Script.pvf size/SHA256 differ; synchronize the intended files and restart both.'
+                }
+            }
+            Write-Host ('Local PVF verified: '+$resourceName+' ('+$resourceFile.Length+' bytes) SHA256='+$resourcePvfHash)
             continue
         }
         $resourceDefault=[IO.Path]::GetFullPath((Join-Path $resourceNext ('Data/'+$resourceName)))

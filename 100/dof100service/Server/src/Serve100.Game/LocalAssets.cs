@@ -24,6 +24,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public long Cera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
     public long AccountRevision { get; init; }
+    public int UniqueAvatarGauge { get; init; }
     public ImmutableArray<LocalOculusGuideBinding> OculusGuideBindings {get;init;}=[];
     // Account-scoped native units; the PVF currently uses 10 units per displayed 1%.
     public uint TreasureGauge { get; init; }
@@ -60,6 +61,20 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarCompoundPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support catalog-revalidated avatar compound transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAbsoluteAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAbsoluteAvatarPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("This store does not support PVF-revalidated absolute avatar compound transactions");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareUniqueAvatarAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalUniqueAvatarPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Unique avatar storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDrillAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarDrillPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar drill storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar conversion storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDisassemblyPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar disassembly storage unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
         =>throw new NotSupportedException("Lucky-box rewards and account gauge require one atomic transaction");
@@ -86,6 +101,9 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("Premium requires its dedicated account transaction");
 
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacterRenameGrantPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Character rename requires its dedicated atomic entitlement proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support verified pet care transactions");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetGrowthAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
@@ -101,6 +119,8 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareCommunicatorAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCommunicatorPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareQualityBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalQualityBoxPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Quality box requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the teleport transaction");
@@ -108,6 +128,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Avatar ability requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentDurabilityAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalEquipmentDurabilityPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Durability requires its dedicated atomic implementation");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAuraSkinAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAuraSkinPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Aura skin unlock requires its dedicated ticket transaction");
     Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token);
     ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token);
@@ -177,7 +199,7 @@ public static partial class LocalAssetsRules
                 throw new InvalidDataException("Saved ordinary equipment is incompatible with its character");
             if(!instances.Add(row.InstanceId)||!positions.Add((row.Location,row.Slot)))throw new InvalidDataException("Asset identity or position is duplicated");
         }
-        if(assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
+        if(assets.UniqueAvatarGauge is <0 or >1000 || assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
             || assets.TreasureGauge>int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");

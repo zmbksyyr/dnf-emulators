@@ -9,6 +9,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
+    private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
     private ImmutableDictionary<uint,long> _weight=ImmutableDictionary<uint,long>.Empty;
     private ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy> _attachments=ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy>.Empty;
@@ -20,6 +21,10 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         IReadOnlyDictionary<string,IReadOnlyDictionary<long,string>> indices,ILocalItemTemplates templates)
         =>new(new CommerceResourceTexts(texts,indices),templates);
     public int Prepare(IEnumerable<uint> ids)
+    {
+        lock(_prepareGate)return PrepareCore(ids);
+    }
+    private int PrepareCore(IEnumerable<uint> ids)
     {
         if(_gold.Count==0)_gold=ParseGold(_resources.Text("etc/goldlimitbylevel.etc"));
         var weights=_weight.ToBuilder();var attachments=_attachments.ToBuilder();
