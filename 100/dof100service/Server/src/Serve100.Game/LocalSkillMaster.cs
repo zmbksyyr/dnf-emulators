@@ -7,8 +7,8 @@ public sealed record LocalSkillMasterExpiry(DateTimeOffset CheckedAt,bool Initia
 public static class LocalSkillMasterRules
 {
     // The current PVF explicitly returns unusable ranks' points on reconnect.
-    // Native required-rank levels supply the cap; the existing skill cost owner
-    // supplies exact per-rank refunds. Never refund an account with no contract.
+    // Reuse normal learning eligibility/caps and exact per-rank costs.
+    // Never refund an account with no contract.
     public static LocalGameplayProfile Expire(LocalAccountSnapshot account,LocalGameplayProfile profile,
         ILocalSkillCatalog catalog,DateTimeOffset now)
     {
@@ -48,11 +48,10 @@ public static class LocalSkillMasterRules
                 LocalSkillsRules.ValidateDefinition(definition);
                 if(!definition.Purchasable||definition.GuildSkill)continue;
                 int free=Math.Max(definition.FreeLevel,grants.GetValueOrDefault(row.Id));
-                // Only the character-level portion is revoked, not unrelated
-                // profession, awakening, quest gates or historic skill grants.
-                int levelCap=level<definition.RequiredLevel?0:definition.Interval==0?byte.MaxValue
-                    :1+(level-definition.RequiredLevel)/definition.Interval;
-                int keep=Math.Min(row.Level,Math.Max(free,levelCap));
+                // Remove the contract bonus using the same PVF restrictions as
+                // normal learning, while preserving free/advancement grants.
+                int cap=definition.Available(profile)?definition.Cap(level,profile.Progression.GrowType):0;
+                int keep=Math.Min(row.Level,Math.Max(free,cap));
                 if(definition.Prerequisites.Any(p=>removed.Contains(p.Id)&&rows.All(s=>s.Id!=p.Id||s.Level<p.Level)))keep=Math.Min(keep,free);
                 if(keep==row.Level)continue;
                 for(int rank=keep+1;rank<=row.Level;rank++)

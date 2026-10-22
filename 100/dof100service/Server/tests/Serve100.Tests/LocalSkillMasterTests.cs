@@ -13,6 +13,7 @@ internal static class LocalSkillMasterTests
     internal static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("SkillMaster27 native +5 rank gate guild exclusion and two-page exact expiration refunds",Rules);
+        yield return("SkillMaster27 expiry respects PVF maxima branch awakening and independent page refunds",Caps);
         yield return("SkillMaster27 atomic purchase rollback renewal cold restore and expiry proof",Storage);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
@@ -32,6 +33,55 @@ internal static class LocalSkillMasterTests
         public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
     }
     private sealed class Items:ILocalItemTemplates { public LocalItemTemplate? Get(uint id)=>null; }
+    private sealed class CappedSkills:ILocalSkillCatalog
+    {
+        public LocalSkillDefinition? Get(byte job,ushort id)
+        {
+            var definition=new LocalSkillDefinition(id,true,1,0,[10],[],[],[],[],[10,20,30,40],[],0,new string('F',64));
+            return id switch
+            {
+                60=>definition with {Interval=2,Maximum=[2]},
+                61=>definition with {Maximum=[2]},
+                62=>definition with {GrowMaximum=[0,2,4]},
+                63=>definition with {GrowMaximum=[1],SecondMaximum=[0,0,0,3,5,6,0,0,0,0,0,0,0,0,0,0,0,0]},
+                64=>definition with {ThirdAwakeningRequirements=ImmutableDictionary<int,bool>.Empty.Add(2,true)},
+                65=>definition with {Maximum=[2],OrdinarySp=false,Costs=[0],TpCosts=[1,2,3,4]},
+                _=>null
+            };
+        }
+        public ImmutableArray<LocalLearnedSkill> Initial(byte job)=>[];
+    }
+    private static Task Caps()
+    {
+        var skills=new CappedSkills();
+        var profile=Profile() with {
+            Skills=[new(60,4,0),new(61,3,1),new(62,4,2),new(63,4,3),new(64,2,4),new(65,4,5)],
+            Progression=Profile().Progression with {GrowType=0x11},
+            SkillStyles=new(1,new([new(60,3,0),new(61,3,1),new(62,3,2),new(63,3,3),new(64,1,4),new(65,3,5)],7,2))};
+        var c=new LocalCharacter(1,0,"caps",0,22,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""){Gameplay=profile};
+        var account=new LocalAccountSnapshot("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[c],c){Premium=new(0,Now.ToUnixTimeSeconds())};
+        var result=LocalSkillMasterRules.Expire(account,profile,skills,Now);
+        Check.Equal((ushort)251,result.Progression.Sp);Check.Equal((ushort)12,result.Progression.Tp);
+        Check.Equal((ushort)107,result.SkillStyles!.Other.Sp);Check.Equal((ushort)5,result.SkillStyles.Other.Tp);
+        foreach(var page in new[]{result.Skills,result.SkillStyles.Other.Skills})
+        {
+            foreach(ushort id in new ushort[]{60,61,62,65})Check.Equal((byte)2,page.Single(s=>s.Id==id).Level);
+            Check.Equal((byte)3,page.Single(s=>s.Id==63).Level);Check.True(page.All(s=>s.Id!=64));
+        }
+        Check.Equal((byte)1,result.SkillStyles.Active);Check.Equal(profile.DuelSkills,result.DuelSkills);
+        Check.True(ReferenceEquals(result,LocalSkillMasterRules.Expire(account,result,skills,Now)));
+        // The same saved ranks must follow the actual branch and awakening stage,
+        // including a satisfied availability gate, rather than a fixed global cap.
+        foreach(var (id,grow,rank,keep,refund) in new (ushort,byte,byte,byte,ushort)[]{
+            (62,0x02,4,4,0),(63,0x01,4,1,90),(63,0x21,6,5,40),(64,0x31,2,2,0)})
+        {
+            var single=profile with {Skills=[new(id,rank,0)],SkillStyles=null,
+                Progression=profile.Progression with {GrowType=grow,Sp=0}};
+            var capped=LocalSkillMasterRules.Expire(account,single,skills,Now);
+            Check.Equal(keep,capped.Skills.Single().Level);Check.Equal(refund,capped.Progression.Sp);
+        }
+        return Task.CompletedTask;
+    }
     private sealed class Shop:ILocalCommerceCatalog
     {
         public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>id==LocalPremiumRules.SkillMasterCommodity
