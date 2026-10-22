@@ -152,6 +152,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareCrystalSelectionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCrystalSelectionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,crystalSelection:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareQualityBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalQualityBoxPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,qualityBox:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarAbilityChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarAbilityChangePlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,avatarAbility:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareSkillStyleCartAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
@@ -180,7 +182,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     private async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeCore(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,LocalPlayerMailPlan? playerMail,CancellationToken token,LocalCommunicatorPlan? communicator=null,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,LocalAvatarDyePlan? dye=null,
-        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalPetHatchPlan? hatch=null,LocalCharacterRenameGrantPlan? characterRename=null,LocalPetCarePlan? petCare=null,LocalPetGrowthPlan? petGrowth=null,LocalPetRenamePlan? rename=null,
         LocalPremiumPurchase? premium=null,ILocalCommerceCatalog? premiumCatalog=null,ILocalCashAvatarCatalog? premiumAvatars=null,
         LocalBattlePassPlan? battlePass=null,ILocalItemTemplates? battlePassTemplates=null,
         LocalBattlePassMissionPlan? battlePassMission=null,LocalBattlePassCombatProof? battlePassCombat=null,LocalSkillMaterialConsumePlan? skillMaterial=null,ILocalItemTemplates? skillMaterialTemplates=null,
@@ -189,7 +191,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalAutomaticRepairPlan? automaticRepair=null,LocalSevenBuffPlan? sevenBuff=null,LocalHpMpRecoveryPlan? hpMpRecovery=null,
         LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,LocalTeleportPlan? teleport=null,LocalAvatarAbilityChangePlan? avatarAbility=null,
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
-        LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalAuraSkinPlan? auraSkin=null)
+        LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalAuraSkinPlan? auraSkin=null,
+        LocalQualityBoxPlan? qualityBox=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(expected,before,crystalSelection);
@@ -202,12 +205,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(expected,before,automaticRepair);
         if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(expected,before,sevenBuff);
         if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(expected,before,hpMpRecovery);
+        if(qualityBox is not null)LocalQualityBoxRules.ValidatePlan(expected,before,qualityBox);
         if(teleport is not null)LocalTeleportRules.Validate(expected,before,teleport);
         if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(expected,before,avatarAbility);
         if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(expected,before,durability);
         if(auraSkin is not null)LocalAuraSkinRules.ValidatePlan(expected,before,auraSkin);
         if(dye is not null)LocalAvatarDyeRules.ValidatePlan(expected,before,dye);
         if(hatch is not null)LocalPetHatchRules.ValidatePlan(expected,before,hatch);
+        if(characterRename is not null)LocalCharacterRenameRules.ValidatePlan(expected,before,characterRename);
         if(petCare is not null)LocalPetCareRules.ValidatePlan(expected,before,petCare);
         if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(expected,before,petGrowth);
         if(rename is not null)LocalPetRenameRules.ValidatePlan(expected,before,rename);
@@ -229,6 +234,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(sevenBuff is not null)verifiedCharacter=LocalCharacterServiceRules.RestoreUsage(verifiedCharacter,expected.Selected!);
         if(teleport is not null)verifiedCharacter=LocalTeleportRules.RestoreOrigin(nextCharacter,expected.Selected!);
         if(avatarAbility is not null)verifiedCharacter=LocalAvatarAbilityChangeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
+        if(characterRename is not null)verifiedCharacter=LocalCharacterRenameRules.Restore(verifiedCharacter,expected.Selected!);
         if(petCare is not null)verifiedCharacter=LocalPetCareRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(petGrowth is not null)verifiedCharacter=LocalPetGrowthRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(rename is not null)verifiedCharacter=LocalPetRenameRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -239,6 +245,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
         if(luckyBox is not null)verifiedAssets=verifiedAssets with {TreasureGauge=before.TreasureGauge};
         if(automaticRepair is not null)verifiedAssets=LocalAutomaticRepairRules.RestoreTargets(before,verifiedAssets,automaticRepair);
+        if(qualityBox is not null)verifiedAssets=LocalQualityBoxRules.RestoreTarget(before,verifiedAssets,qualityBox);
         if(durability is not null)verifiedAssets=LocalEquipmentDurabilityRules.RestoreTarget(before,verifiedAssets,durability);
         if(accountCargoOpen is not null)verifiedAssets=verifiedAssets with {AccountCargoCapacity=before.AccountCargoCapacity};
         if(compound is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
@@ -281,11 +288,13 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(automaticRepair is not null)LocalAutomaticRepairRules.ValidatePlan(current,actual,automaticRepair);
             if(sevenBuff is not null)LocalSevenBuffRules.ValidatePlan(current,actual,sevenBuff);
             if(hpMpRecovery is not null)LocalHpMpRecoveryRules.ValidatePlan(current,actual,hpMpRecovery);
+            if(qualityBox is not null)LocalQualityBoxRules.ValidatePlan(current,actual,qualityBox);
             if(teleport is not null)LocalTeleportRules.Validate(current,actual,teleport);
             if(avatarAbility is not null)LocalAvatarAbilityChangeRules.ValidatePlan(current,actual,avatarAbility);
             if(durability is not null)LocalEquipmentDurabilityRules.ValidatePlan(current,actual,durability);
             if(dye is not null)LocalAvatarDyeRules.ValidatePlan(current,actual,dye);
             if(hatch is not null)LocalPetHatchRules.ValidatePlan(current,actual,hatch);
+            if(characterRename is not null)LocalCharacterRenameRules.ValidatePlan(current,actual,characterRename);
             if(petCare is not null)LocalPetCareRules.ValidatePlan(current,actual,petCare);
             if(petGrowth is not null)LocalPetGrowthRules.ValidatePlan(current,actual,petGrowth);
             if(rename is not null)LocalPetRenameRules.ValidatePlan(current,actual,rename);

@@ -104,6 +104,9 @@ public interface ILocalAssetsStore
         LocalCharacter character,LocalSkillMasterExpiry expiry,ILocalSkillCatalog skills,CancellationToken token)
         =>throw new NotSupportedException("Contract expiry requires exact skill refund proof");
 
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacterRenameGrantPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Character rename requires its dedicated atomic entitlement proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support verified pet care transactions");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetGrowthAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
@@ -131,6 +134,8 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareCommunicatorAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCommunicatorPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the dedicated communicator transaction");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareQualityBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalQualityBoxPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Quality box requires its dedicated atomic implementation");
     ValueTask<IPreparedLocalAssetsWrite> PrepareTeleportAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalTeleportPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support the teleport transaction");

@@ -18,6 +18,7 @@ public static partial class LocalAssetsRules
         if(character.Gameplay.CharacterServices!=previous.Gameplay.CharacterServices)
             throw new InvalidDataException("Character service uses require their dedicated atomic proof");
         if(before.Premium!=next.Premium)throw new InvalidDataException("Account premium changes require their dedicated purchase proof");
+        LocalCharacterRenameRules.RequireUnchanged(previous,character);
         if(previous.Gameplay.AuraSkinUnlocked!=character.Gameplay.AuraSkinUnlocked)
             throw new InvalidDataException("Aura skin unlock requires its dedicated ticket proof");
         if(before.TreasureGauge!=next.TreasureGauge)throw new InvalidDataException("Treasure gauge changes require their dedicated lucky-box proof");
