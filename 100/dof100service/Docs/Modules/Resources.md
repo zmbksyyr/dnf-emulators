@@ -20,6 +20,8 @@ Host 显式装配同一 `PvfResourceProvider`，provider 持有并释放自己�
 
 新增缓存、工作集合、预热、后台队列或任务都要写明 owner、条目/字节容量、淘汰与失效条件、取消以及退出收尾。缓存属于 provider 或对应目录实例，不使用无界全局 cache，不以无界后台解析或队列换取局部请求耗时下降。可共享数据保持只读；快照变化后不能沿用旧索引，操作内临时索引在本次操作结束时释放，不随在线角色长期保留。
 
+邮件与携带策略由 LocalPlayerMailPolicy 实例持有冻结元数据，最多准备 32768 个不同模板，覆盖商店、礼包、打造及存量资产的并集。重复准备不消耗额外名额；新增模板超限时拒绝且不发布该批次。条目不淘汰，资源更换或停服时随目录 owner 释放；不因准备重量元数据增加邮件附件资格。
+
 当前目录首次解析后复用，不提供在线热更新；底层读取发现已打开源发生变化会拒绝并要求重建 provider。资源替换按正常停服、更换、重新校验及重启处理，不能将新原始归档与旧类型化定义混用。内容缺失、格式无效或容量超限明确区分；取消/失效后不发布迟到的定义或业务结果。
 
 Git继续交付三个精确路径与登记字节：`Server/Data/channel_info.etc`、`Server/Data/Pvf/sk.dat` 和 `Server/Data/Pvf/Client100Profile.json`。`Server/Data/Pvf/Script.pvf` 保留为本地只读输入，Git忽略且禁止重新跟踪；全新检出由用户自行补齐匹配原始文件。保留[resource-manifest.json](../../Server/Data/resource-manifest.json)的四项文件大小、SHA256及 `IncludedInGit` 标记，以及[CHECK_RESOURCES.bat](../../Tool/Commands/CHECK_RESOURCES.bat)完整性校验，包含整份本地Script.pvf的SHA256。清单证明配套输入的字节身份，格式/字段与玩法合法性仍由解析和业务规则验证；资源有意更换时同步清单、来源与实际兼容验收。精确Git交付例外不扩展到其他客户端、密钥、玩家库、抓包或本机配置，不输出解码配置内容。

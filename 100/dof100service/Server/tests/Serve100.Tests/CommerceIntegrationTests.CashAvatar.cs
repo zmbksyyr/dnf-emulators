@@ -216,6 +216,8 @@ internal static partial class CommerceIntegrationTests
         foreach(var row in state.Items.OrderBy(row=>row.Slot))
         {
             byte[] expected=CashAvatarCore(row.Attributes.QualitySeed)[..119];BinaryPrimitives.WriteUInt16LittleEndian(expected,row.Slot);
+            // Core+6 projects remaining lifetime on the wire; permanent avatars use zero, not the stored quality seed.
+            Check.True(row.Attributes.ExpiresAt is null);expected.AsSpan(6,4).Clear();
             Check.Bytes(expected,reader.Raw(119).ToArray());Check.Equal(0u,reader.U32());Check.Equal(0u,reader.U32());Check.Equal(0u,reader.U32());
         }
         reader.End();

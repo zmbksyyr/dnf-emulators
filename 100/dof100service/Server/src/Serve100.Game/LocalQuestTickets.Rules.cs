@@ -39,8 +39,8 @@ public static class LocalQuestTicketRules
     }
 
     public static LocalQuestTicketCompletion Complete(LocalCharacter character,LocalQuestTicketDefinition ticket,
-        ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog skills,CancellationToken token=default)
-        =>Plan(character,ticket,definitions,skills,token);
+        ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog skills,CancellationToken token=default,bool skillMaster=false)
+        =>Plan(character,ticket,definitions,skills,token,skillMaster);
 
     // Action130 uses these existing IDs in N21 before it will send the use request.
     // The eligibility-only plan shares completion qualification, without applying
@@ -59,7 +59,7 @@ public static class LocalQuestTicketRules
     }
 
     private static LocalQuestTicketCompletion Plan(LocalCharacter character,LocalQuestTicketDefinition ticket,
-        ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog? skills,CancellationToken token)
+        ImmutableArray<LocalQuestTicketQuestDefinition> definitions,ILocalSkillCatalog? skills,CancellationToken token,bool skillMaster=false)
     {
         token.ThrowIfCancellationRequested();
         if(!character.Gameplay.Initialized||character.Job>15||character.Level==0
@@ -232,7 +232,7 @@ public static class LocalQuestTicketRules
             if(skills is not null)
             {
                 if(grow!=profile.Progression.GrowType)profile=LocalSkillsRules.Advance(next.Job,next.Level,profile,grow,skills);
-                if(!q.SkillEffects.IsEmpty)profile=LocalSkillsRules.ApplyQuestEffects(next.Job,next.Level,next.Gameplay,profile,q.SkillEffects,skills);
+                if(!q.SkillEffects.IsEmpty)profile=LocalSkillsRules.ApplyQuestEffects(next.Job,next.Level,next.Gameplay,profile,q.SkillEffects,skills,skillMaster);
             }
             after=next with {Gameplay=profile};planned.Add(q);visiting.Remove(q.Id);return true;
         }

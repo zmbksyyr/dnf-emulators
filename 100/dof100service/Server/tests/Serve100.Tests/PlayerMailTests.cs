@@ -321,6 +321,18 @@ internal static class PlayerMailTests
             var limited=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=fullHash}));limited.Prepare([110]);
             Check.Equal(rule,limited.Attachment(110)!.Rule);Check.Equal(fullHash,limited.Attachment(110)!.ResourceHash);
         }
+        // Full acquisition catalogs exceed the original 8192 entries. Keep the larger bound enforced.
+        texts["stackable/ordinary.stk"]=ordinary;
+        indices["stackable"]=Enumerable.Range(1,32769).ToDictionary(id=>(long)id,_=>"stackable/ordinary.stk");
+        var expanded=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack with {ResourceHash=hash}));
+        Check.Equal(8193,expanded.Prepare(Enumerable.Range(1,8193).Select(id=>(uint)id)));
+        Check.Equal(32768,expanded.Prepare(Enumerable.Range(8194,32768-8193).Select(id=>(uint)id)));
+        Check.Equal(32768,expanded.Prepare([110,32768]));
+        Check.Equal(12L,expanded.ItemWeight(32768));Check.True(expanded.Attachment(32768) is null);
+        Check.Equal(LocalMailAttachmentRule.Free,expanded.Attachment(110)!.Rule);
+        Check.Throws<InvalidDataException>(()=>expanded.Prepare([32769]));
+        Check.Throws<InvalidDataException>(()=>expanded.ItemWeight(32769));
+        Check.Equal(32768,expanded.Prepare([]));
         return Task.CompletedTask;
     }
     private sealed class Templates(LocalItemTemplate template) : ILocalItemTemplates

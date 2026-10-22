@@ -14,7 +14,8 @@ internal static class LocalSkillStylePurchaseTests
     {
         yield return("SkillStyle821 purchase preserves first page and grants equal independent SP TP budgets",GrantBudget);
         yield return("SkillStyle821 full consumable bag purchase grants service without item and refuses invalid cart",FullBag);
-        yield return("SkillStyle821 mixed purchase rollback forged plan replay owner reconnect and switch",Storage);
+        yield return("SkillStyle821 mixed purchase rollback forged plan replay owner reconnect and switch",()=>Storage(false));
+        yield return("SkillStyle821 and premium mixed cart keep both entitlements atomic through rollback replay and reconnect",()=>Storage(true));
         yield return("SkillStyle821 Host purchase unlock Mode0 and N19 then duplicate C64 error20 retains live switching",HostPurchase);
     }
     internal static IEnumerable<(string,Func<Task>)> FullCases()
@@ -34,6 +35,8 @@ internal static class LocalSkillStylePurchaseTests
     {
         public LocalCashOffer ResolveCash(LocalCharacter c,uint id)=>id switch
         {100494=>new(100494,821,1,5800){SkillStyle=new(LocalSkillStyles.SourceHash)},77=>new(77,700010,3,7),
+            LocalPremiumRules.Commodity=>new(LocalPremiumRules.Commodity,LocalPremiumRules.TemplateId,1,0)
+                {Gold=LocalPremiumRules.Gold,Premium=new(22,LocalPremiumRules.Duration,LocalPremiumRules.SourceHash)},
             _=>throw new InvalidDataException("Unknown style product")};
         public LocalNpcOffer ResolveNpc(LocalCharacter c,uint n,uint s,uint t)=>throw new InvalidDataException();
         public uint SalePrice(uint id)=>throw new InvalidDataException();
@@ -94,7 +97,7 @@ internal static class LocalSkillStylePurchaseTests
         Check.Throws<InvalidDataException>(()=>LocalSkillStyles.RequireOffer(shop.ResolveCash(f.Account.Selected!,100494) with {Premium=new(22,604800,LocalSkillStyles.SourceHash)}));
         Check.True(f.Account.Selected!.Gameplay.SkillStyles is null);Check.Equal(10000L,full.Cera);
     }
-    private static async Task Storage()
+    private static async Task Storage(bool withPremium)
     {
         var f=await QuestCinematicTests.Fixture.Create("skill-style");var skills=new Skills();var shop=new Shop();var items=new Items();var avatars=new Avatars();
         await f.Save(f.Account.Selected! with {Gameplay=Profile()});
@@ -102,11 +105,13 @@ internal static class LocalSkillStylePurchaseTests
             LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Cera:20000-f.Assets.Cera,Gold:3_000_000-f.Assets.Gold)),default))
         {wallet.Commit();f.Account=wallet.ProposedAccount;f.Assets=wallet.ProposedAssets;}
         var lines=ImmutableArray.Create(new LocalCashBuySelection(100494,0,255,255),new LocalCashBuySelection(77,0,255,255),new LocalCashBuySelection(80,0,1,3));
+        if(withPremium)lines=lines.Add(new(LocalPremiumRules.Commodity,0,255,255));
         var now=DateTimeOffset.UtcNow;var initial=f.Facts();var plan=LocalCashCartRules.Plan(f.Account,f.Assets,lines,now,shop,items,avatars,skills:skills);
         var proof=new LocalSkillStylePurchase(lines,now,plan.QualitySeeds);
         async Task Reject(LocalCharacter c,LocalAssetsSnapshot a)
         {bool refused=false;try{using var forged=await f.Store.PrepareSkillStyleCartAsync(f.Account,f.Assets,c,a,proof,shop,items,avatars,skills,default);}catch(InvalidDataException){refused=true;}Check.True(refused);Check.Equal(initial,f.Facts());}
         await Reject(plan.Character,plan.Assets with {Items=f.Assets.Items});
+        if(withPremium)await Reject(plan.Character,plan.Assets with {Premium=f.Assets.Premium});
         await Reject(plan.Character with {Gameplay=plan.Character.Gameplay with {SkillStyles=plan.Character.Gameplay.SkillStyles! with {Other=new([],ushort.MaxValue,0)}}},plan.Assets);
         var executor=new LocalCommerceExecutor(f.Store,shop,items,new FoundationExecutor(),avatars,()=>now,skills:skills);
         var buy=new LocalCashBuyCommand(821,lines.Select(l=>l.Commodity).ToImmutableArray()){Selections=lines};
@@ -121,12 +126,14 @@ internal static class LocalSkillStylePurchaseTests
         try
         {Check.Equal(LocalCommerceStatus.PersistenceFailure,(await Buy()).Result);Check.Equal(initial,f.Facts());Check.Equal(20000L,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Cera);}
         finally{f.Sql("DROP TRIGGER fail_style");}
-        var result=await Buy();Check.Equal(LocalCommerceStatus.CashBought,result.Result);Check.True(result.RefreshSkillStyles);Check.True(!result.PremiumChanged);
-        Check.Equal(14180L,f.Assets.Cera);Check.Equal(3_000_000L,f.Assets.Gold);Check.Equal(3u,f.Assets.Items.Single(r=>r.Template.TemplateId==700010).Count);
+        var result=await Buy();Check.Equal(LocalCommerceStatus.CashBought,result.Result);Check.True(result.RefreshSkillStyles);Check.Equal(withPremium,result.PremiumChanged);
+        Check.Equal(14180L,f.Assets.Cera);Check.Equal(3_000_000L-(withPremium?LocalPremiumRules.Gold:0),f.Assets.Gold);Check.Equal(3u,f.Assets.Items.Single(r=>r.Template.TemplateId==700010).Count);
         Check.Equal(1,f.Account.Selected!.Gameplay.SpecialAssets.Items.Count(r=>r.Template.TemplateId==701080));Check.Equal((ushort)152,f.Account.Selected.Gameplay.SkillStyles!.Other.Sp);
         long revision=f.Assets.Revision;Check.Equal(LocalCommerceStatus.Replayed,(await Buy(result.Replay)).Result);Check.Equal(revision,f.Assets.Revision);
         Check.Equal(LocalCommerceStatus.Rejected,(await Buy()).Result);Check.Equal(revision,f.Assets.Revision);
-        var oldAccount=f.Account;await f.Reconnect(Guid.NewGuid());Check.Equal((ushort)152,f.Account.Selected!.Gameplay.SkillStyles!.Other.Sp);
+        var oldAccount=f.Account;await f.Reconnect(Guid.NewGuid());
+        Check.Equal(withPremium?now.ToUnixTimeSeconds()+LocalPremiumRules.Duration:0,f.Account.Premium.ConquerorExpiresAt);
+        Check.Equal(f.Account.Premium,f.Assets.Premium);Check.Equal((ushort)152,f.Account.Selected!.Gameplay.SkillStyles!.Other.Sp);
         bool fenced=false;try{using var stale=await f.Store.PrepareSkillStyleCartAsync(oldAccount,f.Assets,plan.Character,plan.Assets,proof,shop,items,avatars,skills,default);}catch(Exception ex)when(ex is LocalEntryLeaseException or InvalidDataException or LocalSkillRuleException){fenced=true;}Check.True(fenced);
         var skillExecutor=new LocalSkillsExecutor(f.Store,skills,new LocalGameplayRulesTests.ProgressionCatalog(),new FoundationExecutor());
         async Task<LocalGameplayOutcome> Switch(byte current)
@@ -156,7 +163,7 @@ internal static class LocalSkillStylePurchaseTests
         {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
         await using var owner=new GameSession(8,new PurchaseOwner(f));await f.Reconnect(owner.Id);await owner.SubmitAsync(new PurchaseBootstrap());
         var frames=new List<WirePacket>();var context=new RouteContext(owner,(bytes,_)=>
-            {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+            {frames.Add(PacketCodec.Decode(bytes,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask){NativeChannelInformation=true,ChannelId=19};
         var handlers=LocalCommerceModule.Routes().Concat(LocalSkillsModule.Routes([])).ToDictionary(r=>r.Key.Opcode,r=>r.Value);
         async Task Call(ushort opcode,ushort sequence,byte[] body)
         {
@@ -169,7 +176,8 @@ internal static class LocalSkillStylePurchaseTests
         var notices=frames.Where(frame=>frame.Opcode==2).ToArray();Check.Equal(2,notices.Length);
         Check.Equal((byte)1,notices[0].Body[0]);Check.Equal((byte)0,notices[0].Body[144]);
         Check.Equal((byte)0,notices[1].Body[0]);Check.Equal((byte)0,notices[1].Body[^6]);
-        // Buying the second skill page must not erase an already active disguise.
+        // Purchase refresh must retain the CHANNELINFO identity and an already active disguise.
+        foreach(var notice in notices){Check.Equal((byte)0,notice.Body[3]);Check.Equal((byte)19,notice.Body[4]);}
         Check.Equal(((byte)2,5002u),DisguiseTests.ReadSceneDisguise(notices[1].Body));
         int mode0=frames.FindIndex(frame=>frame.Opcode==2&&frame.Body[0]==0),tree=frames.FindIndex(frame=>frame.Opcode==19);
         Check.True(mode0>0&&tree>mode0);

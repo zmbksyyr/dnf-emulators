@@ -22,6 +22,8 @@ public static class LocalCashFreePurchaseRules
             LocalCashPaymentRules.RequireOffer(offer);
             if(offer.Commodity!=line.Commodity||offer.Count==0||offer.Cera!=0||!offer.NativeFreePointOnly&&offer.Gold==0)
                 throw new InvalidDataException("Free checkout differs from its current catalog quote");
+            if(offer.Premium is not null)
+            {LocalPremiumRules.RequireOffer(offer);gold=checked(gold+offer.Gold);continue;}
             var template=templates.Get(offer.TemplateId)??throw new InvalidDataException("Free checkout source is unavailable");
             if(template.Kind!=LocalItemKind.Stackable||!template.PvfGiftItem||template.CashPackage
                 ||buyer.Level<template.MinimumLevel||buyer.Job>15||(template.UsableJobs&(1<<buyer.Job))==0)

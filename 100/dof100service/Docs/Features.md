@@ -30,6 +30,9 @@
 | EQUIPMENT-CRAFT | 标准强化、增幅、普通武器锻造和单颗宝珠附魔 | LocalEquipmentCraft/LocalEquipmentCraftCatalog；[范围](Modules/Equipment.md#标准装备打造) | 原生80/430/272、实际本版费用/概率/返还、完整实例和共同资产事务；不含升级券/保护券、净化、卡片升级或附魔师店铺 | 标准增幅及重选保存已由用户于2026-10-16验收；强化、锻造、附魔及其余UI项目仍为UI_PENDING，锻造按用户要求暂缓 |
 | INVENTORY-DISCARD | 城镇普通自由交易装备、药剂和材料的整件/指定数量丢弃 | LocalInventoryDiscard/LocalCommerce；[范围](Modules/Assets.md#普通背包丢弃) | 原生C18与完整ACK、来源UID/数量/锁/冻结资源许可、共同事务和背包同步；不含任务/特殊容器或地面扔物 | 单件护肩丢弃ACCEPTED：用户确认物品删除、重选后仍消失且无断线；堆叠指定数量和批量UI_PENDING |
 | ITEM-QUICK-SLOTS | 装备/消耗品快捷格3～8、双向移动、交换/拆分合并及保存；获取先堆叠、消耗品优先空快捷格，接入原生新增分类提示 | LocalItemQuickSlots/LocalAssets；[范围](Modules/Assets.md#物品快捷栏与获取落位) | 同UID完整实例、类别/锁/容量、SQL回滚/恢复、原op19/44/18组合及奖励合并 | UI_PENDING；原客户端移动拒绝已捕获，修复后的实际显示和快捷使用待用户验收 |
+| AVATAR-COMPOUND | 普通、黄金、巨匠、稀有克隆与原生钻石装扮合成 | [合同及PVF前置条件](Modules/SpecialAssets.md#装扮合成器99) | 自动回归与原分支游戏验收 | 新发布组合UI待验收 |
+| AVATAR-ABSOLUTE | 指定套装部位与追忆合成 | [合同](Modules/SpecialAssets.md#指定套装部位合成1113与追忆合成99) | 自动回归与PVF | 新发布组合UI待验收 |
+| AVATAR-UNIQUE | 神器升级、合成与账号能量 | [合同](Modules/SpecialAssets.md#神器装扮制作1787) | 自动回归与PVF | 原生10B ACK与权威背包；按钮初始化和结果预览兼容暂不纳入 |
 | AVATAR-DYE | 单色染色剂/洗色剂购买与C490使用，保持装扮完整身份 | LocalAvatarDye；[合同](Modules/SpecialAssets.md#装扮染色) | 70商城SKU/176来源解析、grade与颜色校验、SQLite回滚/未知提交/重连和真实TCP | NOT_OBSERVED；第二颜色层非0的目标未接入 |
 | CASH-AVATAR-PERIOD | 7天、30天和永久装扮按原型号售价取得，原生重复能力块与缺省none选项 | LocalCashAvatar；[合同](Modules/Commerce.md#时装购买与固定期限) | 全量资源、一次冻结期限、混合购物车原子性、重放/重连及TCP | NOT_OBSERVED；未新增到期自动删除任务 |
 | PET-HATCH | 永久宠物蛋按PVF输出映射孵化，保留完整实例身份 | LocalPetHatch；[合同](Modules/SpecialAssets.md#宠物蛋孵化102) | 实际PVF映射、SQLite回滚、TCP包序与冷重连 | NOT_OBSERVED；喂食改名另行接入 |
@@ -74,3 +77,7 @@
 新任务包括修复、小扩展、客户端已有功能补齐与新玩法，登记功能ID、依赖、状态owner、协议/规则依据、成功与拒绝条件、代码/测试入口及实际报告。状态使用PROPOSED、EVIDENCE_PENDING、READY、IMPLEMENTING、AUTO_VERIFIED、UI_PENDING、ACCEPTED或BLOCKED。实验性合入与正式启用分开。
 
 公共测试与外部兼容的具体执行身份见上传交付收据；实际公开发布和远端CI未执行。
+
+- 稀有装扮镶孔、克隆升级券与装扮分解的范围及限制见[特殊资产](Modules/SpecialAssets.md)。新发布组合的自动验证与客户端UI验收分别记录。
+
+- 装扮属性调整箱451：高级/稀有/神器三个级别及当前PVF的9个同名来源，按目标自身可选属性表原子扣箱并保存，保留完整装扮实例；见[特殊资产](Modules/SpecialAssets.md#装扮属性调整箱451)。原开发版本已通过用户游戏测试；新上游组合的界面验收尚未执行。

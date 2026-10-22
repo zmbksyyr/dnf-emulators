@@ -96,7 +96,8 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
         FatigueUsed:c.Gameplay.Initialized?checked((ushort)(c.Gameplay.Progression.FatigueLimit-c.Gameplay.Progression.Fatigue)): (ushort)0,
         FatigueLimit:c.Gameplay.Progression.FatigueLimit,
         Weapon:c.Weapon is {} weapon ? new(weapon.TemplateId,weapon.QualitySeed,weapon.Durability) : null)
-        {Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)});
+        {Worn=c.Worn.Select(LocalAssetsModule.EquipmentView).ToArray(),EquipmentSlotMask=(byte)(LocalEquipmentSlotRules.UnlockMask(c.Gameplay.Quests)|(c.Gameplay.AuraSkinUnlocked?8:0)),
+            RenamePending=LocalCharacterRenameRules.State(c).Pending,PurchasedRename=LocalCharacterRenameRules.State(c).PendingSource==LocalCharacterRenameRules.PurchaseSource});
     private static byte[] Stats(LocalCharacterStats s)
     {
         return LocalEntryPackets.Stats(new LocalStatsView(checked((uint)s.Get("hp_max")),checked((uint)s.Get("mp_max")),
@@ -219,7 +220,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     var selectedChannel=context.Session.Snapshot.Get<LocalChannelState>();
                     uint initialTown=selectedChannel?.Kind switch
                     {LocalChannelKind.FreeDuel or LocalChannelKind.RankedDuel=>10U,LocalChannelKind.Oculus=>81U,_=>0U};
-                    await Reply(4,LocalEntryPackets.Select(selected,initialTown));await Notice(1378,LocalEntryPackets.Level(selected));break;
+                    await Reply(4,LocalEntryPackets.Select(selected,initialTown,
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,DateTimeOffset.UtcNow),
+                        initialTown==10?0:LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.SkillMaster,DateTimeOffset.UtcNow),
+                        LocalPremiumRules.Remaining(state.Premium,LocalPremiumRules.Crystal,DateTimeOffset.UtcNow)));await Notice(1378,LocalEntryPackets.Level(selected));break;
                 case LocalEntryStatus.DuelLoading:
                     await Sync();var duel=DuelView();
                     await Notice(LocalEntryPackets.SceneIndexInitializeOpcode,LocalEntryPackets.SceneIndexInitialize());

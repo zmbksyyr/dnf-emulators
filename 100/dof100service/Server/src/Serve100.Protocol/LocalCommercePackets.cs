@@ -92,6 +92,12 @@ public static class LocalCommercePackets
         foreach(var reward in rewards)writer.U32(reward.TemplateId).U32(reward.QuantityOrSeed).U8(0).U8(reward.AttachType);
         return writer.Bytes();
     }
+    public static byte[] CargoStageGiftOpened(ushort slot)
+    {
+        if(slot is not (>=3 and <=8 or >=65 and <=120))throw new ProtocolException("Cargo stage gift source slot is invalid");
+        // Native033C8355 accepts zero result rows; capacity is sent in N13.
+        return new PacketWriter().U8(1).U8(0).U32(490709682).U16(slot).U32(1).U32(0).U16(0).Bytes();
+    }
     public static LocalGiftBoxRequest ReadGiftBoxOpen(ReadOnlySpan<byte> body)
     {
         var reader=new PacketReader(body);ushort slot=reader.U16();byte count=reader.U8();

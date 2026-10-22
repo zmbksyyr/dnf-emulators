@@ -48,6 +48,8 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
     public byte SkillStyle {get;init;}=255;
     public byte EquipmentSlotMask { get; init; }
+    public bool RenamePending {get;init;}
+    public bool PurchasedRename {get;init;}
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
@@ -335,7 +337,9 @@ public static class LocalEntryPackets
         {
             var character=characters[index];Validate(character);
             if(!ids.Add(character.Id))throw new ProtocolException("Roster contains a duplicate character identity");
-            String(writer.U16((ushort)index),character.Name).Raw(new byte[2]).U8(character.Job)
+            if(character.PurchasedRename&&!character.RenamePending)throw new ProtocolException("Purchased rename projection requires pending entitlement");
+            String(writer.U16((ushort)index),character.Name).U8(character.RenamePending?(byte)1:(byte)0)
+                .U8(character.PurchasedRename?(byte)1:(byte)0).U8(character.Job)
                 .U8(character.GrowType).U8(character.Level).Raw(new byte[2]);
             var worn=Equipment(character);writer.U8(checked((byte)worn.Count));
             foreach(var row in worn)writer.Raw(LocalEquipmentPackets.Summary(row));
@@ -345,11 +349,18 @@ public static class LocalEntryPackets
         }
         return writer.U8(1).U8(0).U32(0).U32(0).Bytes();
     }
-    public static byte[] Select(LocalCharacterView character,uint initialTown=0)
+    public static byte[] Select(LocalCharacterView character,uint initialTown=0,ulong conquerorRemaining=0,ulong skillMasterRemaining=0,ulong crystalRemaining=0)
     {
         Validate(character);
-        var writer=new PacketWriter(234).U8(1).U32(0).U32(character.Created).U16(character.Id)
-            .U16(character.FatigueUsed).U16(character.FatigueLimit).U16(0).U8(0).U32(0);
+        if(conquerorRemaining>253402300799UL||skillMasterRemaining>253402300799UL||crystalRemaining>253402300799UL)throw new ProtocolException("Premium duration exceeds supported native range");
+        byte count=(byte)((conquerorRemaining==0?0:1)+(skillMasterRemaining==0?0:1)+(crystalRemaining==0?0:1));
+        var writer=new PacketWriter(234+count*9).U8(1).U32(0).U32(character.Created).U16(character.Id)
+            .U16(character.FatigueUsed).U16(character.FatigueLimit).U16(0).U8(count);
+        // AF044 0338C490: count at offset17, followed by type U8 / seconds U64.
+        if(conquerorRemaining!=0)writer.U8(22).U64(conquerorRemaining);
+        if(skillMasterRemaining!=0)writer.U8(27).U64(skillMasterRemaining);
+        if(crystalRemaining!=0)writer.U8(97).U64(crystalRemaining);
+        writer.U32(0);
         for(int index=0;index<30;index++)writer.U16(ushort.MaxValue).U32(0);
         writer.U32(0).U32(initialTown).Raw(new byte[12]).U8(38).U8(0);
         if(character.TutorialDone)writer.U8(1).U8(31);else writer.U8(0);

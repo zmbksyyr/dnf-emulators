@@ -49,6 +49,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public bool RefreshSkillStyles {get;init;}
     public bool RefreshPets { get; init; }
     public bool RefreshPersonalCargo { get; init; }
+    public bool CargoStageGiftApplied { get; init; }
     public bool RefreshAccountCargo { get; init; }
     public bool RefreshAvatarCapacity { get; init; }
     public bool RefreshNameTag { get; init; }
@@ -279,7 +280,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
                     var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
                     foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
-                    if(cashOffers.Any(offer=>offer.BattlePass is not null))
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null))
                         premiumPurchase=new(cashLines,purchaseTime);
                     if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
                     {

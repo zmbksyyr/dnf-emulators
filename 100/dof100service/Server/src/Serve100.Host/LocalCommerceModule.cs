@@ -132,9 +132,12 @@ public static class LocalCommerceModule
                     // The result window reads the updated inventory; clear common command pending after the absolute update.
                     await Notice(14,update);await Ack([1]);break;
                 case LocalCashPackageOpenCommand open:
-                    if(opcode==160)await GiftResult(open.Slot);
+                    if(opcode==160&&outcome.CargoStageGiftApplied)await Ack(LocalCommercePackets.CargoStageGiftOpened(open.Slot));
+                    else if(opcode==160)await GiftResult(open.Slot);
                     else await Ack(LocalCommercePackets.CashPackageOpened(open.Slot));
-                    await GiftBags();break;
+                    await GiftBags();
+                    if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
+                    break;
                 case LocalNpcBuyCommand:
                     if(outcome.Grants.IsDefaultOrEmpty)throw new ProtocolException("NPC purchase omitted actual grant rows");
                     var first=outcome.Grants[0];var row=LocalItemRules.All(assets).Single(r=>r.InstanceId==first.InstanceId);
@@ -170,8 +173,8 @@ public static class LocalCommerceModule
                     {
                         // Native Mode1 skips the local actor style; Mode0 applies its durable entitlement.
                         var actor=LocalEntryModule.View(outcome.Account.Selected!);
-                        await Notice(2,LocalEntryPackets.Mode1(actor));
-                        await Notice(2,LocalEntryPackets.Mode0(LocalDisguiseModule.Decorate(context,actor)));
+                        await Notice(2,LocalActorProjection.Mode1(context,actor));
+                        await Notice(2,LocalActorProjection.Mode0(context,actor));
                         await LocalSkillsModule.ProjectAsync(context,packet.Sequence,outcome.Account.Selected!,token);
                     }
                     if(outcome.RefreshPets)

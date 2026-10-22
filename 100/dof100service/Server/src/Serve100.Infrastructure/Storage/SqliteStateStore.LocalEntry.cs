@@ -55,6 +55,7 @@ public sealed partial class SqliteStateStore
         LocalCharacterTemplate template,uint created,CancellationToken token)
     {
         if(!LocalEntryRules.ValidName(name) || template.Job>15)throw new ArgumentException("Invalid local character input");
+        if(template.Gameplay.CharacterRename is not null)throw new InvalidDataException("Character creation cannot grant rename entitlement");
         SqliteConnection? db=null;SqliteTransaction? transaction=null;
         try
         {
@@ -63,6 +64,7 @@ public sealed partial class SqliteStateStore
             if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)throw new LocalEntryCapacityException();
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
+            if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
             int slot=Enumerable.Range(0,LocalEntryRules.MaximumCharacters).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
             using var command=db.CreateCommand();command.Transaction=transaction;
             // Initial town policy deliberately skips the old tutorial. No old skills,
@@ -125,6 +127,10 @@ public sealed partial class SqliteStateStore
             {
                 var persisted=current.Characters.SingleOrDefault(c=>c.Id==selected.Id);
                 if(persisted==null)throw new LocalEntryLeaseException();
+                LocalCharacterRenameRules.RequireUnchanged(persisted,selected);
+                if(selected.Name!=persisted.Name)throw new InvalidDataException("Entry save cannot change a character name");
+                if(expected.Selected is null&&LocalCharacterRenameRules.State(persisted).Pending)
+                    throw new InvalidDataException("Pending character rename must finish before selection");
                 if(expected.Selected!=null && selected.Id!=expected.Selected.Id)throw new ArgumentException("Changing an already selected character requires returning to the roster");
                 bool arrival=!arrivalDefinitions.IsDefaultOrEmpty;
                 if(arrival)
@@ -294,7 +300,7 @@ public sealed partial class SqliteStateStore
                     {Qualification=WeaponQualification(checked((uint)reader.GetInt64(2)),reader.GetString(8),reader.GetString(12),
                         checked((ushort)reader.GetInt32(5)),checked((byte)reader.GetInt32(6)),checked((ushort)reader.GetInt32(7)),reader.GetString(10))};
                 var character=characters[index];
-                if(!weapon.IsValidFor(character.Job,character.Level))throw new InvalidDataException("Saved weapon is incompatible with its character");
+                if(!weapon.IsValidFor(character.Job,byte.MaxValue))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 string attributesJson=reader.GetString(10);
                 var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
                 var worn=LocalItemRules.FromWeapon(new(weapon,3,12,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
@@ -323,13 +329,14 @@ public sealed partial class SqliteStateStore
                 var character=characters[index];
                 if(!LocalItemRules.ValidTemplate(row.Template) || !LocalItemRules.WearSlot(row) || row.Count!=1
                     || row.Attributes.Durability>row.Template.MaximumDurability || row.Attributes.QualitySeed is 0 or >=999999999
-                    || row.Template.MinimumLevel>character.Level || (row.Template.UsableJobs&(1<<character.Job))==0
+                    || (row.Template.UsableJobs&(1<<character.Job))==0
                     || character.Worn.Any(other=>other.Slot==row.Slot || other.InstanceId==row.InstanceId))
                     throw new InvalidDataException("Saved ordinary equipment does not match its native slot or wearer");
                 characters[index]=character with {Worn=character.Worn.Add(row).OrderBy(other=>other.Slot).ToImmutableArray()};
             }
         }
-        var entries=characters.ToImmutable();LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
+        var entries=characters.ToImmutable();foreach(var character in entries)_=LocalCharacterRenameRules.State(character);
+        LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
         var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium};

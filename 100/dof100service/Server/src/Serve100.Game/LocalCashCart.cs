@@ -100,6 +100,8 @@ public static class LocalCashCartRules
             }
             if(cashOffer.BattlePass is not null)
             {premiumState=LocalBattlePassRules.Buy(premiumState,cashOffer);continue;}
+            if(cashOffer.Premium is {} premium)
+            {LocalPremiumRules.RequireOffer(cashOffer);premiumState=LocalPremiumRules.Extend(premiumState,premium,purchaseTime);continue;}
             if(cashOffer.SkillStyle is not null)
             {
                 LocalSkillStyles.RequireOffer(cashOffer);

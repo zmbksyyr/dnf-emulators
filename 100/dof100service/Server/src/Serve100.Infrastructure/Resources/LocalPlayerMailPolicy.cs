@@ -8,7 +8,10 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Preparation alone reads resources. All owner and writer checks use frozen metadata.</summary>
 public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
 {
+    // Includes crafting, gift and stored-item unions, not only the original merchant catalog.
+    private const int MaximumPreparedTemplates=32768;
     private readonly CommerceResourceTexts _resources;private readonly ILocalItemTemplates _templates;
+    private readonly object _prepareGate=new();
     private ImmutableDictionary<byte,long> _gold=ImmutableDictionary<byte,long>.Empty;
     private ImmutableDictionary<uint,long> _weight=ImmutableDictionary<uint,long>.Empty;
     private ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy> _attachments=ImmutableDictionary<uint,LocalPlayerMailAttachmentPolicy>.Empty;
@@ -21,12 +24,17 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
         =>new(new CommerceResourceTexts(texts,indices),templates);
     public int Prepare(IEnumerable<uint> ids)
     {
+        lock(_prepareGate)return PrepareCore(ids);
+    }
+    private int PrepareCore(IEnumerable<uint> ids)
+    {
         if(_gold.Count==0)_gold=ParseGold(_resources.Text("etc/goldlimitbylevel.etc"));
         var weights=_weight.ToBuilder();var attachments=_attachments.ToBuilder();
         foreach(uint id in ids.Distinct())
         {
             if(id==0 || weights.ContainsKey(id) && (attachments.ContainsKey(id) || _templates.Get(id) is null))continue;
-            if(weights.Count>=8192)throw new InvalidDataException("Asset carry policy exceeds its prepared template budget");
+            if(!weights.ContainsKey(id) && weights.Count>=MaximumPreparedTemplates)
+                throw new InvalidDataException("Asset carry policy exceeds its prepared template budget");
             string? path=_resources.TryResolve("equipment",id)??_resources.TryResolve("stackable",id);
             if(path is null)throw new InvalidDataException("Saved ordinary asset has no authoritative weight metadata");
             string text=_resources.Text(path);weights[id]=ParseWeight(text);

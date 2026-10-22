@@ -51,13 +51,18 @@ public static class LocalPvfGiftItemTemplates
         }
         catch(InvalidDataException) when(equipment || tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition)){/* Only previously unsupported intact gift items enter the fallback. */}
         bool emblem=script.Section("stackable type")=="`[avatar emblem]` 0";
-        if(emblem && script.Section("avatar emblem target type") is not ("`[A socket]`" or "`[B socket]`"
-            or "`[C socket]`" or "`[D socket]`" or "`[S socket]`" or "`[M socket]`"))
-            throw new InvalidDataException("Gift emblem socket target is unsupported");
+        if(emblem)
+        {
+            string target=script.Section("avatar emblem target type");
+            var sockets=Regex.Matches(target,@"`\[([ABCDSM]) socket\]`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            if(sockets.Count is <1 or >6||sockets.Select(x=>x.Value).Distinct().Count()!=sockets.Count
+                ||Regex.Replace(target,@"`\[([ABCDSM]) socket\]`", "",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)).Trim().Length!=0)
+                throw new InvalidDataException("Gift emblem socket target is unsupported");
+        }
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
+        bool lotterySource=!equipment&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";

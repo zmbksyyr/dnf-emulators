@@ -30,6 +30,8 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool FateCollection { get; init; }
     public bool AccountCommonInventory { get; init; }
     public bool PetConsumable { get; init; }
+    // Energy items must never be repaired as ordinary equipment.
+    public bool CharmEnergy { get; init; }
     public LocalWeaponQualification WeaponQualification { get; init; } = LocalWeaponQualification.Unknown;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? MythologyHash {get;init;}
@@ -187,7 +189,7 @@ public static class LocalItemRules
         var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
-    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
+    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
         && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
