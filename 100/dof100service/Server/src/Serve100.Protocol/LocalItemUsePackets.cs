@@ -7,6 +7,9 @@ public sealed record LocalItemUseRequest(uint List,uint Parameter3,uint Paramete
 /// <summary>Native100 command20 protobuf envelope; only the ordinary inventory is admitted.</summary>
 public static class LocalItemUsePackets
 {
+    // Native list0 ordinary consumables and shortcut sources use the same U16 slot.
+    public static bool ConsumableSlot(ushort slot)=>slot is >=3 and <=8 or >=65 and <=120;
+
     public static LocalItemUseRequest ReadOrdinary(ReadOnlySpan<byte> body)
     {
         if(body.Length is <10 or >22 || BinaryPrimitives.ReadUInt32LittleEndian(body)!=body.Length-4)
