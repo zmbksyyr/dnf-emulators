@@ -69,6 +69,9 @@ public static class Program
             if(gameplay.LocalAccountEnabled)
             {
                 options.ConfigureLocalGameChannels();
+                string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
+                var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
             }
             string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
             string? testDatabase=testModules.CounterEnabled ? effective.OwnedRuntimePath("Storage:TestDatabase") : null;
@@ -104,6 +107,13 @@ public static class Program
                 if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
             }
             builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
+            builder.Services.AddSingleton<LocalAvatarCompoundCatalog>();
+            builder.Services.AddSingleton<LocalAbsoluteAvatarCatalog>();
+            builder.Services.AddSingleton<LocalUniqueAvatarCatalog>();
+            builder.Services.AddSingleton<LocalAvatarDrillCatalog>();
+            builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
+            builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
+            builder.Services.AddSingleton<LocalAuraSkinCatalog>();
             builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
             builder.Services.AddSingleton(sp=>new LocalGmApcCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)
@@ -301,6 +311,13 @@ public static class Program
         routes=LocalQualityBoxModule.Routes(routes);
         routes=LocalAvatarAbilityChangeModule.Routes(routes);
         routes=LocalEquipmentDurabilityModule.Routes(routes);
+        routes=routes.Concat(LocalAuraSkinModule.Routes(services.GetRequiredService<LocalAuraSkinCatalog>().Prepare));
+        routes=LocalAvatarConversionModule.Routes(routes,services.GetRequiredService<LocalAvatarConversionCatalog>().Prepare);
+        routes=routes.Concat(LocalAvatarCompoundModule.Routes(services.GetRequiredService<LocalAvatarCompoundCatalog>().Prepare,services.GetRequiredService<LocalAvatarCompoundCatalog>().PrepareMemory));
+        routes=routes.Concat(LocalAbsoluteAvatarModule.Routes(services.GetRequiredService<LocalAbsoluteAvatarCatalog>().Prepare));
+        routes=routes.Concat(LocalAvatarDisassemblyModule.Routes(services.GetRequiredService<LocalAvatarDisassemblyCatalog>().Prepare));
+        routes=routes.Concat(LocalAvatarDrillModule.Routes(services.GetRequiredService<LocalAvatarDrillCatalog>().Prepare));
+        routes=routes.Select(x=>LocalUniqueAvatarModule.WithGauge(x,services.GetRequiredService<ILocalAssetsStore>())).Concat(LocalUniqueAvatarModule.Routes(services.GetRequiredService<LocalUniqueAvatarCatalog>().Prepare));
         routes=LocalPetHatchModule.Routes(routes);
         routes=LocalPetRenameModule.Routes(routes);
         routes=LocalDisguiseModule.Routes(routes);
@@ -353,6 +370,13 @@ public static class Program
             services.GetRequiredService<ILocalCashAvatarCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),skills:services.GetRequiredService<ILocalSkillCatalog>());
         executor=new LocalEquipmentCraftExecutor(assets,services.GetRequiredService<ILocalEquipmentCraftCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),executor);
         executor=new LocalAvatarDyeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarDyes,executor);
+        executor=new LocalAuraSkinExecutor(assets,services.GetRequiredService<LocalAuraSkinCatalog>(),executor);
+        executor=new LocalAvatarConversionExecutor(assets,services.GetRequiredService<LocalAvatarConversionCatalog>(),executor);
+        executor=new LocalAvatarCompoundExecutor(assets,services.GetRequiredService<LocalAvatarCompoundCatalog>(),executor);
+        executor=new LocalAbsoluteAvatarExecutor(assets,services.GetRequiredService<LocalAbsoluteAvatarCatalog>(),executor);
+        executor=new LocalAvatarDisassemblyExecutor(assets,services.GetRequiredService<LocalAvatarDisassemblyCatalog>(),executor);
+        executor=new LocalAvatarDrillExecutor(assets,services.GetRequiredService<LocalAvatarDrillCatalog>(),executor);
+        executor=new LocalUniqueAvatarExecutor(assets,services.GetRequiredService<LocalUniqueAvatarCatalog>(),executor);
         executor=new LocalPetHatchExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetHatches,executor);
         executor=new LocalPetRenameExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().PetRenames,executor);
         executor=new LocalRandomBoxExecutor(assets,services.GetRequiredService<LocalPvfRandomBoxCatalog>(),executor);
