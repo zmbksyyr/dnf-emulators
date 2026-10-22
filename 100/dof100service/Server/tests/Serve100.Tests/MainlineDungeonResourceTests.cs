@@ -42,6 +42,7 @@ internal static partial class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return ("PVF dungeon completion pool uses native quantity and weight fields",NativeCompletionPool);
         yield return ("Farming challenge admission preserves all seven native identities stages level100 solo locks and ordinary reward isolation",FarmingChallengeAdmission);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
@@ -51,6 +52,20 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
+    }
+    private static Task NativeCompletionPool()
+    {
+        const string source="[dungeon cash item]\n100000002 2\n10312874 0 42000 0 5 400\n10312874 0 28000 0 5 300\n10312874 0 28000 0 5 300\n10313056 0 1000 0 4 50000\n10313055 0 1000 0 1 49000\n[/dungeon cash item]\n";
+        var tables=LocalDungeonPvFRewardCatalog.Parse(source);
+        Check.True(tables.ContainsKey((100000002U,(byte)2)));
+        var pool=tables[(100000002U,(byte)2)];
+        Check.Equal((byte)2,pool.SelectionCount);
+        Check.Equal(5,pool.Rows.Length);
+        Check.Equal((uint)5,pool.Rows[0].Quantity);
+        Check.Equal((uint)400,pool.Rows[0].Weight);
+        Check.Equal((uint)100000,pool.Rows.Aggregate(0U,(sum,row)=>checked(sum+row.Weight)));
+        Check.Equal(1,pool.Rows.Count(row=>row.Item==10313056&&row.Quantity==4&&row.Weight==50000));
+        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -189,8 +204,9 @@ internal static partial class MainlineDungeonResourceTests
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
+        var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,definitions);
         Check.True(drops.PreparedLevels.Contains(100));
-        AssertOrdinaryBossDrops(drops,definitions);
+        AssertOrdinaryBossDrops(drops,pvfRewards,definitions);
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         GhentActual(resources,catalog,drops,paid);
         MemoryLandActual(resources,catalog,drops,paid);
@@ -205,7 +221,7 @@ internal static partial class MainlineDungeonResourceTests
         return Task.CompletedTask;
     }
 
-    private static void AssertOrdinaryBossDrops(LocalDungeonDropCatalog drops,IEnumerable<LocalDungeonDefinition> definitions)
+    private static void AssertOrdinaryBossDrops(LocalDungeonDropCatalog drops,LocalDungeonPvFRewardCatalog pvfRewards,IEnumerable<LocalDungeonDefinition> definitions)
     {
         var selected=definitions.Where(definition=>definition.UsesOrdinaryRewards
             &&definition.Id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
@@ -227,6 +243,20 @@ internal static partial class MainlineDungeonResourceTests
                     found=!drops.Roll(run,actor,boss).IsEmpty;
                 }
                 Check.True(found,"Prepared ordinary Boss has no PVF ground reward path: "+definition.Id+"/"+boss.Code);
+                uint material=definition.Id switch
+                {
+                    100000002=>10313056,
+                    100000176 or 100000177=>10313057,
+                    100000178 or 100000179 or 100000180 or 100000181=>10313058,
+                    _=>throw new InvalidDataException("Unexpected farming material dungeon")
+                };
+                var pvfDefinition=definition with {Difficulty=definition.SelectableDifficulties.First()};
+                var deterministic=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
+                    [definition.Id],pvfDefinition,1){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
+                var pvfActor=checked((ushort)(LocalDungeonNavigation.ActorBase(deterministic)+index));
+                var pvf=pvfRewards.Roll(deterministic,pvfActor,boss,bound=>bound-1);
+                Check.True(pvf.Any(reward=>reward.PvfDungeonReward&&reward.Template?.TemplateId==material
+                    &&reward.StackCount>0),"PVF material row is not emitted for ordinary Boss: "+definition.Id+"/"+boss.Code);
             }
         }
     }

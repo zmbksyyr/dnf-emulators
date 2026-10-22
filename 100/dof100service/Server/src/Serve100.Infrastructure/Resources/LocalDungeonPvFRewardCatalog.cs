@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,41 +8,42 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>
 /// Reads the PVF completion-item source instead of inventing another dungeon
-/// reward table.  The dungeon's [difficulty dropitem list] is the allow-list;
-/// etc/secretshop.etc supplies the weighted quantity rows.  This owner only
-/// contributes ordinary stackable PVF materials to the final boss ground result;
-/// the time-guide item is retained for the separate clear-settlement owner.
-/// Existing ordinary, card, awakening and Oculus reward owners remain intact.
+/// reward table. The dungeon's [difficulty dropitem list] selects the item
+/// identities for the active map and difficulty; etc/secretshop.etc supplies
+/// native weighted pools. The pool header selects the number of weighted draws,
+/// and each six-field row stores quantity before weight. The final Boss owner
+/// draws from the filtered PVF pool without replacement; unsupported rows retain
+/// their weight and produce no ground object when selected. Existing ordinary,
+/// card, awakening and Oculus reward owners remain intact.
 /// </summary>
 public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="LocalDungeonPvFCompletion/v2;difficulty-allow-list;secretshop-cash-rows;settlement-owned-guide-stones;final-boss-only";
+    public const string Policy="LocalDungeonPvFCompletion/v6;difficulty-allow-list;secretshop-cash-rows;native-six-field-pool;weighted-without-replacement;final-boss-only";
     private const string ResourcePath="etc/secretshop.etc";
     private const int Budget=1024*1024;
-    private const uint ProbabilityDenominator=1_000_000;
-    // These two items belong to the native settlement/premium-card owner.  The
-    // [dungeon cash item] rows describe their quantity choices, but do not make
-    // them independent final-boss ground triggers.
-    private static readonly ImmutableHashSet<uint> SettlementOwnedItems=[10312873,LocalOculusBossDropRules.TimeGuideStone];
+    // The premium-card material remains owned by its existing settlement
+    // catalog. It is retained in the PVF snapshot but not emitted by this
+    // ground-reward owner, which prevents a settlement item from being issued
+    // twice. All other supported stackable PVF rows are eligible here.
+    private static readonly ImmutableHashSet<uint> SettlementOwnedItems=[10312873];
 
-    private sealed record Row(uint Item,uint Weight,uint Quantity,uint Tail);
-    private sealed record Group(uint Item,ImmutableArray<Row> Rows,uint Total,LocalItemTemplate Template);
-    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Group>> _groups;
+    private readonly record struct RewardKey(uint Dungeon,byte Maze,byte Difficulty,ushort ChallengeStage);
+    internal sealed record Row(uint Item,uint Price,uint Quantity,uint Weight);
+    internal sealed record NativePool(byte SelectionCount,ImmutableArray<Row> Rows);
+    private sealed record Candidate(Row Row,LocalItemTemplate? Template);
+    private sealed record PreparedPool(byte SelectionCount,ImmutableArray<Candidate> Candidates,uint TotalWeight);
+    private readonly ImmutableDictionary<RewardKey,PreparedPool> _groups;
     private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> _definitions;
-    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Row>> _completionRows;
-    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalItemTemplate> _completionTemplates;
 
     public string Hash {get;}
     public int DungeonCount=>_groups.Count;
-    public int GroupCount=>_groups.Values.Sum(rows=>rows.Length);
-    public int CompletionDungeonCount=>_completionRows.Count;
+    public int GroupCount=>_groups.Values.Sum(pool=>pool.Candidates.Length);
+    public int CompletionDungeonCount=>_groups.Count;
 
     private LocalDungeonPvFRewardCatalog(string hash,
-        ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Group>> groups,
-        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions,
-        ImmutableDictionary<(uint Dungeon,byte Maze),ImmutableArray<Row>> completionRows,
-        ImmutableDictionary<(uint Dungeon,byte Maze),LocalItemTemplate> completionTemplates)
-    {_groups=groups;_definitions=definitions;_completionRows=completionRows;_completionTemplates=completionTemplates;Hash=hash;}
+        ImmutableDictionary<RewardKey,PreparedPool> groups,
+        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions)
+    {_groups=groups;_definitions=definitions;Hash=hash;}
 
     public static LocalDungeonPvFRewardCatalog Prepare(PvfResourceProvider resources,
         LocalPvfItemTemplates items,IEnumerable<LocalDungeonDefinition> definitions)
@@ -58,148 +58,149 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         string sourceHash=resources.Probe(ResourcePath).Sha256;
         var tables=Parse(source);
         var needed=new HashSet<uint>();
-        var selected=new Dictionary<(uint Dungeon,byte Maze),ImmutableArray<Row>>();
+        var selected=new Dictionary<RewardKey,NativePool>();
         foreach(var definition in prepared)
         {
-            // PreparedDefinitions contains the base PVF row for farming dungeons;
-            // the selected run difficulty is applied later by GetForCharacter.
-            // When that base row has no value in slot 0, keep the native enabled
-            // slots as the allow-list.  The farming rows use the same item list
-            // for these dungeons, and this avoids silently disabling completion
-            // rewards before a difficulty-specific variant is materialized.
-            var selectedSlot=definition.DifficultyDropItems[(int)definition.Difficulty];
-            var allow=(selectedSlot.IsEmpty
-                ?definition.DifficultyDropItems.SelectMany(slot=>slot)
-                :selectedSlot).ToHashSet();
-            if(allow.Count==0)continue;
-            byte preferred=PreferredMode(definition);
-            if(!tables.TryGetValue((definition.Id,preferred),out var rows)
-                &&!tables.TryGetValue((definition.Id,preferred==1?(byte)2:(byte)1),out rows))continue;
-            var filtered=rows.Where(row=>allow.Contains(row.Item)&&row.Weight>0&&row.Quantity>0).ToImmutableArray();
-            if(filtered.IsEmpty)continue;
-            selected[(definition.Id,definition.MazeIndex)]=filtered;
-            foreach(var row in filtered)needed.Add(row.Item);
+            // The catalog holds the base PVF row. GetForCharacter later
+            // materializes an ordinary difficulty or a challenge stage. Build
+            // one frozen entry for each native variant now, so two enabled
+            // [difficulty dropitem list] rows can never be merged into one
+            // broader pool.
+            foreach(var variant in Variants(definition))
+            {
+                var allow=AllowList(definition,variant);
+                if(allow.IsEmpty)continue;
+                // The second header field is the native selection count, not a
+                // difficulty/mode flag. Prefer the two-draw pool used by the
+                // supported farming rows, then fall back to a one-draw pool
+                // when the PVF has no two-draw entry for this dungeon.
+                if(!tables.TryGetValue((definition.Id,2),out var pool)
+                    &&!tables.TryGetValue((definition.Id,1),out pool))continue;
+                var filtered=pool.Rows.Where(row=>allow.Contains(row.Item)
+                    &&row.Weight>0&&row.Quantity>0).ToImmutableArray();
+                if(filtered.IsEmpty)continue;
+                selected[Key(variant)]=pool with {Rows=filtered};
+                foreach(var row in filtered)needed.Add(row.Item);
+            }
         }
         items.Prepare(needed);
-        var completionRows=selected.ToImmutableDictionary(pair=>pair.Key,
-            pair=>pair.Value.Where(row=>row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone).ToImmutableArray());
-        var completionTemplates=completionRows
-            .Where(pair=>!pair.Value.IsEmpty)
-            .ToImmutableDictionary(pair=>pair.Key,_=>items.Get(LocalDungeonCompletionRewardRules.TimeGuideStone)
-                ??throw new InvalidDataException("PVF time-guide stone template is unavailable"));
-        var groups=ImmutableDictionary.CreateBuilder<(uint Dungeon,byte Maze),ImmutableArray<Group>>();
+        var groups=ImmutableDictionary.CreateBuilder<RewardKey,PreparedPool>();
         foreach(var pair in selected)
         {
-            var result=ImmutableArray.CreateBuilder<Group>();
-            foreach(var itemRows in pair.Value.GroupBy(row=>row.Item).OrderBy(group=>group.Key))
-            {
-                var template=items.Get(itemRows.Key);
-                if(SettlementOwnedItems.Contains(itemRows.Key))continue;
-                // Equipment and unsupported instance-detail rows are owned by
-                // the existing equipment/special catalogs.  They remain in
-                // the PVF hash but are not silently emitted as stack rewards.
-                if(template is not {Kind:LocalItemKind.Stackable} || !LocalItemRules.ValidTemplate(template))continue;
-                var rows=itemRows.Distinct().ToImmutableArray();
-                ulong total=0;foreach(var row in rows)total=checked(total+row.Weight);
-                if(total==0||total>ProbabilityDenominator||rows.Any(row=>row.Quantity>template.StackLimit))continue;
-                result.Add(new(itemRows.Key,rows,checked((uint)total),template));
-            }
-            if(result.Count>0)groups[pair.Key]=result.ToImmutable();
+            var candidates=pair.Value.Rows.Select(row=>new Candidate(row,items.Get(row.Item))).ToImmutableArray();
+            ulong total=0;foreach(var candidate in candidates)total=checked(total+candidate.Row.Weight);
+            if(candidates.IsEmpty||total==0||total>int.MaxValue)continue;
+            groups[pair.Key]=new(pair.Value.SelectionCount,candidates,checked((uint)total));
         }
-        var frozen=prepared.Where(definition=>groups.ContainsKey((definition.Id,definition.MazeIndex))
-                ||completionRows.TryGetValue((definition.Id,definition.MazeIndex),out var completion)
-                    &&!completion.IsEmpty)
+        var frozen=prepared.Where(definition=>groups.Keys.Any(key=>key.Dungeon==definition.Id&&key.Maze==definition.MazeIndex))
             .ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex));
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(ResourcePath).Append('|')
             .Append(sourceHash.ToUpperInvariant()).Append('\n');
-        foreach(var pair in groups.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze))
+        foreach(var pair in groups.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze)
+            .ThenBy(pair=>pair.Key.Difficulty).ThenBy(pair=>pair.Key.ChallengeStage))
         {
-            identity.Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze).Append('\n');
-            foreach(var group in pair.Value)
-            {
-                identity.Append(group.Item).Append('|').Append(group.Template.ResourceHash).Append('|');
-                foreach(var row in group.Rows)identity.Append(row.Item).Append(',').Append(row.Weight).Append(',').Append(row.Quantity).Append(',').Append(row.Tail).Append(';');
-                identity.Append('\n');
-            }
-        }
-        foreach(var pair in completionRows.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze))
-        {
-            identity.Append("completion|").Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze).Append('|');
-            foreach(var row in pair.Value)identity.Append(row.Item).Append(',').Append(row.Weight).Append(',').Append(row.Quantity).Append(',').Append(row.Tail).Append(';');
+            identity.Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze)
+                .Append('|').Append(pair.Key.Difficulty).Append('|').Append(pair.Key.ChallengeStage).Append('\n');
+            identity.Append("draws=").Append(pair.Value.SelectionCount).Append('|');
+            foreach(var candidate in pair.Value.Candidates)
+                identity.Append(candidate.Row.Item).Append(',').Append(candidate.Row.Price).Append(',').Append(candidate.Row.Quantity).Append(',').Append(candidate.Row.Weight).Append(';');
             identity.Append('\n');
         }
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen,
-            completionRows.Where(pair=>!pair.Value.IsEmpty).ToImmutableDictionary(),completionTemplates);
+        // Freeze the complete PVF-selected source rows as well. Unsupported
+        // equipment/package instances are not emitted by this stackable ground
+        // owner, but a later resource change must still invalidate its rule
+        // identity instead of silently reusing an old snapshot.
+        foreach(var pair in selected.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze)
+            .ThenBy(pair=>pair.Key.Difficulty).ThenBy(pair=>pair.Key.ChallengeStage))
+        {
+            identity.Append("source|").Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze)
+                .Append('|').Append(pair.Key.Difficulty).Append('|').Append(pair.Key.ChallengeStage).Append('|');
+            identity.Append("draws=").Append(pair.Value.SelectionCount).Append('|');
+            foreach(var row in pair.Value.Rows)identity.Append(row.Item).Append(',').Append(row.Price).Append(',').Append(row.Quantity).Append(',').Append(row.Weight).Append(';');
+            identity.Append('\n');
+        }
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen);
     }
 
-    private static byte PreferredMode(LocalDungeonDefinition definition)
-        =>definition.Difficulty==4||!definition.ChallengeStages.IsEmpty?(byte)2:(byte)1;
+    private static RewardKey Key(LocalDungeonDefinition definition)
+        =>new(definition.Id,definition.MazeIndex,definition.Difficulty,definition.ChallengeStage);
 
-    private static Dictionary<(uint Dungeon,byte Mode),ImmutableArray<Row>> Parse(string source)
+    private static IEnumerable<LocalDungeonDefinition> Variants(LocalDungeonDefinition definition)
+    {
+        if(!definition.ChallengeStages.IsEmpty)
+        {
+            var slots=definition.DifficultyDropItems.Select((items,index)=>(items,index))
+                .Where(row=>!row.items.IsEmpty).Select(row=>row.index).ToArray();
+            if(slots.Length!=definition.ChallengeStages.Length)yield break;
+            for(int index=0;index<slots.Length;index++)
+                yield return definition with {Difficulty=4,ChallengeStage=definition.ChallengeStages[index]};
+            yield break;
+        }
+        var difficulties=definition.SelectableDifficulties.IsEmpty
+            ?ImmutableArray.Create(definition.Difficulty):definition.SelectableDifficulties;
+        foreach(byte difficulty in difficulties.Distinct().Order())
+            if(difficulty<5)yield return definition with {Difficulty=difficulty,ChallengeStage=0};
+    }
+
+    private static ImmutableHashSet<uint> AllowList(LocalDungeonDefinition prepared,LocalDungeonDefinition variant)
+    {
+        int slot;
+        if(prepared.ChallengeStages.IsEmpty)slot=variant.Difficulty;
+        else
+        {
+            var enabled=prepared.DifficultyDropItems.Select((items,index)=>(items,index))
+                .Where(row=>!row.items.IsEmpty).Select(row=>row.index).ToArray();
+            int stage=Array.IndexOf(prepared.ChallengeStages.ToArray(),variant.ChallengeStage);
+            if(stage<0||stage>=enabled.Length)return ImmutableHashSet<uint>.Empty;
+            slot=enabled[stage];
+        }
+        return slot<0||slot>=prepared.DifficultyDropItems.Length
+            ?ImmutableHashSet<uint>.Empty:prepared.DifficultyDropItems[slot].ToImmutableHashSet();
+    }
+
+    internal static Dictionary<(uint Dungeon,byte SelectionCount),NativePool> Parse(string source)
     {
         if(source.Length>Budget)throw new InvalidDataException("PVF dungeon completion source exceeds the preparation budget");
-        var result=new Dictionary<(uint Dungeon,byte Mode),ImmutableArray<Row>>();
+        var result=new Dictionary<(uint Dungeon,byte SelectionCount),NativePool>();
         foreach(string block in LocalGameplayResourceText.Blocks(source,"dungeon cash item"))
         {
             var values=LocalGameplayResourceText.Integers(block);
             if(values.Length<2||values.Length>4096||(values.Length-2)%6!=0)
                 throw new InvalidDataException("PVF dungeon completion row has an invalid shape");
-            uint dungeon=checked((uint)values[0]);byte mode=values[1] is >=0 and <=255?(byte)values[1]:throw new InvalidDataException("PVF dungeon completion mode is invalid");
-            if(dungeon==0||mode==0)throw new InvalidDataException("PVF dungeon completion identity is invalid");
+            uint dungeon=checked((uint)values[0]);
+            byte selectionCount=values[1] is >=0 and <=255
+                ?(byte)values[1]
+                :throw new InvalidDataException("PVF dungeon completion selection count is invalid");
+            if(dungeon==0||selectionCount==0)
+                throw new InvalidDataException("PVF dungeon completion identity is invalid");
             var rows=ImmutableArray.CreateBuilder<Row>();
             for(int at=2;at<values.Length;at+=6)
             {
-                int item=values[at],weight=values[at+2],quantity=values[at+4],tail=values[at+5];
-                if(item<=0||weight<=0||quantity<=0||tail<0)throw new InvalidDataException("PVF dungeon completion row contains an invalid value");
-                rows.Add(new((uint)item,checked((uint)weight),checked((uint)quantity),checked((uint)tail)));
+                int item=values[at],price=values[at+2],quantity=values[at+4],weight=values[at+5];
+                if(item<=0||price<0||quantity<=0||weight<=0)
+                    throw new InvalidDataException("PVF dungeon completion row contains an invalid value");
+                rows.Add(new((uint)item,checked((uint)price),checked((uint)quantity),checked((uint)weight)));
             }
-            var key=(dungeon,mode);
+            var key=(dungeon,selectionCount);
+            // Preserve repeated native rows. An exact duplicate is an
+            // additional weighted entry, not a reason to collapse probability.
             result[key]=result.TryGetValue(key,out var existing)
-                ?existing.AddRange(rows).Distinct().ToImmutableArray():rows.ToImmutable();
+                ?existing with {Rows=existing.Rows.AddRange(rows)}
+                :new(selectionCount,rows.ToImmutable());
         }
         return result;
     }
 
-    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
-    {
-        if(run.Definition is not {} definition||run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready
-            ||!run.DungeonCleared||run.Death is not null||rewardWeight==0||definition.DisableClearReward
-            ||!definition.UsesOrdinaryRewards||definition.Difficulty>=5
-            ||!_completionRows.TryGetValue((definition.Id,definition.MazeIndex),out var rows)
-            ||rows.IsEmpty||!_completionTemplates.TryGetValue((definition.Id,definition.MazeIndex),out var template)
-            ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
-            ||!prepared.MatchesPreparedVariant(definition))return null;
-        if(template.TemplateId!=LocalDungeonCompletionRewardRules.TimeGuideStone
-            ||template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template))
-            throw new InvalidDataException("PVF time-guide stone template is not a valid stack material");
-        byte tier=PreferredMode(definition);
-        // The current PVF exposes the eligible settlement tier through the
-        // mode column; the approved clear range is fixed for both native tiers.
-        uint total=checked(LocalDungeonCompletionRewardRules.MinimumTotal+StableRange(run,definition,tier)%
-            (LocalDungeonCompletionRewardRules.MaximumTotal-LocalDungeonCompletionRewardRules.MinimumTotal+1));
-        var grants=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
-        var gift=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch);
-        for(uint remaining=total;remaining>0;)
-        {
-            uint count=Math.Min(LocalDungeonCompletionRewardRules.MaximumStack,remaining);
-            grants.Add(new(template,count,gift.Attributes,gift.Raw119,[]));remaining-=count;
-        }
-        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,definition.Id,
-            definition.MazeIndex,tier,total,grants.ToImmutable());
-        LocalDungeonCompletionRewardRules.Validate(plan);return plan;
-    }
-
-    private uint StableRange(LocalDungeonState run,LocalDungeonDefinition definition,byte tier)
-    {
-        var bytes=SHA256.HashData(Encoding.UTF8.GetBytes($"{Policy}|{Hash}|{run.Seed}|{run.RunId:N}|{definition.Id}|{definition.MazeIndex}|{tier}"));
-        return BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan());
-    }
+    // PVF completion rows are ground rewards. Returning a settlement plan here
+    // would make LocalDungeonSettlement write them directly into the inventory,
+    // which is not the native flow.
+    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)=>null;
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,
         Func<uint,uint>? random=null)
     {
         if(run.Definition is not {} definition||run.RunId==Guid.Empty||definition.Difficulty>=5
-            ||!_groups.TryGetValue((definition.Id,definition.MazeIndex),out var groups)
+            ||!_groups.TryGetValue(Key(definition),out var groups)
             ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
             ||!prepared.MatchesPreparedVariant(definition))return [];
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
@@ -213,13 +214,29 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             return value<upper?value:throw new InvalidDataException("PVF dungeon completion draw exceeds its bound");
         }
         var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
-        foreach(var group in groups)
+        var remaining=groups.Candidates.ToList();
+        for(int pick=0;pick<groups.SelectionCount&&remaining.Count>0;pick++)
         {
-            if(Next(ProbabilityDenominator)>=group.Total)continue;
-            uint draw=Next(group.Total);Row? selected=null;
-            foreach(var row in group.Rows){if(draw<row.Weight){selected=row;break;}draw-=row.Weight;}
-            if(selected is null)throw new InvalidDataException("PVF dungeon completion weights are inconsistent");
-            rewards.Add(new(0,group.Template){StackCount=selected.Quantity,PvfDungeonReward=true});
+            ulong total=0;foreach(var candidate in remaining)total=checked(total+candidate.Row.Weight);
+            if(total==0||total>int.MaxValue)
+                throw new InvalidDataException("PVF dungeon completion weights are inconsistent");
+            uint draw=Next(checked((uint)total));Candidate? selected=null;
+            for(int candidateIndex=0;candidateIndex<remaining.Count;candidateIndex++)
+            {
+                var candidate=remaining[candidateIndex];
+                if(draw<candidate.Row.Weight)
+                {
+                    selected=candidate;remaining.RemoveAt(candidateIndex);break;
+                }
+                draw-=candidate.Row.Weight;
+            }
+            if(selected is null)
+                throw new InvalidDataException("PVF dungeon completion weights are inconsistent");
+            if(selected.Template is {Kind:LocalItemKind.Stackable} template
+                &&!SettlementOwnedItems.Contains(selected.Row.Item)
+                &&LocalItemRules.ValidTemplate(template)
+                &&selected.Row.Quantity<=template.StackLimit)
+                rewards.Add(new(0,template){StackCount=selected.Row.Quantity,PvfDungeonReward=true});
         }
         return rewards.ToImmutable();
     }

@@ -8,6 +8,22 @@ namespace Serve100.Tests;
 
 internal static partial class MainlineDungeonResourceTests
 {
+    private static ImmutableHashSet<uint> PvfDifficultyAllowList(LocalDungeonDefinition definition)
+    {
+        int slot;
+        if(definition.ChallengeStages.IsEmpty)slot=definition.Difficulty;
+        else
+        {
+            var enabled=definition.DifficultyDropItems.Select((items,index)=>(items,index))
+                .Where(row=>!row.items.IsEmpty).Select(row=>row.index).ToArray();
+            int stage=Array.IndexOf(definition.ChallengeStages.ToArray(),definition.ChallengeStage);
+            if(stage<0||stage>=enabled.Length)return ImmutableHashSet<uint>.Empty;
+            slot=enabled[stage];
+        }
+        return slot<0||slot>=definition.DifficultyDropItems.Length
+            ?ImmutableHashSet<uint>.Empty:definition.DifficultyDropItems[slot].ToImmutableHashSet();
+    }
+
     private static Task FarmingChallengeAdmission()
     {
         foreach(uint id in LocalFarmingDungeonRules.ChallengeIds)
@@ -81,6 +97,7 @@ internal static partial class MainlineDungeonResourceTests
         LocalDungeonCatalog catalog,LocalDungeonDropCatalog drops,LocalDungeonPaidCardRewardCatalog paid)
     {
         var materials=new LocalAwakeningMaterialDropCatalog(resources,items);materials.Prepare(catalog.PreparedDefinitions());
+        var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,catalog.PreparedDefinitions());
         var character=GhentCharacter() with
         {
             Stats=GhentCharacter().Stats with
@@ -105,7 +122,8 @@ internal static partial class MainlineDungeonResourceTests
                 Check.Equal((byte)100,definition.MinimumLevel);
                 Check.Equal((ushort)8,definition.EntryFatigueCost);Check.Equal((ushort)0,definition.RoomFatigueCost);
                 var room=definition.Rooms.Single(row=>row.X==definition.BossX&&row.Y==definition.BossY);
-                Check.True(room.Monsters.Any(monster=>monster.Type==3&&!monster.Dummy));
+                var boss=room.Monsters.First(monster=>monster.Type==3&&!monster.Dummy&&monster.BlocksRoom);
+                Check.True(boss.BlocksRoom);
                 var run=new LocalDungeonState(Guid.NewGuid(),1,character.Id,LocalDungeonPhase.Ready,gate,[id],definition,maze.MazeIndex)
                     {RunId=Guid.NewGuid(),Room=room,RewardLevel=100,DungeonCleared=true};
                 for(int at=0;at<room.Monsters.Length;at++)
@@ -113,6 +131,14 @@ internal static partial class MainlineDungeonResourceTests
                     _=drops.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+at)),room.Monsters[at]);
                     _=materials.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+at)),room.Monsters[at]);
                 }
+                var pvfDrops=pvfRewards.Roll(run,checked((ushort)(LocalDungeonNavigation.ActorBase(run)+Array.IndexOf(room.Monsters.ToArray(),boss))),boss,bound=>bound-1);
+                var allow=PvfDifficultyAllowList(definition);
+                Check.True(pvfDrops.Length>0,"PVF must provide at least one supported stackable row for this challenge variant");
+                Check.True(pvfDrops.All(drop=>drop.PvfDungeonReward
+                    &&drop.Template is {Kind:LocalItemKind.Stackable} template
+                    &&allow.Contains(template.TemplateId)
+                    &&drop.StackCount>0&&drop.StackCount<=template.StackLimit),
+                    "Every ground reward must come from this variant's PVF allow-list and row quantity");
                 _=paid.Plan(run,10);
                 evidence.Add(new {id,definition.MazeIndex,definition.Difficulty,stage,definition.ResourceHash,Rooms=definition.Rooms.Length,
                     Monsters=definition.Rooms.Sum(row=>row.Monsters.Length),ClientUI="NOT_OBSERVED"});
