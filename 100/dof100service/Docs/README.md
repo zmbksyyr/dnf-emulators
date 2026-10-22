@@ -22,7 +22,7 @@
 | 直升目标等级胶囊及职业选择 | [等级胶囊](Modules/LevelCapsules.md) | [经验道具](Modules/ExperienceItems.md)、[507协议](Protocol.md#直升100胶囊507action193) |
 | 同账号玩家寄信、邮箱管理与附件合堆 | [邮箱](Modules/Mailbox.md) | [商务](Modules/Commerce.md)、[资产](Modules/Assets.md)、[协议](Protocol.md) |
 | 技能学习、普通任务与成长 | [技能](Modules/Skills.md)、[任务](Modules/Quests.md) | [资源](Modules/Resources.md)、[存储](Modules/Storage.md) |
-| 时装、宠物与宠物装备移动及投影 | [特殊资产](Modules/SpecialAssets.md) | [资产](Modules/Assets.md)、[装备](Modules/Equipment.md) |
+| 时装、宠物与宠物装备移动及投影 | [特殊资产](Modules/SpecialAssets.md)、[光环幻化栏](Modules/AuraSkin.md) | [资产](Modules/Assets.md)、[装备](Modules/Equipment.md) |
 | 死亡、复活币与回城恢复 | [复活](Modules/Revival.md) | [副本](Modules/Dungeon.md)、[框架](Modules/Framework.md) |
 | 借鉴Serve100并迁入Next | [迁入范围与依赖](Serve100Migration.md)、[玩法迁移](GameplayMigration.md) | 所属模块及协议证据 |
 | 面板、普通攻击与伤害压缩 | [Combat](Modules/Combat.md) | [装备](Modules/Equipment.md)、[副本](Modules/Dungeon.md)、[资源](Modules/Resources.md) |
