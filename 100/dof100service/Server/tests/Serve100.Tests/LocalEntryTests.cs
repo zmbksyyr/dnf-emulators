@@ -493,13 +493,13 @@ internal static partial class LocalEntryTests
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
     internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,ulong Experience,
         byte[] Stats,ushort BindingId,IReadOnlyDictionary<byte,uint> Wear);
-    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=0)
+    internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=255)
     {
         var actor=WalkActor(body,mode,channel:channel,mode0SkillStyle:mode0SkillStyle);Check.Equal(id,actor.Id);
         if(mode==0){if(name!=null)Check.Equal(name,actor.Name);Check.Equal(14,actor.Wear.Count);foreach(var item in actor.Wear.Values)Check.Equal(uint.MaxValue,item);}
         else{Check.Equal(0,actor.Wear.Count);if(hp.HasValue)Check.Equal(hp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));if(mp.HasValue)Check.Equal(mp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     }
-    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=0)
+    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255)
     {
         // Independent bounded consumer. Layout sources are fixed fae508c
         // CharacterPackets.Mode0/1/3 and NativeEquipmentFields.CreateRow;
