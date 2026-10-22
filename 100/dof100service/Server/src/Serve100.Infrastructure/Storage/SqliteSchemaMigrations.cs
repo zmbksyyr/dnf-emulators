@@ -168,7 +168,8 @@ internal static partial class SqliteSchemaMigrations
              new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
              new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
              new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync),
-             new(27, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync)])
+             Sql(27,"保存账号神器装扮升级能量","ALTER TABLE local_entry_accounts ADD COLUMN unique_avatar_gauge INTEGER NOT NULL DEFAULT 0 CHECK(unique_avatar_gauge BETWEEN 0 AND 1000);"),
+             new(28, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>
@@ -360,7 +361,7 @@ internal static partial class SqliteSchemaMigrations
         bool legacyCrystal=IsLegacyCrystalBranch(db,transaction,versions);
         IReadOnlyDictionary<string,int> expectedVersions=legacy
             ?new Dictionary<string,int>(versions){["local-entry"]=LegacyOculusBaseVersion(db,transaction,versions)!.Value}
-            :legacyCrystal?new Dictionary<string,int>(versions){["local-entry"]=25}:versions;
+            :legacyCrystal?new Dictionary<string,int>(versions){["local-entry"]=versions["local-entry"]-1}:versions;
         using var reference = Reference(expectedVersions);
         if(legacy)
         {

@@ -59,6 +59,7 @@ public static class LocalSpecialMoveRules
         {
             if(row.Attributes.Locked || row.Attributes.ExpiresAt is {} expiry && expiry<=now)
                 throw new InvalidDataException("Special source is locked or expired");
+            if(list==3&&slot==11&&row.Template.Kind==LocalSpecialItemKind.Avatar&&!profile.AuraSkinUnlocked)throw new InvalidDataException("Aura skin slot is not unlocked");
             if(list==3 && (row.Template.WornSlot!=slot || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0))throw new InvalidDataException("Special instance does not fit the current wearer or endpoint");
         }

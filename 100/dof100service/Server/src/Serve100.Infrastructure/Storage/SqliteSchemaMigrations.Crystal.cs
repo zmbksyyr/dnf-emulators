@@ -12,26 +12,30 @@ internal static partial class SqliteSchemaMigrations
             PRIMARY KEY(account,premium_type))
         """;
 
-    // Previously deployed contract branch used 26 for Crystal, before main published
-    // its independent weapon migration at 26. Identification never trusts the marker alone.
+    // Contract histories used 26 for Crystal alone, then 27 for main26 + Crystal.
+    // Main later published avatar gauge at 27. These markers only select candidates;
+    // the full catalog must match exactly base25/base26 plus the Crystal table below.
     private static bool IsLegacyCrystalBranch(SqliteConnection db,SqliteTransaction tx,IReadOnlyDictionary<string,int> versions)
-        =>versions.GetValueOrDefault("local-entry")==26
+        =>versions.GetValueOrDefault("local-entry") is 26 or 27
             &&NormalizeDefinition(TableSql(db,tx,"local_account_premium"))==NormalizeDefinition(CrystalPremiumTableSql);
 
     private static async Task NormalizeLegacyCrystalBranchAsync(SqliteConnection db,SqliteTransaction tx,
         Dictionary<string,int> versions,IReadOnlyList<SqliteSchemaMigration> steps,CancellationToken token)
     {
         if(!IsLegacyCrystalBranch(db,tx,versions))return;
-        // Check every protected table/column/CHECK/unique key/view/trigger and foreign key
-        // against exactly v25 + the published Crystal rebuild before touching durable data.
-        // Other modules may validate this history read-only without changing its marker.
+        // Validate every protected object before any mutation; Foundation/Counter use
+        // the same historical reference read-only and keep the original marker.
         ValidateCatalog(db,tx,versions,marked:true);
+        int previous=versions["local-entry"];
         token.ThrowIfCancellationRequested();
-        await steps[25].Apply(db,tx,token); // Missing canonical v26, with normal rollback/failure injection.
-        await MarkAsync(db,tx,"local-entry",26,27,token);
-        versions["local-entry"]=27;
-        // Crystal rows (including 97), rowids and deadlines already have canonical v27 shape.
-        // Do not downgrade/rebuild their table or replay their insert triggers.
+        if(previous==26)
+            await steps.Single(step=>step.Version==26).Apply(db,tx,token);
+        await steps.Single(step=>step.Version==27).Apply(db,tx,token);
+        await MarkAsync(db,tx,"local-entry",previous,28,token);
+        versions["local-entry"]=28;
+        // Crystal rows (including 97), rowids and deadlines already have canonical shape.
+        // Add only the missing published migrations; never rebuild/replay premium inserts.
+        // Any failure/cancellation also rolls back zero-durability, gauge and the marker.
     }
 
     private static async Task UpgradeCrystalPremiumAsync(SqliteConnection db,SqliteTransaction tx,CancellationToken token)

@@ -1,0 +1,175 @@
+using System.Collections.Immutable;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Serve100.Game;
+using Serve100.Host;
+using Serve100.Protocol;
+using Serve100.Infrastructure.Resources;
+namespace Serve100.Tests;
+
+internal static class AuraSkinTests
+{
+    private const string Resource="""
+        [name]
+        `光环幻化栏扩展券`
+        [grade]
+        1
+        [rarity]
+        2
+        [usable job]
+        `[all]`
+        [/usable job]
+        [attach type]
+        `[account]`
+        [minimum level]
+        1
+        [weight]
+        0
+        [stackable type]
+        `[material]` 0
+        [stack limit]
+        1
+        [need material]
+        490705400 3
+        [/need material]
+        [daily purchase limit]
+        `account` 1
+        """;
+    private sealed class Catalog:ILocalAuraSkinCatalog
+    {public LocalItemTemplate? Source {get;set;}=LocalAuraSkinCatalog.Parse(Resource,new('A',64));}
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return("Aura skin857 independent vectors exact ticket qualification and native mask preserving equipment quests",Rules);
+        yield return("Aura skin857 atomic ticket and permanent flag rollback forgery stale owner repeat and cold restore",Storage);
+        yield return("Aura skin857 TCP committed mask before native ACK inventory and replay rejection",Tcp);
+        yield return("Aura skin857 uncertain commit retires owner and restores only actual saved facts",Unknown);
+    }
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {yield return("Actual PVF490700411 retains native material source and complete acquisition requirements",Actual);}
+    private static LocalAuraSkinCommand Request(ushort source=121)=>new(857,source,11);
+    private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("aura-skin");var c=new Catalog();
+        var assets=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(c.Source!,2,DateTimeOffset.UtcNow));
+        using var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,assets,default);
+        write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;return(f,c);
+    }
+    private static LocalAuraSkinPlan Plan(QuestCinematicTests.Fixture f,Catalog c,ushort slot=121)
+        =>LocalAuraSkinRules.Plan(f.Account,f.Assets,Request(slot),c,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+    private static async Task Rules()
+    {
+        Check.Equal(((ushort)121,(ushort)11),LocalAuraSkinPackets.Read(Convert.FromHexString("79000B00")));
+        Check.Bytes(Convert.FromHexString("010B00"),LocalAuraSkinPackets.Accepted(11));
+        Check.Bytes(Convert.FromHexString("0000000B00"),LocalAuraSkinPackets.Rejected(11));
+        foreach(var b in new byte[][]{[],[121,0,11],[121,0,11,0,0],[0,0,11,0],[121,0,12,0]})
+            Check.Throws<ProtocolException>(()=>LocalAuraSkinPackets.Read(b));
+        foreach(ushort slot in new ushort[]{3,8,121,176})Check.Equal(slot,LocalAuraSkinPackets.Read([(byte)slot,(byte)(slot>>8),11,0]).Source);
+        Check.Throws<InvalidDataException>(()=>LocalAuraSkinCatalog.Parse(Resource.Replace("[material]","[etc]"),new('A',64)));
+        var(f,c)=await Create();Check.Equal(2,f.Assets.Items.Length);Check.Equal((ushort)121,f.Assets.Items.Min(x=>x.Slot));
+        var plan=Plan(f,c);Check.True(plan.Character.Gameplay.AuraSkinUnlocked);Check.Equal(1,plan.Assets.Items.Length);
+        Check.Equal(f.Assets.Items.Single(x=>x.Slot==122).InstanceId,plan.Assets.Items.Single().InstanceId);
+        foreach(byte mask in new byte[]{0,1,2,3,16,19})
+        {
+            var quests=LocalQuestState.Empty;
+            foreach(var pair in new[]{(Bit:1,Quest:(ushort)649),(Bit:2,Quest:(ushort)650),(Bit:16,Quest:(ushort)2636)})
+                if((mask&pair.Bit)!=0)quests=quests with {Cleared=quests.Cleared.Add(pair.Quest,1)};
+            var character=plan.Character with {Gameplay=plan.Character.Gameplay with {Quests=quests}};
+            var view=LocalEntryModule.View(character);Check.Equal((byte)(mask|8),view.EquipmentSlotMask);
+            Check.Equal((byte)(mask|8),LocalEntryPackets.Mode1(view)[127]);Check.Equal((byte)(mask|8),LocalEntryPackets.Mode3(view)[119]);
+        }
+        var aura=SpecialAssetsTests.Asset(LocalSpecialItemKind.Avatar) with {Template=SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,11)};
+        var closed=f.Account.Selected!.Gameplay with {SpecialAssets=f.Account.Selected.Gameplay.SpecialAssets with {Items=[aura]}};
+        var move=new LocalAssetMove(19,1,0,100,1,3,11,0,0,uint.MaxValue,0,0);
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,closed,move));
+        var opened=closed with {AuraSkinUnlocked=true};var worn=LocalSpecialMoveRules.Plan(f.Account,opened,move).Next;
+        Check.Equal(aura.InstanceId,worn.SpecialAssets.Items.Single().InstanceId);Check.Equal((byte)3,worn.SpecialAssets.Items.Single().Location);
+        // The merged level entitlement must not bypass the independent aura unlock.
+        var overlevel=aura with {Template=aura.Template with {MinimumLevel=checked((byte)(f.Account.Selected!.Level+10))}};
+        var premium=f.Account with {Premium=new(DateTimeOffset.UtcNow.ToUnixTimeSeconds()+3600)};
+        var higherClosed=closed with {SpecialAssets=closed.SpecialAssets with {Items=[overlevel]}};
+        var higherOpened=higherClosed with {AuraSkinUnlocked=true};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium,higherClosed,move));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,higherOpened,move));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium,higherOpened,move,allowPremium:false));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(premium with {Premium=new(1)},higherOpened,move));
+        Check.Equal(overlevel.InstanceId,LocalSpecialMoveRules.Plan(premium,higherOpened,move).Next.SpecialAssets.Items.Single().InstanceId);
+        var original=c.Source!;c.Source=original with {ResourceHash=new('B',64)};
+        Check.Throws<InvalidDataException>(()=>Plan(f,c));c.Source=original;
+        foreach(var source in new[]{f.Assets.Items[0] with {Attributes=f.Assets.Items[0].Attributes with {Locked=true}},
+            f.Assets.Items[0] with {Attributes=f.Assets.Items[0].Attributes with {ExpiresAt=1}}})
+        {
+            var assets=LocalItemRules.WithItems(f.Assets,LocalItemRules.All(f.Assets).Select(x=>x.InstanceId==source.InstanceId?source:x));
+            Check.Throws<InvalidDataException>(()=>LocalAuraSkinRules.Plan(f.Account,assets,Request(source.Slot),c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        }
+        Check.Throws<InvalidDataException>(()=>LocalAuraSkinRules.Plan(f.Account,f.Assets,Request() with {Target=33},c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+    private static async Task Storage()
+    {
+        var(f,c)=await Create();var plan=Plan(f,c);string before=f.Facts();
+        using(await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,plan,default)){}Check.Equal(before,f.Facts());
+        f.Sql("CREATE TRIGGER fail_aura BEFORE UPDATE OF gameplay_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'aura rollback'); END;");
+        try{await Check.ThrowsAsync<LocalEntryPersistenceException>(async()=>{using var ignored=await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,plan,default);});}
+        finally{f.Sql("DROP TRIGGER fail_aura;");}Check.Equal(before,f.Facts());
+        using(var cts=new CancellationTokenSource())
+        {cts.Cancel();await Check.ThrowsAsync<OperationCanceledException>(async()=>{using var ignored=await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,plan,cts.Token);});}
+        Check.Equal(before,f.Facts());
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var ignored=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,plan.Character,plan.Assets,default);});
+        var forged=plan with {Assets=plan.Assets with {Gold=plan.Assets.Gold+1}};
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var ignored=await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,forged,default);});
+        var oldAccount=f.Account;var oldAssets=f.Assets;await f.Reconnect(Guid.NewGuid());
+        await Check.ThrowsAsync<LocalEntryLeaseException>(async()=>{using var ignored=await f.Store.PrepareAuraSkinAsync(oldAccount,oldAssets,plan,default);});
+        plan=Plan(f,c);
+        using(var saved=await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,plan,default))
+        {saved.Commit();f.Account=saved.ProposedAccount;f.Assets=saved.ProposedAssets;}
+        await f.Reconnect(Guid.NewGuid());Check.True(f.Account.Selected!.Gameplay.AuraSkinUnlocked);Check.Equal(1,f.Assets.Items.Length);
+        Check.Equal((byte)8,(byte)(LocalEntryModule.View(f.Account.Selected).EquipmentSlotMask&8));
+        string committed=f.Facts();Check.Throws<InvalidDataException>(()=>Plan(f,c,122));Check.Equal(committed,f.Facts());
+        var reset=f.Account.Selected with {Gameplay=f.Account.Selected.Gameplay with {AuraSkinUnlocked=false}};
+        await Check.ThrowsAsync<InvalidDataException>(async()=>{using var ignored=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,reset,f.Assets,default);});
+    }
+    private sealed record Boot(QuestCinematicTests.Fixture F):IModuleOutcome
+    {public string Status=>"AuraBoot";public ImmutableArray<IModuleState> StateChanges=>[F.Account,F.Assets];}
+    private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
+    {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
+        =>command is ObserveFrameCommand {Name:"AuraBoot"}?ValueTask.FromResult(new CommandEffect("AuraBoot",new Boot(f))):inner.ExecuteAsync(command,context,token);}
+    private static async Task Tcp()
+    {
+        var(f,c)=await Create();using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalAuraSkinExecutor(f.Store,c,new FoundationExecutor())));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AuraBoot"));
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalAuraSkinModule.Routes(()=>{})),new MemorySink(),NullLogger.Instance,()=>owner);
+        await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+        using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+        await LocalEntryTests.Send(socket,857,Convert.FromHexString("79000B00"),857);
+        var mode1=(await LocalEntryTests.ReadExpected(socket,0,2,857)).Body;Check.Equal((byte)8,(byte)(mode1[127]&8));
+        Check.Bytes(Convert.FromHexString("010B00"),(await LocalEntryTests.ReadExpected(socket,1,857,857)).Body);
+        await LocalEntryTests.ReadExpected(socket,0,13,857);
+        Check.True(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.AuraSkinUnlocked);
+        Check.Equal(1,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Length);
+        string committed=f.Facts();await LocalEntryTests.Send(socket,857,Convert.FromHexString("79000B00"),857);
+        Check.Bytes(Convert.FromHexString("0000000B00"),(await LocalEntryTests.ReadExpected(socket,1,857,857)).Body);Check.Equal(committed,f.Facts());
+    }
+    private static async Task Unknown()
+    {
+        foreach(var fault in new[]{PotionTests.Fault.Before,PotionTests.Fault.After})
+        {
+            var(f,c)=await Create();var store=new PotionTests.FaultStore(f.Store){Next=fault};
+            await using var owner=new GameSession(8,new Bootstrap(f,new LocalAuraSkinExecutor(store,c,new FoundationExecutor())));
+            await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AuraBoot"));
+            Exception? error=null;try{await owner.SubmitAsync(Request());}catch(Exception ex){error=ex;}
+            Check.True(ReferenceEquals(store.Cause,error));await owner.Completion.WaitAsync(TimeSpan.FromSeconds(10));
+            Check.True(!owner.Snapshot.Active);Check.True(ReferenceEquals(store.Cause,owner.UncertainCommit!.Cause));
+            Check.True(!owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.AuraSkinUnlocked);
+            Check.Equal(1,store.Calls);await f.Reconnect(Guid.NewGuid());bool committed=fault==PotionTests.Fault.After;
+            Check.Equal(committed,f.Account.Selected!.Gameplay.AuraSkinUnlocked);Check.Equal(committed?1:2,f.Assets.Items.Length);
+        }
+    }
+    private static Task Actual()
+    {
+        if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        var c=new LocalAuraSkinCatalog(provider);c.Prepare();Check.True(c.Source is {TemplateId:490700411,FirstBagSlot:121,LastBagSlot:176,StackLimit:1});
+        return Task.CompletedTask;
+    }
+}
