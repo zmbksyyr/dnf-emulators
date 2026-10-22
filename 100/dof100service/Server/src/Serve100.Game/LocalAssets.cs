@@ -101,6 +101,9 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot next,LocalPremiumPurchase purchase,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("Premium requires its dedicated account transaction");
 
+    ValueTask<IPreparedLocalAssetsWrite> PrepareCharacterRenameGrantAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+        LocalCharacterRenameGrantPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Character rename requires its dedicated atomic entitlement proof");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetCareAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalPetCarePlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support verified pet care transactions");
     ValueTask<IPreparedLocalAssetsWrite> PreparePetGrowthAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
