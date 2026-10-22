@@ -107,7 +107,7 @@ internal static partial class LocalEntryTests
     }
 
     // Independent protobuf consumer: no production parser or production expected frame.
-    private static Dictionary<uint,ulong> ReadClock(byte[] body,out byte[] material)
+    internal static Dictionary<uint,ulong> ReadClock(byte[] body,out byte[] material)
     {
         Check.Equal(body.Length-4,BinaryPrimitives.ReadInt32LittleEndian(body));
         int offset=4;var numbers=new Dictionary<uint,ulong>();material=[];

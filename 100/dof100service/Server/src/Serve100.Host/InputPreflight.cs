@@ -52,6 +52,14 @@ public static class InputPreflight
         var pvf=await Add("ServerPvf","Resources:Pvf",Resolve(effective.Settings["Resources:Pvf"]),true);
         var profile=await Add("ClientProfile","Resources:ClientProfile",effective.ClientProfilePath,true,ProfileSha256);
         var script=await Add("ChannelScript","Gameplay:ChannelScript",Resolve(gameplay.ChannelScript),true,ChannelSha256);
+        try
+        {
+            string? pairedClient=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,effective.Root);
+            await PvfStartupIntegrity.CheckAsync(effective.PvfPath,pairedClient,effective.Settings["Resources:PvfSha256"],token);
+            checks.Add(new("PvfStartupIntegrity","Passed",null));
+        }
+        catch(Exception ex) when(ex is IOException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
+        {checks.Add(new("PvfStartupIntegrity","Failed",ex.Message));}
         await CheckEvidenceAsync(evidence,files,checks,token);
         try
         {
@@ -102,7 +110,7 @@ public static class InputPreflight
         bool passed=files.All(row=>row.Outcome is "Matched" or "PresentFingerprinted" || !row.Required && row.Outcome=="OptionalAbsent")
             && checks.All(row=>row.Outcome=="Passed");
         return new(1,passed?"InputsVerified":"InputPreflightFailed",passed,BaselineCommit,
-            "Passed means required files exist, historically pinned inputs and original evidence match, the launcher matches the legacy pin or a fully verified paired source build, and readonly server resource preparation succeeds; PVF files and unpinned companions are fingerprinted without a fixed hash requirement. PVF format and required resources must still parse. No listening, database, launcher, bridge or resource writes.",
+            "Passed means required files exist, historically pinned inputs and original evidence match, the launcher matches the legacy pin or a fully verified paired source build, and readonly server resource preparation succeeds; PVF identity is checked against an optional Resources:PvfSha256 and the configured local client copy; otherwise the server PVF and unpinned companions are fingerprinted without a fixed cohort. PVF format and required resources must still parse. No listening, database, launcher, bridge or resource writes.",
             effective.Root,evidence,files,checks,pending);
     }
 

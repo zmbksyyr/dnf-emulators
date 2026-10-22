@@ -167,7 +167,8 @@ internal static partial class SqliteSchemaMigrations
                 """),
              new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
              new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
-             new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync)])
+             new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync),
+             Sql(27,"保存账号神器装扮升级能量","ALTER TABLE local_entry_accounts ADD COLUMN unique_avatar_gauge INTEGER NOT NULL DEFAULT 0 CHECK(unique_avatar_gauge BETWEEN 0 AND 1000);")])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

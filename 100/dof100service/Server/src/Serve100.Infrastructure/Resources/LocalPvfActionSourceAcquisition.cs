@@ -10,7 +10,7 @@ internal static class LocalPvfActionSourceAcquisition
     {
         "name","explain","explain detail","flavor text","grade","rarity","usable job","/usable job",
         "attach type","minimum level","stack limit","usable period","expiration date","daily delete item","weekly delete item",
-        "icon","icon mark","move wav","stackable type","action type","/action type","use action packet",
+        "icon","icon mark","field image","move wav","stackable type","action type","/action type","use action packet",
         "action usable place","/action usable place","need material","/need material","daily purchase limit","purchase limit","/purchase limit",
         "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group"
     };
@@ -51,7 +51,7 @@ internal static class LocalPvfActionSourceAcquisition
             {
                 int[] indexes=SignedList(limits);
                 if(indexes.Any(value=>value<=0)||indexes.Distinct().Count()!=indexes.Length
-                    ||!indexes.Order().SequenceEqual(Enumerable.Range(0,values.Length/4).Select(index=>values[index*4]).Order()))
+                    ||!Enumerable.Range(0,values.Length/4).Select(index=>values[index*4]).ToHashSet().IsSupersetOf(indexes))
                     throw new InvalidDataException("Avatar conversion source action indexes do not match its conversion rows");
             }
             string strings=Block(script,"string data");
