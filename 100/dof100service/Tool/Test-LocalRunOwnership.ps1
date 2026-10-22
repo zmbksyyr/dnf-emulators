@@ -9,7 +9,7 @@ if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $Root 'Tool/Local-Run.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw ($errors -join "`n")}
-foreach($name in @('Same-Path','Is-Server','Find-Servers')){
+foreach($name in @('Same-Path','Is-Server','Find-Servers','Assert-LocalGamePortsAvailable')){
     $node=$ast.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     if(!$node){throw "Missing function: $name"}
     . ([scriptblock]::Create($node.Extent.Text))
@@ -42,4 +42,19 @@ function Process-Identity([int]$ProcessId){if($ProcessId -eq 11){return $script:
 Assert-Ownership (@(Find-Servers).Count -eq 1 -and @(Find-Servers)[0].ProcessId -eq 11) $true 'interrupted startup without receipt'
 $script:ready=[pscustomobject]@{HostPath=$hostFile;ProcessId=11;StartedUtcTicks=123456789}
 Assert-Ownership (@(Find-Servers).Count -eq 1) $true 'ready and enumeration deduplicate same owner'
-Write-Output "PASS Windows PowerShell $($PSVersionTable.PSVersion): $checks server ownership checks; Local-Run ParseFile passed."
+Remove-Item Function:Get-CimInstance
+$listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+$listener.Start();$port=$listener.LocalEndpoint.Port
+try{
+    $failure=''
+    try{Assert-LocalGamePortsAvailable @($port)}catch{$failure=$_.Exception.Message}
+    Assert-Ownership ($failure.Contains([string]$port) -and $failure.Contains('stop-server.bat')) $true 'occupied endpoint reports port and recovery action'
+    Assert-Ownership $listener.Server.IsBound $true 'preflight leaves the existing listener running'
+}finally{$listener.Stop()}
+Assert-LocalGamePortsAvailable @($port)
+$checks++
+$timeout=$ast.ParamBlock.Parameters | Where-Object {$_.Name.VariablePath.UserPath -eq 'ReadyTimeoutSeconds'}
+Assert-Ownership ($timeout.DefaultValue.SafeGetValue() -eq 180) $true 'cold startup has an explicit bounded 180-second default'
+$call=$ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Assert-LocalGamePortsAvailable'},$true)
+Assert-Ownership ($call.Count -eq 1 -and $call[0].Extent.StartOffset -lt $ast.Extent.Text.IndexOf('$clientInfo=Prepare-LocalConfig')) $true 'port preflight precedes client preparation and compilation'
+Write-Output "PASS Windows PowerShell $($PSVersionTable.PSVersion): $checks ownership and port checks; Local-Run ParseFile passed."

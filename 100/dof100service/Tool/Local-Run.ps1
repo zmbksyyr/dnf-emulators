@@ -7,7 +7,7 @@ param(
     [switch]$NoCapture,
     [switch]$NonInteractive,
     [string]$ClientDirectory='',
-    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=90,
+    [ValidateRange(5,300)][int]$ReadyTimeoutSeconds=180,
     [string]$StoppedDataBackup=''
 )
 $ErrorActionPreference='Stop'
@@ -338,6 +338,25 @@ function Get-ProvedServerHandle($Identity){
         return $process
     }catch{if($process){$process.Dispose()};throw}
 }
+function Assert-LocalGamePortsAvailable([int[]]$Ports=@(7001,10019)){
+    foreach($port in $Ports){
+        $probe=[Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork,[Net.Sockets.SocketType]::Stream,[Net.Sockets.ProtocolType]::Tcp)
+        try{
+            $probe.ExclusiveAddressUse=$true
+            try{$probe.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback,$port))}
+            catch{
+                $owners=''
+                try{
+                    foreach($ownerId in @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop | Select-Object -ExpandProperty OwningProcess -Unique)){
+                        $owner=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ownerId)
+                        $owners+=(' PID='+$ownerId+'，程序='+$owner.ExecutablePath+'；')
+                    }
+                }catch{} # Binding failure remains authoritative if ownership details are unavailable.
+                throw ('本地游戏端口 127.0.0.1:'+ $port +' 已被占用。'+$owners+'请先在占用服务端所属目录运行 stop-server.bat 或“一键关闭.bat”，再启动本地编译版。')
+            }
+        }finally{$probe.Dispose()}
+    }
+}
 function Stop-Local{
     $serverExitFailures=[Collections.Generic.List[string]]::new()
     $receipt=Read-Json $receiptFile
@@ -397,6 +416,9 @@ try{
     }
     Stop-Local
     if($Mode -eq 'Stop'){exit 0}
+    # The matching game launcher requires these fixed loopback endpoints. Server-only
+    # runs may configure other/ephemeral ports and retain the Host's own validation.
+    if(!$ServerOnly){Assert-LocalGamePortsAvailable}
     [Serve100.Infrastructure.Diagnostics.BoundedLogFile]::MaintainRuntimeHistory($next,(Get-FramePath $next),[string[]](Get-BoundedProtectedPaths $next))
     if($StoppedDataBackup){Assert-LocalCandidateStoppedDataBackup $Root $StoppedDataBackup}
     if(!$isolated){
@@ -486,7 +508,7 @@ try{
         $ready=Read-Json $readyFile
         if($ready -and $ready.RunId -eq $runId -and $ready.ProcessId -eq $server.Id -and $ready.StartedUtcTicks -eq $identity.StartedUtcTicks -and (Same-Path $ready.HostPath $hostFile) -and $ready.HostSHA256 -eq (Get-FileHash -LiteralPath $hostFile).Hash){break}
         if($server.HasExited){throw ('Server exited before readiness. See '+(Join-Path $runtime 'local-server.stderr.log'))}
-        if([DateTime]::UtcNow -gt $deadline){throw 'Server readiness timed out.'}
+        if([DateTime]::UtcNow -gt $deadline){throw ('Server readiness timed out after '+$ReadyTimeoutSeconds+' seconds. See '+(Join-Path $runtime 'local-server.stderr.log'))}
         Start-Sleep -Milliseconds 200
     }while($true)
     Write-Host ('Server ready. PID='+$server.Id)
