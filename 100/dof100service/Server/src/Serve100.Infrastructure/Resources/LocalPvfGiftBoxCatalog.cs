@@ -307,6 +307,9 @@ public sealed class LocalPvfGiftBoxCatalog
             categories.Add(new(rewards.ToImmutable(),required.ToImmutable()){Index=(byte)coordinates[0],SubIndex=(byte)coordinates[1],UnavailableReason=reason});at=end;
         }
         var source=ParseSource(top,type,resolve,template.MinimumLevel);
+        var epicExchangeFields=top.Where(f=>f.Name=="set epic exchange instance type").ToArray();
+        if(epicExchangeFields.Length>1 || epicExchangeFields.Any(f=>f.Value.Length!=0))
+            throw new InvalidDataException("Epic exchange instance source must be one empty flag");
         if(type=="`[usable cera package]` 0")
         {
             if(categories.Count!=0)throw new InvalidDataException("Fixed gift unexpectedly has selection categories");
@@ -335,7 +338,8 @@ public sealed class LocalPvfGiftBoxCatalog
             if(first>256 || second>256 || coordinatesSeen.Any(c=>c.Index>=first || c.SubIndex>=second))
                 throw new InvalidDataException("Gift category coordinates exceed their declared dimensions");
         }
-        return new(template,(int)count[0],categories.ToImmutable()){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel};
+        return new(template,(int)count[0],categories.ToImmutable()){Materials=source.Materials,UsableFrom=source.UsableFrom,Usage=source.Usage,MaximumLevel=source.MaximumLevel,
+            SetEpicExchangeInstanceType=epicExchangeFields.Length==1};
     }
 
     private static LocalGiftBoxDefinition ParseRandom(LocalItemTemplate template,GiftResourceScript script,
@@ -409,7 +413,10 @@ public sealed class LocalPvfGiftBoxCatalog
             if(seconds is <=0 or >int.MaxValue)throw new InvalidDataException("Gift usable-from time exceeds the native range");
             usableFrom=seconds;
         }
-        return(materials.ToImmutable(),usableFrom,LocalPvfGiftUsagePolicies.Parse(fields,resolve),maximumLevel);
+        // AF044: token4130 ->052F1149 fills resource+78;03B07EB0 copies it
+        // to instance+358; NPC purchase04A9B2A0 consumes these price pairs.
+        // Validate purchase metadata, but do not charge an owned box a second time.
+        return([],usableFrom,LocalPvfGiftUsagePolicies.Parse(fields,resolve),maximumLevel);
     }
 
     private static bool AllowedSourceField(string name,string type)=>name switch
@@ -427,6 +434,7 @@ public sealed class LocalPvfGiftBoxCatalog
             or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
         "daily delete item" or "weekly delete item"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),
+        "set epic exchange instance type"=>IsSelectionType(type),
         "package data"=>type=="`[usable cera package]` 0",
         _=>LocalPvfGiftUsagePolicies.IsField(name)
     };

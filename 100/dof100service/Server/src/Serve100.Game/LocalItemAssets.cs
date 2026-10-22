@@ -46,6 +46,10 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
     public byte EnchantUpgradeCount {get;init;}
+    // Durable acquisition fact from [set epic exchange instance type].
+    // No unverified native core bit is assigned; exchange execution is a separate feature.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EpicExchangeInstance {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMagicSealState? MagicSeal { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -217,6 +221,7 @@ public static class LocalItemRules
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
     public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+        && (!row.Attributes.EpicExchangeInstance || row.Template.Kind!=LocalItemKind.Stackable)
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding

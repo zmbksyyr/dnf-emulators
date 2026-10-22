@@ -36,6 +36,7 @@ internal static partial class LocalEntryHostTests
     {
         yield return("Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery",ActualResourcesAndHost);
         yield return("Actual readonly gift490018414 upgrade ranks",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualUpgradeGift(r);return Task.CompletedTask;});
+        yield return("Actual readonly gift490023478 epic selection all rewards without repaying purchase materials",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualEpicExchangeGift(r);return Task.CompletedTask;});
         yield return("Actual readonly swordmaster automatic SP TP learning and reset",ActualTpSkills);
         yield return("Actual readonly class replacement policy and all ordinary PVF branch round trips",ClassReplacementResources);
     }

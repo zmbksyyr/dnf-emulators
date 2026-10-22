@@ -32,6 +32,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box complete-category SQLite exact set rollback replay and reconnect facts",()=>GiftBoxStorage(0));
         yield return("Gift upgrade PVF weighted ranks complete cores and invalid metadata refuse",GiftUpgradeRules);
         yield return("Gift upgrade TCP rollback persisted core and reconnect",GiftUpgradeTcp);
+        yield return("Gift epic exchange selection flag materials and invalid metadata",GiftEpicExchangeRules);
+        yield return("Gift epic exchange TCP rollback persisted acquisition flag and reconnect",()=>GiftUpgradeTcp(true));
         yield return("Gift legacy stackable source qualification compatibility remains narrow",LegacyGiftSourceRules);
         yield return("Gift legacy missing qualification SQLite TCP upgrade rollback and reconnect",LegacyGiftSourceTcp);
         foreach(var test in RandomGiftBoxCases())yield return test;
@@ -225,13 +227,17 @@ internal static partial class CommerceIntegrationTests
         var emptyCases=ImmutableDictionary<uint,ImmutableDictionary<byte,ushort>>.Empty;
         var clone=LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,Source(0,string.Join(" ",Enumerable.Range(0,8).Select(i=>$"{60100+i} 1 3 0"))),Hash,BoxEquipment,emptyCases);
         Check.Equal(8,clone.Categories.Single().Products.Length);Check.Equal(0,clone.SelectionCount);
-        foreach(string policy in new[]{"[need material]\n10 1\n[/need material]\n","[impossible contents]\n`delete booster`\n",
+        var priced=LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,Source(1,"60100 1 3 0")+"[need material]\n10 1\n[/need material]\n",Hash,BoxEquipment,emptyCases);
+        var (pricedAccount,pricedBefore)=GiftState(priced.Source);
+        var pricedNext=LocalAvatarBoxRules.Plan(pricedAccount,pricedBefore,new(949,65,0,0,[new(60100,0)]),priced,GiftNow,out var pricedAssets);
+        Check.Equal(0,pricedAssets.Items.Length);Check.Equal(1,pricedNext.Gameplay.SpecialAssets.Items.Length);
+        foreach(string policy in new[]{EpicExchangeFlag,"[impossible contents]\n`delete booster`\n",
             "[usable datetime]\n`2030-10-28 06:00:00`\n"})
         {
             string restricted=Source(1,"60100 1 3 0")+policy;
             Check.Throws<InvalidDataException>(()=>LocalCashAvatarCatalog.ParseAvatarBox(GiftBoxId,restricted,Hash,BoxEquipment,emptyCases));
             var generic=LocalPvfGiftBoxCatalog.Parse(GiftTemplate(GiftBoxId),restricted,(id,count,reason)=>new(id,count,null,reason));
-            Check.True(generic.Materials.Length!=0 || generic.Usage is {ConsumeSource:false} || generic.UsableFrom is not null);
+            Check.True(generic.SetEpicExchangeInstanceType || generic.Usage is {ConsumeSource:false} || generic.UsableFrom is not null);
         }
         var (account,before)=GiftState(clone.Source);
         var request=new LocalAvatarBoxCommand(950,65,0,0,Enumerable.Range(0,8).Select(i=>new LocalAvatarBoxChoice((uint)(60100+i),(byte)(i%2))).ToImmutableArray());

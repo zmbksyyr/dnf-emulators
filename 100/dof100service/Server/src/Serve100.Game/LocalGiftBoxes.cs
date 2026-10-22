@@ -38,6 +38,7 @@ public sealed record LocalGiftBoxMaterial(uint TemplateId,uint Count);
 // -1: fixed package, 0: a complete category, positive: exact number of distinct choices.
 public sealed record LocalGiftBoxDefinition(LocalItemTemplate Template,int SelectionCount,ImmutableArray<LocalGiftBoxCategory> Categories)
 {
+    public bool SetEpicExchangeInstanceType { get; init; }
     public bool RandomUse { get; init; }
     public ImmutableArray<LocalGiftBoxRandomPool> RandomPools { get; init; }=[];
     public ImmutableArray<LocalGiftBoxMaterial> Materials { get; init; }=[];
@@ -120,6 +121,10 @@ public static partial class LocalGiftBoxRules
             throw new InvalidDataException("Gift box complete rewards are unavailable");
         if(attributes.Any(a=>!rewards.Any(r=>r.TemplateId==a.TemplateId && r.SpecialProduct?.Template.Kind==LocalSpecialItemKind.Avatar)))
             throw new InvalidDataException("Gift box attribute does not belong to a selected avatar");
+        if(definition.SetEpicExchangeInstanceType && (definition.RandomUse || definition.SelectionCount<0
+            || rewards.Any(r=>r.Template is not {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment}
+                || r.SpecialProduct is not null || r.Wallet is not null)))
+            throw new InvalidDataException("Epic exchange gift requires ordinary selected equipment");
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
         var specials=ImmutableArray.CreateBuilder<LocalSpecialAssetGrant>();
         var wallet=new LocalWalletChange();
@@ -150,6 +155,8 @@ public static partial class LocalGiftBoxRules
                     for(uint n=0;n<reward.Count;n++)
                     {
                         var grant=Grant(template,1,now);
+                        if(definition.SetEpicExchangeInstanceType)
+                            grant=grant with {Attributes=grant.Attributes with {EpicExchangeInstance=true}};
                         byte upgrade=DrawUpgrade(reward,random);
                         if(upgrade!=0)grant=grant with {Attributes=grant.Attributes with {Reinforcement=upgrade},Raw119=grant.Raw119.SetItem(10,upgrade)};
                         grants.Add(grant);
