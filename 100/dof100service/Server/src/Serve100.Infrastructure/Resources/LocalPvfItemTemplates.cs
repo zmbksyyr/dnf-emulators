@@ -24,7 +24,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     private readonly LocalFatigueItemResources _fatigueItems=new();
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalInventoryDiscardDefinition> _discard=ImmutableDictionary<uint,LocalInventoryDiscardDefinition>.Empty;
-    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);}
+    public LocalTeleportCatalog Teleports {get;}
+    public LocalPvfItemTemplates(PvfResourceProvider resources){_resources=new(resources);_magicSeal=new(_resources);Teleports=new(resources);}
     public int Prepare(IEnumerable<uint> ids)
     {
         var next=_templates.ToBuilder();foreach(uint id in ids.Distinct())
@@ -34,7 +35,10 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             try
             {
                 var tokens=HasQualificationField(definition)?_resources.WeaponRequirementTokens(path):null;
-                next[id]=!equipment&&LocalPvfPotionCatalog.IsOculusPotion(id)
+                next[id]=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
+                    &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
+                    ?ParseGm(id,false,definition,hash,tokens)!
+                    :!equipment&&LocalPvfPotionCatalog.IsOculusPotion(id)
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}
@@ -44,6 +48,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 _potions.Prepare(prepared,definition);
                 _experienceItems.Prepare(prepared,definition);
                 _levelTickets.Prepare(prepared,definition);
+                Teleports.Prepare(prepared,definition);
                 _fatigueItems.Prepare(prepared,definition);
                 if(LocalPvfInventoryDiscard.Parse(prepared,definition) is {} discard)_discard=_discard.SetItem(id,discard);
             }
@@ -84,6 +89,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 _potions.Prepare(template,definition);
                 _experienceItems.Prepare(template,definition);
                 _levelTickets.Prepare(template,definition);
+                Teleports.Prepare(template,definition);
                 _fatigueItems.Prepare(template,definition);
             }
         }

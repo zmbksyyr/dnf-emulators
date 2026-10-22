@@ -11,7 +11,7 @@ public sealed partial record LocalGameplayProfile
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public long TeleportPotionUsedAt {get;init;}
 }
-public sealed record LocalTeleportCommand(ushort Sequence,ushort Slot,uint TemplateId,byte List,uint Town,byte Area,ushort X,ushort Y) : SessionCommand;
+public sealed record LocalTeleportCommand(ushort Sequence,ushort Slot,uint TemplateId,byte List,uint Town,byte Area,ushort X,ushort Y,byte? NativeMode=null) : SessionCommand;
 public sealed record LocalTeleportPlan(LocalTeleportCommand Request,LocalTeleportDefinition Definition,long UsedAt,
     LocalCharacter Character,LocalAssetsSnapshot Assets,ILocalTownRoutes Routes);
 public sealed record LocalTeleportReplay(Guid Owner,long Epoch,ushort Character,LocalTeleportCommand Request,long Revision,Guid Recovery,LocalTownPoint Destination) : IModuleState;
@@ -30,7 +30,7 @@ public static class LocalTeleportRules
     {
         var c=account.Selected??throw new InvalidDataException("Teleport has no selected character");
         if(!before.Current(account)||account.Phase!=LocalEntryPhase.TownReady||!c.Gameplay.Initialized||c.Gameplay.Progression.Hp==0
-            ||now<=0||definition.Item.TemplateId!=use.TemplateId||!LocalItemRules.ValidTemplate(definition.Item)
+            ||now<=0||use.NativeMode is not (null or 1)||definition.Item.TemplateId!=use.TemplateId||!LocalItemRules.ValidTemplate(definition.Item)
             ||definition.Item.Kind!=LocalItemKind.Stackable||definition.Item.FirstBagSlot!=65||use.List!=0||use.Town>255
             ||use.X>short.MaxValue||use.Y>short.MaxValue||definition.Destinations.IsDefaultOrEmpty||definition.Destinations.Length>256
             ||definition.DestinationHash is not {Length:64}||!definition.DestinationHash.All(Uri.IsHexDigit)

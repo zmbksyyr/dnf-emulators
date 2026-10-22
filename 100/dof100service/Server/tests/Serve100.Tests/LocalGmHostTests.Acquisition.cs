@@ -10,10 +10,14 @@ internal static partial class LocalGmHostTests
     {
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
-        var catalog=new LocalTeleportCatalog(resources);var teleport=catalog.Get(490701707);
+        var items=new LocalPvfItemTemplates(resources);items.PrepareGm(490701707);
+        var catalog=items.Teleports;var teleport=catalog.Get(490701707);
         Check.True(teleport is not null,catalog.UnavailableReason??"Missing actual teleport definition");
         Check.Equal((byte)60,teleport!.Item.MinimumLevel);Check.Equal(10000U,teleport.CooldownMilliseconds);
         Check.True(teleport.Destinations.Contains(new LocalTownPoint(39,0,582,177,5)));
+        var restoredItems=new LocalPvfItemTemplates(resources);restoredItems.Prepare([490701707]);
+        Check.True(restoredItems.Teleports.Get(490701707) is {} restoredTeleport
+            &&LocalItemRules.SameBoxSourceTemplate(teleport.Item,restoredTeleport.Item),"Owned item startup preparation must retain teleport eligibility");
         await using var h=await Harness.New("pvf-acquisition",new LocalGmPolicy(["local"]),resources:resources,specialResources:true,weight:1000000000);
         using var socket=await h.Connect();ushort sequence=110;bool hasFood=false;
         foreach(var (id,count,special) in new (uint,uint,bool)[]{(490701707,111,false),(607,2,false),(3600,1,false),

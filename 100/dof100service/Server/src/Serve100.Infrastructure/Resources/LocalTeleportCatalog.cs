@@ -1,33 +1,58 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Text.RegularExpressions;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
 public sealed class LocalTeleportCatalog : ILocalTeleportCatalog
 {
-    private readonly LocalTeleportDefinition? _definition;
+    private ImmutableDictionary<uint,LocalTeleportDefinition> _definitions=ImmutableDictionary<uint,LocalTeleportDefinition>.Empty;
+    private readonly ImmutableArray<LocalTownPoint> _destinations=[];
+    private readonly string _destinationHash="";
     public string? UnavailableReason {get;}
     public LocalTeleportCatalog(PvfResourceProvider provider)
     {
         try
         {
-            var texts=new CommerceResourceTexts(provider);const uint id=490701707;
-            string path=texts.Resolve("stackable",id),text=texts.Text(path);
-            var script=new GiftResourceScript(text);
-            if(script.Section("stackable type")!="`[teleport potion]` 0")
-                throw new InvalidDataException("Teleport potion classification changed");
-            var template=LocalPvfItemTemplates.ParseGm(id,false,text,texts.Hash(path))!;
-            uint cooldown=uint.Parse(script.Section("cool time"),NumberStyles.None,CultureInfo.InvariantCulture);
+            var texts=new CommerceResourceTexts(provider);
             const string destinations="etc/seriaroom/seriaroomwarpinfo.etc";
-            var points=ParseDestinations(texts.Text(destinations));
-            _definition=new(template,cooldown,points,texts.Hash(destinations));
+            _destinations=ParseDestinations(texts.Text(destinations));
+            _destinationHash=texts.Hash(destinations);
         }
         catch(Exception e) when(e is InvalidDataException or IOException or KeyNotFoundException or OverflowException or FormatException)
         {UnavailableReason=e.Message;}
     }
-    public LocalTeleportDefinition? Get(uint id)=>_definition is not null&&id==_definition.Item.TemplateId?_definition:null;
+    public LocalTeleportCatalog(string destinations,string hash)
+    {_destinations=ParseDestinations(destinations);_destinationHash=hash;}
+    public LocalTeleportDefinition? Get(uint id)=>_definitions.GetValueOrDefault(id);
+    // Called by the existing resource preparation path, never by Get or the transaction owner.
+    public void Prepare(LocalItemTemplate template,string text)
+    {
+        if(_destinations.IsDefaultOrEmpty||!text.Contains("[teleport potion]",StringComparison.Ordinal))return;
+        try{_definitions=_definitions.SetItem(template.TemplateId,Parse(template,text,_destinations,_destinationHash));}
+        catch(InvalidDataException){/* Acquiring an item does not authorize an unsupported use action. */}
+    }
+    public static LocalTeleportDefinition Parse(LocalItemTemplate template,string text,ImmutableArray<LocalTownPoint> destinations,string hash)
+    {
+        var script=new GiftResourceScript(text);
+        string[] fields=["name","explain","flavor text","grade","rarity","usable job","attach type","minimum level","weight","cool time",
+            "icon","field image","stackable type","item group name","move wav","string data","int data","expert type","stack limit",
+            "expiration date","usable period","daily delete item","weekly delete item"];
+        if(script.Section("stackable type")!="`[teleport potion]` 0"
+            ||script.Fields.Any(f=>!fields.Contains(f.Name.TrimStart('/'),StringComparer.Ordinal))
+            ||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1)
+            ||!uint.TryParse(script.Section("cool time"),NumberStyles.None,CultureInfo.InvariantCulture,out uint cooldown)||cooldown>int.MaxValue)
+            throw new InvalidDataException("Teleport type, attributes or cooldown are unsupported");
+        // Use the strict ordinary parser for level/job eligibility; GM's permissive acquisition fallback is not a use permission.
+        var eligibility=LocalPvfItemTemplates.Parse(template.TemplateId,false,
+            "[stackable type]\n`[waste]` 0\n[minimum level]\n"+script.Section("minimum level")+"\n[usable job]\n"+script.Section("usable job")+"\n",template.ResourceHash);
+        var acquired=LocalPvfItemTemplates.ParseGm(template.TemplateId,false,text,template.ResourceHash);
+        if(acquired is null||!LocalItemRules.ValidTemplate(template)||!LocalItemRules.SameBoxSourceTemplate(template,acquired)
+            ||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=65||template.MinimumLevel!=eligibility.MinimumLevel||template.UsableJobs!=eligibility.UsableJobs
+            ||destinations.IsDefaultOrEmpty||hash.Length!=64||!hash.All(Uri.IsHexDigit))
+            throw new InvalidDataException("Teleport definition differs from its acquisition identity or destinations");
+        return new(template,cooldown,destinations,hash);
+    }
     public static ImmutableArray<LocalTownPoint> ParseDestinations(string text)
     {
         var script=new GiftResourceScript(text);var rows=script.Fields.Where(f=>f.Name=="warp town").ToArray();

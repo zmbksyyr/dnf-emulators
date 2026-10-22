@@ -1,13 +1,16 @@
 namespace Serve100.Protocol;
 
-public sealed record LocalTeleportRequest(ushort Slot,uint TemplateId,byte List,uint Town,byte Area,ushort X,ushort Y);
+public sealed record LocalTeleportRequest(ushort Slot,uint TemplateId,byte List,uint Town,byte Area,ushort X,ushort Y,byte? NativeMode=null);
 public static class LocalTeleportPackets
 {
     public const ushort Opcode=237;
-    // SoloTeleportConfirm 038D2997..038D2A10: U16/U32/U8/U32/U8/U16/U16.
+    // SoloTeleportConfirm uses 16B. The potion producer03963383..0396341A appends U8(1).
     public static LocalTeleportRequest Read(ReadOnlySpan<byte> body)
     {
-        var r=new PacketReader(body);var use=new LocalTeleportRequest(r.U16(),r.U32(),r.U8(),r.U32(),r.U8(),r.U16(),r.U16());r.End();
+        if(body.Length is not (16 or 17))throw new ProtocolException("Teleport request must contain16 or17 bytes");
+        var r=new PacketReader(body);var use=new LocalTeleportRequest(r.U16(),r.U32(),r.U8(),r.U32(),r.U8(),r.U16(),r.U16());
+        if(r.Remaining!=0)use=use with {NativeMode=r.U8()};
+        r.End();
         if(use.List!=0||use.TemplateId is 0 or >int.MaxValue||use.Town>byte.MaxValue||use.X>short.MaxValue||use.Y>short.MaxValue)
             throw new ProtocolException("Teleport item inventory, destination or coordinate is invalid");
         return use;

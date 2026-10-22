@@ -10,7 +10,11 @@ internal static partial class LocalGmHostTests
     {
         await using var h=await Harness.New("teleport-tcp",new LocalGmPolicy(["local"]),seed:LocalTeleportTests.Seed,
             teleports:new LocalTeleportTests.Catalog(),teleportTowns:new LocalTeleportTests.Towns());
-        using var socket=await h.Connect();byte[] body=Convert.FromHexString("03008B833F1D002700000000FF7FFF7F");
+        using var socket=await h.Connect();byte[] body=Convert.FromHexString("03008B833F1D0027000000004602B10001");
+        byte[] unsupported=body.ToArray();unsupported[^1]=2;
+        await CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,237,129,unsupported));
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,237,129)).Body);
+        Check.Equal(0,h.Store.PreparedWrites);Check.Equal(2U,h.Owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
         async Task ReadSuccess()
         {
             var ack=await LocalEntryTests.ReadExpected(socket,1,237,130);Check.Bytes([1],ack.Body);
@@ -20,14 +24,14 @@ internal static partial class LocalGmHostTests
             await LocalEntryTests.ReadExpected(socket,0,24,130);
         }
         await CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,237,130,body));
-        await Check.Eventually(()=>h.Sink.Traces.Any(t=>t.Opcode==237&&t.Outcome=="DispatchCompleted"));
+        await Check.Eventually(()=>h.Sink.Traces.Any(t=>t.Opcode==237&&t.Payload?.Sequence==130&&t.Outcome=="DispatchCompleted"));
         Check.True(h.Sink.Traces.Any(t=>t.Opcode==237&&t.Outcome=="LocalTeleportUsed"),string.Join(" | ",h.Sink.Traces.Where(t=>t.Opcode==237).Select(t=>t.Outcome+":"+t.Detail)));
         await ReadSuccess();
         await Check.Eventually(()=>h.Sink.Traces.Any(t=>t.Opcode==237&&t.Outcome=="LocalTeleportUsed"));
         var before=h.Owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(1U,before.Items.Single().Count);Check.Equal(1,h.Store.PreparedWrites);
         await CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,237,130,body));await ReadSuccess();
         Check.Equal(1,h.Store.PreparedWrites);Check.True(LocalItemRules.SameAssets(before,h.Owner.Snapshot.Get<LocalAssetsSnapshot>()!));
-        await CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,237,131,body));
+        await CounterTests.Write(socket,PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,237,131,body[..16]));
         var rejected=await LocalEntryTests.ReadExpected(socket,1,237,131);Check.Bytes([0,0,0],rejected.Body);await NoReply(socket);
         Check.Equal(1,h.Store.PreparedWrites);var account=h.Owner.Snapshot.Get<LocalAccountSnapshot>()!;
         var saved=await h.Fixture.Store.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);

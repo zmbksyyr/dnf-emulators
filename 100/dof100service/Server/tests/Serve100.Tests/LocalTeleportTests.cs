@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
 using Serve100.Infrastructure.Storage;
+using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 
 namespace Serve100.Tests;
@@ -22,7 +23,35 @@ internal static class LocalTeleportTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Teleport catalog recognizes resource type attributes and alternate IDs without authorizing unrelated items",Resources);
         yield return("Teleport potion transaction failure tamper cooldown ownership and reload preserve item and position",Transactions);
+    }
+    private static Task Resources()
+    {
+        const string text="[name]\n`Synthetic teleport`\n[stackable type]\n`[teleport potion]` 0\n[minimum level]\n60\n[usable job]\n`[all]`\n[/usable job]\n[cool time]\n10000\n[attach type]\n`[account]`\n";
+        var catalog=new LocalTeleportCatalog("[warp town]\n39 0 582 177\n",new string('B',64));
+        foreach(uint id in new uint[]{490701707,87654321})
+        {
+            var template=LocalPvfItemTemplates.ParseGm(id,false,text,new string('A',64))!;
+            catalog.Prepare(template,text);var definition=catalog.Get(id)!;
+            Check.True(definition is not null);Check.Equal(id,definition!.Item.TemplateId);
+            Check.Equal((byte)60,definition.Item.MinimumLevel);Check.Equal(10000U,definition.CooldownMilliseconds);
+            Check.Equal(Arrival,definition.Destinations.Single());
+        }
+        string changed=text.Replace("60\n","80\n",StringComparison.Ordinal).Replace("10000\n","2500\n",StringComparison.Ordinal);
+        var source=LocalPvfItemTemplates.ParseGm(87654322,false,changed,new string('C',64))!;
+        catalog.Prepare(source,changed);Check.Equal((byte)80,catalog.Get(source.TemplateId)!.Item.MinimumLevel);
+        Check.Equal(2500U,catalog.Get(source.TemplateId)!.CooldownMilliseconds);
+        foreach(string bad in new[]{text.Replace("[teleport potion]","[waste]",StringComparison.Ordinal),
+            text.Replace("10000","-1",StringComparison.Ordinal),text.Replace("10000","2147483648",StringComparison.Ordinal),
+            text.Replace("[all]","[unknown job]",StringComparison.Ordinal),text+"[action type]\n`[level up ticket]`\n",
+            text+"[cool time]\n1\n"})
+        {
+            var rejected=new LocalTeleportCatalog("[warp town]\n39 0 582 177\n",new string('B',64));
+            rejected.Prepare(catalog.Get(490701707)!.Item,bad);Check.True(rejected.Get(490701707) is null);
+        }
+        Check.Throws<InvalidDataException>(()=>LocalTeleportCatalog.Parse(source with {MinimumLevel=1},changed,[Arrival],new string('B',64)));
+        return Task.CompletedTask;
     }
     internal static Task Seed(LocalGmGameTests.Fixture f)=>f.Save(f.Account.Selected!,
         LocalAssetMutations.PlanGrant(f.Account,f.Assets,new LocalAssetGrant(Item,2,new(0,0))));
@@ -60,7 +89,13 @@ internal static class LocalTeleportTests
         now+=10001;Check.Equal(LocalTeleportStatus.LeaseLost,((LocalTeleportOutcome)(await executor.ExecuteAsync(use,f.Context,default)).Outcome!).Result);
         var dto=LocalTeleportPackets.Read(Convert.FromHexString("03008B833F1D002700000000FF7FFF7F"));
         Check.Equal(Item.TemplateId,dto.TemplateId);Check.Equal(39U,dto.Town);Check.Equal((ushort)32767,dto.X);
+        Check.True(dto.NativeMode is null);
+        // Independent17B field vector matching the native potion producer, distinct from the16B legacy entry.
+        var selected=LocalTeleportPackets.Read(Convert.FromHexString("05008B833F1D0014000000022E02840101"));
+        Check.Equal(new LocalTeleportRequest(5,490701707,0,20,2,558,388,1),selected);
+        Check.Equal((byte?)255,LocalTeleportPackets.Read(Convert.FromHexString("05008B833F1D0014000000022E028401FF")).NativeMode);
         Check.Throws<ProtocolException>(()=>LocalTeleportPackets.Read(new byte[15]));
+        Check.Throws<ProtocolException>(()=>LocalTeleportPackets.Read(Convert.FromHexString("05008B833F1D0014000000022E0284010100")));
         Check.Throws<ProtocolException>(()=>LocalTeleportPackets.Read(Convert.FromHexString("41008B833F1D072700000000FF7FFF7F")));
     }
 }
