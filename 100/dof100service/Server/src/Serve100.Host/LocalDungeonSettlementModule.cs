@@ -156,10 +156,14 @@ public static class LocalDungeonSettlementModule
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
                         var totals=receipt.MonsterExperienceTotals;
-                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
-                            receipt.OculusReward?.Reward is {} oculusReward
-                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()
-                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()));
+                        var clearItems=(receipt.OculusReward?.Reward is {} oculusReward
+                                ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                    ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                                ??Enumerable.Empty<LocalDungeonCardRewardView>())
+                            .ToArray();
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,clearItems));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;

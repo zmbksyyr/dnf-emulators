@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -22,11 +23,10 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     public const string Policy="LocalDungeonPvFCompletion/v6;difficulty-allow-list;secretshop-cash-rows;native-six-field-pool;weighted-without-replacement;final-boss-only";
     private const string ResourcePath="etc/secretshop.etc";
     private const int Budget=1024*1024;
-    // The premium-card material remains owned by its existing settlement
-    // catalog. It is retained in the PVF snapshot but not emitted by this
-    // ground-reward owner, which prevents a settlement item from being issued
-    // twice. All other supported stackable PVF rows are eligible here.
-    private static readonly ImmutableHashSet<uint> SettlementOwnedItems=[10312873];
+    // The premium-card material and the dedicated clear material are owned by
+    // their settlement owners. The rows remain in the frozen PVF pool, but are
+    // not emitted as a second Boss ground object.
+    private static readonly ImmutableHashSet<uint> SettlementOwnedItems=[10312873,LocalDungeonCompletionRewardRules.TimeGuideStone];
 
     private readonly record struct RewardKey(uint Dungeon,byte Maze,byte Difficulty,ushort ChallengeStage);
     internal sealed record Row(uint Item,uint Price,uint Quantity,uint Weight);
@@ -45,7 +45,11 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     public string Hash {get;}
     public int DungeonCount=>_groups.Count;
     public int GroupCount=>_groups.Values.Sum(pool=>pool.Candidates.Length);
-    public int CompletionDungeonCount=>_groups.Count;
+    public int CompletionDungeonCount=>_groups.Values.Count(pool=>pool.Candidates.Any(IsCompletionCandidate));
+    public int CompletionGroupCount=>_groups.Values.Sum(pool=>pool.Candidates.Count(IsCompletionCandidate));
+
+    private static bool IsCompletionCandidate(Candidate candidate)
+        =>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone;
 
     private LocalDungeonPvFRewardCatalog(string hash,
         ImmutableDictionary<RewardKey,PreparedPool> groups,
@@ -285,10 +289,77 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         }
     }
 
-    // PVF completion rows are ground rewards. Returning a settlement plan here
-    // would make LocalDungeonSettlement write them directly into the inventory,
-    // which is not the native flow.
-    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)=>null;
+    /// <summary>
+    /// Free-card settlement owns the time-guide rows from the same PVF cash
+    /// pool as the final Boss. The pool header is the native draw count and
+    /// each selected row keeps its PVF quantity; the server does not invent a
+    /// 23..28 range or a second probability denominator. A stable draw makes
+    /// the result replayable before the free-card claim commits the grant.
+    /// </summary>
+    public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
+    {
+        if(run.Definition is not {} definition||run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready
+            ||!run.DungeonCleared||run.Death is not null||definition.DisableClearReward
+            ||!definition.UsesOrdinaryRewards||definition.Difficulty>=5
+            ||!_groups.TryGetValue(Key(definition),out var pool)
+            ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
+            ||!prepared.MatchesPreparedVariant(definition))return null;
+        _=rewardWeight; // The PVF clear row is independent of the daily card entitlement.
+        var guide=pool.Candidates.Where(candidate=>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone)
+            .ToImmutableArray();
+        if(guide.IsEmpty)return null;
+        var draw=new CompletionDraw(run,definition,Hash);
+        var remaining=pool.Candidates.ToList();
+        var items=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
+        for(int pick=0;pick<pool.SelectionCount&&remaining.Count>0;pick++)
+        {
+            ulong total=0;foreach(var candidate in remaining)total=checked(total+candidate.Row.Weight);
+            if(total==0||total>uint.MaxValue)throw new InvalidDataException("PVF completion weights are inconsistent");
+            uint value=draw.Next(checked((uint)total));Candidate? selected=null;
+            for(int index=0;index<remaining.Count;index++)
+            {
+                var candidate=remaining[index];
+                if(value<candidate.Row.Weight){selected=candidate;remaining.RemoveAt(index);break;}
+                value-=candidate.Row.Weight;
+            }
+            if(selected is null)throw new InvalidDataException("PVF completion weights are inconsistent");
+            if(selected.Row.Item!=LocalDungeonCompletionRewardRules.TimeGuideStone)continue;
+            if(selected.Template is not {Kind:LocalItemKind.Stackable} template
+                ||!LocalItemRules.ValidTemplate(template)||selected.Row.Quantity>template.StackLimit)
+                throw new InvalidDataException("PVF time-guide row has no valid stackable template");
+            var grant=LocalGiftBoxRules.Grant(template,selected.Row.Quantity,DateTimeOffset.UnixEpoch);
+            items.Add(new(template,selected.Row.Quantity,grant.Attributes,grant.Raw119,ImmutableArray<byte>.Empty));
+        }
+        if(items.Count==0)return null;
+        ulong totalValue=items.Aggregate(0UL,(sum,item)=>checked(sum+item.Count));
+        if(totalValue==0||totalValue>uint.MaxValue)throw new OverflowException("PVF completion total exceeds native width");
+        uint totalCount=(uint)totalValue;
+        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,definition.Id,
+            definition.MazeIndex,definition.Difficulty,totalCount,items.ToImmutable());
+        LocalDungeonCompletionRewardRules.Validate(plan);return plan;
+    }
+
+    private sealed class CompletionDraw
+    {
+        private readonly byte[] _seed;private uint _counter;
+        public CompletionDraw(LocalDungeonState run,LocalDungeonDefinition definition,string hash)
+        {
+            _seed=SHA256.HashData(Encoding.UTF8.GetBytes($"{Policy}|completion|{run.Seed}|{run.RunId:N}|{definition.Id}|{definition.MazeIndex}|{definition.Difficulty}|{definition.ChallengeStage}|{hash}"));
+        }
+        public uint Next(uint upper)
+        {
+            if(upper==0)throw new InvalidDataException("PVF completion draw range is empty");
+            ulong threshold=unchecked(0UL-upper)%upper;
+            Span<byte> input=stackalloc byte[36];_seed.CopyTo(input);
+            for(int attempt=0;attempt<16;attempt++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(input[32..],_counter++);
+                ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
+                if(sample>=threshold)return checked((uint)(sample%upper));
+            }
+            throw new InvalidDataException("PVF completion draw exhausted its bounded rejection budget");
+        }
+    }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,
         Func<uint,uint>? random=null)
