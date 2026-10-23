@@ -123,13 +123,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             var prepared=candidates.Select(row=>row.Template is null?row:row with {Template=_items.Get(row.Id)}).ToImmutableArray();
             var snapshot=Create(common,ground,prepared,frozen,nativeMode:true);
             snapshot=WithNative(snapshot,ParseNative(ground,_resources.Probe("etc/itemdropinfo_monseter.etc").Sha256));
-            var farming=frozen.Where(definition=>definition.Id is 100000002 or 100000176 or 100000177
-                or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
-            if(farming.Length>0)
-            {
-                var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
-                snapshot=WithFarming(snapshot,bosses);
-            }
+            // The old production path attached LocalFarmingBossDropCatalog
+            // here and applied an unverified million-denominator Boss roll.
+            // Keep that catalog available to isolated resource tests, but do
+            // not enable its custom probability policy in a real listener.
             try
             {
                 var rewards=LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,frozen);
