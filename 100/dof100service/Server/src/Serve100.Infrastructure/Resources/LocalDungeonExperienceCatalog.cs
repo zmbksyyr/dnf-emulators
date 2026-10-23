@@ -9,12 +9,14 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Prepared once with the shared provider. Missing levels never become
 /// fabricated EXP. Penalty/type rates are the explicitly inherited local100 policy.</summary>
-public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalDungeonExperienceCatalog
+public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,int experienceMultiplier=1) : ILocalDungeonExperienceCatalog,ILocalDungeonClearExperienceCatalog
 {
     private readonly LocalExperienceEventPolicy _experienceEvent=new(experienceMultiplier);
     private readonly object _gate=new();
     private ImmutableDictionary<uint,uint>? _levels;
     private string? _hash;
+    private LocalDungeonClearExperienceRate? _clear;
+    public LocalDungeonClearExperienceRate ClearExperience {get{lock(_gate)return _clear??throw new InvalidOperationException("Clear experience must be prepared outside the owner");}}
     public string Hash {get{lock(_gate)return _hash??throw new InvalidOperationException("Monster experience must be prepared outside the owner");}}
     public int Prepare()
     {
@@ -23,6 +25,7 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             if(_levels is not null)return _levels.Count;
             string text=resources.ReadText("monster/monsterexp.tbl",1024*1024);
             var levels=Parse(text);
+            var clear=ParseClearExperience(resources.ReadText("etc/(r)serverparameter.etc",1024*1024));
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
             if(_experienceEvent.Multiplier!=1)
             {
@@ -30,8 +33,16 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
                     +_experienceEvent.Multiplier.ToString(CultureInfo.InvariantCulture)+"\n";
                 hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
             }
-            _levels=levels;_hash=hash;return levels.Count;
+            _levels=levels;_hash=hash;_clear=clear;return levels.Count;
         }
+    }
+    public static LocalDungeonClearExperienceRate ParseClearExperience(string text)
+    {
+        var matches=Regex.Matches(text,@"(?im)^\s*\[clear exp bonusrate\]\s*([^\[]*)");
+        if(matches.Count!=1||!decimal.TryParse(matches[0].Groups[1].Value.Trim(),NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture,out decimal rate)||rate<0||rate>1000)
+            throw new InvalidDataException("Missing, repeated or invalid PVF clear experience rate");
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))),rate);
     }
     public uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier)
     {

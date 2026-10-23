@@ -419,7 +419,9 @@ public static class Program
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
             services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
             services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
-            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
+            oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),
+            clearExperience:services.GetRequiredService<LocalDungeonExperienceCatalog>(),progression:progression,
+            skills:services.GetRequiredService<ILocalSkillCatalog>());
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());

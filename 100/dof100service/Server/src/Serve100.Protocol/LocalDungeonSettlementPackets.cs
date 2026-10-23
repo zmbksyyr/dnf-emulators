@@ -60,7 +60,7 @@ public static class LocalDungeonSettlementPackets
     public static byte[] CharacterState(byte level,ulong experience,ushort sp,ushort tp)
         =>new PacketWriter(91).U8(level).U64(experience).U32(0).U16(sp).U16(sp).U16(tp).U16(tp).Raw(new byte[70]).Bytes();
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
-        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null)
+        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0)
     {
         freeItems??=[];
         if(freeItems.Count>126||freeItems.Any(row=>row is null||row.TemplateId is 0 or uint.MaxValue||row.Quantity==0))
@@ -73,7 +73,9 @@ public static class LocalDungeonSettlementPackets
         int ownCount=(goldRow?1:0)+freeItems.Count;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
-        var w=new PacketWriter(261+8*ownCount).U32(0).U32(1).U32(0).U32(0).U8(0);
+        // Native033D34E4..033D35A2: base clear EXP followed by rank bonus.
+        // No authoritative rank award exists; do not fabricate one display point.
+        var w=new PacketWriter(261+8*ownCount).U32(clearExperience).U32(0).U32(0).U32(0).U8(0);
         for(int i=0;i<22;i++)w.U32(0);
         w.U8(0).U8(0);
         for(int i=0;i<8;i++)w.U32(0);
