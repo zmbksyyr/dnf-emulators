@@ -46,6 +46,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
         yield return("Class change native1880 real TCP publishes committed branch skills before ACK and restores once",ClassChangeTcp);
         yield return("Class replacement native777 real TCP free paid replay failure projections and reconnect retain count gold SP",ClassReplacementTcp);
+        yield return("Class ticket native494 real TCP awakening skills inventory projection and reconnect",ClassTicketTcp);
         yield return("Awakening native34 real TCP publishes grow before kind2 skill presets and persists third-stage refund once",AwakeningTcp);
     }
     private static async Task ClassChangeTcp()
@@ -874,6 +875,8 @@ internal static partial class GameplayFullFlowTests
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSpecialAssetsExecutor(store,executor);
                     executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalClassChangeExecutor(store,skills,progress,executor);
+                    executor=new LocalClassTicketExecutor(store,id=>id==2660779?LocalGameplayRulesTests.TicketDefinition():null,
+                        skills,progress,quests,towns,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,n=>n==RewardItem?reward:null,executor,skills:skills);
                     executor=new LocalRevivalExecutor(store,executor);executor=new LocalDungeonSettlementExecutor(store,store,executor);
                     executor=new LocalTournamentExitExecutor(store,new LocalTournamentExecutor(store,new TournamentItems(),executor));

@@ -373,7 +373,10 @@ public static class LocalEntryPackets
     public static byte[] Mode0(LocalCharacterView character)
     {
         Validate(character);var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel);
-        var raw=new byte[71];raw[7]=1;raw[10]=character.Level;raw[44]=1;Array.Fill(raw,(byte)255,67,4);
+        // AF044 03750C6D copies raw[10] to player info+4DC: the reservation
+        // event flag, not character level. 039F845D rejects class tickets when
+        // it is positive. Ordinary characters have no reservation entitlement.
+        var raw=new byte[71];raw[7]=1;raw[44]=1;Array.Fill(raw,(byte)255,67,4);
         String(writer.Raw(raw).U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType)
             .U8(character.Level).Raw(new byte[3]);
         writer.U8(14);

@@ -11,6 +11,11 @@ internal static partial class LocalEntryTests
         // the variable name/wear/pet prefix. It is not the 92-byte actor HP/MP.
         var stats=LocalEntryPackets.Stats(new(100,80,10,11,12,13,0,0,0,0,1000,0,0,100,0,0,0,0,0));
         var actor=new LocalCharacterView(513,"队伍测试",0,100,1,1,stats,true);
+        // Native raw[10] -> info+4DC is the reservation flag consumed by
+        // 039F845D before opening the class ticket window. The 71-byte block
+        // begins at body5. Level is carried separately after name/job/grow.
+        foreach(byte level in new byte[]{1,50,51,100})
+            Check.Equal((byte)0,LocalEntryPackets.Mode0(actor with {Level=level})[15]);
         byte[] zeroStats=stats.ToArray();zeroStats[84]=0;
         byte[] before=LocalEntryPackets.Mode0(actor with {Stats=zeroStats});
         foreach(byte percent in new byte[]{0,1,37,99,100})

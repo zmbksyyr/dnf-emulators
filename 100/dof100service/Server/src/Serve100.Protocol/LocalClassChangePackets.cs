@@ -6,6 +6,12 @@ public sealed record LocalClassChangeDto(byte Grow,ImmutableArray<byte> Opaque);
 public sealed record LocalClassReplacementDto(byte Grow,byte Mode,ImmutableArray<byte> Opaque);
 public static class LocalClassChangePackets
 {
+    public const ushort TicketOpcode=494;
+    public static (ushort Slot,byte Grow,byte Mode) ReadTicket(ReadOnlySpan<byte> body)
+    {
+        var reader=new PacketReader(body);
+        var result=(reader.U16(),reader.U8(),reader.U8());reader.End();return result;
+    }
     public const ushort Opcode=1880;
     public const ushort ReplacementOpcode=777;
     public static LocalClassReplacementDto ReadReplacement(ReadOnlySpan<byte> body)

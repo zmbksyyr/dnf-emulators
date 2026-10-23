@@ -464,7 +464,7 @@ internal static partial class LocalEntryTests
             byte[] actor=OriginalBody(rows[index+1],2);Check.Equal((byte)0,actor[0]);
             Check.Equal(rows[index].GetProperty("tcp_stream").GetInt32(),rows[index+1].GetProperty("tcp_stream").GetInt32());
             Check.Equal(rows[index].GetProperty("stream_offset").GetInt32()+19,rows[index+1].GetProperty("stream_offset").GetInt32());
-            var parsed=WalkActor(actor,0);Check.Equal((ushort)14,parsed.Id);Check.Equal(5,parsed.NameBytes);
+            var parsed=WalkActor(actor,0,legacyReservationFlag:true);Check.Equal((ushort)14,parsed.Id);Check.Equal(5,parsed.NameBytes);
             Check.Equal((byte)0,parsed.Job);Check.Equal((byte)15,parsed.Level);
             Check.Equal(14,parsed.Wear.Count);Check.Equal(0x6C98U,parsed.Wear[12]);
         }
@@ -474,7 +474,7 @@ internal static partial class LocalEntryTests
             (468,(byte)3,3,"92DEB84B0B9ACFF1F56D82E301564D9F207EBDB0ED14CE44B8C34F48211E34AC")})
         {
             var row=retry.RootElement.EnumerateArray().Single(x=>x.GetProperty("pcap_packets").EnumerateArray().Any(n=>n.GetInt32()==packet));
-            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode,legacyExperience32:true);
+            byte[] body=OriginalBody(row,2);Check.Equal(sha,HashBytes(body));var actor=WalkActor(body,mode,legacyExperience32:true,legacyReservationFlag:true);
             Check.Equal((ushort)14,actor.Id);Check.Equal(count,actor.Wear.Count);Check.Equal(0x6C98U,actor.Wear[12]);
             if(mode==3){Check.Equal(326178UL,actor.Experience);Check.Equal(17900U,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));}
         }
@@ -500,7 +500,7 @@ internal static partial class LocalEntryTests
         if(mode==0){if(name!=null)Check.Equal(name,actor.Name);Check.Equal(14,actor.Wear.Count);foreach(var item in actor.Wear.Values)Check.Equal(uint.MaxValue,item);}
         else{Check.Equal(0,actor.Wear.Count);if(hp.HasValue)Check.Equal(hp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats));if(mp.HasValue)Check.Equal(mp.Value,BinaryPrimitives.ReadUInt32LittleEndian(actor.Stats.AsSpan(4)));}
     }
-    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255)
+    internal static ActorFields WalkActor(byte[] body,byte mode,bool legacyExperience32=false,byte channel=0,byte mode0SkillStyle=255,bool legacyReservationFlag=false)
     {
         // Independent bounded consumer. Layout sources are fixed fae508c
         // CharacterPackets.Mode0/1/3 and NativeEquipmentFields.CreateRow;
@@ -517,7 +517,9 @@ internal static partial class LocalEntryTests
             byte[] appearance=r.Raw(71);id=r.U16();byte[] encoded=r.Block(30);nameBytes=encoded.Length;
             if(nameBytes<2)throw new InvalidDataException("Actor name block is empty");name=ActorText().GetString(encoded);
             job=r.U8();byte grow=r.U8();level=r.U8();Check.True(job<=15 && (grow&15)<=5 && level>0);r.Zero(3);
-            byte[] expected=new byte[71];expected[7]=1;expected[10]=level;expected[44]=1;Array.Fill(expected,(byte)255,67,4);Check.Bytes(expected,appearance);
+            // Old server captures contain the historical level-as-event-flag
+            // defect. Keep those immutable samples distinct from current bytes.
+            byte[] expected=new byte[71];expected[7]=1;expected[10]=legacyReservationFlag?level:(byte)0;expected[44]=1;Array.Fill(expected,(byte)255,67,4);Check.Bytes(expected,appearance);
             int count=r.U8();Check.Equal(14,count);
             for(int i=0;i<count;i++)
             {

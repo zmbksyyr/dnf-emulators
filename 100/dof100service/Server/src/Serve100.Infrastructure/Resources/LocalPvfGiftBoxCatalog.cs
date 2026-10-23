@@ -18,6 +18,8 @@ public sealed class LocalPvfGiftBoxCatalog
     private ImmutableDictionary<uint,LocalItemTemplate> _templates=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     private ImmutableDictionary<uint,LocalQuestTicketDefinition> _tickets=ImmutableDictionary<uint,LocalQuestTicketDefinition>.Empty;
     private ImmutableDictionary<uint,LocalLevel100CapsuleDefinition> _levelCapsules=ImmutableDictionary<uint,LocalLevel100CapsuleDefinition>.Empty;
+    private ImmutableDictionary<uint,LocalClassTicketDefinition> _classTickets=ImmutableDictionary<uint,LocalClassTicketDefinition>.Empty;
+    public LocalClassTicketDefinition? GetClassTicket(uint template)=>_classTickets.GetValueOrDefault(template);
     private ImmutableDictionary<uint,byte> _attachTypes=ImmutableDictionary<uint,byte>.Empty;
     private readonly record struct SpecialKey(uint Id,uint Model,long Period);
     private ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct> _specialProducts=ImmutableDictionary<SpecialKey,LocalGiftSpecialProduct>.Empty;
@@ -80,6 +82,7 @@ public sealed class LocalPvfGiftBoxCatalog
         var specialProducts=_specialProducts.ToBuilder();
         var tickets=_tickets.ToBuilder();
         var capsules=_levelCapsules.ToBuilder();
+        var classTickets=_classTickets.ToBuilder();
         var prepared=new HashSet<uint>(_prepared);
         var active=new HashSet<uint>();
         void Visit(uint id)
@@ -113,6 +116,11 @@ public sealed class LocalPvfGiftBoxCatalog
                 else unavailable[id]="Gift reward requires an unsupported attachment or sealing state: "+attach;
                 if(equipment)return;
                 if(LocalQuestTicketResources.IsTicket(text))tickets[id]=LocalQuestTicketResources.Parse(id,text,hash);
+                if(script.Section("action type")=="`[class change]`")
+                {
+                    try{classTickets[id]=LocalClassTicketResources.Parse(template,text);}
+                    catch(InvalidDataException ex){unavailable[id]=ex.Message;}
+                }
                 if(script.Section("action type")=="`[jumping lv]`")
                 {
                     try
@@ -200,6 +208,7 @@ public sealed class LocalPvfGiftBoxCatalog
         _specialProducts=specialProducts.ToImmutable();
         _tickets=tickets.ToImmutable();
         _levelCapsules=capsules.ToImmutable();
+        _classTickets=classTickets.ToImmutable();
         _prepared.UnionWith(prepared);return _definitions.Count;
     }
 
