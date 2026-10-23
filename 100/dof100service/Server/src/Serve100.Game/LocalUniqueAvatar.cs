@@ -19,7 +19,7 @@ public sealed record LocalUniqueAvatarPlan(LocalUniqueAvatarCommand Request,long
     LocalCharacter Character,LocalAssetsSnapshot Assets,ILocalUniqueAvatarCatalog Catalog,bool Upgraded,uint Result,uint Count);
 public sealed record LocalUniqueAvatarReplay(Guid Owner,long Epoch,int Character,LocalUniqueAvatarCommand Request,long Revision,long AccountRevision):IModuleState;
 public sealed record LocalUniqueAvatarOutcome(LocalAvatarCompoundStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
-    bool Upgraded=false,uint Product=0,uint Count=0,string? Reason=null,LocalUniqueAvatarReplay? Replay=null):IModuleOutcome
+    bool Upgraded=false,uint Product=0,uint Count=0,string? Reason=null,LocalUniqueAvatarReplay? Replay=null,int Ability=-1):IModuleOutcome
 {
     public string Status=>Result.ToString();
     public ImmutableArray<IModuleState> StateChanges=>Result==LocalAvatarCompoundStatus.Used&&Assets is not null&&Replay is not null?[Account,Assets,Replay]:[];
@@ -160,7 +160,7 @@ public sealed class LocalUniqueAvatarExecutor(ILocalAssetsStore store,ILocalUniq
                 LocalPreparedGameplayProof.Validate(write,account,assets,plan.Character with {Gameplay=actual.Gameplay},plan.Assets);
                 var next=write.ProposedAccount;var proposed=write.ProposedAssets;
                 var success=new CommandEffect("LocalUniqueAvatar",new LocalUniqueAvatarOutcome(LocalAvatarCompoundStatus.Used,next,proposed,plan.Upgraded,plan.Result,plan.Count,
-                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,proposed.Revision,proposed.AccountRevision)));
+                    Replay:new(next.OwnerGuid,next.Epoch,next.Selected!.Id,request,proposed.Revision,proposed.AccountRevision),Ability:plan.Upgraded?plan.Request.Ability:-1));
                 return new("LocalUniqueAvatar",Prepared:new LocalDungeonPreparedEffect(write,success,Reject(LocalAvatarCompoundStatus.PersistenceFailure,"Commit rolled back")));
             }
             catch{write.Dispose();throw;}

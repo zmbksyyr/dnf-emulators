@@ -18,7 +18,7 @@ internal static class UniqueAvatarTests
         public LocalItemTemplate Reward=new(201,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,new('B',64)){PvfGiftItem=true};
         public Dictionary<uint,LocalAvatarCompoundInput> Inputs=new uint[]{100,101,102,103}.ToDictionary(x=>x,x=>new LocalAvatarCompoundInput(
             SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,1,x),x is 100 or 103?(byte)3:(byte)2,true));
-        public static LocalAvatarBoxProduct Product(LocalSpecialTemplate t)=>new(t,ImmutableDictionary<byte,ushort>.Empty.Add(4,ushort.MaxValue)){Model=3};
+        public static LocalAvatarBoxProduct Product(LocalSpecialTemplate t)=>new(t,new byte[]{0,4,20}.ToImmutableDictionary(x=>x,_=>ushort.MaxValue)){Model=3};
         public LocalUniqueAvatarDefinition? Definition(byte job)=>new(Source,1,12,4,[5,10,5,10],[new(Reward,5,5000),new(Reward,10,5000)],
             [new(Reward,3,100),new(Reward,6,50)],[new(1,Product(SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,1,300)),false,[])]);
         public LocalAvatarCompoundInput? Input(uint id)=>Inputs.GetValueOrDefault(id);
@@ -46,7 +46,10 @@ internal static class UniqueAvatarTests
         byte[] b=new byte[45];b.AsSpan(0,13).Fill(0xAB);
         Convert.FromHexString("00000000410000000100000002000000000000002C0100000400000001000000").CopyTo(b,13);
         var dto=LocalUniqueAvatarPackets.Read(b);Check.Equal(0,dto.Mode);Check.Equal(65,dto.Material);Check.Equal(300u,dto.Product);Check.Equal(1,dto.First);
-        Check.Bytes(Convert.FromHexString("01012C01000001000000"),LocalUniqueAvatarPackets.Accepted(true,300,1));
+        Check.Bytes(Convert.FromHexString("01012C01000000000000"),LocalUniqueAvatarPackets.Accepted(true,300,0));
+        Check.Bytes(Convert.FromHexString("01012C01000014000000"),LocalUniqueAvatarPackets.Accepted(true,300,20));
+        Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Accepted(true,300,255));
+        Check.Throws<ProtocolException>(()=>LocalUniqueAvatarPackets.Accepted(false,201,0));
         Check.Bytes(Convert.FromHexString("0100C900000005000000"),LocalUniqueAvatarPackets.Accepted(false,201,5));
         Check.Bytes([4,0,0,0],LocalUniqueAvatarPackets.Gauge(4));Check.Bytes([0,0,0],LocalUniqueAvatarPackets.Rejected());
         b.AsSpan(0,13).Fill(0xFF);Check.Equal(dto,LocalUniqueAvatarPackets.Read(b));
@@ -141,21 +144,41 @@ internal static class UniqueAvatarTests
     }
     private static async Task Tcp()
     {
-        foreach(int mode in new[]{0,1,2})
+        foreach(int mode in new[]{0,1,2})foreach(bool upgraded in mode==2?new[]{true}:new[]{false,true})
+        foreach(int ability in upgraded?new[]{0,4,20}:new[]{4})
         {
         var(f,c)=await Create();using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await using var owner=new GameSession(8,new Bootstrap(f,new LocalUniqueAvatarExecutor(f.Store,c,new FoundationExecutor(),()=>1234569,_=>0)));
+        var request=Request(mode) with {Ability=ability};
+        await using var owner=new GameSession(8,new Bootstrap(f,new LocalUniqueAvatarExecutor(f.Store,c,new FoundationExecutor(),()=>1234569,n=>n==10000&&!upgraded?9999:0)));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("UniqueBoot"));
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalUniqueAvatarModule.Routes((_,_)=>{})),new MemorySink(),NullLogger.Instance,()=>owner);
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
-        await LocalEntryTests.Send(socket,1787,Body(Request(mode)),1787);
-        Check.Bytes(Convert.FromHexString("01012C01000001000000"),(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
+        await LocalEntryTests.Send(socket,1787,Body(request),1787);
+        var ack=(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body;
+        Check.Equal(10,ack.Length);Check.Equal((byte)1,ack[0]);Check.Equal(upgraded?(byte)1:(byte)0,ack[1]);
+        Check.Equal(upgraded?300u:201u,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(2)));
+        Check.Equal(upgraded?(uint)ability:mode==0?10u:3u,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(6)));
+        await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);
+        var avatars=(await LocalEntryTests.ReadExpected(socket,0,13,1787)).Body;
+        if(upgraded)
+        {
+            int count=BinaryPrimitives.ReadUInt16LittleEndian(avatars.AsSpan(3)),offset=5;ushort? choice=null;
+            for(int i=0;i<count;i++)
+            {
+                if(BinaryPrimitives.ReadUInt32LittleEndian(avatars.AsSpan(offset+2))==300)
+                    choice=BinaryPrimitives.ReadUInt16LittleEndian(avatars.AsSpan(offset+11));
+                offset+=119;
+                for(int tail=0;tail<2;tail++){int length=checked((int)BinaryPrimitives.ReadUInt32LittleEndian(avatars.AsSpan(offset)));offset+=4+length;}
+                offset+=4;
+            }
+            Check.Equal(avatars.Length,offset);Check.Equal((ushort?)ability,choice);
+        }
+        await LocalEntryTests.Send(socket,1787,Body(request),1787);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
         await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);
-        await LocalEntryTests.Send(socket,1787,Body(Request(mode)),1787);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,1,1787,1787)).Body);
-        await LocalEntryTests.ReadExpected(socket,0,1929,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);await LocalEntryTests.ReadExpected(socket,0,13,1787);
-        Check.Equal(mode==1?30u:mode==2?18u:29u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single().Count);
-        Check.Equal((ushort)4,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Template.TemplateId==300).Attributes.Durability);
+        Check.Equal(mode==1?30u:mode==2?18u:29u,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Single(x=>x.Template.TemplateId==c.Source.TemplateId).Count);
+        if(upgraded)Check.Equal((ushort)ability,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.Single(x=>x.Template.TemplateId==300).Attributes.Durability);
+        else Check.True(!owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets.Items.Any(x=>x.Template.TemplateId==300));
         }
     }
     private static Task Actual()
