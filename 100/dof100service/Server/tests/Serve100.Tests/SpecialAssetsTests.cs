@@ -14,6 +14,8 @@ internal static class SpecialAssetsTests
     {
         yield return("Special native avatar suffix creature serial and artifact vector",Packets);
         yield return("Special full instance container swap wearer expiry lock and detail conservation",Moves);
+        yield return("Pet default nickname projection clears duplicate title and preserves custom saved names",PetNames);
+        yield return("Pet nickname resource catalog requires exact frozen hash creature kind and bounded default name",PetNameResources);
         yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
         yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
         yield return("Avatar native lifetime replaces quality in bag worn and actor without mutating stored identity",AvatarLifetime);
@@ -25,6 +27,41 @@ internal static class SpecialAssetsTests
         Avatar:kind==LocalSpecialItemKind.Avatar?new(Guid.NewGuid(),[1,2,3],[4,5],7):null,
         Pet:kind==LocalSpecialItemKind.Pet?new(Guid.NewGuid(),123,"PET",5,90,80,1234,1,2,3,1):null,
         Artifact:kind==LocalSpecialItemKind.PetArtifact?new(Guid.NewGuid(),27):null);
+    private sealed class Names : ILocalPetNameCatalog
+    {public string? DefaultName(uint id,string hash)=>id==100&&hash==Hash?"PET":null;}
+    private static Task PetNames()
+    {
+        var names=new Names();var pet=Asset(LocalSpecialItemKind.Pet);
+        foreach(string saved in new[]{"PET","MyPet","pet",""})
+        {
+            var row=pet with {Pet=pet.Pet! with {Name=saved}};
+            var view=LocalSpecialAssetsModule.CreatureView(row,names:names);
+            Check.Equal(saved=="PET"?"":saved,view.Name);Check.Equal(saved,row.Pet!.Name);
+            Check.Equal(saved,LocalSpecialAssetsModule.CreatureView(row).Name);
+        }
+        var wire=LocalSpecialAssetsPackets.Creatures([LocalSpecialAssetsModule.CreatureView(pet,names:names)]);
+        Check.Bytes(Convert.FromHexString("017B00000050015A0000000203050000000001"),wire);
+        foreach(var row in new[]{pet with {Template=pet.Template with {ResourceHash=new string('B',64)}},pet with {Template=pet.Template with {TemplateId=101}}})
+            Check.Equal("PET",LocalSpecialAssetsModule.CreatureView(row,names:names).Name);
+        return Task.CompletedTask;
+    }
+    private static Task PetNameResources()
+    {
+        const string text="[equipment type]\n`[creature]` 0\n[name]\n`克里斯`\n";
+        string longText=text.Replace("克里斯",new string('宠',15));
+        var resources=new CommerceResourceTexts(new Dictionary<string,string>
+            {["pet.equ"]=text,["long.equ"]=longText,["other.equ"]=text.Replace("[creature]","[hat avatar]")},
+            new Dictionary<string,IReadOnlyDictionary<long,string>>
+                {["equipment"]=new Dictionary<long,string>{{200,"pet.equ"},{201,"long.equ"},{202,"other.equ"}}});
+        var catalog=new LocalPetNameCatalog(resources);
+        Check.Equal("克里斯",catalog.DefaultName(200,resources.Hash("pet.equ"))!);
+        Check.True(catalog.DefaultName(200,new string('B',64)) is null);
+        Check.Equal("克里斯",catalog.DefaultName(200,resources.Hash("pet.equ").ToLowerInvariant())!);
+        Check.Equal(new string('宠',14),catalog.DefaultName(201,resources.Hash("long.equ"))!);
+        Check.True(catalog.DefaultName(202,resources.Hash("other.equ")) is null);
+        Check.True(catalog.DefaultName(999,new string('A',64)) is null);
+        return Task.CompletedTask;
+    }
     private static LocalAccountSnapshot Account(LocalGameplayProfile profile)
     {
         var character=new LocalCharacter(1,0,"TEST",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""){Gameplay=profile};

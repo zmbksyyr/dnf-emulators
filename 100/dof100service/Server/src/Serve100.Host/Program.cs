@@ -114,6 +114,7 @@ public static class Program
             builder.Services.AddSingleton<LocalAvatarConversionCatalog>();
             builder.Services.AddSingleton<LocalAvatarDisassemblyCatalog>();
             builder.Services.AddSingleton<LocalAuraSkinCatalog>();
+            builder.Services.AddSingleton<LocalPetNameCatalog>();
             builder.Services.AddSingleton<IResourceProvider>(sp=>sp.GetRequiredService<PvfResourceProvider>());
             builder.Services.AddSingleton(sp=>new LocalGmApcCatalog(sp.GetRequiredService<PvfResourceProvider>()));
             if(gameplay.LocalAccountEnabled)
@@ -196,7 +197,8 @@ public static class Program
                         ? new AdjustmentExecutor(sp.GetRequiredService<ICounterStore>(),sp.GetRequiredService<IAdjustmentStore>())
                         : new CounterExecutor(sp.GetRequiredService<ICounterStore>())) : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDeathLifecycle>() : null,runId:runtimeLog!.RunId,
-                nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled));
+                nativePartyNotices:gameplay.LocalAccountEnabled&&gameplay.NativePartyNotices,nativeChannelInformation:gameplay.LocalAccountEnabled,
+                petNames:gameplay.LocalAccountEnabled?sp.GetRequiredService<LocalPetNameCatalog>():null));
             builder.Services.AddSingleton<IHostedService>(sp=>new FoundationService(sp.GetRequiredService<TcpServer>(),sp.GetRequiredService<IStateStore>(),
                 sp.GetRequiredService<IResourceProvider>(),sp.GetRequiredService<IHostApplicationLifetime>(),sp.GetRequiredService<ILogger<FoundationService>>(),probe,stop,
                 testModules.CounterEnabled ? sp.GetRequiredService<ICounterStore>() : null,

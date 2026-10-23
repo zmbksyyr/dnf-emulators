@@ -27,7 +27,7 @@ public static class LocalPetRenameModule
                 var assets=result.Assets??throw new ProtocolException("Rename omitted its committed card inventory");
                 var rows=character.Gameplay.SpecialAssets.Items;var pet=rows.Single(x=>x.Location==3&&x.Slot==26);
                 bodies.Add((0,101,LocalPetRenamePackets.Renamed(character.Id,pet.Pet!.Name)));
-                bodies.Add((0,105,LocalSpecialAssetsPackets.Creatures(rows.Where(x=>x.Pet is not null).Select(x=>LocalSpecialAssetsModule.CreatureView(x)).ToArray())));
+                bodies.Add((0,105,LocalSpecialAssetsPackets.Creatures(rows.Where(x=>x.Pet is not null).Select(x=>LocalSpecialAssetsModule.CreatureView(x,names:context.PetNames)).ToArray())));
                 bodies.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
             }
             // ACK first: its native callback must see the old source quantity.

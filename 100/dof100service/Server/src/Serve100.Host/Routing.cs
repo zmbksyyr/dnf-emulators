@@ -10,6 +10,7 @@ public sealed record RouteContext(GameSession Session, Func<byte[], Cancellation
     public int ChannelId { get; init; } = 19;
     public bool NativePartyNotices { get; init; }
     public bool NativeChannelInformation { get; init; }
+    public ILocalPetNameCatalog? PetNames { get; init; }
     public IReadOnlyDictionary<uint,uint>? CashPurchaseLimits { get; init; }
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy>? CashPurchasePolicies { get; init; }
     public IReadOnlyDictionary<uint,uint>? CharacterCashPurchaseLimits { get; init; }
