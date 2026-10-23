@@ -1,0 +1,73 @@
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class NativeClearRewardResourceTests
+{
+    private const string Source="""
+        [drop prob count]
+        2
+        [drop prob]
+        `default` 1 2 10000 0 3 5 9000 100 `event` 1 2 8000 0 3 5 7000 101
+        [/drop prob]
+        [drop kind prob]
+        10000 0
+        [drop item type prob]
+        0 9500 0 500
+        [dungeon difficulty drop bonusrate]
+        0 600 1000 1400 1200
+        [basis of rarity dicision]
+        800000 999900 999900 1000000 1000001 1000002 1000003 1000004
+        [party member drop bonusrate]
+        [dungeon type]
+        -1 1 1.2 1.4 1.6
+        [/dungeon type]
+        [dungeon type]
+        0 1 1.1 1.2 1.3
+        [/dungeon type]
+        [/party member drop bonusrate]
+        [dungeon difficulty gold drop bonusrate]
+        1.02 1.3 1.4 1.6 2
+        [reward item rate per map max count]
+        1 2000 2 3000
+        [/reward item rate per map max count]
+        """;
+
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return ("Native clear reward source preserves profiles and PVF scales",Parse);
+        yield return ("Native clear reward source rejects noncontiguous profiles",Reject);
+    }
+
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {
+        yield return ("Actual PVF clear reward source preserves native resource scales",Actual);
+    }
+
+    private static Task Parse()
+    {
+        var source=LocalDungeonClearRewardSource.Parse(Source,new string('A',64));
+        Check.Equal(2,source.Native.Profiles.Length);Check.Equal("default",source.Native.Profiles[0].Name);
+        Check.Equal((uint)10000,source.Native.Profiles[0].Ranges[0].Probability);
+        Check.Equal((uint)100,source.Native.Profiles[0].Ranges[1].Auxiliary);
+        Check.Equal((decimal)1400,source.Native.DifficultyDropBonuses[3]);
+        Check.Equal(2,source.Native.PartyBonuses.Length);Check.Equal(-1,source.Native.PartyBonuses[0].DungeonType);
+        Check.Equal((uint)3000,source.Native.MapCountRates[1].Rate);Check.Equal(64,source.Hash.Length);
+        return Task.CompletedTask;
+    }
+    private static Task Reject()
+    {
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearRewardSource.Parse(Source.Replace("3 5 9000 100","4 5 9000 100",StringComparison.Ordinal),new string('A',64)));
+        return Task.CompletedTask;
+    }
+    private static Task Actual()
+    {
+        using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
+        var source=LocalDungeonClearRewardSource.Prepare(resources);
+        Check.Equal("84F3144187DE2323CCD2CB64A5BA5FB8396E2645F7160B7AA9EE33804EFD169E",resources.Probe(LocalDungeonClearRewardSource.ResourcePath).Sha256);
+        Check.True(source.Profiles.Any(row=>row.Name=="default"));Check.Equal(5,source.Native.DifficultyDropBonuses.Length);
+        Check.Equal(8,source.Native.RarityThresholds.Length);Check.True(source.Native.PartyBonuses.Length>=1);
+        return Task.CompletedTask;
+    }
+}
