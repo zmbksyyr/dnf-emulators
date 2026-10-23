@@ -47,7 +47,7 @@ public sealed partial class LocalDungeonCatalog
                     ||definition.Difficulty!=(stage==2?2:0)
                     ||stage==2&&(!definition.DisableDrops||!definition.DisableClearReward||!definition.DisableExperience))
                     throw new InvalidDataException("Advancement maze no longer matches its target or reward restrictions");
-                definition=definition with {UsesOrdinaryRewards=false};
+                definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=false};
                 if(id is 7123 or 100000194 or 100000325)definition=AwakeningActors(definition,maps);
                 foreach(var quest in candidates)
                 {

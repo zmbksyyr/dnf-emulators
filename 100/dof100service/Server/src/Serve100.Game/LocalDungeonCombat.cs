@@ -554,7 +554,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         try{questDrop=removal||!enableServerQuestDropRolls?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,
                 monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
-        bool noDrops=removal||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards||monster.AiScriptIndex is not null;
+        bool noDrops=removal||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null;
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");

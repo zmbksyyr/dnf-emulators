@@ -42,9 +42,15 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public bool DisableDrops { get; init; }
     public bool DisableClearReward { get; init; }
     public bool DisableExperience { get; init; }
-    // Local reward-owner scope, independent of the PVF disable flags. The
-    // ordinary finite equipment pools do not qualify high-level quest runs.
+    // Local reward-owner scope for completion, card and quest reward pools,
+    // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
+    // Monster ground drops have a separate PVF qualification.  A dungeon can
+    // retain its native monster drops while its clear/card rewards remain
+    // disabled (for example a designated-difficulty quest maze).
+    public bool UsesOrdinaryMonsterDrops { get; init; }=true;
+    public bool AllowsOrdinaryMonsterDrops
+        =>!DisableDrops&&UsesOrdinaryMonsterDrops&&(UsesOrdinaryRewards||Difficulty!=0);
     public ushort EntryFatigueCost { get; init; }=1;
     public ushort RoomFatigueCost { get; init; }=1;
     public ImmutableArray<byte> SelectableDifficulties { get; init; }=[];

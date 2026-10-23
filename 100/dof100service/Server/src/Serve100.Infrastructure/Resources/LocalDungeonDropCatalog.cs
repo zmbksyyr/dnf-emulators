@@ -19,7 +19,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v4;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail";
+    public const string Policy="PVFMonsterDrops/v5;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -97,7 +97,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
-            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards));
+            var frozen=Definitions(definitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
@@ -398,6 +398,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
             StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
+            definition.DisableDrops,definition.UsesOrdinaryMonsterDrops,definition.AllowsOrdinaryMonsterDrops,
             QuestConnections=definition.QuestConnections.Order().ToArray(),
             Rooms=LocalDungeonNavigation.OrderedRooms(definition).Select(room=>new
             {

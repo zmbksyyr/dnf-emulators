@@ -132,9 +132,12 @@ internal sealed class LocalMainlineDungeonCatalog
                         ??throw new InvalidDataException("Mainline maze is missing");
                     RequireReachable(definition);
                     if(definition.Difficulty>4)throw new InvalidDataException("Mainline dungeon difficulty exceeds the native range");
-                    // The ordinary reward pools are prepared only for normal difficulty.
-                    // Keep the actual designated difficulty and the independent quest clear.
-                    if(definition.Difficulty!=0)definition=definition with {UsesOrdinaryRewards=false};
+                    // Clear/card rewards remain restricted to normal difficulty, but
+                    // monster ground drops follow the PVF's own disable marker. This
+                    // keeps designated-difficulty mazes on itemdropinfo_monseter.etc
+                    // without opening the separate completion-reward pools.
+                    if(definition.Difficulty!=0)
+                        definition=definition with {UsesOrdinaryRewards=false,UsesOrdinaryMonsterDrops=!definition.DisableDrops};
                     if(definition.Rooms.SelectMany(r=>r.Monsters).Any(m=>m.Level is <3 or >100))
                         throw new InvalidDataException("Mainline monster level is outside prepared rewards");
                     if(definitions.Count>=4096)throw new InvalidDataException("Mainline prepared maze capacity is exceeded");

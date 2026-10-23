@@ -211,6 +211,8 @@ internal static partial class MainlineDungeonResourceTests
             var definition=catalog.Get(20,14,c,101,[101])!;
             Check.True(!definition.DisableExperience&&!definition.DisableDrops&&!definition.DisableClearReward,
                 "Reward-pool eligibility does not rewrite native flags or the local monster EXP policy");
+            Check.True(definition.AllowsOrdinaryMonsterDrops,
+                "A PVF difficulty maze without [disable drop item] keeps the native monster ground-drop path");
             var room=definition.Rooms.Single(r=>r.MapId==201);
             var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,20,[14],definition){Room=room};
             var changed=LocalDungeonCombatRules.AdvanceRoom(c,new(run.Owner,1,c.Id,0,[]),run,room,quests);
@@ -237,6 +239,8 @@ internal static partial class MainlineDungeonResourceTests
             &&d.ChallengeStages.SequenceEqual(new ushort[]{1,2})));
         var anton=definitions.Single(d=>d.Id==233&&d.QuestConnections.Contains(3778));
         Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
+        Check.True(anton.AllowsOrdinaryMonsterDrops&&!anton.DisableDrops,
+            "Anton designated difficulty retains PVF ordinary monster drops while clear rewards stay isolated");
         var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
         var actor=TownRouteCatalogTests.Character(84,3777);
         actor=actor with {Gameplay=actor.Gameplay with {Initialized=true,Quests=actor.Gameplay.Quests with
