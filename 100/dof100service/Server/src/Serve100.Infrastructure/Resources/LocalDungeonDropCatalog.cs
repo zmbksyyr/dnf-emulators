@@ -19,7 +19,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v3;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail";
+    public const string Policy="PVFMonsterDrops/v4;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -57,6 +57,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         ImmutableArray<uint> Rarity,ImmutableArray<LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported,NativeDropRules? Native)
     {
+        public bool LegacyCompatibility {get;init;}
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
@@ -391,7 +392,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // sparse and this avoids a native-PVF process memory spike while
         // preserving the same identity and variant checks below.
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
-            definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null),null);
+            definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null),null)
+            {LegacyCompatibility=!nativeMode};
     }
 
     private static NativeDropRules ParseNative(string text,string sourceHash)
@@ -513,6 +515,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         else
         {
+            // Production preparation requires the native parameter sections.
+            // The former 35%/8% branch is retained only for synthetic Parse
+            // fixtures so old compatibility tests cannot silently re-enable a
+            // custom probability policy in a real listener.
+            if(!snapshot.LegacyCompatibility)return [];
             ulong trigger=random.Next(100);
             if(trigger<35)
             {
