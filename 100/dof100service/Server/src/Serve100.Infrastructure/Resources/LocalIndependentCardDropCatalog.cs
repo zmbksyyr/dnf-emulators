@@ -16,20 +16,14 @@ public sealed class LocalIndependentCardDropCatalog
 {
     public const int ProbabilityDenominator=1_000_000;
     public const string Policy="IndependentDropCard/all-records;flag3-direct;flag4-weighted-list;million-denominator/v1";
-    // Temporary server-only verification switch. It is intentionally off unless
-    // the host is started with this explicit environment variable; PVF values
-    // and the normal snapshot identity remain unchanged when it is absent.
-    public const string OrdinaryTestEnvironment="SERVE100_INDEPENDENT_CARD_ORDINARY_100";
     private sealed record Entry(uint Monster,uint Item,ImmutableArray<int> Probabilities,ImmutableArray<int> Quantities,
         int LevelMin,int LevelMax,int Difficulty,byte Flag,ImmutableArray<(uint Item,uint Weight)> List);
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,ImmutableArray<Entry>> Entries,
-        ImmutableDictionary<uint,LocalItemTemplate> Templates,ImmutableHashSet<uint> AreaReferencedItems,
-        bool ForceOrdinaryProbability);
+        ImmutableDictionary<uint,LocalItemTemplate> Templates,ImmutableHashSet<uint> AreaReferencedItems);
     private readonly Snapshot _snapshot;
     public string Hash=>_snapshot.Hash;
     public int EntryCount=>_snapshot.Entries.Values.Sum(value=>value.Length);
     public int TemplateCount=>_snapshot.Templates.Count;
-    public bool ForceOrdinaryProbability=>_snapshot.ForceOrdinaryProbability;
     public int AreaReferenceCount=>_snapshot.Entries.Values.SelectMany(value=>value)
         .Count(entry=>entry.Item>0&&_snapshot.AreaReferencedItems.Contains(entry.Item)&&entry.Probabilities.All(value=>value==0));
     private LocalIndependentCardDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
@@ -37,7 +31,6 @@ public sealed class LocalIndependentCardDropCatalog
     public static LocalIndependentCardDropCatalog Prepare(PvfResourceProvider resources,LocalPvfItemTemplates items,
         IReadOnlySet<uint>? areaReferencedItems=null)
     {
-        bool forceOrdinaryProbability=ReadOrdinaryTestSwitch();
         string source=resources.ReadText("etc/independent_drop_card.etc",1024*1024);
         var parsed=Parse(source);
         var ids=parsed.SelectMany(pair=>pair.Value)
@@ -53,9 +46,7 @@ public sealed class LocalIndependentCardDropCatalog
             +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key));
         var area=areaReferencedItems?.ToImmutableHashSet()??ImmutableHashSet<uint>.Empty;
         identity+="\narea:"+string.Join(',',area.Order());
-        if(forceOrdinaryProbability)identity+="\nordinary-test-probability:1000000";
-        return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,templates,area,
-            forceOrdinaryProbability));
+        return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,templates,area));
     }
 
     public static LocalIndependentCardDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
@@ -71,16 +62,7 @@ public sealed class LocalIndependentCardDropCatalog
             +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key));
         var area=areaReferencedItems?.ToImmutableHashSet()??ImmutableHashSet<uint>.Empty;
         identity+="\narea:"+string.Join(',',area.Order());
-        return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,catalog,area,false));
-    }
-
-    private static bool ReadOrdinaryTestSwitch()
-    {
-        string? value=Environment.GetEnvironmentVariable(OrdinaryTestEnvironment);
-        if(string.IsNullOrWhiteSpace(value))return false;
-        if(value is "1" or "true" or "TRUE")return true;
-        if(value is "0" or "false" or "FALSE")return false;
-        throw new InvalidDataException($"{OrdinaryTestEnvironment} must be 0 or 1");
+        return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,catalog,area));
     }
 
     private static ImmutableDictionary<uint,ImmutableArray<Entry>> Parse(string source)
@@ -146,8 +128,7 @@ public sealed class LocalIndependentCardDropCatalog
                 &&entry.Probabilities.All(value=>value==0))continue;
             if(entry.LevelMin>0&&entry.LevelMax>0&&(monster.Level<entry.LevelMin||monster.Level>entry.LevelMax))continue;
             if(entry.Difficulty>=0&&entry.Difficulty!=definition.Difficulty)continue;
-            int probability=_snapshot.ForceOrdinaryProbability&&definition.ChallengeStage==0&&definition.Difficulty==0
-                ?ProbabilityDenominator:entry.Probabilities[difficulty];
+            int probability=entry.Probabilities[difficulty];
             int quantity=entry.Quantities[0];
             if(probability<=0||quantity<=0||probability>ProbabilityDenominator)continue;
             if(random.Next(ProbabilityDenominator)>=(ulong)probability)continue;
