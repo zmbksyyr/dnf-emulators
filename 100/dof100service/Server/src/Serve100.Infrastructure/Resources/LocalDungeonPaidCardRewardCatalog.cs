@@ -184,8 +184,27 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         }
         Append(Policy);Append(Rules);Append(CommonPath);Append(commonHash.ToUpperInvariant());Append(common);
         Append(ClearPath);Append(clearHash.ToUpperInvariant());Append(clear);
-        foreach(var row in rows)Append(JsonSerializer.Serialize(row));
-        foreach(var definition in definitions)Append(JsonSerializer.Serialize(definition));
+        // Hash only the immutable source fields used by the paid-card plan.
+        // Serializing the full PVF dungeon graph here walks optional cinematic
+        // layers and can hit null metadata on the deployed .NET runtime during
+        // startup.  The projection keeps the identity stable without making
+        // startup depend on unrelated graph fields.
+        foreach(var row in rows)Append(JsonSerializer.Serialize(new
+        {
+            row.Id,row.Grade,row.MinimumLevel,row.Rarity,row.CreationWeight,row.DefinitionHash,
+            Template=row.Template is null?null:new {row.Template.TemplateId,row.Template.ResourceHash,row.Template.Kind,
+                row.Template.MinimumLevel,row.Template.StackLimit,row.Template.MaximumDurability}
+        }));
+        foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
+        {
+            definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
+            StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
+            QuestConnections=definition.QuestConnections.Order().ToArray(),
+            Rooms=LocalDungeonNavigation.OrderedRooms(definition).Select(room=>new
+            {
+                room.X,room.Y,room.MapId,room.Gates,MapAliases=room.MapAliases.Order().ToArray(),room.Monsters
+            }).ToArray()
+        }));
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
             definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null));

@@ -191,6 +191,19 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Check.True(granted,"Actual high-level ordinary pool must produce a supported frozen reward");
         }
         string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
+        var challenge=new LocalGhentPremiumCardRewardCatalog(provider,items,catalog,challengeOnly:true);
+        Check.True(challenge.Prepare(definitions)>0,"Challenge premium card source must prepare its PVF reward containers");
+        foreach(uint dungeon in LocalFarmingDungeonRules.ChallengeIds)
+        {
+            var baseDefinition=definitions.First(definition=>definition.Id==dungeon);
+            foreach(ushort stage in new ushort[]{1,2})
+            {
+                var variant=baseDefinition with {Difficulty=4,ChallengeStage=stage};
+                var run=Run(variant,100,(uint)stage);
+                var plan=challenge.Plan(run,12);Check.True(plan.Policy.StartsWith(LocalGhentPremiumCardRewardCatalog.ChallengePolicyPrefix+"/"));
+                if(plan.Surprise)Check.True(LocalDungeonSettlementRules.PremiumDungeonMatches(dungeon,plan));
+            }
+        }
     }
     // Independent BinaryWriter encoding of the documented run/seed/level/weight/hash domain.
     // Source weight decisions are checked from this draw, never from a production-created expected item.

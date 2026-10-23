@@ -79,6 +79,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon paid card rejects tampered plans receipts and legacy entitlement promotion",PaidRewardReceipts);
         yield return("Dungeon paid card unavailable frozen result charges nothing and does not reroll",PaidRewardUnavailable);
         yield return("Dungeon paid card real TCP cost reveal committed bag and exact replay preserve both rows",PaidRewardTcp);
+        yield return("Dungeon PVF completion reward persists in the result receipt when no free card is planned",CompletionGrantPersists);
     }
     private static Task Wire()
     {
@@ -154,6 +155,23 @@ internal static partial class LocalDungeonSettlementTests
     }
     private sealed class Exp : ILocalDungeonExperienceCatalog
     {public string Hash=>new('B',64);public uint Reward(uint monster,uint player,uint type,decimal multiplier)=>20*(type+1);}
+    private sealed class CompletionRewards : ILocalDungeonCompletionRewardCatalog
+    {
+        public string Hash=>new('C',64);
+        private static LocalItemTemplate Template=>new(LocalDungeonCompletionRewardRules.TimeGuideStone,
+            LocalItemKind.Stackable,121,176,ushort.MaxValue,28,0,1,ushort.MaxValue,new('D',64));
+        public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
+        {
+            const uint total=23;
+            var rows=new List<LocalDungeonCompletionItemReward>();
+            uint remaining=total;
+            while(remaining>0){uint count=Math.Min(Template.StackLimit,remaining);rows.Add(
+                new(Template,count,new LocalItemAttributes(0,0),ImmutableArray.CreateRange(new byte[119]),ImmutableArray<byte>.Empty));remaining-=count;}
+            var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,
+                run.Definition!.Id,0,1,total,rows.ToImmutableArray());
+            LocalDungeonCompletionRewardRules.Validate(plan);return plan;
+        }
+    }
     private sealed class Fixture
     {
         public required string Path;
@@ -223,9 +241,11 @@ internal static partial class LocalDungeonSettlementTests
     {var body=new byte[53];body[10]=23;body[^1]=opaque;return new(23,body.ToImmutableArray());}
     private static async Task<LocalDungeonSettlementOutcome> Execute(Fixture f,SessionCommand command,ILocalAssetsStore? store=null,
         ILocalDungeonCardRewardCatalog? rewards=null,ILocalDungeonPaidCardRewardCatalog? paidRewards=null,
-        ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null)
+        ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
+        ILocalDungeonCompletionRewardCatalog? completionRewards=null)
     {
-        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),rewards,paidRewards,specialRewards,timeProvider);
+        var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),
+            rewards,paidRewards,specialRewards,timeProvider,completionRewards:completionRewards);
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
     }
@@ -246,6 +266,32 @@ internal static partial class LocalDungeonSettlementTests
         var ordinary=await RewardFixture("advancement-forbidden-plan",new CardRewards());
         ordinary.Run=ordinary.Run with {Definition=ordinary.Run.Definition! with {UsesOrdinaryRewards=false}};
         Check.Equal(LocalDungeonSettlementStatus.Rejected,(await Execute(ordinary,Free())).Result);
+    }
+    private static async Task CompletionGrantPersists()
+    {
+        var f=await Seed("completion-grant");
+        await Kill(f,402);await Kill(f,403);
+        Check.Equal(LocalDungeonSettlementStatus.Entered,(await Execute(f,Boss(),completionRewards:new CompletionRewards())).Result);
+        var completed=await Execute(f,Play(),completionRewards:new CompletionRewards());
+        Check.Equal(LocalDungeonSettlementStatus.Completed,completed.Result);
+        var items=LocalItemRules.All(f.Assets).Where(item=>item.Template.TemplateId==LocalDungeonCompletionRewardRules.TimeGuideStone).ToArray();
+        Check.Equal(23U,items.Aggregate(0U,(sum,item)=>checked(sum+item.Count)));
+        var receipt=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)];
+        Check.True(receipt.Grants.Length>0);
+        Check.Equal(23L,receipt.Grants.Where(grant=>grant.TemplateId==LocalDungeonCompletionRewardRules.TimeGuideStone)
+            .Sum(grant=>(long)grant.Granted));
+        var replay=(await Execute(f,Play(),completionRewards:new CompletionRewards()));
+        Check.True(replay.Result==LocalDungeonSettlementStatus.ResultReplay,replay.Reason??"result replay rejected");
+        Check.Equal(23U,LocalItemRules.All(f.Assets).Where(item=>item.Template.TemplateId==LocalDungeonCompletionRewardRules.TimeGuideStone)
+            .Aggregate(0U,(sum,item)=>checked(sum+item.Count)));
+        var coldStore=new SqliteStateStore(f.Path);var durable=await coldStore.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
+        var cold=await coldStore.ReadAssetsAsync(durable,default);
+        Check.Equal(23U,LocalItemRules.All(cold).Where(item=>item.Template.TemplateId==LocalDungeonCompletionRewardRules.TimeGuideStone)
+            .Aggregate(0U,(sum,item)=>checked(sum+item.Count)));
+        var coldReceipt=cold.Receipts[receipt.Key];
+        Check.Equal(receipt.Input,coldReceipt.Input);Check.Equal(receipt.Result,coldReceipt.Result);
+        Check.Equal(receipt.Grants.Length,coldReceipt.Grants.Length);
+        Check.Equal(receipt.Grants.Sum(grant=>grant.Granted),coldReceipt.Grants.Sum(grant=>grant.Granted));
     }
     private static async Task Storage()
     {

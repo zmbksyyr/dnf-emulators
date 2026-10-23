@@ -136,7 +136,12 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             10100115 or 10100116 or 10099773 or 10099774 or 10099775 or 10158124=>0,_=>-1};
         bool sharedMaterial=sharedSubtype>=0;
         bool elementCrystal=id is 3166 or 3167;
-        bool craftMaterial=id is 3242 or 10313057;
+        // The level-100 farming material rows use the same ordinary
+        // tradeable mineral-material shape as the already supported
+        // 10313057 entry.  Keep all three PVF dungeon materials in this
+        // ordinary template owner so the PVF completion catalog can prepare
+        // them from secretshop.etc instead of silently dropping the rows.
+        bool craftMaterial=id is 3242 or 10313056 or 10313057 or 10313058;
         bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
         string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
         if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue

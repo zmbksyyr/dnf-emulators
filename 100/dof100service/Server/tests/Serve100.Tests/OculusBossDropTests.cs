@@ -22,6 +22,7 @@ internal static class OculusBossDropTests
         yield return("Oculus legacy template flag does not block the next exhausted Boss death or alter paid rewards",LegacyTemplateFlag);
         yield return("Oculus Boss reward belongs to its admission week across reset and rejects changed character proof",EntryWeek);
         yield return("Oculus real TCP max-five ground rows publish one total and every actual pickup row",Native);
+        yield return("PVF difficulty time-guide ground rows do not require an Oculus Boss proof",PvfTimeGuideQualification);
     }
     private static LocalItemTemplate Template=>new(10312874,LocalItemKind.Stackable,121,176,ushort.MaxValue,28,0,1,ushort.MaxValue,new('D',64));
     private static LocalDungeonState Run(OculusPartyTests.Fixture f)=>f.Owner.Snapshot.Get<LocalDungeonState>()!;
@@ -75,6 +76,28 @@ internal static class OculusBossDropTests
         var run=Run(f);var room=run.Room!;
         return LocalOculusBossDropRules.Plan(f.Account,assets??Assets(f),f.Owner.Snapshot.Get<LocalChannelState>(),f.Party,f.Catalog,
             run,room,Actor(f),room.Monsters[0],items??f.BossDropItems!,f.Clock,"",0,random);
+    }
+
+    private static Task PvfTimeGuideQualification()
+    {
+        var room=new LocalDungeonRoom(0,0,100,[new(900000001,100,3)]);
+        var definition=new LocalDungeonDefinition(100000214,100,0,0,0,room)
+            {Rooms=[room],ResourceHash=new('P',64)};
+        var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,184,[definition.Id],definition,0)
+            {RunId=Guid.NewGuid(),Room=room};
+        var reward=new LocalDungeonDropReward(0,Template){StackCount=5,PvfDungeonReward=true};
+        var drop=new LocalDungeonGroundDrop(LocalDungeonDropRules.ObjectKey(402,0),0,0,402,1,
+            LocalDungeonCombatRules.DeathKey(run,room,402),reward){SceneSlot=1};
+        var result=new LocalDungeonDeathReceiptResult(402,0,true,true,[100],0,[]){Drops=[drop]};
+        var input=new LocalDungeonDeathReceiptInput("","", "",Guid.Empty,0,1,run.RunId,definition.Id,0,0,0,100,[100],
+            402,900000001,100,3,true,definition.ResourceHash,1,100,"",0,0,0,"");
+        var assets=new LocalAssetsSnapshot(Guid.Empty,1,1,1,[]);
+        var accepted=LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,new("","","",1));
+        Check.Equal(result,accepted);
+        var oculus=run with {Definition=definition with {Id=100000007}};
+        var malformed=result with {Drops=[drop with {Reward=reward with {PvfDungeonReward=false}}]};
+        Check.Throws<InvalidDataException>(()=>LocalOculusBossDropRules.ValidateCommitted(assets,oculus,room,input,malformed,new("","","",1)));
+        return Task.CompletedTask;
     }
 
     private static async Task DropsAndPickup(ushort mode,bool gm=false)

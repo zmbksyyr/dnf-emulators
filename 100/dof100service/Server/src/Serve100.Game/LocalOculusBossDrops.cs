@@ -113,7 +113,13 @@ public static class LocalOculusBossDropRules
             if(LocalOculusRewardRules.Supported(run.Definition!.Id)&&!result.Drops.IsEmpty
                 &&(result.MaterialPolicy is null||result.Drops.Any(drop=>!LocalAwakeningMaterialDropRules.IsSealReward(drop.Reward))))
                 throw new InvalidDataException("Oculus ground reward lacks its dedicated Boss qualification");
-            if(result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
+            // A non-Oculus dungeon may legitimately carry the same PVF time
+            // guide item from its [difficulty dropitem list]. Only an
+            // unqualified time-guide row in one of the three Oculus modes is
+            // evidence of a malformed dedicated Boss receipt.
+            if(LocalOculusRewardRules.Supported(run.Definition!.Id)
+                &&result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone
+                    &&!drop.Reward.PvfDungeonReward))
                 throw new InvalidDataException("Time Guide Stone ground reward lacks its Boss qualification");
             return result;
         }

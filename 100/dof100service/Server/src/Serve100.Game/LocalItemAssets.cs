@@ -24,6 +24,9 @@ public sealed record LocalItemTemplate(uint TemplateId,LocalItemKind Kind,ushort
     public bool PvfGiftItem { get; init; }
     // Matched PVF [trade limit] 1 [account]. Only fresh, never-traded creation is supported.
     public bool AccountAfterFirstTrade { get; init; }
+    // PVF monster-card stackables use the ordinary material-expert-job bag
+    // core, but their acquisition is driven by independent-drop-card.etc.
+    public bool MonsterCard { get; init; }
     public bool InitialSealed { get; init; }
     public long? ResourceExpiration { get; init; }
     // Event collection44 and account common inventory45 are fixed, nonordinary containers.

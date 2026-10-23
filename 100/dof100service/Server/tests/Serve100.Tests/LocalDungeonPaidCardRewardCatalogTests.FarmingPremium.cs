@@ -14,6 +14,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Farming premium source retains all sixteen weighted branches and creates every complete reward without reroll",FarmingPremiumPools);
         yield return("Farming premium aliases bind actual prepared definitions and preserve Ghent Memory source hashes",FarmingPremiumIdentity);
         yield return("Farming premium source rejects missing duplicate special lifecycle and mismatched complete templates",FarmingPremiumSourceRejects);
+        yield return("Challenge premium source selects the PVF stage row and supports the 10317871 container",ChallengePremium);
     }
     private static readonly (uint Id,uint Count,uint Weight)[] FarmingPremiumChoices=
     [
@@ -105,6 +106,34 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         foreach(var invalid in new[]{recipe with {DailyDeletion=true},recipe with {AccountCommonInventory=true},
             recipe with {RelativeLifetimeSeconds=60},recipe with {Kind=LocalItemKind.Equipment}})
             Check.Throws<InvalidDataException>(()=>LocalGhentPremiumCardRewardCatalog.Parse(source,booster,[material,invalid],[definition],fallback,100000180));
+        return Task.CompletedTask;
+    }
+    private static Task ChallengePremium()
+    {
+        const uint dungeon=100000214;const ushort stage=2;
+        string source="[dungeon premium card reward challenge]\n"
+            +$"{dungeon} 1 10313920 10000 100000 {dungeon} 2 10317871 10000 100000\n"
+            +"[/dungeon premium card reward challenge]";
+        string booster=FarmingPremiumBooster([(10312874,5,1)]);
+        var definition=PremiumDefinition() with {Id=dungeon,Difficulty=4,SelectableDifficulties=[4],ChallengeStages=[1,2]};
+        var catalog=LocalGhentPremiumCardRewardCatalog.ParseChallenge(source,booster,[FarmingPremiumTemplate(10312874)],
+            [definition],new PremiumFallback(),dungeon,stage);
+        var run=Run(definition with {ChallengeStage=stage},100,17);
+        var plan=catalog.Plan(run,4);
+        Check.True(plan.Surprise);Check.Equal(100000U,plan.Cost);Check.Equal(10312874U,plan.Items.Single().Template.TemplateId);
+        Check.Equal(5U,plan.Items.Single().Count);Check.True(plan.Policy.StartsWith(LocalGhentPremiumCardRewardCatalog.ChallengePolicyPrefix+"/"));
+        Check.Equal(dungeon,LocalDungeonSettlementRules.PremiumDungeon(plan));
+        Check.True(LocalDungeonSettlementRules.PremiumDungeonMatches(dungeon,plan));
+        LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+        var equipment=new LocalItemTemplate(100345311,LocalItemKind.Equipment,9,64,13,1,100,1,ushort.MaxValue,CommonHash)
+            {PvfGiftItem=true,WornSlotIsNative=true};
+        var equipmentCatalog=LocalGhentPremiumCardRewardCatalog.ParseChallenge(source,FarmingPremiumBooster([(equipment.TemplateId,1,1)]),
+            [equipment],[definition],new PremiumFallback(),dungeon,stage);
+        var equipmentPlan=equipmentCatalog.Plan(run,4);
+        Check.True(equipmentPlan.Surprise);Check.Equal(equipment.TemplateId,equipmentPlan.Items.Single().Template.TemplateId);
+        Check.Equal(LocalItemKind.Equipment,equipmentPlan.Items.Single().Template.Kind);Check.True(equipmentPlan.Items.Single().StackCount is null);
+        Check.True(equipmentPlan.Items.Single().Attributes.QualitySeed is >0 and <999999999);
+        LocalDungeonSettlementRules.ValidatePaidPlan(equipmentPlan);
         return Task.CompletedTask;
     }
 }

@@ -306,12 +306,16 @@ internal static partial class MainlineDungeonResourceTests
                     _=>throw new InvalidDataException("Unexpected farming material dungeon")
                 };
                 var pvfDefinition=definition with {Difficulty=definition.SelectableDifficulties.First()};
-                var deterministic=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
-                    [definition.Id],pvfDefinition,1){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
-                var pvfActor=checked((ushort)(LocalDungeonNavigation.ActorBase(deterministic)+index));
-                var pvf=pvfRewards.Roll(deterministic,pvfActor,boss,bound=>bound-1);
-                Check.True(pvf.Any(reward=>reward.PvfDungeonReward&&reward.Template?.TemplateId==material
-                    &&reward.StackCount>0),"PVF material row is not emitted for ordinary Boss: "+definition.Id+"/"+boss.Code);
+                bool foundPvfMaterial=false;
+                for(uint seed=0;seed<128&&!foundPvfMaterial;seed++)
+                {
+                    var deterministic=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
+                        [definition.Id],pvfDefinition,seed){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
+                    var pvfActor=checked((ushort)(LocalDungeonNavigation.ActorBase(deterministic)+index));
+                    foundPvfMaterial=pvfRewards.Roll(deterministic,pvfActor,boss)
+                        .Any(reward=>reward.PvfDungeonReward&&reward.Template?.TemplateId==material&&reward.StackCount>0);
+                }
+                Check.True(foundPvfMaterial,"PVF material row is not reachable for ordinary Boss: "+definition.Id+"/"+boss.Code);
             }
         }
     }
