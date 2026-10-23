@@ -23,27 +23,28 @@ public interface ILocalDungeonCompletionRewardCatalog
 public static class LocalDungeonCompletionRewardRules
 {
     public const uint TimeGuideStone=10312874;
-    public const string Policy="LocalDungeonSettlementTimeGuide/v1;fixed-clear;pvf-tier-gate;range23-28;stack5;no-daily-special";
-    public const string CompletionVersion="local100-free-completion/v1";
-    public const uint MinimumTotal=23,MaximumTotal=28,MaximumStack=5;
+    // Completion plans are owned by the PVF reward source.  Keep this policy
+    // as an identity for the native source; do not encode a locally invented
+    // total, probability range or stack split here.
+    public const string Policy="PVF-native-completion/v1;source-item-quantity;source-weight;no-fixed-total";
+    public const string CompletionVersion="pvf-native-completion/v1";
 
     public static void Validate(LocalDungeonCompletionRewardPlan plan)
     {
         if(plan is null||plan.Policy!=Policy||plan.ResourceHash is not {Length:64}
             ||plan.ResourceHash.Any(c=>!Uri.IsHexDigit(c))||plan.DungeonId==0
-            ||plan.Tier>4||plan.Total<MinimumTotal||plan.Total>MaximumTotal
-            ||plan.Items.IsDefault||plan.Items.IsEmpty||plan.Items.Length>6
+            ||plan.Tier>4||plan.Total==0
+            ||plan.Items.IsDefault||plan.Items.IsEmpty||plan.Items.Length>1024
             ||plan.Items.Aggregate(0UL,(sum,item)=>checked(sum+item.Count))!=(ulong)plan.Total)
-            throw new InvalidDataException("Completion reward lacks its bounded PVF tier qualification");
+            throw new InvalidDataException("Completion reward lacks its PVF source qualification");
         foreach(var item in plan.Items)
         {
-            if(item is null||item.Template is null||item.Template.TemplateId!=TimeGuideStone
-                ||item.Template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(item.Template)
-                ||item.Count is 0 or >MaximumStack||item.Attributes!=new LocalItemAttributes(0,0)
+            if(item is null||item.Template is null||!LocalItemRules.ValidTemplate(item.Template)
+                ||item.Count==0||item.Count>item.Template.StackLimit
                 ||item.Raw119.IsDefault||item.Raw119.Length!=119||item.Detail.IsDefault
                 ||!LocalItemRules.SupportedNew(new(Guid.Empty,item.Template,item.Count,0,item.Template.FirstBagSlot,
                     item.Attributes,item.Raw119,item.Detail)))
-                throw new InvalidDataException("Completion reward contains an invalid time-guide stack");
+                throw new InvalidDataException("Completion reward contains an invalid PVF item grant");
         }
     }
 
@@ -63,13 +64,17 @@ public static class LocalDungeonCompletionRewardRules
             return;
         }
         Validate(plan);
-        long expected=plan.Total;
+        var expected=plan.Items.GroupBy(item=>item.Template.TemplateId)
+            .ToDictionary(group=>group.Key,group=>group.Sum(item=>(long)item.Count));
+        var templates=plan.Items.GroupBy(item=>item.Template.TemplateId)
+            .ToDictionary(group=>group.Key,group=>group.First().Template);
         if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0||grant.Granted==0
-                ||grant.TemplateId!=TimeGuideStone||grant.Granted>MaximumStack
-                ||!LocalSharedMaterialRules.GrantSlot(plan.Items[0].Template,grant.Slot))
+                ||!expected.ContainsKey(grant.TemplateId)||grant.Granted>templates[grant.TemplateId].StackLimit
+                ||!LocalSharedMaterialRules.GrantSlot(templates[grant.TemplateId],grant.Slot))
             ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
-            ||grants.Sum(grant=>(long)grant.Granted)!=expected)
-            throw new InvalidDataException("Completion actual grants differ from the frozen time-guide stacks");
+            ||grants.GroupBy(grant=>grant.TemplateId).Count()!=expected.Count
+            ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(grant=>(long)grant.Granted)!=expected[group.Key]))
+            throw new InvalidDataException("Completion actual grants differ from the frozen PVF item plan");
     }
 
     public static void ValidateCombinedGrants(LocalDungeonSpecialRewardPlan? special,

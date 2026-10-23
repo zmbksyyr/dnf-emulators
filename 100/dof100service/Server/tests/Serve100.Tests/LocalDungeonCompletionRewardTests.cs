@@ -11,8 +11,8 @@ internal static class LocalDungeonCompletionRewardTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Dungeon completion time-guide reward is fixed-clear, split at five and separate from daily cards",FixedSplit);
-        yield return("Dungeon completion actual grants accept every split stack and reject an altered total",GrantIdentity);
+        yield return("Dungeon completion accepts PVF quantities without a fixed total or stack split",NativeQuantity);
+        yield return("Dungeon completion actual grants accept the frozen PVF item quantities and reject an altered total",GrantIdentity);
     }
 
     private static LocalDungeonCompletionRewardPlan Plan(uint total)
@@ -20,18 +20,18 @@ internal static class LocalDungeonCompletionRewardTests
         var rows=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
         for(uint left=total;left>0;)
         {
-            uint count=Math.Min(LocalDungeonCompletionRewardRules.MaximumStack,left);
+            uint count=Math.Min(Template.StackLimit,left);
             rows.Add(new(Template,count,new(0,0),new byte[119].ToImmutableArray(),[]));left-=count;
         }
         var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,new string('B',64),100000002,0,1,total,rows.ToImmutable());
         LocalDungeonCompletionRewardRules.Validate(plan);return plan;
     }
 
-    private static Task FixedSplit()
+    private static Task NativeQuantity()
     {
         var low=Plan(23);var high=Plan(28);
-        Check.Equal(5,low.Items.Length);Check.Equal(6,high.Items.Length);
-        Check.True(low.Items.All(item=>item.Count<=5));Check.True(high.Items.All(item=>item.Count<=5));
+        Check.Equal(1,low.Items.Length);Check.Equal(1,high.Items.Length);
+        Check.True(low.Items.All(item=>item.Count<=Template.StackLimit));Check.True(high.Items.All(item=>item.Count<=Template.StackLimit));
         Check.Equal((uint)23,low.Items.Aggregate(0U,(sum,item)=>sum+item.Count));
         Check.Equal((uint)28,high.Items.Aggregate(0U,(sum,item)=>sum+item.Count));
         Check.Throws<InvalidDataException>(()=>LocalDungeonSpecialRewardRules.ValidateGrants(null,LocalDungeonCompletionRewardRules.Grants(low)
