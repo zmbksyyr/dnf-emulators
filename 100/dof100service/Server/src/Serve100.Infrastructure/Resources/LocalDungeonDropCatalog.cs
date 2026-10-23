@@ -127,15 +127,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // here and applied an unverified million-denominator Boss roll.
             // Keep that catalog available to isolated resource tests, but do
             // not enable its custom probability policy in a real listener.
-            try
-            {
-                var rewards=LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,frozen);
-                snapshot=WithPvfRewards(snapshot,rewards);
-            }
-            catch(FileNotFoundException)
-            {
-                // Synthetic/older PVF fixtures may not contain secretshop.etc.
-            }
+            // etc/secretshop.etc is a secret-shop/NPC resource with dungeon
+            // contexts, not a proven final-Boss settlement source. Keep its
+            // parser available for the native-source audit, but do not attach
+            // the previous misclassified ground-reward catalog in production.
             // Read and validate the area grouping table for PVF provenance, but
             // do not use its area-wide pool as a monster death reward. The
             // active card source is independent_drop_card.etc below.
