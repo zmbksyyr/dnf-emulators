@@ -369,9 +369,11 @@ public sealed class LocalQuestExperienceTable
     public uint Calculate(LocalQuestExperiencePolicy policy,byte playerLevel)
     {
         if(policy.NoExperience)return 0;int level=policy.IgnoreLevel?playerLevel:policy.Level;
-        if(level<1||level>_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
+        // Native100's paired table includes row zero: RVA 05AECEB6 reads
+        // [table + level * 8], with the level passed unchanged by 030057FF.
+        if(level<1||level>=_base.Length||!_difficulty.TryGetValue(policy.Difficulty,out long rate))throw new InvalidDataException("Quest EXP level or difficulty is unsupported");
         long penalty=policy.IgnoreLevel?100:_basic;int difference=playerLevel-level;
         if(!policy.IgnoreLevel)foreach(string color in new[]{"green","grey"}){var p=_penalties[(policy.Epic?"epic ":"")+color];if(difference>=p[0]&&difference<=p[1]){penalty=p[2];break;}}
-        return checked((uint)(checked(_base[level-1]*checked(1000+rate))/1000*penalty/100));
+        return checked((uint)(checked(_base[level]*checked(1000+rate))/1000*penalty/100));
     }
 }
