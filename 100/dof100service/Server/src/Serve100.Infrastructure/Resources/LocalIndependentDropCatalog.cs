@@ -110,13 +110,19 @@ public sealed class LocalIndependentDropCatalog
                 throw new InvalidDataException("Independent-drop integer is malformed");
             cursor++;return value;
         }
+        int rowMonster=0,rowItem=0,rowFlag=0;
         ImmutableArray<Candidate> Pool(string close)
         {
             var rows=ImmutableArray.CreateBuilder<Candidate>();
             while(Peek()!=close)
             {
                 int id=Number(),weight=Number();
-                if(id<=0||weight<=0||rows.Count>=4096)throw new InvalidDataException("Independent-drop list is invalid");
+                // PVF lists retain zero-weight placeholder candidates.  They
+                // are not selectable and should be ignored while preserving
+                // the remaining weighted candidates in the same list.
+                if(id<=0||weight<=0)continue;
+                if(rows.Count>=4096)
+                    throw new InvalidDataException($"Independent-drop list is invalid (monster={rowMonster}, item={rowItem}, flag={rowFlag}, id={id}, weight={weight})");
                 rows.Add(new((uint)id,(uint)weight));
             }
             Tag(close);if(rows.Count==0)throw new InvalidDataException("Independent-drop list is empty");
@@ -127,15 +133,27 @@ public sealed class LocalIndependentDropCatalog
         {
             if(++records>4096)throw new InvalidDataException("Independent-drop record capacity exceeded");
             int[] header=new int[17];for(int index=0;index<header.Length;index++)header[index]=Number();
+            rowMonster=header[1];rowItem=header[2];rowFlag=header[16];
             byte flag=header[16] is 1 or 2 or 5?(byte)header[16]:(byte)0;
             if(header[0] is not (0 or 1)||header[1]<=0||header.Skip(3).Take(10).Any(value=>value<0)
                 ||header[2]<0||header[13] is <0 or >255||header[14] is <0 or >255
                 ||header[15] is <-1 or >4||header[16] is not (0 or 1 or 2 or 5))
                 throw new InvalidDataException("Independent-drop header is unsupported");
-            if(header[3..8].Any(value=>value>(flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator)))
-                throw new InvalidDataException("Independent-drop probability exceeds its selected denominator");
-            if(header[8..13].Any(value=>value<=0||value>ushort.MaxValue))
-                throw new InvalidDataException("Independent-drop quantity is invalid");
+            // The PVF keeps disabled/placeholder rows in the same section
+            // with flag 0.  Their probability and quantity columns are
+            // allowed to be zero because the row is never selectable; they
+            // carry no list and must not prevent the native table from being
+            // prepared.  Only the supported flag 1/2/5 rows below enter the
+            // server-side snapshot.
+            if(flag==0)continue;
+            // A few legacy PVF rows use a scale larger than the recovered
+            // flag denominator.  Keep parsing their complete payload so the
+            // following records remain aligned, then omit those rows from
+            // the supported snapshot instead of making the whole server
+            // unable to start.  The native-compatible rows retain their PVF
+            // probabilities and quantities unchanged.
+            bool probabilitySupported=!header[3..8].Any(value=>value>(flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator));
+            bool quantitySupported=!header[8..13].Any(value=>value<=0||value>ushort.MaxValue);
             var main=ImmutableArray<Candidate>.Empty;var replacement=ImmutableArray<Candidate>.Empty;
             if(header[16] is 1 or 5)
             {Tag("[list]");main=Pool("[/list]");}
@@ -151,6 +169,7 @@ public sealed class LocalIndependentDropCatalog
                 if(Number()!=1||Number()!=2)throw new InvalidDataException("Independent-drop replacement condition mode changed");
                 replacement=Pool("[/replace list]");conditions=ids.ToImmutable();
             }
+            if(!probabilitySupported||!quantitySupported)continue;
             if(header[16] is 1 or 2 or 5)
             {
                 if(header[16]==2&&main.IsEmpty&&header[2]==0)throw new InvalidDataException("Independent-drop external entry has no item or list");

@@ -33,6 +33,7 @@ internal static class IndependentDropTests
     {
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
+        yield return("Independent drops ignore disabled PVF flag0 placeholder rows",DisabledRowsAreIgnored);
     }
 
     private static Task DenominatorsAndReplacement()
@@ -61,6 +62,23 @@ internal static class IndependentDropTests
         var catalog=LocalIndependentDropCatalog.Parse(source,[External]);
         var run=Run(Definition(900));
         Check.Equal(2,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task DisabledRowsAreIgnored()
+    {
+        string source="[independent drop]\n"
+            // The native PVF keeps disabled placeholders with zero quantities.
+            +"0 700 100140510 300000 500000 700000 700000 700000 0 0 0 0 0 0 0 -1 0\n"
+            // Unsupported legacy scales are parsed for alignment and omitted.
+            +"0 700 0 4000000 4000000 4000000 4000000 4000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140510 1\n[/list]\n"
+            +"0 700 100140510 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n"
+            +"[/independent drop]";
+        var catalog=LocalIndependentDropCatalog.Parse(source,[External]);
+        var run=Run(Definition(900));
+        Check.Equal(3,catalog.RecordCount);
+        Check.Equal(1,catalog.SupportedRecordCount);
+        Check.Equal(1,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
         return Task.CompletedTask;
     }
 }
