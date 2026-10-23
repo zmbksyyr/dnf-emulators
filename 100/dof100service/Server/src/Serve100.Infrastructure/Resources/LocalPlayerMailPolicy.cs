@@ -65,10 +65,16 @@ public sealed class LocalPlayerMailPolicy : ILocalPlayerMailPolicy
     public LocalPlayerMailAttachmentPolicy? Attachment(uint templateId)=>_attachments.GetValueOrDefault(templateId);
     public static long ParseWeight(string text)
     {
-        string weight=CommerceResourceTexts.Section(text,"weight").Trim();
-        if(weight.Length==0)return 0;
-        return long.TryParse(weight,NumberStyles.None,CultureInfo.InvariantCulture,out long value) && value>=0 && value<=int.MaxValue
-            ?value:throw new InvalidDataException("Ordinary item weight metadata is invalid");
+        // Native equipment052CE671 and stackable052F418B overwrite the same
+        // resource+98 scalar for each weight tag, in script order.
+        long weight=0;
+        foreach(var field in new GiftResourceScript(text).Fields.Where(field=>field.Name=="weight"))
+        {
+            if(!long.TryParse(field.Value,NumberStyles.None,CultureInfo.InvariantCulture,out long value)||value<0||value>int.MaxValue)
+                throw new InvalidDataException("Ordinary item weight metadata is invalid");
+            weight=value;
+        }
+        return weight;
     }
     public static ImmutableDictionary<byte,long> ParseGold(string text)
     {

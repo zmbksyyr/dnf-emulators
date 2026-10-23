@@ -32,7 +32,7 @@ public sealed class LocalPvfLotteryCatalog:ILocalLotteryCatalog
                 if(_prepared.Count>32768)throw new InvalidDataException("Lottery source preparation exceeds its bounded root snapshot");
                 string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
                 var script=new GiftResourceScript(_resources.Text(path));
-                if(script.Section("stackable type")!="`[upgradable legacy]` 1")continue;
+                if(!script.Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[upgradable legacy]` 1"))continue;
                 try
                 {
                     var source=LocalPvfGiftItemTemplates.Parse(id,false,_resources.Text(path),_resources.Hash(path));templates[id]=source;

@@ -19,7 +19,7 @@ public sealed partial class LocalEquipmentCraftCatalog
             if(next.ContainsKey(id))continue;
             string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
             string bead=_resources.Text(path);
-            if(CommerceResourceTexts.Section(bead,"stackable type").Trim()!="`[enchant waste]` 0")continue;
+            if(!new GiftResourceScript(bead).Fields.Any(f=>f.Name=="stackable type"&&f.Value=="`[enchant waste]` 0"))continue;
             try
             {
                 uint card=EnchantCardIdentity(bead);

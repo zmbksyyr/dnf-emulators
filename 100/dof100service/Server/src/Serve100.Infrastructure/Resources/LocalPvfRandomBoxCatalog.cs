@@ -31,13 +31,17 @@ public sealed class LocalPvfRandomBoxCatalog:ILocalRandomBoxCatalog
             var definitions=_definitions.ToBuilder();var templates=_templates.ToBuilder();var unavailable=_unavailable.ToBuilder();
             foreach(uint id in roots.Distinct())
             {
-                if(!_prepared.Add(id))continue;
-                if(_prepared.Count>4096)throw new InvalidDataException("Random-box source preparation exceeds its bounded snapshot");
+                if(_prepared.Contains(id))continue;
                 string? path=_resources.TryResolve("stackable",id);if(path is null)continue;
                 var script=new GiftResourceScript(_resources.Text(path));
-                if(script.Section("stackable type")!="`[random upgradable legacy]` 1"||script.Section("action type")!="`[randombox]` 1")continue;
+                // Commerce roots also contain ordinary goods and unrelated
+                // legacy metadata. Only this source family owns catalog slots.
+                if(!script.Fields.Any(field=>field.Name=="stackable type"&&field.Value=="`[random upgradable legacy]` 1"))continue;
+                if(_prepared.Count>=4096)throw new InvalidDataException("Random-box source preparation exceeds its bounded snapshot");
+                _prepared.Add(id);
                 try
                 {
+                    if(script.Section("stackable type")!="`[random upgradable legacy]` 1"||script.Section("action type")!="`[randombox]` 1")continue;
                     foreach(var field in script.Fields)
                         if(!Fields.Contains(field.Name.TrimStart('/')))throw new InvalidDataException("Random-box source requires an additional verified rule: "+field.Name);
                     if(script.Fields.GroupBy(x=>x.Name,StringComparer.Ordinal).Any(x=>x.Count()!=1))

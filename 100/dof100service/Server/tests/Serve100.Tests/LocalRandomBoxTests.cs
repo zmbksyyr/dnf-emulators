@@ -129,11 +129,17 @@ internal static class LocalRandomBoxTests
         [usable event]
         2554
         """;
-    private static LocalPvfRandomBoxCatalog Synthetic(string source=SourceText,string? key=null)
+    private static LocalPvfRandomBoxCatalog Synthetic(string source=SourceText,string? key=null,bool commerceRoots=false)
     {
         var texts=new Dictionary<string,string>{{"source",source},{"key",key??"[stackable type]\n`[material]` 1\n[minimum level]\n1\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[/usable job]\n"},
             {"reward","[stackable type]\n`[lucky box]` 1\n[minimum level]\n1\n[attach type]\n`[account]`\n[usable job]\n`[all]`\n[/usable job]\n[action type]\n`[ancient hero lucky box]`\n[/action type]\n"}};
-        return new(new CommerceResourceTexts(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>{{"stackable",new Dictionary<long,string>{{490708133,"source"},{490708134,"key"},{490708135,"reward"}}}}));
+        var index=new Dictionary<long,string>{{490708133,"source"},{490708134,"key"},{490708135,"reward"}};
+        if(commerceRoots)
+        {
+            texts["ordinary"]="[stackable type]\n`[material]` 0\n[stackable type]\n`[quest]` 0\n";
+            foreach(int id in Enumerable.Range(1000,5000))index[id]="ordinary";
+        }
+        return new(new CommerceResourceTexts(texts,new Dictionary<string,IReadOnlyDictionary<long,string>>{{"stackable",index}}));
     }
     private static Task Resources()
     {
@@ -143,6 +149,11 @@ internal static class LocalRandomBoxTests
             SourceText.Replace("2 490708134 1","2 490708134 2"),SourceText.Replace("2554","-1"),SourceText+"\n[unknown future effect]\n1\n"})
         {var bad=Synthetic(text);Check.Equal(0,bad.Prepare([490708133]));Check.True(bad.Unavailable.ContainsKey(490708133));}
         var wrongKey=Synthetic(key:"[stackable type]\n`[material]` 0\n");Check.Equal(0,wrongKey.Prepare([490708133]));
+        var mixed=Synthetic(commerceRoots:true);
+        Check.Equal(1,mixed.Prepare(Enumerable.Range(1000,5000).Select(id=>(uint)id).Append(490708133u)));
+        Check.Equal(3,mixed.Templates.Count());Check.Equal(0,mixed.Unavailable.Count);
+        var duplicate=Synthetic(SourceText+"\n[stackable type]\n`[material]` 0\n");
+        Check.Equal(0,duplicate.Prepare([490708133]));Check.True(duplicate.Unavailable.ContainsKey(490708133));
         return Task.CompletedTask;
     }
     private static Task Actual()

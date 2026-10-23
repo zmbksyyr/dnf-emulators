@@ -191,6 +191,23 @@ internal static class NpcPurchaseTests
         string common=material.Replace("`[material]` 2","`[material]` 0")+"[stack in account common item inventory]\n";
         Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(812345,false,common,new string('A',64)));
         Check.True(LocalPvfGiftItemTemplates.Parse(812345,false,common,new string('A',64)).AccountCommonInventory);
+        // Mixed shop roots must not turn repeated unrelated types into specialized use permissions.
+        var texts=new Dictionary<string,string>();
+        var stackables=new Dictionary<long,string>();
+        string[] families=["`[material]` 0","`[dye]` 0","`[upgradable legacy]` 1","`[enchant waste]` 0"];
+        for(int i=0;i<families.Length;i++)
+        {
+            string path="mixed/"+i;stackables[9000+i]=path;
+            texts[path]="[stackable type]\n"+families[i]+"\n[stackable type]\n`[quest]` 0\n";
+        }
+        var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>{{"stackable",stackables}};
+        uint[] roots=[9000,9001,9002,9003];
+        var dyes=LocalAvatarDyeCatalog.Parse(texts,indices);Check.Equal(0,dyes.Prepare(roots));
+        Check.True(dyes.UnavailableReasons.ContainsKey(9001));Check.True(!dyes.UnavailableReasons.ContainsKey(9000));
+        var lottery=new LocalPvfLotteryCatalog(new CommerceResourceTexts(texts,indices));Check.Equal(0,lottery.Prepare(roots));
+        Check.True(lottery.Unavailable.ContainsKey(9002));Check.True(!lottery.Unavailable.ContainsKey(9000));
+        var craft=LocalEquipmentCraftCatalog.Parse(texts,indices);Check.Equal(0,craft.PrepareEnchant(roots));
+        Check.True(roots.All(id=>craft.FindEnchant(id) is null));
         return Task.CompletedTask;
     }
     private static Task Actual()
@@ -198,7 +215,17 @@ internal static class NpcPurchaseTests
         using var provider=new PvfResourceProvider(Path.Combine(Program.Root,"Data/Pvf/Script.pvf"),Path.Combine(Program.Root,"Data/Pvf/Client100Profile.json"));
         var catalog=new LocalCommerceCatalog(provider);catalog.Prepare();
         var items=new LocalPvfItemTemplates(provider);items.RegisterGiftTemplates(catalog.NpcPurchaseTemplates);
-        catalog.PrepareGiftBoxes(catalog.TemplateIds,items);items.Prepare(catalog.TemplateIds);
+        // Match the startup combination: all commerce roots enter both specialized catalogs.
+        var random=new LocalPvfRandomBoxCatalog(provider);random.Prepare(catalog.TemplateIds.Prepend(490708133u));items.RegisterGiftTemplates(random.Templates);
+        var lucky=new LocalPvfAncientHeroLuckyBoxCatalog(provider);lucky.Prepare(catalog.TemplateIds.Prepend(490708135u));items.RegisterGiftTemplates(lucky.Templates);
+        catalog.PrepareGiftBoxes(catalog.TemplateIds,items);
+        catalog.PrepareDyes(catalog.TemplateIds.Concat(catalog.GiftTemplateIds),items);
+        catalog.PrepareAvatarAbilityChanges(catalog.TemplateIds.Concat(catalog.GiftTemplateIds),items);
+        items.Prepare(catalog.TemplateIds);
+        catalog.PrepareLottery(catalog.TemplateIds.Concat(catalog.GiftTemplateIds),items);
+        var craft=new LocalEquipmentCraftCatalog(provider);craft.Prepare(items.PreparedTemplateIds);
+        var carry=new LocalPlayerMailPolicy(provider,items);carry.Prepare(items.PreparedTemplateIds.Append(2682272u));
+        Check.Equal(0L,carry.ItemWeight(2682272));
         foreach(var template in catalog.NpcPurchaseTemplates)Check.Equal(template,items.Get(template.TemplateId));
         var c=TownRouteCatalogTests.Character(100,3149) with {Town=38,Area=1};
         foreach(var (id,cost,limit) in new[]{(490709559u,8u,2u),(490708128u,15u,1u)})
