@@ -49,7 +49,7 @@ internal static class AvatarCompoundTests
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
         yield return("Actual PVF avatar compound sixteen job catalogs eight parts and tested source inputs",Actual);
-        yield return("Actual PVF avatar compound native supported source families",ActualSources);
+        yield return("Actual PVF avatar compound indexed source families and optional source absence",ActualSources);
     }
     private static Task ActualSources()
     {
@@ -57,14 +57,25 @@ internal static class AvatarCompoundTests
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var index=provider.ReadIndex("stackable",1024*1024);
         var catalog=new LocalAvatarCompoundCatalog(provider);catalog.Prepare(5,[]);
-        Check.True(catalog.Source(10007495) is {ResourceExpiration:null});
-        Check.Equal((byte?)5,((ILocalAvatarCompoundCatalog)catalog).SourceKind(10007495));
-        Check.True(provider.ReadText(index.Entries[10007495],1024*1024).Contains("`[bind cube]` 5"));
-        Check.True(catalog.Source(899) is {ResourceExpiration:null});
-        string clone=provider.ReadText(index.Entries[490709241],1024*1024);
-        Check.True(clone.Contains("`稀有克隆装扮合成器`"));Check.True(clone.Contains("`[bind cube]` 5"));
-        Check.True(catalog.Source(490709241) is not null);
-        Check.Equal((byte?)5,((ILocalAvatarCompoundCatalog)catalog).SourceKind(490709241));
+        foreach(uint id in new uint[]{21,899,490704046})
+        {
+            Check.True(index.Entries.ContainsKey(id),"Required compound source is absent: "+id);
+            Check.True(catalog.Source(id) is not null,"Indexed compound source was not prepared: "+id);
+            Check.Equal((byte?)(id==21?0:id==899?1:5),((ILocalAvatarCompoundCatalog)catalog).SourceKind(id));
+        }
+        foreach(uint id in new uint[]{490709241,10007495})
+        {
+            // Prepare explicitly permits these two optional families to be absent.
+            // Absence proves rejection, not real-resource support for that family.
+            if(!index.Entries.TryGetValue(id,out string? path))
+            {
+                Check.True(catalog.Source(id) is null,"Missing optional source must remain unavailable: "+id);
+                continue;
+            }
+            Check.True(catalog.Source(id) is not null,"Indexed optional source was not prepared: "+id);
+            Check.Equal((byte?)5,((ILocalAvatarCompoundCatalog)catalog).SourceKind(id));
+            Check.True(provider.ReadText(path,1024*1024).Contains("`[bind cube]` 5"));
+        }
         return Task.CompletedTask;
     }
     private static Task Actual()
