@@ -43,6 +43,7 @@ internal static partial class MainlineDungeonResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("PVF dungeon completion pool uses native quantity and weight fields",NativeCompletionPool);
+        yield return ("PVF secret shop preserves native NPC selection denominator and mode pools",NativeSecretShopGraph);
         yield return ("Farming challenge admission preserves all seven native identities stages level100 solo locks and ordinary reward isolation",FarmingChallengeAdmission);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
@@ -67,10 +68,59 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(1,pool.Rows.Count(row=>row.Item==10313056&&row.Quantity==4&&row.Weight==50000));
         return Task.CompletedTask;
     }
+    private static Task NativeSecretShopGraph()
+    {
+        const string source="""
+[dungeon npc]
+2 100000176 1000 9000 8990 8980 8970 8960 100000176 1002 1000 1010 1020 1030 1040
+[/dungeon npc]
+[npc]
+1002
+[dungeon]
+100000176 1 10312874 0 42000 0 5 400 100100001 0 2500000 0 1 3
+[/dungeon item]
+[dungeon cash item]
+100000176 1 10312874 0 42000 0 5 400
+[/dungeon cash item]
+[dungeon item difficulty]
+100000176 1 2 1 10312874 0 42000 0 5 1746
+[/dungeon item difficulty]
+[/npc]
+""";
+        var graph=LocalDungeonPvFRewardCatalog.ParseNative(source);
+        Check.Equal(2,graph.NpcChoices.Length);
+        Check.Equal((uint)1000,graph.NpcChoices[0].Npc);Check.Equal((uint)1002,graph.NpcChoices[1].Npc);
+        Check.Equal((uint)10000,graph.NpcChoices.Sum(row=>row.Weights[0]));
+        Check.Equal((uint)10000,graph.NpcChoices.Sum(row=>row.Weights[4]));
+        Check.True(graph.DungeonItems.ContainsKey((1002U,100000176U)));
+        Check.Equal((byte)1,graph.DungeonItems[(1002U,100000176U)].SelectionCount);
+        Check.Equal((uint)100100001,graph.DungeonItems[(1002U,100000176U)].Rows.Single(row=>row.Item>100000000).Item);
+        Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
+        Check.Equal(1,graph.DifficultyItems.Length);
+        Check.Equal((byte)2,graph.DifficultyItems[0].SelectionCount);
+        Check.Equal((byte)1,graph.DifficultyItems[0].Variant);
+        return Task.CompletedTask;
+    }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return ("Actual PVF secret shop preserves dungeon NPC selection and challenge source contexts",ActualNativeSecretShopGraph);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
+    }
+    private static Task ActualNativeSecretShopGraph()
+    {
+        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
+        var graph=LocalDungeonPvFRewardCatalog.ParseNative(resources.ReadText("etc/secretshop.etc",1024*1024));
+        foreach(uint dungeon in new uint[]{100000002,100000176,100000177,100000178,100000179,100000180,100000181,100000199,100000209,100000210,100000211,100000212,100000214,100000215})
+        {
+            var rows=graph.NpcChoices.Where(row=>row.Dungeon==dungeon).ToArray();Check.True(rows.Length>=2,"Missing native dungeon NPC rows: "+dungeon);
+            for(int difficulty=0;difficulty<5;difficulty++)Check.Equal(10000,rows.Sum(row=>(long)row.Weights[difficulty]));
+        }
+        Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Variant==1&&row.Rows.Any(item=>item.Item==10312874)));
+        Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Rows.Any(item=>item.Item==10313659)));
+        Check.True(graph.DungeonItems.ContainsKey((1002U,100000176U)));
+        Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
+        return Task.CompletedTask;
     }
     private static Task MapNames()
     {

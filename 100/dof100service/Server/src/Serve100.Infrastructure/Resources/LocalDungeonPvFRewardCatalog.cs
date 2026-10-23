@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
@@ -30,6 +31,12 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     private readonly record struct RewardKey(uint Dungeon,byte Maze,byte Difficulty,ushort ChallengeStage);
     internal sealed record Row(uint Item,uint Price,uint Quantity,uint Weight);
     internal sealed record NativePool(byte SelectionCount,ImmutableArray<Row> Rows);
+    internal sealed record NativeNpcChoice(uint Dungeon,uint Npc,ImmutableArray<uint> Weights);
+    internal sealed record NativeDifficultyPool(uint Dungeon,byte Difficulty,byte SelectionCount,byte Variant,ImmutableArray<Row> Rows);
+    internal sealed record NativeSecretShopSnapshot(string Hash,ImmutableArray<NativeNpcChoice> NpcChoices,
+        ImmutableDictionary<(uint Npc,uint Dungeon),NativePool> DungeonItems,
+        ImmutableDictionary<(uint Npc,uint Dungeon),NativePool> CashItems,
+        ImmutableArray<NativeDifficultyPool> DifficultyItems);
     private sealed record Candidate(Row Row,LocalItemTemplate? Template);
     private sealed record PreparedPool(byte SelectionCount,ImmutableArray<Candidate> Candidates,uint TotalWeight);
     private readonly ImmutableDictionary<RewardKey,PreparedPool> _groups;
@@ -189,6 +196,93 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
                 :new(selectionCount,rows.ToImmutable());
         }
         return result;
+    }
+
+    /// <summary>
+    /// Read the complete native selection graph for offline verification. The
+    /// first stage is <c>[dungeon npc]</c>: each dungeon row has five weights
+    /// whose columns are the PVF difficulty indices and whose column total is
+    /// 10000. The selected NPC then owns its dungeon, cash, or difficulty pool.
+    /// This snapshot is intentionally audit-only until the wire trigger and
+    /// draw count are matched to a native settlement capture.
+    /// </summary>
+    internal static NativeSecretShopSnapshot ParseNative(string source)
+    {
+        if(source.Length>Budget)throw new InvalidDataException("PVF secret-shop source exceeds the preparation budget");
+        var npcSection=LocalGameplayResourceText.Section(source,"dungeon npc");
+        var numbers=LocalGameplayResourceText.Integers(npcSection).ToArray();
+        if(numbers.Length<1||numbers[0]<0)throw new InvalidDataException("PVF dungeon NPC table is truncated");
+        var choices=ImmutableArray.CreateBuilder<NativeNpcChoice>();int at=1;
+        // The table begins with one global NPC row containing only NPC plus
+        // five weights. All following rows are dungeon,NPC,five weights.
+        if(at+5<numbers.Length&&numbers[at]==1000)at+=6;
+        while(at<numbers.Length)
+        {
+            if(at+6>=numbers.Length)throw new InvalidDataException("PVF dungeon NPC row is truncated");
+            uint dungeon=checked((uint)numbers[at++]);uint npc=checked((uint)numbers[at++]);
+            var weights=numbers[at..(at+5)].Select(value=>checked((uint)value)).ToImmutableArray();at+=5;
+            if(dungeon==0||npc==0||weights.Any(value=>value>10_000))throw new InvalidDataException("PVF dungeon NPC row is invalid");
+            choices.Add(new(dungeon,npc,weights));
+        }
+        var item=ImmutableDictionary.CreateBuilder<(uint,uint),NativePool>();
+        var cash=ImmutableDictionary.CreateBuilder<(uint,uint),NativePool>();
+        var difficulties=ImmutableArray.CreateBuilder<NativeDifficultyPool>();
+        foreach(string raw in LocalGameplayResourceText.Blocks(source,"npc"))
+        {
+            int firstTag=Regex.Match(raw,@"(?m)^\s*\[/?[^\]\r\n]+\]").Index;
+            string headerText=firstTag==0?"":raw[..firstTag];
+            var header=LocalGameplayResourceText.Integers(headerText);if(header.Length!=1||header[0]<=0)throw new InvalidDataException("PVF secret-shop NPC header is invalid");
+            uint npc=checked((uint)header[0]);
+            foreach(string block in ItemBlocks(raw))
+            {
+                var values=LocalGameplayResourceText.Integers(block).ToArray();
+                if(values.Length<2||(values.Length-2)%6!=0)throw new InvalidDataException("PVF dungeon item row is malformed");
+                uint dungeon=checked((uint)values[0]);byte draws=CheckedByte(values[1],"dungeon item draw count");
+                var rows=Rows(values,2);item[(npc,dungeon)]=Merge(item.TryGetValue((npc,dungeon),out var old)?old:null,new(draws,rows));
+            }
+            foreach(string block in LocalGameplayResourceText.Blocks(raw,"dungeon cash item"))
+            {
+                var values=LocalGameplayResourceText.Integers(block).ToArray();
+                if(values.Length<2||(values.Length-2)%6!=0)throw new InvalidDataException("PVF dungeon cash row is malformed");
+                uint dungeon=checked((uint)values[0]);byte draws=CheckedByte(values[1],"dungeon cash draw count");
+                var rows=Rows(values,2);cash[(npc,dungeon)]=Merge(cash.TryGetValue((npc,dungeon),out var old)?old:null,new(draws,rows));
+            }
+            foreach(string block in LocalGameplayResourceText.Blocks(raw,"dungeon item difficulty"))
+            {
+                var values=LocalGameplayResourceText.Integers(block).ToArray();
+                if(values.Length<4||(values.Length-4)%6!=0)throw new InvalidDataException("PVF dungeon difficulty row is malformed");
+                difficulties.Add(new(checked((uint)values[0]),CheckedByte(values[1],"dungeon difficulty"),
+                    CheckedByte(values[2],"dungeon difficulty draw count"),CheckedByte(values[3],"dungeon difficulty variant"),Rows(values,4)));
+            }
+        }
+        foreach(var group in choices.GroupBy(row=>row.Dungeon))
+            for(int index=0;index<5;index++)
+                if(group.Sum(row=>(long)row.Weights[index])!=10_000)
+                    throw new InvalidDataException("PVF dungeon NPC weights do not use the native 10000 column total");
+        string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+        return new(hash,choices.ToImmutable(),item.ToImmutable(),cash.ToImmutable(),difficulties.ToImmutable());
+
+        static byte CheckedByte(int value,string name)=>value is >=0 and <=255?(byte)value:throw new InvalidDataException("PVF "+name+" is outside one-byte range");
+        static ImmutableArray<Row> Rows(int[] values,int start)
+        {
+            var rows=ImmutableArray.CreateBuilder<Row>();
+            for(int index=start;index<values.Length;index+=6)
+            {
+                int item=values[index],price=values[index+2],quantity=values[index+4],weight=values[index+5];
+                if(item<=0||price<0||quantity<=0||weight<=0)throw new InvalidDataException("PVF secret-shop row has an invalid value");
+                rows.Add(new(checked((uint)item),checked((uint)price),checked((uint)quantity),checked((uint)weight)));
+            }
+            return rows.ToImmutable();
+        }
+        static NativePool Merge(NativePool? old,NativePool current)
+            =>old is null?current:old.SelectionCount!=current.SelectionCount
+                ?throw new InvalidDataException("PVF secret-shop duplicate pool changes its draw count")
+                :old with {Rows=old.Rows.AddRange(current.Rows)};
+        static IEnumerable<string> ItemBlocks(string text)
+        {
+            foreach(Match match in Regex.Matches(text,@"(?ims)^\[dungeon\]\s*(.*?)^\[/dungeon item\]",RegexOptions.CultureInvariant))
+                yield return match.Groups[1].Value;
+        }
     }
 
     // PVF completion rows are ground rewards. Returning a settlement plan here
