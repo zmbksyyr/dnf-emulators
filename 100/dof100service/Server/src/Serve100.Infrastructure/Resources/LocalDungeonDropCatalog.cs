@@ -144,15 +144,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 // Older synthetic fixtures predate the disabled area table.
             }
-            try
-            {
-                snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items,null));
-            }
-            catch(FileNotFoundException)
-            {
-                // Synthetic resource fixtures predating the global card table
-                // remain valid; a production PVF must provide the file.
-            }
+            // independent_drop_card.etc is parsed by the isolated audit tools,
+            // but its server sampling function and duplicate-row policy are
+            // not proven. Do not enable the old million-denominator card roll
+            // in production until that native trigger is identified.
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
