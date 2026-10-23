@@ -63,6 +63,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         public bool NativeOnly {get;init;}
         public bool LegacyCompatibility {get;init;}
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
+        internal LocalIndependentDropCatalog? IndependentDrops {get;init;}
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
@@ -75,6 +76,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
     public int FarmingBossTemplateCount=>Current.FarmingBosses?.TemplateCount??0;
+    public int IndependentDropRecordCount=>Current.IndependentDrops?.RecordCount??0;
+    public int IndependentDropSupportedRecordCount=>Current.IndependentDrops?.SupportedRecordCount??0;
     public int PvfRewardDungeonCount=>Current.PvfRewards?.DungeonCount??0;
     public int PvfRewardGroupCount=>Current.PvfRewards?.GroupCount??0;
     public int AreaMonsterCardGroupCount=>Current.AreaMonsterCards?.GroupCount??0;
@@ -142,6 +145,15 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 // Older synthetic fixtures predate the disabled area table.
             }
+            // independent_drop.etc is the native per-monster channel.  The
+            // server owns the probability constants and flag5 replacement
+            // decision, while all rows, quantities, conditions and weighted
+            // candidates remain sourced from the unchanged PVF.
+            try{snapshot=WithIndependentDrops(snapshot,LocalIndependentDropCatalog.Prepare(_resources,_items));}
+            catch(FileNotFoundException)
+            {
+                // Synthetic resource fixtures can predate the independent table.
+            }
             // independent_drop_card.etc is parsed by the isolated audit tools,
             // but its server sampling function and duplicate-row policy are
             // not proven. Do not enable the old million-denominator card roll
@@ -163,6 +175,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
 
     private static Snapshot WithFarming(Snapshot snapshot,LocalFarmingBossDropCatalog? bosses)=>bosses is null?snapshot:
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
+    private static Snapshot WithIndependentDrops(Snapshot snapshot,LocalIndependentDropCatalog drops)=>snapshot with
+        {IndependentDrops=drops,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+drops.Hash)))};
     private static Snapshot WithNative(Snapshot snapshot,NativeDropRules native)=>snapshot with
         {Native=native,NativeOnly=true,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+native.Hash)))};
     private static Snapshot WithPvfRewards(Snapshot snapshot,LocalDungeonPvFRewardCatalog rewards)=>snapshot with
@@ -442,6 +456,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
             if(Current.FarmingBosses is {} bosses)ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         }
+        if(Current.IndependentDrops is {} independent)
+            ordinary=ordinary.AddRange(independent.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)

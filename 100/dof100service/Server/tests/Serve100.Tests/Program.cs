@@ -170,6 +170,7 @@ internal static class Program
                 .Concat(Group(nameof(GranForestTests),GranForestTests.Cases())).Concat(Group(nameof(DungeonCombatTests),DungeonCombatTests.Cases())).Concat(Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.Cases())).Concat(Group(nameof(LocalDungeonCompletionRewardTests),LocalDungeonCompletionRewardTests.Cases())).Concat(Group(nameof(LocalDungeonSelectionReturnTests),LocalDungeonSelectionReturnTests.Cases())).Concat(Group(nameof(GameplayFullFlowTests),GameplayFullFlowTests.Cases())).Concat(Group(nameof(LocalWeaponTests),LocalWeaponTests.Cases())).Concat(suite=="full"?Group(nameof(GranForestTests),GranForestTests.FullCases()):[])
                 .Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropResourceTests),DungeonDropResourceTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
                 .Concat(Group(nameof(FarmingBossDropTests),FarmingBossDropTests.Cases()))
+                .Concat(Group(nameof(IndependentDropTests),IndependentDropTests.Cases()))
                 .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.FullCases()):[])
                 .Concat(Group(nameof(LocalDungeonCardRewardCatalogTests),LocalDungeonCardRewardCatalogTests.Cases()))
