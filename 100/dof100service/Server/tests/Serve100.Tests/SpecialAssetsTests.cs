@@ -14,6 +14,7 @@ internal static class SpecialAssetsTests
     {
         yield return("Special native avatar suffix creature serial and artifact vector",Packets);
         yield return("Special full instance container swap wearer expiry lock and detail conservation",Moves);
+        yield return("Aura skin slot11 normal aura source unlock swap rejection and complete identity preservation",AuraMoves);
         yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
         yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
         yield return("Avatar native lifetime replaces quality in bag worn and actor without mutating stored identity",AvatarLifetime);
@@ -119,6 +120,32 @@ internal static class SpecialAssetsTests
         var materialized=plan.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(plan,materialized));
         Check.True(materialized.SpecialAssets.Items.Single().InstanceId!=materialized.SpecialAssets.Items.Single().Avatar!.DetailId);
         Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant with {Avatar=grant.Avatar! with {Sockets=[1]}}]));return Task.CompletedTask;
+    }
+    private static Task AuraMoves()
+    {
+        static LocalAssetMove Move(byte from,ushort slot,uint id,byte to,ushort dest,uint other=0)=>new(1,from,slot,id,1,to,dest,other,0,uint.MaxValue,0,0);
+        var aura=Asset(LocalSpecialItemKind.Avatar,8,401590070) with {Template=Template(LocalSpecialItemKind.Avatar,9,401590070)};
+        var active=aura with {InstanceId=Guid.NewGuid(),Location=3,Slot=9,Avatar=aura.Avatar! with {DetailId=Guid.NewGuid()}};
+        var profile=LocalGameplayProfile.Empty with {AuraSkinUnlocked=true,SpecialAssets=new([aura,active])};
+        var request=Move(1,8,401590070,3,11);
+        var next=LocalSpecialMoveRules.Plan(Account(profile),profile,request).Next;
+        Check.True(LocalSpecialAssetsRules.Same(aura with {Location=3,Slot=11},next.SpecialAssets.Items.Single(x=>x.Slot==11)));
+        Check.True(LocalSpecialAssetsRules.Same(active,next.SpecialAssets.Items.Single(x=>x.Slot==9)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(profile),profile with {AuraSkinUnlocked=false},request));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.ValidateSpecialTransition(profile with {AuraSkinUnlocked=false},next with {AuraSkinUnlocked=false}));
+        foreach(var invalid in new[]{aura with {Attributes=aura.Attributes with {Locked=true}},aura with {Attributes=aura.Attributes with {ExpiresAt=1}},
+            aura with {Template=aura.Template with {WornSlot=0}},aura with {Template=aura.Template with {MinimumLevel=100}},
+            aura with {Template=aura.Template with {UsableJobs=2}}})
+        {var bad=profile with {SpecialAssets=new([invalid,active])};Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(bad),bad,request));}
+        var swapped=LocalSpecialMoveRules.Plan(Account(next),next,Move(3,9,401590070,3,11,401590070)).Next;
+        Check.True(LocalSpecialAssetsRules.Same(active with {Slot=11},swapped.SpecialAssets.Items.Single(x=>x.Slot==11)));
+        var removed=LocalSpecialMoveRules.Plan(Account(next),next with {AuraSkinUnlocked=false},Move(3,11,401590070,1,ushort.MaxValue));
+        Check.Equal((ushort)0,removed.Result.DestinationSlot);
+        Check.True(LocalSpecialAssetsRules.Same(aura with {Slot=0},removed.Next.SpecialAssets.Items.Single(x=>x.InstanceId==aura.InstanceId)));
+        var full=profile with {SpecialAssets=new(Enumerable.Range(0,120).Select(i=>aura with {InstanceId=Guid.NewGuid(),Slot=(ushort)i,
+            Avatar=aura.Avatar! with {DetailId=Guid.NewGuid()}}).Append(aura with {Location=3,Slot=11}).ToImmutableArray())};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(full),full,Move(3,11,401590070,1,ushort.MaxValue)));
+        return Task.CompletedTask;
     }
     private static Task Actor()
     {

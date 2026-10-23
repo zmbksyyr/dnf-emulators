@@ -53,6 +53,8 @@ public sealed partial record LocalGameplayProfile
 
 public static class LocalSpecialAssetsRules
 {
+    public static bool FitsWornSlot(LocalSpecialTemplate template,ushort slot)=>template.WornSlot==slot
+        || template.Kind==LocalSpecialItemKind.Avatar&&template.WornSlot==9&&slot==11;
     public static (byte List,ushort First,ushort Last) Bag(LocalSpecialItemKind kind,ushort expansion=0)
     {
         if(expansion>360 || expansion%8!=0)throw new InvalidDataException("Avatar expansion is outside its native stages");
@@ -87,7 +89,7 @@ public static class LocalSpecialAssetsRules
                 || (row.Template.Kind==LocalSpecialItemKind.Avatar?row.Attributes.Durability>254:row.Attributes.Durability>row.Template.MaximumDurability)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && (row.Core153[0x27]>2 || row.Core153[0x3c]>2 || row.Core153[0x47]>3)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && row.Attributes.QualitySeed is 0 or >=999999999
-                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3 && row.Slot==row.Template.WornSlot)
+                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3 && FitsWornSlot(row.Template,row.Slot))
                 || (row.Avatar is not null?1:0)+(row.Pet is not null?1:0)+(row.Artifact is not null?1:0)!=1)
                 throw new InvalidDataException("Special asset complete core, instance or position is invalid");
             Guid detail=DetailIdentity(row);if(creating?detail!=Guid.Empty:detail==Guid.Empty || !identities.Add(detail))
@@ -140,6 +142,8 @@ public static class LocalSpecialAssetsRules
             var actual=next.SpecialAssets.Items.SingleOrDefault(x=>x.InstanceId==row.InstanceId);
             if(actual is null || !Same(row with {Location=actual.Location,Slot=actual.Slot},actual))
                 throw new InvalidDataException("Special move must preserve complete instance, core and detail identity");
+            if(actual.Location==3 && actual.Slot==11 && (row.Location!=3 || row.Slot!=11) && !next.AuraSkinUnlocked)
+                throw new InvalidDataException("Aura skin slot is not unlocked");
         }
         foreach(var row in next.SpecialAssets.Items.Where(x=>before.SpecialAssets.Items.All(b=>b.InstanceId!=x.InstanceId)))
             if(row.InstanceId!=Guid.Empty || !NewBaseline(row,next.SpecialAssets.AvatarExpansion))throw new InvalidDataException("Special creation must use complete pending ordinary details");

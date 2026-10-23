@@ -184,7 +184,8 @@ public sealed class LocalPvfGiftBoxCatalog
                 var script=new GiftResourceScript(text);
                 if(model==0 && Regex.IsMatch(script.Section("equipment type"),@"^`\[[^\]]+ avatar\]`(?:\s+\d+)?$"))
                 {
-                    if(!PermanentThirdAvatarModel(script.Section("avatar type select")))
+                    if(!PermanentThirdAvatarModel(script.Section("avatar type select"))
+                        &&!LocalPvfGiftSpecialResources.HasDefaultAuraModel(text))
                         return new(target,count,null,"Direct avatar reward lacks an explicitly permanent third creation model");
                     model=3;
                 }

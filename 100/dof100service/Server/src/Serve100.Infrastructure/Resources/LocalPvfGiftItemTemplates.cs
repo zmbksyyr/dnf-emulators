@@ -241,6 +241,8 @@ internal sealed class GiftResourceScript
     internal string Section(string name)
     {
         var fields=Fields.Where(f=>f.Name==name).ToArray();
+        // Dragon gift sources repeat the same scalar assignment; do not generalize to other tags or conflicting values.
+        if(name=="attach type"&&fields.Length>1&&fields.All(f=>f.Value==fields[0].Value))return fields[0].Value;
         return fields.Length switch {0=>"",1=>fields[0].Value,_=>throw new InvalidDataException("Ambiguous gift resource field: "+name)};
     }
     internal static uint[] Integers(string value,bool allowEmpty=false)

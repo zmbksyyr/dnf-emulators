@@ -303,6 +303,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
+            tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAuraGiftCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
                 .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))

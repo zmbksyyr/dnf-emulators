@@ -20,6 +20,7 @@ internal static partial class SpecialAssetsIntegrationTests
     {
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
         yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
+        yield return("Aura skin TCP source slot9 to11 insert replace rollback replay and cold restore",AuraSkinTcp);
         yield return("Special real SQLite UID detail serial rollback complete move and restart",Storage);
         yield return("Special real TCP28B avatar pet artifact move suffix actor and reloaded projection",Tcp);
     }
