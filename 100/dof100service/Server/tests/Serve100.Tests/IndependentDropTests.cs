@@ -39,6 +39,8 @@ internal static class IndependentDropTests
     private static Task DenominatorsAndReplacement()
     {
         var catalog=LocalIndependentDropCatalog.Parse(Source,[Inline,Replacement,External]);
+        Check.True(catalog.HasSupportedEntries(700));
+        Check.True(!catalog.HasSupportedEntries(701));
         var normal=Run(Definition(900));
         var ordinary=catalog.Roll(normal,402,normal.Definition!.Start.Monsters[0]);
         Check.Equal(2,ordinary.Length);

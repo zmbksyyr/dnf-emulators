@@ -66,7 +66,7 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 2026-10-18用户使用隔离测试角色确认三个日常副本均可正常运行。该轮服务端实际记录包含暗黑神殿通关、免费领取一次特殊奖励及回城，日常领取计数为1／2。此反馈登记基本游戏流程；随机惊喜牌的每种产物和所有难度边界仍分别以其专项验证与实际观察为准。
 
-135级普通地面奖池的准入扩展到这七个已准备定义，仍沿本服资源快照策略。`etc/independent_drop.etc`的可支持行已接入正式死亡掉落：flag1使用1,000,000分母，flag2使用100,000,000分母，记录逐条独立抽样并保留PVF列表权重。挑战条件命中flag5时使用其替换列表并停用同怪物flag1，不叠加；这是当前最大可能性兼容规则，不宣称已由100原服服务端完全证明。PVF没有对应独立行的Boss不会伪造装备池，仍只走已有普通地面目录；未来PVF补充行时会自动纳入同一快照。
+135级普通地面奖池的准入扩展到这七个已准备定义，仍沿本服资源快照策略。`etc/independent_drop.etc`的可支持行已接入正式死亡掉落：flag1使用1,000,000分母，flag2使用100,000,000分母，记录逐条独立抽样并保留PVF列表权重。挑战条件命中flag5时使用其替换列表并停用同怪物flag1，不叠加；这是当前最大可能性兼容规则，不宣称已由100原服服务端完全证明。七个日常副本的Boss专属装备行也从同一PVF表接入：通用独立表已有该Boss行时只抽通用行，通用表缺少但PVF存在完整Boss专属池时才走专属回退，避免同一PVF记录重复抽取。PVF没有对应独立行或完整专属池的Boss不会伪造装备池，仍只走已有普通地面目录。
 
 独立装备与普通金币／装备可以叠加，不消耗或依赖特殊翻牌次数。只准入已冻结定义、正式Boss房、非dummy且非APC的对应Boss；监听前准备完整实例，未知模板、重复池、非1数量或新增等级／难度限制明确拒绝，不删行后重抽。稳定run／actor／资源身份冻结触发结果、权重选择和品质；掉落同原死亡共同提交，复用已有地面对象、拾取UID、永久收据与冷读合同。自动资源验证覆盖全部59件实例及两档阈值边界，实际PVF结算验证覆盖三个副本两种难度的击杀、免费牌、惊喜付费领取与SQL冷读。用户已确认三个日常副本原基本流程可以正常运行；新增独立装备的地面画面及实际拾取仍为NOT_OBSERVED，整体反馈不替代每种难度、卡面、概率物品及次数边界的逐项验收。
 
@@ -172,7 +172,7 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 [次数投影](../../Server/src/Serve100.Game/LocalDungeonSpecialRewardCount.cs)在原会话队列只读核对当前owner/epoch及资产版本，从共同提交收据计算当日已领取数，发送`max(0,limit-used)`，不写入第二套计数。实际匹配的class0/1734是独立懒加载owner注册的完整快照，字段为剩余次数；直接发送已领取数会把新角色显示为0/6。选角、进城、打开选图/入场、加载副本及免费牌领取后同步；真实交互刷新时跨过UTC+8 06:00取新日界，空闲界面没有另建后台计时器。未准备根特定义时不发送该计数；重复领取后读取当前事实，旧owner及读取失败不发送猜测次数。匹配消费者与字节见[协议](../Protocols/Dungeon.md#证据边界)。2026-10-17用户确认选难度和副本内次数可见，免费领取减少一次，重选角色后仍保留；跨日刷新尚未客户端实测。
 
-Boss地面奖励仍走通用掉落目录，尚未接入`PLACE_OF_GENT`专属地面智能装备触发规则；用户报告Boss没有装备产出不作为原版爆率正常的证明。资源`creation rate=183`的触发条件与分母尚待确认，不能与上面的智能翻牌概率互换，也不因翻牌文书验收通过就宣称Boss掉落完成。
+Boss地面奖励现在同时保留通用掉落目录和PVF专属Boss装备回退池：根特等七个日常副本先读取`independent_drop.etc`中与实际Boss绑定的完整装备行，只有通用独立表没有可支持记录时才使用专属池；同一Boss不会两次抽取同一行。资源`creation rate=183`仍属于另一条智能装备触发语义，其真实分母尚待确认，不能与`independent_drop.etc`的Boss概率互换，也不因专属池接通就宣称商业原服抽样函数已完全恢复。
 
 根特无任务绑定、无电影层的普通房间另接收原生FFFF/N0/原因0的完整74字节死亡报告，按`ClientDelegated / TrustedLocalClientUnattributedDeath/v1`保存无归属移除事实，解决将其误当Boss清场而拒绝的问题。限定当前已加载普通怪物；Boss房、dummy、敌对APC及脚本终点仍沿原资格。移除与清房一次提交，允许正常过门；不给经验、击杀任务进度、任务物品、地面掉落或翻牌击杀权重，冷读和精确重复仍核对完整来源。字节和本地委托信任边界不变；这项普通房间兼容本身不证明Boss机制，正常Boss阶段的验收另见下文。
 
@@ -343,7 +343,7 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 `itemdropinfo_monseter_extra.etc`、`itemdropinfo_monster_hell.etc`、`itemdropinfo_object.etc`、`itemdropinfo_togclearreward.etc` 和 `itemdropinfo_clearreward.etc` 已完成只读资源审计；[LocalDungeonSecondaryDropSource](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonSecondaryDropSource.cs) 固定前四张表的原始概率字段、声明行数和资源hash，通关表由 [LocalDungeonClearRewardSource](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonClearRewardSource.cs) 保存。`itemdropinfo_control.etc` 的金币、装备概率和耐久控制字段也只保留审计记录。各自的触发对象、结算通知、控制字段作用和抽样顺序尚未由原生协议确认，生产不会把它们套入普通死亡或固定通关奖励。
 最终Boss的PVF掉落池已由`LocalDungeonPvFRewardCatalog`注册到生产Host：先按`[dungeon npc]`的五列难度权重选择NPC，再按当前难度的`[difficulty dropitem list]`筛选`secretshop.etc`中的`[dungeon]`或`[dungeon item difficulty]`地面池；`[dungeon cash item]`单独作为通关结算池，不再把结算池错误地当成地面池。服务端保留PVF数量、抽取次数和权重，命中的堆叠物品作为地面对象发布，包含PVF列出的时间引导石、材料和其他可创建物品，不直接写入结算背包。挑战模式按阶段选择PVF的难度子池，挑战付费翻牌则读取`[dungeon premium card reward challenge]`的阶段行和`10317871`等原生容器。怪物独立卡片表也已注册；区域卡池仍关闭，避免重复抽样。洞察专用结算通知、免费/付费翻牌及其余未确认的原生语义继续只使用已接通的PVF来源，不补发服务端固定常量。
 
-正式副本执行器使用 `nativeDropOnly` 闸门：普通死亡使用 `itemdropinfo_monseter.etc`、PVF最终Boss地面池和已选定的 `independent_drop_card.etc` 来源；旧洞察常量、觉醒材料、任务自定义掉落、区域卡池和普通/付费翻牌目录仍不参与正式监听。旧目录和常量仅用于离线资源审计与历史收据读取。
+正式副本执行器使用 `nativeDropOnly` 闸门：普通死亡使用 `itemdropinfo_monseter.etc`、PVF最终Boss地面池、Boss独立/专属装备回退池和已选定的`independent_drop_card.etc`来源；旧洞察常量、觉醒材料、任务自定义掉落、区域卡池和普通/付费翻牌目录仍不参与正式监听。旧目录和常量仅用于离线资源审计与历史收据读取。
 
 匹配客户端C2S43的完整20字节输入通过现有串行owner处理。拾取核对当前run、已加载房间、存活玩家、真实死亡receipt、归属和完整地面资格；坐标和未知字节保留但不授奖。装备UID在拾取共同事务内创建，金币增量、永久拾取receipt、角色revision及地面消费一起提交。精确重试重读当前资产和原收据，只回复ACK及绝对库存投影，不重发39增量反馈或再次入库；同对象的完整输入改变、旧run、旧owner、Loading、背包满和钱包溢出明确拒绝。已提交但发送失败保持实际库存事实；COMMIT结果不明保留原异常并停止owner，重连读实际资产。
 

@@ -19,7 +19,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v5;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v6;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -129,10 +129,20 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             var prepared=candidates.Select(row=>row.Template is null?row:row with {Template=_items.Get(row.Id)}).ToImmutableArray();
             var snapshot=Create(common,ground,prepared,frozen,nativeMode:true);
             snapshot=WithNative(snapshot,ParseNative(ground,_resources.Probe("etc/itemdropinfo_monseter.etc").Sha256));
-            // The old production path attached LocalFarmingBossDropCatalog
-            // here and applied an unverified million-denominator Boss roll.
-            // Keep that catalog available to isolated resource tests, but do
-            // not enable its custom probability policy in a real listener.
+            // The generic independent table owns every supported monster row.
+            // Seven farming dungeons also have a PVF inline equipment pool
+            // whose item templates are complete but which is absent from the
+            // generic supported snapshot for some Boss identities. Attach the
+            // dedicated reader as a fallback; Roll suppresses it whenever the
+            // generic table already owns that Boss code, preventing duplicate
+            // samples from the same PVF row.
+            var farming=frozen.Where(definition=>LocalFarmingBossDropCatalog.SupportsDungeon(definition.Id)
+                &&definition.UsesOrdinaryRewards&&!definition.DisableDrops).ToArray();
+            if(farming.Length>0)
+            {
+                var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
+                snapshot=WithFarming(snapshot,bosses);
+            }
             // etc/secretshop.etc is a secret-shop/NPC resource with dungeon
             // contexts, not a proven final-Boss settlement source. Keep its
             // parser available for the native-source audit, but do not attach
@@ -463,14 +473,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     {
         var ordinary=RollOrdinary(run,actor,monster);
         // The formal listener combines the native monster channels with the
-        // explicitly selected PVF independent-card source. The older farming
-        // Boss compatibility catalog remains audit-only.
+        // explicitly selected PVF independent-card source. The dedicated
+        // farming-Boss pool is used only when the generic independent table
+        // has no supported row for that exact Boss code.
         if(Current.IndependentCards is {} cards)
             ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
-        if(!Current.NativeOnly&&Current.FarmingBosses is {} bosses)
-            ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         if(Current.IndependentDrops is {} independent)
             ordinary=ordinary.AddRange(independent.Roll(run,actor,monster));
+        if(Current.IndependentDrops?.HasSupportedEntries(monster.Code)!=true
+            &&Current.FarmingBosses is {} bosses&&bosses.Covers(run,actor,monster))
+            ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)

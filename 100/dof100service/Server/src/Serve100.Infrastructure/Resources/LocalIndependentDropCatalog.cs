@@ -39,6 +39,13 @@ public sealed class LocalIndependentDropCatalog
     public int RecordCount {get;}
     public int TemplateCount=>_templates.Count;
     public int SupportedRecordCount=>_entries.Values.Sum(rows=>rows.Length);
+    /// <summary>
+    /// Returns whether the frozen PVF snapshot contains at least one supported
+    /// independent row for this monster.  Boss-specific equipment rows use the
+    /// same source table; the caller uses this bit to avoid running a second
+    /// compatibility pool for a row that is already represented here.
+    /// </summary>
+    public bool HasSupportedEntries(uint monster)=>_entries.ContainsKey(monster);
 
     private LocalIndependentDropCatalog(string hash,Resource resource,
         ImmutableDictionary<uint,ImmutableArray<Entry>> entries,

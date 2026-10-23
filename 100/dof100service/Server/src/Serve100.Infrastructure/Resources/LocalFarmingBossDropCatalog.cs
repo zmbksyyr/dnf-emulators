@@ -6,12 +6,13 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// Inline independent rows use the verified old-server million-denominator
+// Inline independent rows use the recovered 100-version million-denominator
 // comparison. The threshold, difficulty columns and item weights remain PVF
-// inputs; this is a compatibility rule, not a claim of official probability.
+// inputs; this is a compatibility rule, not a claim that the original server
+// implementation has been recovered byte-for-byte.
 public sealed class LocalFarmingBossDropCatalog
 {
-    public const string Policy="FarmingBoss/ordinary-seven-identities;PVF-inline-single-legendary100;old-server-million-comparison;stable-local-draw/v2";
+    public const string Policy="FarmingBoss/ordinary-seven-identities;PVF-inline-single-legendary100;old-server-million-comparison;stable-local-draw/production-v3";
     private sealed record Pool(ImmutableArray<uint> Probabilities,ImmutableArray<(LocalItemTemplate Template,uint Weight)> Items,uint Total);
     private readonly ImmutableDictionary<uint,Pool> _pools;
     private readonly ImmutableDictionary<(uint Id,byte Maze),LocalDungeonDefinition> _definitions;
@@ -20,7 +21,8 @@ public sealed class LocalFarmingBossDropCatalog
     private LocalFarmingBossDropCatalog(string hash,ImmutableDictionary<uint,Pool> pools,
         ImmutableDictionary<(uint,byte),LocalDungeonDefinition> definitions)
     {Hash=hash;_pools=pools;_definitions=definitions;}
-    private static bool Dungeon(uint id)=>id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181;
+    internal static bool SupportsDungeon(uint id)=>id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181;
+    private static bool Dungeon(uint id)=>SupportsDungeon(id);
     private static ImmutableArray<uint> Bosses(uint id)=>id switch
     {
         100000002=>[109009964],
@@ -95,6 +97,25 @@ public sealed class LocalFarmingBossDropCatalog
             +"\n"+JsonSerializer.Serialize(prepared.OrderBy(definition=>definition.Id).ThenBy(definition=>definition.MazeIndex));
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),pools.ToImmutable(),
             prepared.ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex)));
+    }
+
+    /// <summary>
+    /// Identifies the exact Boss/room/source combination owned by this
+    /// dedicated PVF pool.  It deliberately returns false for stale or
+    /// partially prepared state so the normal independent table can remain
+    /// the only eligible source in that case.
+    /// </summary>
+    internal bool Covers(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        if(run.Definition is not {} definition||!Dungeon(definition.Id)||run.RunId==Guid.Empty
+            ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
+            ||!prepared.MatchesPreparedVariant(definition)||definition.DisableDrops)
+            return false;
+        var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
+        return index>=0&&index<room.Monsters.Length&&room.Monsters[index]==monster
+            &&room.X==definition.BossX&&room.Y==definition.BossY&&monster.Type==3&&!monster.Dummy
+            &&monster.AiScriptIndex is null&&Bosses(definition.Id).Contains(monster.Code)
+            &&_pools.ContainsKey(monster.Code);
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,Func<uint,uint>? random=null)

@@ -26,6 +26,8 @@ internal static class FarmingBossDropTests
     {
         var definition=Definition();var catalog=LocalFarmingBossDropCatalog.Parse(Source,[First,Second],[definition]);
         Check.Equal(2,catalog.TemplateCount);var run=Run(definition);var monster=definition.Start.Monsters[0];
+        Check.True(catalog.Covers(run,402,monster));
+        Check.True(!catalog.Covers(run,403,definition.Start.Monsters[1]));
         foreach(var test in new (uint Trigger,uint Choice,byte Difficulty,uint Expected)[]{(0,0,2,First.TemplateId),(299,1,2,Second.TemplateId),
             (300,0,2,0),(599,3,3,Second.TemplateId),(600,0,3,0)})
         {
