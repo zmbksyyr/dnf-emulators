@@ -26,3 +26,9 @@ PVF缓存与加载协调参考Serve100提交fd59e68的Server/Serve100/GameWorld/
 觉醒印章目录中的世界权重抽样、独立直接物品抽样及三步 LCG 参考 ServerS4A21（86JP-main-1）提交 `2396e28` 的 `Server/DfoServer/Game/Dungeon/WorldDropSystem.cs`、`IndependentDropSystem.cs`、`DnfLcg.cs`、`DropGenerator.cs` 及 `GameWorld/IndependentDropDefinitionCatalog.cs`。原署名 Copyright (c) 2026 rewio，保留完整 [MIT 许可](Licenses/ServerS4A21-MIT.txt)。
 
 本仓库适配位于 `Server/src/Serve100.Infrastructure/Resources/LocalAwakeningMaterialDropCatalog.cs` 及同目录印章资源辅助文件：增加本版 PVF 替换段解析、仅两种印章的投影、启动前不可变快照、稳定事件随机种子和既有事务接入。它是参考算法移植，不是匹配 100 客户端原生服务端源码，也不扩展到全部物品掉落或整个工程的许可。
+
+## A21 剧情经验语义参考
+
+普通副本难度倍率及剧情任务资格、按难度选择经验百分比的语义参考 ServerS4A21 提交 `04e04b43c65c464a9f48833dcaa5d06725342919` 的 `Server/DfoServer/Game/Dungeon/DungeonExperienceCalculator.cs`、`Server/DfoServer/Game/Quests/QuestCompletionExperienceBonusPolicy.cs` 和 `Tool/PvfLib/Models/DungeonFile.cs`，并核对本版只读PVF。原署名 Copyright (c) 2026 rewio，许可仍见 [MIT 许可](Licenses/ServerS4A21-MIT.txt)。
+
+本仓库接入位于 `LocalDungeonCatalog.cs` 和 `LocalDungeonExperienceCatalog.cs`：沿用自身冻结迷宫资格、等级差和死亡事务，仅补齐资源倍率。参考工程并非匹配100客户端的原生服务端依据；其通关经验基数、队伍和其他奖励公式未据此移植。

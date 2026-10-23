@@ -429,11 +429,27 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         var definition=new LocalDungeonDefinition(id,Width(Scalar(text,"minimum required level",1)),(byte)maze,Width(boss[0]),Width(boss[1]),first)
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
                 Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
+                StoryExperience=ParseStoryExperience(text,QuestConnections(selected)),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
                 EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
+    }
+    internal static LocalDungeonStoryExperience? ParseStoryExperience(string text,ImmutableHashSet<ushort> connections)
+    {
+        string story=Block(text,"story mode",optional:true);
+        if(story.Length==0||connections.IsEmpty)return null;
+        long[] quests=Numbers(Block(story,"quest list",optional:true));
+        if(!quests.Any(id=>id is >0 and <30000&&connections.Contains((ushort)id)))return null;
+        long size=Scalar(story,"difficulty size",0);
+        long[] rates=LocalGameplayResourceText.Integers(Section(story,"increase exp rate")).Select(n=>(long)n).ToArray();
+        // The matching archive has size1 and two rate cells (100,30). Only
+        // declared difficulty slots are selectable; the trailing cell is retained
+        // in the DGN resource hash, not interpreted as an extra multiplier.
+        if(size is <1 or >5||rates.Length<size||rates.Length>size+1||rates.Any(n=>n is <0 or >100000))
+            throw new InvalidDataException("Invalid story experience difficulty/rate table");
+        return new(rates.Take((int)size).Select(n=>(uint)n).ToImmutableArray());
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");
     private static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,

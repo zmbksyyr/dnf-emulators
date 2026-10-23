@@ -16,6 +16,7 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
     private ImmutableDictionary<uint,uint>? _levels;
     private string? _hash;
     private LocalDungeonClearExperienceRate? _clear;
+    private LocalDungeonExperienceRates? _rates;
     public LocalDungeonClearExperienceRate ClearExperience {get{lock(_gate)return _clear??throw new InvalidOperationException("Clear experience must be prepared outside the owner");}}
     public string Hash {get{lock(_gate)return _hash??throw new InvalidOperationException("Monster experience must be prepared outside the owner");}}
     public int Prepare()
@@ -25,15 +26,16 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             if(_levels is not null)return _levels.Count;
             string text=resources.ReadText("monster/monsterexp.tbl",1024*1024);
             var levels=Parse(text);
-            var clear=ParseClearExperience(resources.ReadText("etc/(r)serverparameter.etc",1024*1024));
-            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+            string parameters=resources.ReadText("etc/(r)serverparameter.etc",1024*1024);
+            var clear=ParseClearExperience(parameters);var rates=ParseRates(parameters);
+            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalDungeonExperience/PvfDifficultyStory/v2\n"+text+"\n"+parameters)));
             if(_experienceEvent.Multiplier!=1)
             {
                 string source="LocalExperienceEvent/v1\nResourceHash:"+hash+"\nMultiplier:"
                     +_experienceEvent.Multiplier.ToString(CultureInfo.InvariantCulture)+"\n";
                 hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
             }
-            _levels=levels;_hash=hash;_clear=clear;return levels.Count;
+            _levels=levels;_hash=hash;_clear=clear;_rates=rates;return levels.Count;
         }
     }
     public static LocalDungeonClearExperienceRate ParseClearExperience(string text)
@@ -52,6 +54,49 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             uint ordinaryReward=Reward(_levels,monsterLevel,playerLevel,type,multiplier);
             return _experienceEvent.Apply(ordinaryReward);
         }
+    }
+    public uint Reward(LocalDungeonDefinition dungeon,uint monsterLevel,uint playerLevel,uint type)
+    {
+        lock(_gate)
+        {
+            if(_levels is null||_rates is null)throw new InvalidOperationException("Dungeon experience must be prepared outside the owner");
+            // Special owners retain their existing EXP contract. The ordinary
+            // profile covers both unconnected mazes and qualified quest mazes.
+            decimal multiplier=dungeon.UsesOrdinaryRewards?Multiplier(dungeon,_rates):dungeon.ExperienceMultiplier;
+            if(multiplier==0)return 0;
+            return _experienceEvent.Apply(Reward(_levels,monsterLevel,playerLevel,type,multiplier));
+        }
+    }
+    internal static LocalDungeonExperienceRates ParseRates(string text)
+    {
+        ImmutableArray<decimal> Read(string tag,int minimum,int maximum)
+        {
+            var sections=Regex.Matches(text,@"(?im)^\s*\["+Regex.Escape(tag)+@"\]\s*([^\[]*)");
+            if(sections.Count!=1)throw new InvalidDataException("Missing or repeated dungeon experience parameter: "+tag);
+            var tokens=sections[0].Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(tokens.Length<minimum||tokens.Length>maximum)throw new InvalidDataException("Invalid dungeon experience parameter width: "+tag);
+            var values=ImmutableArray.CreateBuilder<decimal>();
+            foreach(string token in tokens)
+            {
+                if(!decimal.TryParse(token,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value)||value<0||value>1000)
+                    throw new InvalidDataException("Invalid dungeon experience parameter value: "+tag);
+                values.Add(value);
+            }
+            return values.ToImmutable();
+        }
+        return new(Read("monster exp bonusrate",1,1)[0],Read("dungeon difficulty exp bonusrate",1,16));
+    }
+    internal static decimal Multiplier(LocalDungeonDefinition dungeon,LocalDungeonExperienceRates rates)
+    {
+        if(dungeon.Difficulty>=rates.Difficulties.Length)throw new InvalidDataException("Dungeon EXP difficulty has no PVF rate");
+        decimal story=1;
+        if(dungeon.StoryExperience is {} profile)
+        {
+            if(profile.BonusPercents.IsDefault||dungeon.Difficulty>=profile.BonusPercents.Length)
+                throw new InvalidDataException("Story EXP difficulty has no PVF rate");
+            story+=profile.BonusPercents[dungeon.Difficulty]/100m;
+        }
+        return checked(dungeon.ExperienceMultiplier*rates.Monster*rates.Difficulties[dungeon.Difficulty]*story);
     }
     public static ImmutableDictionary<uint,uint> Parse(string text)
     {
@@ -86,3 +131,4 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
         return (uint)Math.Min(uint.MaxValue,(ulong)normal*(type+1));
     }
 }
+internal sealed record LocalDungeonExperienceRates(decimal Monster,ImmutableArray<decimal> Difficulties);
