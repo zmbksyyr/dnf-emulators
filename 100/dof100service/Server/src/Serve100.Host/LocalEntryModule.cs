@@ -316,7 +316,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
             return new("LocalEntry"+outcome.Status);
             ValueTask Reply(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,op,packet.Sequence,body),token);
             ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,packet.Sequence,body),token);
-            ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray()));
+            ValueTask Roster()=>Notice(2,LocalEntryPackets.Roster(state.Characters.Select(View).ToArray(),LocalCharacterSlots.Capacity(state.Premium)));
             ValueTask Wallet()=>Notice(53,LocalEntryPackets.AccountWallet(state.Cera));
             ValueTask Sync()=>Reply(packet.Opcode,packet.Opcode==143?LocalEntryPackets.BootstrapAccepted():LocalEntryPackets.SyncAccepted());
             LocalCharacterView DuelView()

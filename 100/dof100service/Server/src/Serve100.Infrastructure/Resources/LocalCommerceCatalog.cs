@@ -123,6 +123,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
         foreach(var offer in cashCatalog.Coins())_cash.Add(offer.Commodity,offer);
         foreach(var offer in cashCatalog.PetEggs())_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalPremiumCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
+        foreach(var offer in LocalCharacterSlotCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         foreach(var offer in LocalSkillStyleCatalog.Prepare(_resources))_cash.Add(offer.Commodity,offer);
         var pass=LocalBattlePassCatalog.Prepare(_resources,BattlePassSchedule);BattlePass=pass.Definition;
         foreach(var offer in pass.Offers)_cash.Add(offer.Commodity,offer);
