@@ -351,9 +351,9 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 
 ## 免费翻牌金币
 
-[奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体仍只作为历史资源审计保留，生产Host不注册免费/付费自定义结算目录；旧的`LocalInheritedGold/v1`公式和装备抽样不会执行。`itemdropinfo_clearreward.etc`字段由只读解析器冻结，真正的结算通知、卡片池选择和领取顺序仍待原生协议确认。这里不影响已经接入的怪物独立卡片地面掉落。
+[奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体现已注册到生产Host，结算沿已有69/70/71协议和永久收据事务。免费牌使用`itemdropinfo_clearreward.etc`的等级金币/难度字段，付费牌使用其创建率、稀有度、价格和装备权重；特殊group、清除奖励通知语义和原生抽样顺序没有100原服证据，继续按当前最大可能性本地策略处理，并保留PVF只读。
 
-结算资源目前只做只读预热和hash冻结，不创建本服金币计划，不按run/种子/击杀权重进行服务端抽样，也不在46/71阶段发放自定义金币。待原生结算通知、卡片选择和领取响应确认后，再接入对应PVF字段；旧收据仍按兼容规则读取，不补发历史奖励。
+结算资源在监听前完成预热和hash冻结；免费牌按run/击杀权重生成冻结金币计划，付费牌按PVF创建率和装备池生成冻结计划，首次规划后不重抽，失败不扣费。旧收据仍按兼容规则读取，不补发历史奖励。
 
 客户端牌位和72退出协议仍按已核对的字节形状处理；服务端不会凭未确认的卡片概率生成金币或装备。游戏内窗口停留、各免费牌反馈、原生领取和正常回城/重试待原生结算链路接通后验收。
 
@@ -363,9 +363,9 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 
 ## 普通付费翻牌
 
-[付费目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardRewardCatalog.cs)只保留PVF字段解析和历史回执兼容，生产Host不注册该自定义付费抽样目录。价格、活动profile、特殊group、装备创建权重等字段继续作为原生证据保存；在原生翻牌触发和响应顺序确认前，不按本服公式生成装备、金币或空牌补偿，不修改PVF。
+[付费目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardRewardCatalog.cs)已注册到生产Host。价格、活动profile、特殊group、装备创建权重等字段均从`itemdropinfo_clearreward.etc`读取；未闭合的原生细节继续按本地最大可能性策略处理，不修改PVF。
 
-装备候选、价格、活动profile、特殊group和创建权重仍可由资源审计工具读取；生产不会按本服run/种子抽样。原生翻牌触发、响应顺序和奖励实例确认后，再决定接入范围。
+装备候选、价格、活动profile、特殊group和创建权重在启动时冻结；生产按run/种子进行一次确定性抽样，保留不支持候选的原始权重，不重抽。
 
 原生付费领取的资产事务和客户端响应仍待触发链确认；当前不会扣费、发放或生成自定义装备实例。
 

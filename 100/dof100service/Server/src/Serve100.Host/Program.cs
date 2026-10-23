@@ -151,6 +151,11 @@ public static class Program
                         sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
                     builder.Services.AddSingleton<ILocalDungeonCompletionRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>()));
+                    builder.Services.AddSingleton<ILocalDungeonCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonCardRewardCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalDungeonPaidCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>()));
+                    builder.Services.AddSingleton<ILocalDungeonPaidCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalGhentSpecialRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonSpecialRewardCatalog>(sp=>sp.GetRequiredService<LocalGhentSpecialRewardCatalog>());
                 }
@@ -187,6 +192,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfItemTemplates>() : null,runtimeLog,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonExperienceCatalog>() : null,
                 gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonDropCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonCardRewardCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled ? sp.GetRequiredService<LocalDungeonPaidCardRewardCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPlayerMailPolicy>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalCashAvatarCatalog>() : null,
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalFateCatalog>() : null,
@@ -339,7 +346,8 @@ public static class Program
         executor=new LocalPlayerMailExecutor(services.GetRequiredService<ILocalPlayerMailStore>(),services.GetRequiredService<ILocalPlayerMailPolicy>(),executor);
         executor=new LocalRevivalExecutor(assets,executor);
         if(delegatedCombat)executor=new LocalDungeonSettlementExecutor(services.GetRequiredService<ILocalEntryStore>(),assets,executor,
-            cardRewards:null,paidCardRewards:null,
+            cardRewards:services.GetRequiredService<ILocalDungeonCardRewardCatalog>(),
+            paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
             services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),
             completionRewards:services.GetRequiredService<ILocalDungeonCompletionRewardCatalog>());
@@ -364,6 +372,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     ILocalDungeonCatalog? dungeons=null,LocalSkillCatalog? skills=null,LocalProgressionCatalog? progression=null,
     LocalQuestCatalog? quests=null,LocalCommerceCatalog? commerce=null,LocalPvfItemTemplates? items=null,RuntimeLogging? runtimeLog=null,
     LocalDungeonExperienceCatalog? dungeonExperience=null,LocalDungeonDropCatalog? dungeonDrops=null,
+    LocalDungeonCardRewardCatalog? cardRewards=null,LocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
     LocalPlayerMailPolicy? mailPolicy=null,LocalCashAvatarCatalog? cashAvatars=null,
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
     LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
@@ -403,10 +412,6 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int fateExchangeCount=fateExchange?.Prepare(fate?.Definition)??0;
             int fateRewardBoxCount=fateRewardBoxes?.Prepare(fateExchange?.Definition)??0;
             dungeonExperience?.Prepare();
-            // Old server-owned reward formulas are intentionally not prepared
-            // by the formal listener.  Their PVF parsers remain available to
-            // isolated tests, while production waits for a verified native
-            // settlement source instead of validating or applying constants.
             if(dungeonDrops is not null)
             {
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)
@@ -414,6 +419,12 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
                 log.LogInformation("LocalDungeonDropsReady Policy={Policy} Candidates={Candidates} Unsupported={Unsupported} IndependentRecords={IndependentRecords} IndependentSupported={IndependentSupported} PvfRewardDungeons={PvfRewardDungeons} PvfRewardGroups={PvfRewardGroups} IndependentCardEntries={IndependentCardEntries} Hash={Hash} DropParameters=PVFServerParameter WeightModel=sum-positive-pvf-weights;without-replacement ClientUI=NOT_OBSERVED",
                     LocalDungeonDropCatalog.Policy,pool,dungeonDrops.UnsupportedCount,dungeonDrops.IndependentDropRecordCount,dungeonDrops.IndependentDropSupportedRecordCount,dungeonDrops.PvfRewardDungeonCount,dungeonDrops.PvfRewardGroupCount,dungeonDrops.IndependentCardEntryCount,dungeonDrops.Hash);
+                if(cardRewards is not null)
+                    log.LogInformation("LocalFreeCardRewardsReady Levels={Levels} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
+                        cardRewards.Prepare(),LocalDungeonCardRewardCatalog.Policy,cardRewards.Hash);
+                if(paidCardRewards is not null)
+                    log.LogInformation("LocalPaidCardRewardsReady Candidates={Candidates} Unsupported={Unsupported} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
+                        paidCardRewards.Prepare(preparedDungeons.PreparedDefinitions()),paidCardRewards.PoolCount,LocalDungeonPaidCardRewardCatalog.Policy,paidCardRewards.Hash);
             }
             byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
             int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
