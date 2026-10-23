@@ -12,6 +12,31 @@ public static class LocalAssetsModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler());
+    }
+    private sealed class SortHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalInventorySortPackets.Read(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalInventorySortCommand(dto.Category,dto.Order),token);
+            var outcome=result.Outcome as LocalAssetsOutcome??throw new ProtocolException("Inventory sort omitted its result");
+            await context.RecordResultAsync("LocalInventorySort"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {dto.List,dto.Category,dto.Order,outcome.Reason,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Inventory sort owner is retired");
+            if(outcome.Result==LocalAssetsStatus.Sorted&&outcome.Assets is {} assets)
+            {
+                var bag=BagPacket(assets);var ack=LocalInventorySortPackets.Accepted();
+                // Native ACK20 releases pending and refreshes the UI; make the committed bag visible first.
+                await Notice(context,packet.Sequence,13,bag,token);
+                await Reply(ack);
+            }
+            else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
+                await Reply(LocalInventorySortPackets.Rejected());
+            else throw new ProtocolException("Unexpected inventory sort outcome");
+            return new("LocalInventorySort"+outcome.Result,outcome.Reason);
+            ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);
+        }
     }
     private sealed class ProjectionHandler(IFrameHandler entry) : IFrameHandler
     {

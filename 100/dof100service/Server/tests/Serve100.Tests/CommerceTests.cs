@@ -20,7 +20,7 @@ internal static partial class CommerceTests
         foreach(var test in DisassemblyMaterialTests.Cases())yield return test;
         foreach(var test in CashGiftCatalogTests.Cases())yield return test;
         yield return("Commerce independent100 request and native153 ACK vectors",()=>Run(Wire));
-        yield return("Item use20 independent protobuf rejection and malformed envelope bounds",()=>Run(ItemUseWire));
+        yield return("Inventory sort20 independent protobuf success rejection and malformed envelope bounds",()=>Run(InventorySortWire));
         yield return("Commerce closed PVF NPC/shop/job/price and recovery restrictions",()=>Run(Catalog));
         yield return("Commerce equipment monetary value excludes skill container values",()=>Run(EquipmentValue));
         yield return("Commerce zero-price disposal keeps purchase prices and forbidden sale closed",()=>Run(ZeroSaleValue));
@@ -58,15 +58,16 @@ internal static partial class CommerceTests
             skill.Replace("[/all skill item container]\n",""),"[/all skill item container]\n", "[all skill item container]\n"+skill})
             Check.Throws<InvalidDataException>(()=>FixtureCatalog(equipment:true,equipmentSuffix:suffix).PreheatItem(20));
     }
-    private static void ItemUseWire()
+    private static void InventorySortWire()
     {
-        Check.Equal(new LocalItemUseRequest(0,1,0),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("06000000100018012000")));
-        Check.Equal(new LocalItemUseRequest(0,300,255),LocalItemUsePackets.ReadOrdinary(Convert.FromHexString("08000000100018AC0220FF01")));
-        Check.Bytes(Convert.FromHexString("0000000400000008001000"),LocalItemUsePackets.OrdinaryRejected());
+        Check.Equal(new LocalInventorySortRequest(0,1,0),LocalInventorySortPackets.Read(Convert.FromHexString("06000000100018012000")));
+        Check.Equal(new LocalInventorySortRequest(0,300,255),LocalInventorySortPackets.Read(Convert.FromHexString("08000000100018AC0220FF01")));
+        Check.Bytes(Convert.FromHexString("010400000008001000"),LocalInventorySortPackets.Accepted());
+        Check.Bytes(Convert.FromHexString("0000000400000008001000"),LocalInventorySortPackets.Rejected());
         foreach(string hex in new[]{"","0600000010001801","05000000100018012000","0700000010001801200000",
             "06000000100118012000","06000000100018011800","06000000100018012080",
             "0A000000100018FFFFFFFF102000","0B0000001000188080808080002000"})
-            Check.Throws<ProtocolException>(()=>LocalItemUsePackets.ReadOrdinary(Convert.FromHexString(hex)));
+            Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Read(Convert.FromHexString(hex)));
     }
     private static void Wire()
     {

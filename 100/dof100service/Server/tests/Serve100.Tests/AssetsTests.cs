@@ -14,12 +14,13 @@ using Serve100.Protocol;
 namespace Serve100.Tests;
 
 /// <summary>Independent synthetic rows, isolated SQLite and real TCP. No client UI or actual PVF is loaded.</summary>
-internal static class AssetsTests
+internal static partial class AssetsTests
 {
     private const uint Template=0x11223344,Quality=0x01234567;
     private static readonly Guid Instance=Guid.Parse("11223344-5566-7788-99aa-bbccddeeff00");
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Inventory sort slot compaction preserves locks shortcuts full identities and unrelated categories",InventorySortRules);
         yield return("Assets independent move28 success11 failure9 and inventory119 unknown-byte projections",Wire);
         yield return("Assets weapon swap conserves instances and rejects stale templates ineligible wear and full bag",Rules);
         yield return("Assets SQLite prepared move disposal and SQL failure preserve revision weapon and opaque bytes",Storage);
@@ -211,7 +212,7 @@ internal static class AssetsTests
         string database=Path.Combine(Program.Work,"assets-send-failure.db");await Seed(database);var store=new SqliteStateStore(database);
         await using var owner=new GameSession(8,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new LocalEntryTests.SyntheticTemplates())));
         await Ready(owner);long revision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
-        var handler=LocalAssetsModule.Routes([]).Single().Value;var fault=new IOException("injected asset ACK send failure");
+        var handler=LocalAssetsModule.Routes([]).Single(route=>route.Key.Opcode==19).Value;var fault=new IOException("injected asset ACK send failure");
         var context=new RouteContext(owner,(_,_)=>ValueTask.FromException(fault),(_,_)=>ValueTask.CompletedTask);
         var packet=PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,19,30,Body(Move())),
             TransportKind.Game,PacketDirection.ClientToServer);

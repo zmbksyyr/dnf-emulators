@@ -11,7 +11,7 @@ internal static partial class CommerceIntegrationTests
     {
         yield return("Magic seal real SQLite atomic gold UID rollback immediate replay and cold restoration",MagicSealStorage);
         yield return("Magic seal real TCP393 absolute NOTI14 before ACK malformed rejection replay and reconnect projection",MagicSealTcp);
-        yield return("Item use20 rejection preserves assets then magic seal393 and disassembly26 on same TCP connection",ItemUseThenMagicSealTcp);
+        yield return("Inventory sort20 no-op preserves assets then magic seal393 and disassembly26 on same TCP connection",InventorySortThenMagicSealTcp);
         yield return("Magic seal frozen asset exception rejects unpaid unrelated and repeated mutations",MagicSealGuards);
         yield return("Magic seal provisional policy excludes zero weights and duplicate options within quality bounds",MagicSealSampling);
     }
@@ -162,9 +162,9 @@ internal static partial class CommerceIntegrationTests
             Check.Bytes(core,restoredBag.AsSpan(5+2*119,119).ToArray());Check.Equal(250u,BinaryPrimitives.ReadUInt32LittleEndian(restoredBag.AsSpan(11)));
         }
     }
-    private static async Task ItemUseThenMagicSealTcp()
+    private static async Task InventorySortThenMagicSealTcp()
     {
-        string folder=Path.Combine(Program.Work,"item-use-magic-seal-tcp");Directory.CreateDirectory(folder);
+        string folder=Path.Combine(Program.Work,"inventory-sort-magic-seal-tcp");Directory.CreateDirectory(folder);
         await Seed(Path.Combine(folder,"commerce.db"));
         await using var fixture=await Fixture.Create(folder,commerce:CommerceTests.FixtureCatalog(equipment:true),items:new MagicSealItems());
         using var socket=await fixture.Open();await Enter(socket);
@@ -174,7 +174,8 @@ internal static partial class CommerceIntegrationTests
         foreach(ushort sequence in new ushort[]{681,681,682})
         {
             await Send(socket,20,Convert.FromHexString("06000000100018012000"),sequence);
-            Check.Bytes(Convert.FromHexString("0000000400000008001000"),(await Expected(socket,1,20,sequence)).Body);
+            await Expected(socket,0,13,sequence);
+            Check.Bytes(Convert.FromHexString("010400000008001000"),(await Expected(socket,1,20,sequence)).Body);
             await CashCartBarrier(socket,683);
             Check.Equal(before.Revision,fixture.Account.Selected!.Revision);
             Check.True(LocalItemRules.SameAssets(before,await fixture.Store.ReadAssetsAsync(fixture.Account,default)));
