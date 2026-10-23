@@ -6,7 +6,7 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-// Ordinary gold commerce only. Network context fields are resolved by the
+// Network context fields are resolved by the
 // handler; this owner receives explicit NPC and shop template identities.
 internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
 {
@@ -70,6 +70,9 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
             string key = tag.Groups[1].Value.ToLowerInvariant();
             if(materials && key=="need material")continue;
             if(seriaDpl&&key=="expiration date")continue;
+            // Deletion calendars belong to the full grant template. The matched
+            // Oculus offers already freeze their weekly calendar separately;
+            // rejecting it as a price rule would erase all eight potion offers.
             if (Regex.IsMatch(key, @"purchase|buy|currency|cash|cera|exchange|need material|trade price|coin price|price type|price unit|limit count|sell limit|one a day|usable period|expiration date"))
                 throw new InvalidDataException("Special-currency or limited item purchase is not supported");
         }
@@ -79,39 +82,96 @@ internal sealed class LocalPvfNpcShopCatalog(CommerceResourceTexts resources)
     {
         // Closed grammar: hidden exchange, limits and event conditions cannot
         // disappear merely because their item IDs are also plain integers.
-        string[] allowed = ["npc", "type", "sell info", "use category", "tab", "category entry", "id", "item list", "message"];
+        string[] allowed = ["npc", "type", "sell info", "use category", "tab", "category entry", "id", "item list", "message",
+            "show inventory item on itemshop","show account common inventory item on itemshop","hide tab list"];
         foreach (Match tag in Tags(script))
             if (!allowed.Contains(tag.Groups[1].Value, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("Shop contains unsupported pricing, currency, limit or activation rules");
         string type = CommerceResourceTexts.Section(script, "type").Trim();
         if (type is not ("`[weapon shop]`" or "`[equipment shop]`" or "`[etc shop]`"))
             throw new InvalidDataException("Shop is not an ordinary gold shop");
-        string sell = CommerceResourceTexts.Block(script, "sell info");
-        if (sell.Length == 0) throw new InvalidDataException("Shop sell list is missing");
-        var result = new HashSet<long>();
-        bool categories = Regex.IsMatch(sell, @"(?im)^\[category entry\]");
-        string use = CommerceResourceTexts.Section(sell, "use category").Trim();
-        if (categories)
+        var sections=Regex.Matches(script,@"(?ims)^\[sell info\]\s*(.*?)^\[/sell info\]");
+        if(sections.Count==0)throw new InvalidDataException("Shop sell list is missing");
+        if(sections.Count!=1)throw new InvalidDataException("Multiple shop sell-info blocks require their complete native filtering contract");
+        var sourceFields=new GiftResourceScript(script).Fields;
+        // Reject broken page boundaries before applying hidden indices. A
+        // malformed item list inside one job entry still grants no products;
+        // it must not close the other complete job pages (actual shop43).
+        string[] containers=["sell info","tab"];
+        var scopes=new Stack<string>();
+        foreach(var field in sourceFields)
         {
-            if (use != "`basic job`") throw new InvalidDataException("Unsupported NPC shop category selector");
-            foreach (Match entry in Regex.Matches(sell, @"(?ims)^\[category entry\]\s*(.*?)^\[/category entry\]"))
+            string name=field.Name.ToLowerInvariant();
+            if(containers.Contains(name))scopes.Push(name);
+            else if(name.StartsWith('/')&&containers.Contains(name[1..])
+                &&(scopes.Count==0||scopes.Pop()!=name[1..]))
+                throw new InvalidDataException("Shop list scopes are unmatched or crossed");
+        }
+        if(scopes.Count!=0)throw new InvalidDataException("Shop list scope is incomplete");
+        if(sourceFields.Count(field=>field.Name.Equals("sell info",StringComparison.OrdinalIgnoreCase))!=sections.Count
+            ||sourceFields.Count(field=>field.Name.Equals("/sell info",StringComparison.OrdinalIgnoreCase))!=sections.Count)
+            throw new InvalidDataException("Shop sell list has unmatched boundaries");
+        var result = new HashSet<long>();
+        // Displayed balances are not payment definitions. Costs come from each
+        // product's complete [need material] / [price] acquisition contract.
+        foreach(string display in new[]{"show inventory item on itemshop","show account common inventory item on itemshop"})
+        {
+            string value=CommerceResourceTexts.Section(script,display).Trim();
+            if(value.Length!=0&&GiftResourceScript.Integers(value).Any(id=>id==0))
+                throw new InvalidDataException("Shop displayed currency list contains an invalid identity");
+        }
+        const string tabs=@"(?ims)^\[tab\]\s*(.*?)^\[/tab\]";
+        var hidden=GiftResourceScript.Integers(CommerceResourceTexts.Section(script,"hide tab list").Trim(),allowEmpty:true).ToHashSet();
+        uint sourceIndex=0;
+        foreach(Match section in sections)
+        {
+            string sell=section.Groups[1].Value;
+            string outsideTabs=Regex.Replace(sell,tabs,"");
+            string inherited=Selector(outsideTabs,"");
+            AddBody(outsideTabs,inherited);
+            foreach(Match tab in Regex.Matches(sell,tabs))
             {
-                string body = entry.Groups[1].Value;
-                if (OneInteger(CommerceResourceTexts.Section(body, "id")) == job) AddLists(body);
+                // 5B3EBF8 assigns the original map-size key; 2FB9404 compares
+                // that zero-based source key before copying/renumbering tabs.
+                if(!hidden.Contains(sourceIndex))AddBody(tab.Groups[1].Value,inherited);
+                sourceIndex++;
             }
         }
-        else
-        {
-            if (use.Length != 0) throw new InvalidDataException("Shop category selector has no category entries");
-            AddLists(sell);
-        }
+        if(hidden.Any(index=>index>=sourceIndex))throw new InvalidDataException("Hidden tab index has no source tab");
         return result;
+
+        string Selector(string body,string inheritedSelector)
+        {
+            var selectors=Regex.Matches(body,@"(?im)^\[use category\][ \t]*\r?\n([^\r\n]*)")
+                .Select(match=>match.Groups[1].Value.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+            if(selectors.Length>1)throw new InvalidDataException("Shop contains conflicting category selectors");
+            string selected=selectors.FirstOrDefault()??inheritedSelector;
+            if(selected is not ("" or "`basic job`"))throw new InvalidDataException("Unsupported NPC shop category selector");
+            return selected;
+        }
+
+        void AddBody(string body,string inheritedSelector)
+        {
+            const string categories=@"(?ims)^\[category entry\]\s*(.*?)^\[/category entry\]";
+            string flat=Regex.Replace(body,categories,"");
+            string selector=Selector(flat,inheritedSelector);
+            var entries=Regex.Matches(body,categories);
+            if(entries.Count!=0&&selector!="`basic job`")throw new InvalidDataException("NPC shop categories have no supported selector");
+            foreach(Match entry in entries)
+                if(OneInteger(CommerceResourceTexts.Section(entry.Groups[1].Value,"id"))==job)AddLists(entry.Groups[1].Value);
+            // Basic-job shops can also have unconditioned products, either in
+            // flat tabs or next to categorized entries. Never union other jobs.
+            AddLists(flat);
+        }
 
         void AddLists(string body)
         {
             foreach (Match list in Regex.Matches(body, @"(?ims)^\[item list\]\s*(.*?)^\[/item list\]"))
                 foreach (string token in list.Groups[1].Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
                 {
+                    // Native 2FB8BA1/2FB9D60 skip -1; -2 advances only the
+                    // display group. Neither marker names a purchasable item.
+                    if(token is "-1" or "-2")continue;
                     if (!long.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out long id) || id is <= 0 or > uint.MaxValue)
                         throw new InvalidDataException("Shop item list is not a plain template-ID whitelist");
                     result.Add(id);

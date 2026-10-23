@@ -21,7 +21,8 @@ public sealed record LocalFateExchangeState(long Total,ImmutableArray<LocalFateE
 public sealed record LocalFateExchangeInput(LocalFateExchangeOffer Offer,LocalFateExchangeShop Shop,
     LocalNpcBuyCommand Request,string PeriodKey,long PlannedAt,string ResourceHash);
 public sealed record LocalFateExchangeGrant(LocalItemTemplate Template,uint Count,uint Cost,LocalItemTemplate Material);
-public sealed record LocalFateExchangeCount(uint Product,int Purchased);
+public sealed record LocalFateExchangeCount(uint Product,int Purchased)
+{public byte Group {get;init;}=2;}
 public sealed record LocalFateExchangeQueryCommand(uint Npc) : SessionCommand;
 public enum LocalFateExchangeQueryStatus { Projected,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus Result,LocalAccountSnapshot Account,

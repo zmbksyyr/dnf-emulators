@@ -112,6 +112,8 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
+        if(Regex.IsMatch(definition,@"(?im)^\[stack in account common item inventory\][ \t]*$"))
+            throw new InvalidDataException("Account-common item requires its complete container acquisition template");
         if(id==10162711)return LocalQuestRewardItems.AlicesSpice(equipment,definition,hash);
         if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0

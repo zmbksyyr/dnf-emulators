@@ -9,7 +9,7 @@ public sealed class LocalFateExchangeExecutor(ILocalAssetsStore store,ILocalFate
     private readonly TimeProvider _clock=time??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is LocalFateExchangeQueryCommand {Npc:2})return await inner.ExecuteAsync(command,context,token);
+        if(command is LocalFateExchangeQueryCommand {Npc:not (400001285 or 400001286)})return await inner.ExecuteAsync(command,context,token);
         bool query=command is LocalFateExchangeQueryCommand;
         if(!query && command is not LocalNpcBuyCommand {Npc:400001285 or 400001286})
             return await inner.ExecuteAsync(command,context,token);

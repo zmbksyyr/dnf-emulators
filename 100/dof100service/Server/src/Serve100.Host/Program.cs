@@ -528,6 +528,11 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
             int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
             int commerceCount=commerce!.Prepare();
+            items!.RegisterGiftTemplates(commerce.NpcPurchaseTemplates);
+            log.LogInformation("LocalNpcPurchasesReady Templates={Templates} UnsupportedProducts={Unsupported} ClientUI=NOT_OBSERVED",
+                commerce.NpcPurchaseTemplates.Length,commerce.ProductGaps.Length);
+            foreach(var gap in commerce.ProductGaps)
+                log.LogDebug("LocalNpcProductGap Npc={Npc} Shop={Shop} Item={Item} Path={Path} Reason={Reason}",gap.Npc,gap.Shop,gap.Item,gap.Path,gap.Reason);
             characterRenames?.Prepare();
             if(characterRenames is not null)items!.RegisterGiftTemplates(characterRenames.Templates);
             disguises?.Prepare();

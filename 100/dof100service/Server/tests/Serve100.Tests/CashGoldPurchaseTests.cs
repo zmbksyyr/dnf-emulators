@@ -37,7 +37,7 @@ internal static class CashGoldPurchaseTests
         yield return("Gold and CERA cart real TCP ordered ACK64 wallet53 complete bag13 replay and cold reconnect",CommerceIntegrationTests.CashGoldTcp);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual Gold material105871 enters main commerce preparation while thirteen group boxes and immediate contracts stay unavailable",Actual);}
+    {yield return("Actual Gold material105871 enters main commerce preparation while group boxes stay closed and premium services keep their dedicated owner",Actual);}
     private static Task Resources()
     {
         var catalog=Catalog();var offer=catalog.ResolveCash(Character,Sku);
@@ -128,7 +128,12 @@ internal static class CashGoldPurchaseTests
         Check.True(items.Get(offer.TemplateId) is {} prepared&&LocalItemRules.SameBoxSourceTemplate(source,prepared));
         Check.True(source.ResourceExpiration is null);Check.Equal(0u,source.RelativeLifetimeSeconds);Check.True(catalog.FindGiftBox(offer.TemplateId) is null);
         for(uint sku=105723;sku<=105735;sku++)Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,sku));
-        foreach(uint sku in new uint[]{105770,105771,105772,103061})Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,sku));
+        foreach(uint sku in new uint[]{105770,105771,103061})
+        {
+            var premium=catalog.ResolveCash(Character,sku);LocalPremiumRules.RequireOffer(premium);
+            Check.True(!catalog.TemplateIds.Contains(premium.TemplateId));
+        }
+        Check.Throws<InvalidDataException>(()=>catalog.ResolveCash(Character,105772));
         return Task.CompletedTask;
     }
 }

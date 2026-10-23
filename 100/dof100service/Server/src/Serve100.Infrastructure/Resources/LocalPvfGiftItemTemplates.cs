@@ -40,7 +40,7 @@ public static class LocalPvfGiftItemTemplates
         try
         {
             var existing=LocalPvfItemTemplates.Parse(id,equipment,definition,hash,tokens);
-            if(!calendar)
+            if(!calendar&&!script.Fields.Any(f=>f.Name=="stack in account common item inventory"))
             {
                 if(!equipment&&LocalPvfPotionCatalog.IsOculusStat(id))
                     throw new InvalidDataException("Native Oculus stat potion requires its complete calendar contract");
@@ -127,12 +127,14 @@ public static class LocalPvfGiftItemTemplates
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|4|6)$");
+            // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
+            bool ordinaryMaterial=stackableType=="`[material]` 2";
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")

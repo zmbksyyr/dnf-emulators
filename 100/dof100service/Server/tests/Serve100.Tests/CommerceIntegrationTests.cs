@@ -324,7 +324,7 @@ internal static partial class CommerceIntegrationTests
             if(craft is not null)routes=routes.Concat(LocalEquipmentCraftModule.Routes());
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
             routes=LocalFateBoxModule.Routes(routes);
-            if(commerce?.SeriaExchange is not null)routes=routes.Concat(LocalFateExchangeModule.Routes());
+            if(commerce is not null)routes=routes.Concat(LocalFateExchangeModule.Routes());
             if(cashPolicies)routes=LocalCommerceModule.WithCatalog(routes,commerce??CommerceTests.FixtureCatalog());
             if(acquisitionProjection)routes=LocalInventoryAcquisitionModule.Routes(routes);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,

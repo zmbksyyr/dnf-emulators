@@ -48,6 +48,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
     public string Status=>Result.ToString();
     public bool RefreshSkillStyles {get;init;}
     public bool RefreshPets { get; init; }
+    public bool RefreshCommonInventory {get;init;}
     public bool RefreshPersonalCargo { get; init; }
     public bool CargoStageGiftApplied { get; init; }
     public bool RefreshAccountCargo { get; init; }
@@ -71,17 +72,18 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
-        if(command is LocalFateExchangeQueryCommand {Npc:2})
+        if(command is LocalFateExchangeQueryCommand query)
         {
             var current=context.Snapshot.Get<LocalAccountSnapshot>()??LocalAccountSnapshot.Empty(context.SessionId);
             if(!LocalEntryRules.Owns(current,context.SessionId))return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));
             try
             {
-                if(catalog.SeriaExchange is null||!LocalAssetsRules.CanMove(current,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>())
-                    ||current.Selected is not {Town:38,Area:1})throw new InvalidDataException("Seria count query requires the current merchant");
-                catalog.RequireSale(current.Selected,2,15);
-                var assets=await store.ReadAssetsAsync(current,token);
-                return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,SeriaCounts(assets,clock?.Invoke()??DateTimeOffset.UtcNow)));
+                var queryRun=context.Snapshot.Get<LocalDungeonState>();
+                bool queryTown=LocalAssetsRules.CanMove(current,queryRun,context.Snapshot.Get<LocalTownRecovery>());
+                if(!queryTown&&LocalDungeonCommerceRules.CurrentRoom(current,queryRun,context.Snapshot.Get<LocalTownRecovery>()) is null)
+                    throw new InvalidDataException("NPC count query requires a qualified merchant scene");
+                var assets=await store.ReadAssetsAsync(current,token);LocalAssetsRules.Validate(assets,current);
+                return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.Projected,current,LocalNpcPurchaseExecutor.Counts(catalog,current.Selected!,assets,query.Npc,clock?.Invoke()??DateTimeOffset.UtcNow,queryTown?null:queryRun)));
             }
             catch(LocalEntryLeaseException){return new("LocalCommerce",new LocalFateExchangeQueryOutcome(LocalFateExchangeQueryStatus.LeaseLost,current,[]));}
             catch(Exception error) when(error is InvalidDataException or LocalEntryPersistenceException)
@@ -250,13 +252,15 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     status=LocalCommerceStatus.PackageOpened;break;
                 case LocalMailReadCommand:
                     LocalMailboxRules.Validate(character.Gameplay.Mailbox);return new("LocalCommerce",new LocalCommerceOutcome(LocalCommerceStatus.MailRead,account,before));
-                case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria:
+                case LocalNpcBuyCommand {Npc:2,Shop:15,Template:LocalSeriaExchangeRules.Product} seria when catalog.SeriaExchange is not null:
                     if(dungeonRoom is not null||!town)throw new InvalidDataException("Seria exchange requires a ready town");
                     seriaPurchase=new(seria,seriaTime);
                     next=LocalSeriaExchangeRules.Plan(account,before,seriaPurchase,catalog);status=LocalCommerceStatus.Bought;break;
                 case LocalNpcBuyCommand buy:
                     var offer=dungeonRoom is null?catalog.ResolveNpc(character,buy.Npc,buy.Shop,buy.Template)
                         :catalog.ResolveDungeonNpc(character,run!.Definition!,dungeonRoom,buy.Npc,buy.Shop,buy.Template);
+                    if(offer.Purchase is not null)
+                        return await new LocalNpcPurchaseExecutor(store,catalog,clock).ExecuteAsync(account,before,buy,context,token,dungeonRoom is null?null:run);
                     uint count=offer.Equipment?buy.Count<=1?1u:throw new InvalidDataException("Equipment purchase requires one instance"):buy.Count;
                     if(count is <1 or >ushort.MaxValue)throw new InvalidDataException("NPC purchase amount outside native range");
                     long debit=checked((long)offer.UnitPrice*count);if(debit>before.Gold)throw new InvalidDataException("Insufficient gold");
@@ -404,7 +408,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 ?await store.PrepareEquipmentRepairAsync(account,before,next,repairCatalog,token)
                 :await store.PrepareGameplayChangeAsync(account,before,nextCharacter,next,token);
             try{return new("LocalCommerce",Prepared:new Prepared(write,account,before,nextCharacter,next,status,claims,mailId,
-                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits,seriaPurchase,clock));}catch{write.Dispose();throw;}
+                commerce is LocalSystemMailCommand?null:request,scene,refreshPets,openedBoxTemplate,giftAttachments,giftDebits,seriaPurchase,clock,catalog));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalCommerceStatus.LeaseLost);}
         catch(LocalEntryPersistenceException ex){return Failure(LocalCommerceStatus.PersistenceFailure,ex.Phase);}
@@ -446,7 +450,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         public CommandEffect Success {get;}
         public Prepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot beforeAccount,LocalAssetsSnapshot before,LocalCharacter plannedCharacter,
             LocalAssetsSnapshot planned,LocalCommerceStatus status,ImmutableArray<(long Mail,long Claim)> claims,long mailId,string? request,string scene,bool refreshPets,
-            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock)
+            uint openedBoxTemplate,ImmutableDictionary<uint,byte> giftAttachments,ImmutableArray<LocalAssetDebit> giftDebits,LocalSeriaExchangeProof? seria,Func<DateTimeOffset>? clock,ILocalCommerceCatalog catalog)
         {
             _seria=seria;_clock=clock;
             _write=write;var account=write.ProposedAccount;var assets=write.ProposedAssets;
@@ -458,7 +462,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
-                    ExchangeCounts=seria is null?[]:SeriaCounts(assets,seria.PurchasedAt),
+                    ExchangeCounts=seria is null?[]:LocalNpcPurchaseExecutor.Counts(catalog,account.Selected!,assets,2,seria.PurchasedAt),
                     RefreshPets=refreshPets,RefreshPersonalCargo=assets.PersonalCargoCapacity!=before.PersonalCargoCapacity,
                     RefreshAccountCargo=assets.AccountCargoCapacity!=before.AccountCargoCapacity,
                     RefreshAvatarCapacity=account.Selected!.Gameplay.SpecialAssets.AvatarExpansion!=beforeAccount.Selected!.Gameplay.SpecialAssets.AvatarExpansion,

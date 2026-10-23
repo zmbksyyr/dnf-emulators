@@ -43,7 +43,7 @@ public static class LocalCommerceModule
                     CharacterCashPurchasePolicies=catalog.CharacterCashPurchasePolicies},token);
             if(reportUnknown && context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} assets)
             {
-                uint[] unknown=assets.CashPurchases.Keys.Where(id=>id!=LocalSeriaExchangeRules.Counter&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
+                uint[] unknown=assets.CashPurchases.Keys.Where(id=>!LocalNpcPurchaseRules.IsCounter(id)&&!limits.ContainsKey(id)&&!catalog.AccountPurchaseCodes.Contains(id)).Order().ToArray();
                 if(unknown.Length!=0)await context.RecordResultAsync("LocalCashPurchaseLimitsUnrecognized",
                     System.Text.Json.JsonSerializer.Serialize(new{Restrictions=unknown,Policy="History retained; unsupported products unavailable; snapshot contains qualified limits"}));
             }
@@ -135,14 +135,15 @@ public static class LocalCommerceModule
                     foreach(var extra in outcome.Grants.Skip(1))
                     {
                         var added=LocalItemRules.All(assets).Single(r=>r.InstanceId==extra.InstanceId);
-                        await Notice(14,new PacketWriter().U8(0).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
+                        await Notice(14,new PacketWriter().U8(added.Location).U16(1).Raw(LocalAssetsPackets.ItemRow(View(added))).Bytes());
                     }
                     if(!outcome.ExchangeCounts.IsDefaultOrEmpty)
                     {
                         await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,707,packet.Sequence,
                             LocalFateExchangeModule.CountsBody(outcome.ExchangeCounts)),token);
-                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
                     }
+                    if(outcome.RefreshCommonInventory||!outcome.ExchangeCounts.IsDefaultOrEmpty)
+                        await Notice(13,LocalAssetsModule.CommonInventoryPacket(assets));
                     await Bag();break;
                 case LocalCashBuyCommand cash:
                     for(int i=0;i<cash.Commodities.Length;i++)

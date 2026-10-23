@@ -3,6 +3,7 @@ namespace Serve100.Game;
 public sealed record LocalNpcMaterialCost(uint TemplateId,uint Count);
 public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment)
 {
+    public LocalNpcPurchaseDefinition? Purchase {get;init;}
     public System.Collections.Immutable.ImmutableArray<LocalNpcMaterialCost> Materials { get; init; }=[];
 }
 public sealed record LocalCashBonus(uint TemplateId,uint Count);
@@ -34,6 +35,10 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 public interface ILocalCommerceCatalog
 {
     LocalSeriaExchangeOffer? SeriaExchange=>null;
+    System.Collections.Immutable.ImmutableArray<LocalNpcOffer> DungeonPurchaseOffers(LocalCharacter character,LocalDungeonDefinition dungeon,LocalDungeonRoom room,uint npc)
+        =>throw new InvalidDataException("Dungeon purchase query is unavailable");
+    System.Collections.Immutable.ImmutableArray<LocalNpcOffer> NpcPurchaseOffers(LocalCharacter character,uint npc)
+        =>throw new InvalidDataException("NPC purchase query is unavailable");
     LocalDungeonRepairSource? DungeonRepairSource=>null;
     LocalAccountCargoDefinition? AccountCargo=>null;
     // Original row buy codes use N68 membership, independently of N851 period counters.
