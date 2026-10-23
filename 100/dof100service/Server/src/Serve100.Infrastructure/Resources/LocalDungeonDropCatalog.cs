@@ -19,7 +19,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v2;itemdropinfo-monseter-independent-channels;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail";
+    public const string Policy="PVFMonsterDrops/v3;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -43,9 +43,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             decimal value=basis*difficulty*party*monster;
             if(value<=0)return 0;
-            // The native predicate clamps the PVF 0..10000 value and converts
-            // it to an exact 2^32 threshold before consuming its RNG word.
-            return checked((ulong)decimal.Floor(Math.Min(10_000m,value)/10_000m*4_294_967_296m));
+            // [drop prob] and the matching serverparameter rows are native
+            // 0..10000 values. Keep that denominator through the predicate;
+            // converting it to a synthetic 2^32 threshold changes the native
+            // rounding boundary for fractional difficulty/party multipliers.
+            return checked((ulong)decimal.Floor(Math.Min(10_000m,value)));
         }
         internal ulong GoldChance(uint basis,decimal difficulty)
             =>Scale(basis,difficulty,1,1);
@@ -470,7 +472,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             int party=Math.Clamp((int)run.PartyMemberCount,1,4)-1;
             int monsterKind=Math.Clamp((int)monster.Type,0,3);
             var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
-            if(random.Next(1UL<<32)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty]))
+            if(random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty]))
             {
                 decimal multiplier=native.MonsterBonus[monsterKind]*native.DifficultyBonus[difficulty]*native.PartyBonus[party];
                 decimal lower=gold.Amount*(100-gold.Variance)/100m*multiplier;
@@ -483,7 +485,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind]);
-                if(random.Next(1UL<<32)>=chance)continue;
+                if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // The native server does not choose a random rarity profile:
                 // generic channel 1 uses profile 0, channel 2 profile 1 and
