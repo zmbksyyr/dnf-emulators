@@ -9,7 +9,8 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
     // Zero retains the original one-item receipt grammar. Explicit counts are
-    // limited to qualified PVF final-Boss and Oculus ground policies.
+    // validated against the item template so PVF-native stack quantities are
+    // preserved without a server-owned quantity range.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint StackCount {get;init;}
     // A PVF [dungeon cash item] row is a stackable Boss ground reward. Keep
@@ -65,11 +66,6 @@ public static class LocalDungeonDropRules
                 ||reward.StackCount==0||reward.Template is not {Kind:LocalItemKind.Stackable} pvfTemplate
                 ||!LocalItemRules.ValidTemplate(pvfTemplate)||reward.StackCount>pvfTemplate.StackLimit)
                 throw new InvalidDataException("PVF dungeon reward has an invalid stack or template");
-            return;
-        }
-        if(reward.Template?.TemplateId==LocalOculusBossDropRules.TimeGuideStone)
-        {
-            if(!LocalOculusBossDropRules.IsReward(reward))throw new InvalidDataException("Oculus ground material count or template is unsupported");
             return;
         }
         if(reward.StackCount!=0)

@@ -412,20 +412,6 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)
                     throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
                 int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
-                if(dungeonDrops.PvfCompletionDungeonCount>0)
-                    log.LogInformation("LocalDungeonPvFRewardsReady Dungeons={Dungeons} Policy={Policy} WeightModel={WeightModel} FinalBossOnly=true ClientUI=NOT_OBSERVED",
-                        dungeonDrops.PvfCompletionDungeonCount,
-                        LocalDungeonPvFRewardCatalog.Policy,"sum-positive-pvf-weights;without-replacement");
-                if(dungeonDrops.FarmingBossTemplateCount>0)
-                    log.LogInformation("LocalFarmingBossDropsReady Templates={Count} Policy={Policy} IndependentDenominator=1000000 ClientUI=NOT_OBSERVED",
-                        dungeonDrops.FarmingBossTemplateCount,LocalFarmingBossDropCatalog.Policy);
-                if(dungeonDrops.AreaMonsterCardGroupCount>0)
-                    log.LogInformation("LocalAreaMonsterCardGroupingReady Groups={Groups} Items={Items} Policy={Policy} ClientUI=NOT_OBSERVED",
-                        dungeonDrops.AreaMonsterCardGroupCount,dungeonDrops.AreaMonsterCardItemCount,LocalAreaMonsterCardGroupingCatalog.Policy);
-                if(dungeonDrops.IndependentCardEntryCount>0)
-                    log.LogInformation("LocalIndependentCardDropsReady Entries={Count} AreaReferences={AreaReferences} Policy={Policy} Denominator=1000000 OrdinaryTestProbability={OrdinaryTestProbability} ClientUI=NOT_OBSERVED",
-                        dungeonDrops.IndependentCardEntryCount,dungeonDrops.IndependentCardAreaReferenceCount,LocalIndependentCardDropCatalog.Policy,
-                        dungeonDrops.ForceOrdinaryCardProbability?1000000:2000);
                 log.LogInformation("LocalDungeonDropsReady Policy={Policy} Candidates={Candidates} Unsupported={Unsupported} Hash={Hash} DropParameters=PVFServerParameter WeightModel=sum-positive-pvf-weights;without-replacement ClientUI=NOT_OBSERVED",
                     LocalDungeonDropCatalog.Policy,pool,dungeonDrops.UnsupportedCount,dungeonDrops.Hash);
             }

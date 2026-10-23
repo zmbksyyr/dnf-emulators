@@ -175,6 +175,9 @@ internal static class DungeonDropResourceTests
         {
             Check.Equal(1U,stack.StackCount);LocalDungeonDropRules.ValidateReward(stack);
         }
+        // A native stack is bounded by its PVF template, not by the former
+        // Oculus-only 1..5/23..28 quantity check.
+        LocalDungeonDropRules.ValidateReward(stacks[0] with {StackCount=29});
         return Task.CompletedTask;
     }
     private static Task NativeMultipliers()

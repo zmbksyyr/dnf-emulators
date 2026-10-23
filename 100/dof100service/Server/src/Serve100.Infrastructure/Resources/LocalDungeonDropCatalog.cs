@@ -77,7 +77,6 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int AreaMonsterCardItemCount=>Current.AreaMonsterCards?.ItemCount??0;
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
-    public bool ForceOrdinaryCardProbability=>Current.IndependentCards?.ForceOrdinaryProbability??false;
     public int PvfCompletionDungeonCount=>Current.PvfRewards?.CompletionDungeonCount??0;
     public int PvfCompletionGroupCount=>Current.PvfRewards?.GroupCount??0;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
