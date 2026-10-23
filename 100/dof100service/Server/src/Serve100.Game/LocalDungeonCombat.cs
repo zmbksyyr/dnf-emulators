@@ -325,11 +325,16 @@ public static partial class LocalDungeonCombatRules
                 (result.DropRuleHash.Length!=64 || !result.DropRuleHash.All(Uri.IsHexDigit))
                 || !result.Drops.IsEmpty && result.DropRuleHash.Length!=64)
                 throw new InvalidDataException("Committed ground rewards lack complete rule provenance");
-            var ordinary=LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,receipt);
+            // Native PVF rewards are qualified by the frozen death receipt and
+            // the generic ground-row checks below.  Historical receipts that
+            // explicitly carry the retired Oculus marker still need their
+            // legacy projection stripped before the generic dungeon restriction
+            // check; a native receipt never enters that custom validator.
+            var ordinary=result.OculusBossPolicy is null?result:
+                LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,receipt);
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
                 ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
-            LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");

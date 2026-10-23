@@ -85,10 +85,15 @@ public static class LocalDungeonDropRules
             return;
         }
         var template=reward.Template;
-        if(template.Kind==LocalItemKind.Stackable&&template.TemplateId is 3051 or 3052)
+        // A zero stack field is the native one-item grammar.  The old local
+        // validator special-cased two awakening-material IDs here, which
+        // rejected every other PVF stackable using the same wire shape.
+        if(template.Kind==LocalItemKind.Stackable)
         {
-            if(!LocalAwakeningMaterialDropRules.IsSealReward(reward))
-                throw new InvalidDataException("Awakening seal ground row must contain one ordinary material");
+            if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
+                ||!LocalItemRules.ValidTemplate(template)||template.CashPackage||template.CashPackageReward
+                ||template.PvfGiftItem||template.FateCollection||template.AccountCommonInventory)
+                throw new InvalidDataException("Stackable ground item has an invalid native shape");
             return;
         }
         if(reward.Gold!=0 || !LocalItemRules.ValidTemplate(template)||!LocalMythologyRules.Valid(template,reward.Mythology)
