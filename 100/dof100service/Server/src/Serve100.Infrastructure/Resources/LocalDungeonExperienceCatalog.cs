@@ -17,7 +17,9 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
     private string? _hash;
     private LocalDungeonClearExperienceRate? _clear;
     private LocalDungeonExperienceRates? _rates;
+    private LocalDungeonRankExperienceRate? _rank;
     public LocalDungeonClearExperienceRate ClearExperience {get{lock(_gate)return _clear??throw new InvalidOperationException("Clear experience must be prepared outside the owner");}}
+    public LocalDungeonRankExperienceRate RankExperience {get{lock(_gate)return _rank??throw new InvalidOperationException("Rank experience must be prepared outside the owner");}}
     public string Hash {get{lock(_gate)return _hash??throw new InvalidOperationException("Monster experience must be prepared outside the owner");}}
     public int Prepare()
     {
@@ -28,14 +30,15 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             var levels=Parse(text);
             string parameters=resources.ReadText("etc/(r)serverparameter.etc",1024*1024);
             var clear=ParseClearExperience(parameters);var rates=ParseRates(parameters);
-            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalDungeonExperience/PvfDifficultyStory/v2\n"+text+"\n"+parameters)));
+            var rank=ParseRank(parameters,resources.ReadText("etc/ranksysteminfo.etc",1024*1024));
+            string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalDungeonExperience/PvfNamed3/v3\n"+text+"\n"+parameters)));
             if(_experienceEvent.Multiplier!=1)
             {
                 string source="LocalExperienceEvent/v1\nResourceHash:"+hash+"\nMultiplier:"
                     +_experienceEvent.Multiplier.ToString(CultureInfo.InvariantCulture)+"\n";
                 hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
             }
-            _levels=levels;_hash=hash;_clear=clear;_rates=rates;return levels.Count;
+            _levels=levels;_hash=hash;_clear=clear;_rates=rates;_rank=rank;return levels.Count;
         }
     }
     public static LocalDungeonClearExperienceRate ParseClearExperience(string text)
@@ -66,6 +69,33 @@ public sealed class LocalDungeonExperienceCatalog(PvfResourceProvider resources,
             if(multiplier==0)return 0;
             return _experienceEvent.Apply(Reward(_levels,monsterLevel,playerLevel,type,multiplier));
         }
+    }
+    public uint Reward(LocalDungeonDefinition dungeon,LocalDungeonMonster monster,uint playerLevel)
+        =>Reward(dungeon,monster.Level,playerLevel,LocalDungeonNamedExperienceRules.IsNamed(dungeon,monster)?2U:monster.Type);
+    internal static LocalDungeonRankExperienceRate ParseRank(string parameters,string rankText)
+    {
+        string[] Tokens(string text,string tag)
+        {
+            var matches=Regex.Matches(text,@"(?im)^\s*\["+Regex.Escape(tag)+@"\]\s*([^\[]*)");
+            if(matches.Count!=1)throw new InvalidDataException("Missing or repeated rank resource: "+tag);
+            return matches[0].Groups[1].Value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        }
+        var rates=ImmutableArray.CreateBuilder<decimal>();
+        foreach(string token in Tokens(parameters,"clear rank exp bonusrate"))
+        {
+            if(!decimal.TryParse(token,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value))
+                throw new InvalidDataException("Invalid rank rate");
+            rates.Add(value);
+        }
+        var grades=ImmutableArray.CreateBuilder<byte>();
+        foreach(string token in Tokens(rankText,"rank grade"))
+        {
+            if(!byte.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out byte value))throw new InvalidDataException("Invalid rank grade");
+            grades.Add(value);
+        }
+        var result=new LocalDungeonRankExperienceRate(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            "ClientDelegatedRank/PvfTopFive/v1\n"+parameters+"\n"+rankText))),grades.ToImmutable(),rates.ToImmutable());
+        LocalDungeonClearExperienceRules.ValidateRank(result);return result;
     }
     internal static LocalDungeonExperienceRates ParseRates(string text)
     {

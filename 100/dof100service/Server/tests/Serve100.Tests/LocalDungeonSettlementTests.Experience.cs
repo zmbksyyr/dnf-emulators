@@ -15,6 +15,9 @@ internal static partial class LocalDungeonSettlementTests
     private static IEnumerable<(string,Func<Task>)> ClearExperienceCases()
     {
         yield return("Dungeon EXP difficulty story qualification multiplier ordering and invalid PVF refusal",DifficultyStoryRules);
+        yield return("Named EXP classification rank boundaries and native settlement rows",NamedRankRules);
+        yield return("Named and rank EXP SQLite atomic award rollback frozen replay and lost COMMIT",NamedRankStorage);
+        yield return("Named and rank EXP real TCP display matches committed progression and replay",()=>FreeGoldTcp(false,37,true,true));
         yield return("Clear EXP PVF rates rounding limits restrictions and frozen proof",ClearExperienceRules);
         yield return("Clear EXP SQLite atomic progression rollback cold replay and legacy receipts",ClearExperienceStorage);
         yield return("Clear EXP unknown COMMIT retains one award and permanent receipt",ClearExperienceUnknown);
@@ -72,7 +75,7 @@ internal static partial class LocalDungeonSettlementTests
             // player data, no saved character or client/UI acceptance claim.
             foreach(var monster in definition.Rooms.SelectMany(r=>r.Monsters).Where(m=>m.BlocksRoom&&!m.Dummy&&m.AiScriptIndex is null))
             {
-                uint award=experience.Reward(definition,monster.Level,enteredLevel,monster.Type);
+                uint award=experience.Reward(definition,monster,enteredLevel);
                 kills[monster.Type]+=award;Add(award);
             }
             Add(LocalDungeonClearExperienceRules.Award([..kills],experience.ClearExperience,total));

@@ -5,9 +5,15 @@ namespace Serve100.Game;
 public interface ILocalDungeonClearExperienceCatalog
 {
     LocalDungeonClearExperienceRate ClearExperience { get; }
+    LocalDungeonRankExperienceRate? RankExperience=>null;
 }
 public sealed record LocalDungeonClearExperienceRate(string ResourceHash,decimal Multiplier);
-public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeonClearExperienceRate Rate,ulong Before,ulong After);
+public sealed record LocalDungeonClearExperienceProof(string Policy,LocalDungeonClearExperienceRate Rate,ulong Before,ulong After)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonRankExperienceRate? Rank {get;init;}
+}
+public sealed record LocalDungeonRankExperienceRate(string ResourceHash,ImmutableArray<byte> Grades,ImmutableArray<decimal> Rates);
 
 public static class LocalDungeonClearExperienceRules
 {
@@ -25,17 +31,35 @@ public static class LocalDungeonClearExperienceRules
         uint amount=(uint)Math.Min(uint.MaxValue,decimal.Truncate(sum*rate.Multiplier));
         return (uint)Math.Min(amount,ulong.MaxValue-before);
     }
+    public static void ValidateRank(LocalDungeonRankExperienceRate rate)
+    {
+        if(rate.ResourceHash is not {Length:64}||rate.ResourceHash.Any(c=>!Uri.IsHexDigit(c))
+            ||rate.Grades.IsDefault||rate.Grades.Length!=8||rate.Rates.IsDefault||rate.Rates.Length!=5
+            ||rate.Grades.Any(n=>n>100)||rate.Grades.Zip(rate.Grades.Skip(1)).Any(p=>p.First<=p.Second)
+            ||rate.Rates.Any(n=>n<0||n>1000))throw new InvalidDataException("Invalid rank experience resources");
+    }
+    public static uint RankAward(uint basis,byte score,LocalDungeonRankExperienceRate rate,ulong before)
+    {
+        ValidateRank(rate);if(score>100)throw new InvalidDataException("Rank percentage exceeds100");
+        if(basis>ulong.MaxValue-before)throw new InvalidDataException("Clear basis exceeds remaining experience space");
+        int index=-1;for(int i=0;i<5;i++)if(score>=rate.Grades[i]){index=4-i;break;}
+        if(index<0)return 0;
+        uint award=(uint)Math.Min(uint.MaxValue-basis,decimal.Truncate(basis*rate.Rates[index]));
+        return (uint)Math.Min(award,ulong.MaxValue-before-basis);
+    }
     public static void Validate(LocalDungeonSettlementReceiptResult result,LocalDungeonState run)
     {
         if(result.ClearExperience is not {} proof)
         {
-            if(result.ClearExperienceAward!=0)throw new InvalidDataException("Clear experience lacks a permanent policy proof");
+            if(result.ClearExperienceAward!=0||result.RankExperienceAward!=0)throw new InvalidDataException("Clear experience lacks a permanent policy proof");
             return; // Legacy zero-award receipts stay zero, including on replay.
         }
         if(run.Definition is not {} definition||!Eligible(definition)||result.OculusReward is not null
             ||proof.Policy!=Policy||proof.After<proof.Before
-            ||proof.After-proof.Before!=result.ClearExperienceAward
+            ||proof.After-proof.Before!=(ulong)result.ClearExperienceAward+result.RankExperienceAward
             ||Award(result.MonsterExperienceTotals,proof.Rate,proof.Before)!=result.ClearExperienceAward)
             throw new InvalidDataException("Frozen clear experience conflicts with its source or restrictions");
+        uint rank=proof.Rank is {} rate?RankAward(result.ClearExperienceAward,result.RankPoint,rate,proof.Before):0;
+        if(rank!=result.RankExperienceAward)throw new InvalidDataException("Rank experience differs from its frozen resources and score");
     }
 }

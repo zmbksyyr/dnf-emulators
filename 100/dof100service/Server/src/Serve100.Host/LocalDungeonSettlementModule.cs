@@ -160,7 +160,8 @@ public static class LocalDungeonSettlementModule
                             receipt.OculusReward?.Reward is {} oculusReward
                                 ? oculusReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray()
                                 : receipt.SpecialReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)).ToArray(),
-                            clearExperience:receipt.ClearExperienceAward));
+                            clearExperience:receipt.ClearExperienceAward,rankExperience:receipt.RankExperienceAward,
+                            namedExperience:receipt.NamedExperience?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;

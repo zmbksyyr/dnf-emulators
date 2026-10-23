@@ -430,6 +430,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             {Rooms=rooms.ToImmutable(),ExperienceMultiplier=multiplier,ResourceHash=Convert.ToHexString(hash.GetHashAndReset()),QuestConnections=QuestConnections(selected),
                 Difficulty=Width(Scalar(text,"designate dungeon difficulty",0)),
                 StoryExperience=ParseStoryExperience(text,QuestConnections(selected)),
+                NamedMonsterCodes=ParseNamedMonsters(text,knownMonster),
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
@@ -450,6 +451,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         if(size is <1 or >5||rates.Length<size||rates.Length>size+1||rates.Any(n=>n is <0 or >100000))
             throw new InvalidDataException("Invalid story experience difficulty/rate table");
         return new(rates.Take((int)size).Select(n=>(uint)n).ToImmutableArray());
+    }
+    internal static ImmutableArray<uint>? ParseNamedMonsters(string text,Func<uint,bool> knownMonster)
+    {
+        var ids=LocalGameplayResourceText.Integers(Section(text,"named monster",optional:true));
+        if(ids.Length==0)return null;
+        if(ids.Length>256||ids.Any(n=>n<=0||!knownMonster((uint)n))||ids.Distinct().Count()!=ids.Length)
+            throw new InvalidDataException("Invalid named monster declaration");
+        return ids.Select(n=>(uint)n).Order().ToImmutableArray();
     }
     private static byte Width(long value)=>value is >=0 and <=byte.MaxValue?(byte)value:throw new InvalidDataException("Dungeon value exceeds native U8");
     private static ImmutableArray<LocalDungeonCompanion> MainlineCompanions(string text,int basis,

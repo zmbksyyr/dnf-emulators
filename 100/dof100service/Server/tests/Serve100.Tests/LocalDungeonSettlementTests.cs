@@ -1737,12 +1737,13 @@ internal static partial class LocalDungeonSettlementTests
         }
     }
     private static Task FreeGoldTcp()=>FreeGoldTcp(false);
-    private static async Task FreeGoldTcp(bool automatic,uint gold=37,bool clearExp=false)
+    private static async Task FreeGoldTcp(bool automatic,uint gold=37,bool clearExp=false,bool namedRank=false)
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();var rewards=new CardRewards(gold);
         await using var owner=new GameSession(8,bootstrap);
-        var f=await Seed("free-tcp",owner:owner.Id,token:deadline.Token);
+        var f=await Seed("free-tcp",namedRank?new(0,0,901,[new(50000,1,0),new(12,1,3)]):null,owner:owner.Id,token:deadline.Token);
+        var play=namedRank?RankedPlay():Play();
         var quests=new LocalGameplayRulesTests.QuestCatalog();
         TcpServer? server=null;
         using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
@@ -1756,10 +1757,10 @@ internal static partial class LocalDungeonSettlementTests
             bootstrap.Fixture=f;
             bootstrap.Inner=new LocalDungeonSettlementExecutor(f.Store,f.Store,new LocalRevivalExecutor(f.Store,
                 new LocalDungeonCombatExecutor(f.Store,quests,new LocalGameplayRulesTests.ProgressionCatalog(),new Exp(),
-                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)),gold==0?null:rewards,clearExperience:clearExp?new ClearExpCatalog():null,
+                    new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()),true)),gold==0?null:rewards,clearExperience:namedRank?new RankedExp():clearExp?new ClearExpCatalog():null,
                 progression:new LocalGameplayRulesTests.ProgressionCatalog());
             await owner.SubmitAsync(new SyntheticBootstrapCommand(),deadline.Token);ushort seq=1;
-            foreach(var (actor,experience) in new (ushort,ulong)[]{(402,20),(403,100)})
+            foreach(var (actor,experience) in new (ushort,ulong)[]{(402,namedRank?60UL:20UL),(403,namedRank?140UL:100UL)})
             {
                 await LocalEntryTests.Send(client,39,Death(actor,f.Account.Selected!.Id).CompleteBody.ToArray(),seq);
                 Check.Bytes([(byte)actor,(byte)(actor>>8),0,0,0,0,255,0],(await LocalEntryTests.ReadExpected(client,0,38,seq)).Body);
@@ -1769,11 +1770,12 @@ internal static partial class LocalDungeonSettlementTests
             await LocalEntryTests.Send(client,117,Boss().CompleteBody.ToArray(),seq);
             Check.Bytes([1,1,147,1],(await LocalEntryTests.ReadExpected(client,0,115,seq)).Body);
             Check.Bytes([0],(await LocalEntryTests.ReadExpected(client,0,31,seq)).Body);seq++;
-            await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);
+            await LocalEntryTests.Send(client,46,play.CompleteBody.ToArray(),seq);
             Check.Equal(16,(await LocalEntryTests.ReadExpected(client,0,34,seq)).Body.Length);
             var resultGrowth=await LocalEntryTests.ReadExpected(client,0,37,seq);Check.Equal(91,resultGrowth.Body.Length);
-            Check.Equal(clearExp?200UL:100UL,BinaryPrimitives.ReadUInt64LittleEndian(resultGrowth.Body.AsSpan(1)));
+            Check.Equal(namedRank?308UL:clearExp?200UL:100UL,BinaryPrimitives.ReadUInt64LittleEndian(resultGrowth.Body.AsSpan(1)));
             var expectedClear=GoldRewardVector(20,0,0,80,gold);if(clearExp)expectedClear[0]=100;
+            if(namedRank)expectedClear=NamedRankGoldVector(gold);
             Check.Bytes(expectedClear,(await LocalEntryTests.ReadExpected(client,0,35,seq)).Body);
             await LocalEntryTests.ReadExpected(client,0,36,seq);seq++;
             Check.Equal(0L,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(gold==0?0:1,rewards.Calls.Count);
@@ -1805,7 +1807,7 @@ internal static partial class LocalDungeonSettlementTests
             if(gold!=0)Check.Bytes(wallet,(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
             Check.Equal(claimedRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             Check.Equal((long)gold,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Gold);Check.Equal(gold==0?0:1,rewards.Calls.Count);
-            await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);seq++;
+            await LocalEntryTests.Send(client,46,play.CompleteBody.ToArray(),seq);seq++;
             await LocalEntryTests.Send(client,69,[],seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,69,seq)).Body);seq++;
             Check.Equal(claimedRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             await LocalEntryTests.Send(client,72,[1,2,1],seq);Check.Bytes([1,1,2],(await LocalEntryTests.ReadExpected(client,1,72,seq)).Body);
@@ -1814,7 +1816,7 @@ internal static partial class LocalDungeonSettlementTests
             var saved=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);var assets=await f.Store.ReadAssetsAsync(saved,deadline.Token);
             Check.Equal((long)gold,assets.Gold);Check.Equal(gold==0?0:1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-free-card:",StringComparison.Ordinal)));
             Check.Equal(1,assets.Receipts.Keys.Count(key=>key.StartsWith("dungeon-empty-paid-card:",StringComparison.Ordinal)));
-            Check.Equal(clearExp?200UL:100UL,saved.Selected!.Gameplay.Progression.Experience);
+            Check.Equal(namedRank?308UL:clearExp?200UL:100UL,saved.Selected!.Gameplay.Progression.Experience);
         }
         finally
         {

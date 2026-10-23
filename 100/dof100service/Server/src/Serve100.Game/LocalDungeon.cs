@@ -36,6 +36,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonStoryExperience? StoryExperience {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<uint>? NamedMonsterCodes {get;init;}
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
     public decimal ExperienceMultiplier { get; init; }=1;
     public string ResourceHash { get; init; }="";

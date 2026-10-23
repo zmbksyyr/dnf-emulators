@@ -32,3 +32,5 @@ PVF缓存与加载协调参考Serve100提交fd59e68的Server/Serve100/GameWorld/
 普通副本难度倍率及剧情任务资格、按难度选择经验百分比的语义参考 ServerS4A21 提交 `04e04b43c65c464a9f48833dcaa5d06725342919` 的 `Server/DfoServer/Game/Dungeon/DungeonExperienceCalculator.cs`、`Server/DfoServer/Game/Quests/QuestCompletionExperienceBonusPolicy.cs` 和 `Tool/PvfLib/Models/DungeonFile.cs`，并核对本版只读PVF。原署名 Copyright (c) 2026 rewio，许可仍见 [MIT 许可](Licenses/ServerS4A21-MIT.txt)。
 
 本仓库接入位于 `LocalDungeonCatalog.cs` 和 `LocalDungeonExperienceCatalog.cs`：沿用自身冻结迷宫资格、等级差和死亡事务，仅补齐资源倍率。参考工程并非匹配100客户端的原生服务端依据；其通关经验基数、队伍和其他奖励公式未据此移植。
+
+绿名经验三倍（替代精英倍率）及评分最高五档映射另参考同一提交的`DungeonExperienceCalculator.cs`、`MonsterRewardTable.cs`与`DungeonSettlementHandler.cs`，项目来源为[rewio/ServerS4A21](https://gitgud.io/rewio/ServerS4A21)。本仓库保留自身基础经验取整、等级差、通关基数、事务和重放合同，适配为`LocalDungeonNamedExperienceRules`、`LocalDungeonClearExperienceRules`及资源目录；另外根据匹配100客户端补充编号区间识别及原生绿名明细。评分继续采用客户端委托输入，不把参考算法描述成100官方服务端源码。该语义参考沿用上述MIT许可与署名。
