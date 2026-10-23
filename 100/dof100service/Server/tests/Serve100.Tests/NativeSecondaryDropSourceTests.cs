@@ -1,0 +1,54 @@
+using Serve100.Infrastructure.Resources;
+
+namespace Serve100.Tests;
+
+internal static class NativeSecondaryDropSourceTests
+{
+    private const string Ordinary="""
+        [drop prob count]
+        2
+        [drop prob]
+        `default` 1 15 1000 0 16 200 2000 0 `extra` 1 15 500 0 16 200 800 0
+        [dungeon difficulty drop bonusrate]
+        1 1 1 1 1
+        [/dungeon difficulty drop bonusrate]
+        """;
+    private const string Hell="""
+        [drop prob count]
+        2
+        [dungeon difficulty drop prob]
+        1 44 0 0 0 0 0 45 200 335 875 1000 1400 1000
+        [basis of rarity dicision]
+        2 0 599000 993000 993000 1000000 1000001 1000001 1000002
+        """;
+
+    public static IEnumerable<(string,Func<Task>)> Cases()
+    {
+        yield return ("Secondary drop parser preserves named and hell probability rows",Parse);
+        yield return ("Actual PVF secondary drop sources preserve distinct native grammars",Actual);
+    }
+
+    private static Task Parse()
+    {
+        var ordinary=LocalDungeonSecondaryDropSource.Parse("etc/itemdropinfo_monseter_extra.etc",Ordinary,new string('A',64));
+        Check.Equal("drop prob",ordinary.ProbabilityTag);Check.Equal(2,ordinary.DeclaredCount);
+        Check.Equal(2,ordinary.Profiles.Length);Check.Equal("default",ordinary.Profiles[0].Name);
+        Check.Equal((decimal)1000,ordinary.Profiles[0].Values[2]);
+        var hell=LocalDungeonSecondaryDropSource.Parse("etc/itemdropinfo_monster_hell.etc",Hell,new string('B',64));
+        Check.Equal("dungeon difficulty drop prob",hell.ProbabilityTag);Check.Equal(1,hell.Profiles.Length);
+        Check.Equal((decimal)1400,hell.Profiles[0].Values[^2]);
+        return Task.CompletedTask;
+    }
+
+    private static Task Actual()
+    {
+        using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
+        var source=LocalDungeonSecondaryDropSource.Prepare(resources);
+        Check.Equal(LocalDungeonSecondaryDropSource.Paths.Length,source.Sources.Length);
+        Check.True(source.Sources.Single(row=>row.Path.EndsWith("monseter_extra.etc",StringComparison.Ordinal)).DeclaredCount==7);
+        Check.Equal("dungeon difficulty drop prob",source.Sources.Single(row=>row.Path.EndsWith("monster_hell.etc",StringComparison.Ordinal)).ProbabilityTag);
+        Check.True(source.Sources.All(row=>row.Hash.Length==64));
+        return Task.CompletedTask;
+    }
+}
