@@ -413,7 +413,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                     update.Parameters.AddWithValue("$returnY",character.RoomReturnPoint is {} r4?(object)r4.Y:DBNull.Value);
                     update.Parameters.AddWithValue("$returnDirection",character.RoomReturnPoint is {} r5?(object)r5.Direction:DBNull.Value);
                 }
-                update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(character.Gameplay));
+                update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,character.Id,character.Gameplay,token));
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
                 update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);
                 if(receipts.Utf8 is not null)update.Parameters.AddWithValue("$receipts",receipts.Utf8);

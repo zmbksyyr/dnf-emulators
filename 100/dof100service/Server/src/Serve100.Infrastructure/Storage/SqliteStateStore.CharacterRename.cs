@@ -66,7 +66,7 @@ public sealed partial class SqliteStateStore : ILocalCharacterRenameStore
                 AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch AND phase=$phase AND selected_id IS NULL);
                 """;
             update.Parameters.AddWithValue("$name",changed.Name);update.Parameters.AddWithValue("$key",LocalEntryRules.NameKey(changed.Name));
-            update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(changed.Gameplay));update.Parameters.AddWithValue("$next",changed.Revision);
+            update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,changed.Id,changed.Gameplay,token));update.Parameters.AddWithValue("$next",changed.Revision);
             update.Parameters.AddWithValue("$id",old.Id);update.Parameters.AddWithValue("$revision",old.Revision);update.Parameters.AddWithValue("$old",old.Name);
             LocalExpected(update,current);
             if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();

@@ -18,6 +18,8 @@ prepared write持有实际连接/事务，提供Proposed状态；GameSession在�
 
 业务用例的共同不变量复用一个外层连接/事务，内层Infrastructure操作参与原事务，不另开写连接、不内部提交/回滚；Game不直接持SQLite对象。扣费、资产、进度及一次性资格属于同一业务时共同提交，不在成功回复后补写。只修改本业务字段，保留其他模块的持久化事实。
 
+保存既有角色Gameplay时，[序列化边界](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.GameplayJson.cs)在已完成owner/epoch/revision核对的同一连接与事务内读取当前JSON。当前类型拥有的根字段按新快照整体替换，包括空字典及因null而省略的可选状态；未识别的顶层字段作为不透明JSON保留，支持对象、数组、字符串、布尔、null及大整数，不重新解释其业务含义。不能递归合并旧的已知对象，否则可能恢复已移除的任务条目或旧领取状态。此规则覆盖资产/奖励保存、到达范围推进、宠物退出冻结、更名及玩家邮件收件方保存；建角仍序列化新角色默认值。未知字段不进入第二套会话状态，也没有独立写事务。这里仅保留顶层扩展，已知对象内部继续按各模块既有typed合同保存，不表示任意未知玩法已受支持。
+
 当前LocalEntry连接关闭连接池、开启外键，等待超时为2秒；这不是请求总延迟预算。读快照使用deferred事务，仍核对owner/epoch；`PrepareSaveAsync`会写账号行，当前没有全面的零变化免writer保证。新增纯读/零变化路径不得隐式建行、保存或申请无用writer，资格校验及模块回复保持有效。SQLite单writer、自锁、快照规划复验、发送隔离和测量要求见[并发、事务与响应延迟](../ConcurrencyAndLatency.md)。
 
 ## 永久回执的重复处理成本
