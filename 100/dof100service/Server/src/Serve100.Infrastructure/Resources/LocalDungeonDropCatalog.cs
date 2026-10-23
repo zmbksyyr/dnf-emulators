@@ -154,10 +154,23 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 // Synthetic resource fixtures can predate the independent table.
             }
-            // independent_drop_card.etc is parsed by the isolated audit tools,
-            // but its server sampling function and duplicate-row policy are
-            // not proven. Do not enable the old million-denominator card roll
-            // in production until that native trigger is identified.
+            // The PVF [difficulty dropitem list] selects the final-Boss ground
+            // reward identities for each normal/challenge variant. Attach its
+            // validated secret-shop weighted pools to the formal snapshot;
+            // this remains a ground object and is not written by settlement.
+            try{snapshot=WithPvfRewards(snapshot,LocalDungeonPvFRewardCatalog.Prepare(_resources,_items,frozen));}
+            catch(FileNotFoundException)
+            {
+                // Synthetic resource fixtures can predate the completion pool.
+            }
+            // The monster-specific card table is the only card source enabled
+            // here. The area grouping table remains audit-only so overlapping
+            // area pools cannot double-roll the same death.
+            try{snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items));}
+            catch(FileNotFoundException)
+            {
+                // Synthetic resource fixtures can predate independent cards.
+            }
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -448,14 +461,13 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
-        // The prepared production snapshot is PVF-only.  These catalogs are
-        // retained for offline source audits and synthetic tests, but their
-        // self-defined denominators are never part of a formal listener.
-        if(!Current.NativeOnly)
-        {
-            if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
-            if(Current.FarmingBosses is {} bosses)ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
-        }
+        // The formal listener combines the native monster channels with the
+        // explicitly selected PVF independent-card source. The older farming
+        // Boss compatibility catalog remains audit-only.
+        if(Current.IndependentCards is {} cards)
+            ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
+        if(!Current.NativeOnly&&Current.FarmingBosses is {} bosses)
+            ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         if(Current.IndependentDrops is {} independent)
             ordinary=ordinary.AddRange(independent.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;

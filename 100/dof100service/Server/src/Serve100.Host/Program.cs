@@ -412,8 +412,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(dungeons is not LocalDungeonCatalog preparedDungeons)
                     throw new InvalidOperationException("Ground rewards require the prepared native dungeon definitions");
                 int pool=dungeonDrops.Prepare(preparedDungeons.PreparedDefinitions());
-                log.LogInformation("LocalDungeonDropsReady Policy={Policy} Candidates={Candidates} Unsupported={Unsupported} IndependentRecords={IndependentRecords} IndependentSupported={IndependentSupported} Hash={Hash} DropParameters=PVFServerParameter WeightModel=sum-positive-pvf-weights;without-replacement ClientUI=NOT_OBSERVED",
-                    LocalDungeonDropCatalog.Policy,pool,dungeonDrops.UnsupportedCount,dungeonDrops.IndependentDropRecordCount,dungeonDrops.IndependentDropSupportedRecordCount,dungeonDrops.Hash);
+                log.LogInformation("LocalDungeonDropsReady Policy={Policy} Candidates={Candidates} Unsupported={Unsupported} IndependentRecords={IndependentRecords} IndependentSupported={IndependentSupported} PvfRewardDungeons={PvfRewardDungeons} PvfRewardGroups={PvfRewardGroups} IndependentCardEntries={IndependentCardEntries} Hash={Hash} DropParameters=PVFServerParameter WeightModel=sum-positive-pvf-weights;without-replacement ClientUI=NOT_OBSERVED",
+                    LocalDungeonDropCatalog.Policy,pool,dungeonDrops.UnsupportedCount,dungeonDrops.IndependentDropRecordCount,dungeonDrops.IndependentDropSupportedRecordCount,dungeonDrops.PvfRewardDungeonCount,dungeonDrops.PvfRewardGroupCount,dungeonDrops.IndependentCardEntryCount,dungeonDrops.Hash);
             }
             byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
             int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
