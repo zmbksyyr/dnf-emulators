@@ -45,6 +45,7 @@ public sealed partial class LocalCommerceCatalog : ILocalCommerceCatalog
     public IReadOnlyDictionary<uint,LocalCashPurchasePolicy> CharacterCashPurchasePolicies {get;private set;}=ImmutableDictionary<uint,LocalCashPurchasePolicy>.Empty;
     public ImmutableArray<uint> TemplateIds=>_npc.Values.Concat(_dungeonNpc.Values).SelectMany(o=>o.Materials.Select(m=>m.TemplateId).Append(o.TemplateId)).Concat(_cash.Values.Where(o=>o.TargetBagExpansion==0 && o.TargetPersonalCargoCapacity==0 && o.TargetAccountCargoCapacity==0 && o.TargetAvatarExpansion==0 && o.NameTag is null && !o.RevivalCoins && o.PetTemplate is null && o.Premium is null && o.BattlePass is null && o.SkillStyle is null).Select(o=>o.TemplateId))
         .Concat(_packages.Values.SelectMany(package=>package.Contents.Select(r=>r.Template.TemplateId)))
+        .Concat(SeriaExchange is {} seria?new[]{seria.Product.TemplateId,seria.Material.TemplateId}:Array.Empty<uint>())
         .Concat(GiftTemplateIds)
         .Concat(_cash.Values.SelectMany(offer=>offer.BonusItems.Select(bonus=>bonus.TemplateId)))
         .Concat(_disassembly.Values.SelectMany(r=>r.Additional.Append(r.Cube).Append(r.Expanded).Where(id=>id!=0))).Distinct().ToImmutableArray();

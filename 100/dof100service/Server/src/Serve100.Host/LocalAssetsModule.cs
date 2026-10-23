@@ -132,7 +132,7 @@ public static class LocalAssetsModule
         var packets=new List<(ushort,byte[])>{(13,BagPacket(assets)),(14,WornPacket(assets)),(53,LocalEntryPackets.AccountWallet(assets.Cera))};
         if(character is not null&&assets.Items.Any(row=>row.Location==7))
             packets.Add((13,LocalSpecialAssetsModule.PetBagPacket(character,assets)));
-        if(assets.CashPurchases.Count!=0 || characterLimits?.Count>0 || cashPolicies?.Count>0)
+        if(assets.CashPurchases.Keys.Any(id=>id!=LocalSeriaExchangeRules.Counter) || characterLimits?.Count>0 || cashPolicies?.Count>0)
             packets.Add((851,LocalCommerceModule.CashLimitsPacket(assets,cashLimits,character:character,characterLimits:characterLimits,policies:cashPolicies,characterPolicies:characterPolicies)));
         if(assets.PersonalCargoCapacity>0)packets.Add((13,CargoPacket(assets,2)));
         if(assets.AccountCargoCapacity>0)packets.Add((13,CargoPacket(assets,12)));

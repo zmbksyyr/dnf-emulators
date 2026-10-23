@@ -61,6 +61,9 @@ public interface IPreparedLocalAssetsWrite : IDisposable
 }
 public interface ILocalAssetsStore
 {
+    ValueTask<IPreparedLocalAssetsWrite> PrepareSeriaExchangeAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalSeriaExchangeProof proof,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("Seria exchange requires catalog-revalidated account purchase storage");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarCompoundPlan plan,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated avatar compound transactions");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAbsoluteAvatarCompoundAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAbsoluteAvatarPlan plan,CancellationToken token)

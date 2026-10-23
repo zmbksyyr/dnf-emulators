@@ -6,8 +6,12 @@ public static partial class LocalAssetsRules
 {
     public static void ValidateGameplayPlan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,
         ILocalCommerceCatalog? repairCatalog=null,ILocalEquipmentCraftCatalog? craftCatalog=null,ILocalItemTemplates? craftTemplates=null,
-        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null)
+        LocalCashFreePurchaseProof? freePurchase=null,ILocalCommerceCatalog? freeCatalog=null,ILocalItemTemplates? freeTemplates=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null)
     {
+        if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(account,before,character,next,seriaPurchase,
+            seriaCatalog??throw new InvalidDataException("Seria catalog is absent"));
+        if(before.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)!=next.CashPurchases.GetValueOrDefault(LocalSeriaExchangeRules.Counter)&&seriaPurchase is null)
+            throw new InvalidDataException("Seria quota changes require their exact purchase proof");
         if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
             freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
@@ -55,7 +59,7 @@ public static partial class LocalAssetsRules
         if(before.CashPurchases.Any(p=>!next.CashPurchases.TryGetValue(p.Key,out var current) || current.PeriodStart<p.Value.PeriodStart
                 || current.PeriodStart==p.Value.PeriodStart && current.Count<p.Value.Count)
             || next.CashPurchases.Any(p=>p.Key==0 || p.Value.Count==0 || p.Value.PeriodStart<0)
-            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null)
+            || !LocalItemRules.SameCashPurchases(before,next) && next.Cera>=before.Cera && freePurchase is null && seriaPurchase is null)
             throw new InvalidDataException("Account cash purchase history must advance with the same committed payment");
         foreach(var pair in next.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key)))
             if(pair.Key!=pair.Value.Key || string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length>256 || pair.Value.Input.Length>65536

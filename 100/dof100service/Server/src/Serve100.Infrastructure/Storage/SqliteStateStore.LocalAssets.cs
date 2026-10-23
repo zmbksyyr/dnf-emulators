@@ -136,6 +136,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter nextCharacter,LocalAssetsSnapshot next,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,nextCharacter,next,null,token);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareSeriaExchangeAsync(LocalAccountSnapshot account,LocalAssetsSnapshot before,
+        LocalAssetsSnapshot next,LocalSeriaExchangeProof proof,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>await PrepareGameplayChangeCore(account,before,account.Selected!,next,null,token,seriaPurchase:proof,seriaCatalog:catalog);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareFreeCashPurchaseAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalCashFreePurchaseProof proof,
         ILocalCommerceCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
@@ -196,7 +199,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,LocalTeleportPlan? teleport=null,LocalAvatarAbilityChangePlan? avatarAbility=null,
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalAuraSkinPlan? auraSkin=null,
-        LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null)
+        LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(crystalSelection is not null)LocalCrystalContractRules.ValidatePlan(expected,before,crystalSelection);
@@ -263,7 +266,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(conversion is not null)verifiedCharacter=LocalAvatarConversionRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(avatarDisassembly is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(uniqueAvatar is not null)verifiedAssets=verifiedAssets with {UniqueAvatarGauge=before.UniqueAvatarGauge};
-        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates);
+        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
@@ -322,6 +325,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(current,actual,battlePassMission);
             if(battlePassCombat is not null)_=battlePassCombat.Events(current,actual,next);
             LocalPremiumRules.ValidateNewWear(current,actual,nextCharacter,next);
+            if(seriaPurchase is not null)LocalSeriaExchangeRules.Validate(current,actual,nextCharacter,next,seriaPurchase,seriaCatalog!);
             if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(current,actual,nextCharacter,premium is null?next:next with {Premium=before.Premium},freePurchase,freeCatalog!,freeTemplates!);
             if(progressProof is not null)
             {

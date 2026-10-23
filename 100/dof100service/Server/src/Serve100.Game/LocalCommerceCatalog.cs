@@ -33,6 +33,7 @@ public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,ui
 }
 public interface ILocalCommerceCatalog
 {
+    LocalSeriaExchangeOffer? SeriaExchange=>null;
     LocalDungeonRepairSource? DungeonRepairSource=>null;
     LocalAccountCargoDefinition? AccountCargo=>null;
     // Original row buy codes use N68 membership, independently of N851 period counters.

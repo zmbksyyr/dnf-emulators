@@ -280,7 +280,7 @@ internal static partial class CommerceIntegrationTests
     {var p=await Read(socket);Check.Equal(cls,p.Class);Check.Equal(op,p.Opcode);Check.Equal(sequence,p.Sequence);return p;}
     private static async Task<WirePacket> Until(Socket socket,byte cls,ushort op)
     {for(int i=0;i<40;i++){var p=await Read(socket);if(p.Class==cls && p.Opcode==op)return p;}throw new IOException("Commerce expected projection is absent");}
-    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false)
+    private static async Task<WirePacket> Enter(Socket socket,bool quests=false,byte index=0,bool townMail=false,bool cashLimits=false,bool commonInventory=false)
     {
         await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[index,0],10);await Until(socket,0,1378);
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var bag=await Until(socket,0,13);
@@ -289,6 +289,7 @@ internal static partial class CommerceIntegrationTests
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
         if(cashLimits)AssertCashLimitSnapshot((await Expected(socket,0,851,11)).Body);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
+        if(commonInventory)Check.Equal((byte)45,(await Expected(socket,0,13,11)).Body[0]);
         if(quests)
         {
             await ReadQuestProjection(socket,11,null);
@@ -323,6 +324,7 @@ internal static partial class CommerceIntegrationTests
             if(craft is not null)routes=routes.Concat(LocalEquipmentCraftModule.Routes());
             if(fate is not null)routes=LocalFateModule.Routes(routes,fate);
             routes=LocalFateBoxModule.Routes(routes);
+            if(commerce?.SeriaExchange is not null)routes=routes.Concat(LocalFateExchangeModule.Routes());
             if(cashPolicies)routes=LocalCommerceModule.WithCatalog(routes,commerce??CommerceTests.FixtureCatalog());
             if(acquisitionProjection)routes=LocalInventoryAcquisitionModule.Routes(routes);
             server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(routes,false),sink,NullLogger.Instance,

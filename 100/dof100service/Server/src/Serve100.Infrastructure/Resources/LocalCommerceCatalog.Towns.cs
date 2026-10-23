@@ -48,6 +48,7 @@ public sealed partial class LocalCommerceCatalog
             {
                 if(!uint.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint shop)||shop==0)continue;
                 string? shopPath=_resources.TryResolve("itemshop",shop);
+                if(shopPath is not null)shopPath=SeriaShop(npc,shop,shopPath);
                 string? shopScript=shopPath is null?null:_resources.OptionalText(shopPath);
                 if(shopScript is null){_townGaps.Add(new(npc,shop,shopPath??"","Shop resource is unavailable"));continue;}
                 if(!uint.TryParse(CommerceResourceTexts.Section(shopScript,"NPC").Trim(),out uint owner)||owner==0
@@ -58,6 +59,13 @@ public sealed partial class LocalCommerceCatalog
                 if(!_townShops.TryGetValue((owner,shop),out var placements))_townShops.Add((owner,shop),placements=[]);
                 placements.Add(npc);_merchantNpcs.Add(npc);
                 _repairNpcs.Add(npc);
+                if(npc==2&&shop==15&&shopPath!.Equals("itemshop/(r)equipmentshop7.shp",StringComparison.OrdinalIgnoreCase))
+                {
+                    try{PrepareSeriaExchange(shopScript,supported);}
+                    catch(InvalidDataException ex){_townGaps.Add(new(npc,shop,shopPath,ex.Message));}
+                    // Other regional products keep their existing closed acquisition policy.
+                    shopScript=Regex.Replace(shopScript,@"(?ims)^\[show account common inventory item on itemshop\].*?^\[/show account common inventory item on itemshop\]\s*","");
+                }
                 string? failure=null;
                 for(byte job=0;job<16;job++)
                 {
