@@ -88,14 +88,16 @@ internal static class LocalDungeonPassiveCombat
 {
     public static async ValueTask<CommandEffect> ExecuteAsync(ILocalAssetsStore store,ILocalQuestCatalog quests,
         LocalDungeonDeathCommand report,LocalAccountSnapshot account,LocalAssetsSnapshot? assets,
-        LocalDungeonState run,LocalDungeonRoom room,CancellationToken token,Func<uint,LocalItemTemplate?>? questItems=null)
+        LocalDungeonState run,LocalDungeonRoom room,CancellationToken token,Func<uint,LocalItemTemplate?>? questItems=null,
+        bool enableServerQuestDropRolls=true)
     {
         if(report.ActorKey>=ushort.MaxValue&&(!LocalDungeonCombatRules.SupportedWidePassive(run,room,report.ActorKey)
             ||room.PassiveObjectCodes.Count(code=>code==report.ActorKey)!=1))
             return new("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Rejected,account,assets,run,
                 Reason:"Wide passive object has no supported unique scene source"));
         if(room.PassiveObjectCodes.Count(code=>code==report.ActorKey)>1)
-            return await LocalDungeonPassiveQuestDrops.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
+            return await LocalDungeonPassiveQuestDrops.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
+                enableServerQuestDropRolls);
         ushort actor=report.ActorKey<ushort.MaxValue?(ushort)report.ActorKey:(ushort)0;
         CommandEffect Reject(string reason)=>new("LocalDungeonCombat",new LocalDungeonCombatOutcome(
             LocalDungeonCombatStatus.Rejected,account,assets,run,actor,Reason:reason)
@@ -148,7 +150,9 @@ internal static class LocalDungeonPassiveCombat
         LocalQuestDropPlan questDrop;LocalAssetsSnapshot nextAssets;
         try
         {
-            questDrop=LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,questItems);
+            questDrop=enableServerQuestDropRolls
+                ?LocalQuestDrops.Plan(account,assets,run,key,report.ActorKey,3,quests,questItems)
+                :new([],null);
             bool changed=!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty;
             if(!changed&&questDrop.Receipt is null)return Reject("The passive event cannot advance an active objective");
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,

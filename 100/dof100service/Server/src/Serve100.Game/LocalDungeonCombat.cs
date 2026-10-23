@@ -354,7 +354,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
     TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null,
-    bool legacyOculusRewards=true) : ICommandExecutor
+    bool legacyOculusRewards=true,bool enableServerQuestDropRolls=true) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -385,7 +385,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var room=run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
         if(room.PassiveObjectCodes.Contains(report.ActorKey))
-            return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems);
+            return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
+                enableServerQuestDropRolls);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
         if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
@@ -550,7 +551,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
         LocalQuestDropPlan questDrop;
-        try{questDrop=removal?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
+        try{questDrop=removal||!enableServerQuestDropRolls?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,
+                monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         bool noDrops=removal||run.Definition.DisableDrops||!run.Definition.UsesOrdinaryRewards||monster.AiScriptIndex is not null;
         string dropHash=noDrops?"":drops?.Hash??"";

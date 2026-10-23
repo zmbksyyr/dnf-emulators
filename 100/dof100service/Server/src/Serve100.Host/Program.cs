@@ -305,7 +305,7 @@ public static class Program
             executor=new LocalDungeonCombatExecutor(assets,quests,progression,services.GetRequiredService<ILocalDungeonExperienceCatalog>(),
                 executor,true,services.GetRequiredService<ILocalDungeonDropCatalog>(),services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalItemTemplates>().Get,
                 materialDrops:null,oculus:services.GetRequiredService<ILocalOculusCatalog>(),
-                oculusEquipment:null,legacyOculusRewards:false);
+                oculusEquipment:null,legacyOculusRewards:false,enableServerQuestDropRolls:false);
             executor=new LocalDungeonPickupExecutor(assets,executor);
         }
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>());
