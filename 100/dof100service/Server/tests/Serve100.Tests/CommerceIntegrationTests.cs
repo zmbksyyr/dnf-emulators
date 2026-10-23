@@ -38,6 +38,7 @@ internal static partial class CommerceIntegrationTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Inventory sort real TCP atomic rollback compact projection repeat rejection and reconnect",InventorySortTcp);
         foreach(var test in MagicSealCases())yield return test;
         foreach(var test in GoldExpansionCases())yield return test;
         yield return("Commerce real file SQLite gold/CERA grant rollback and bounded immediate replay",Storage);
