@@ -354,7 +354,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     bool enabled=false,ILocalDungeonDropCatalog? drops=null,ILocalSkillCatalog? skills=null,Func<uint,LocalItemTemplate?>? questItems=null,
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
     TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null,
-    bool legacyOculusRewards=true,bool enableServerQuestDropRolls=true) : ICommandExecutor
+    bool legacyOculusRewards=true,bool enableServerQuestDropRolls=true,bool nativeDropOnly=false) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -386,7 +386,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
         if(room.PassiveObjectCodes.Contains(report.ActorKey))
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
-                enableServerQuestDropRolls);
+                nativeDropOnly?false:enableServerQuestDropRolls);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
         if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
@@ -558,7 +558,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
-        bool materialEligible=!removal&&!report.GmAuthorized&&companion==0&&report.ReportedOwnerKey==character.Id
+        bool materialEligible=!nativeDropOnly&&!removal&&!report.GmAuthorized&&companion==0&&report.ReportedOwnerKey==character.Id
             &&materialDrops is not null&&LocalAwakeningMaterialDropRules.Eligible(run,monster);
         if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared awakening material provenance is unavailable");
@@ -588,7 +588,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         {
             try
             {
-                bossDrop=legacyOculusRewards
+                bossDrop=!nativeDropOnly&&legacyOculusRewards
                     ?LocalOculusBossDropRules.Plan(account,assets,context.Snapshot.Get<LocalChannelState>(),
                         context.Snapshot.Get<LocalOculusState>(),oculus,run,room,actor,monster,
                         questItems??(_=>null),_time.GetUtcNow(),dropHash,rewards.Length,oculusRandom,oculusEquipment)

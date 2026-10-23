@@ -57,6 +57,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         ImmutableArray<uint> Rarity,ImmutableArray<LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported,NativeDropRules? Native)
     {
+        // Formal preparation is native-only.  Compatibility Parse fixtures may
+        // still carry the retired audit catalogs, but a prepared listener must
+        // never append a server-owned probability pool to its PVF result.
+        public bool NativeOnly {get;init;}
         public bool LegacyCompatibility {get;init;}
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
@@ -160,7 +164,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     private static Snapshot WithFarming(Snapshot snapshot,LocalFarmingBossDropCatalog? bosses)=>bosses is null?snapshot:
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
     private static Snapshot WithNative(Snapshot snapshot,NativeDropRules native)=>snapshot with
-        {Native=native,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+native.Hash)))};
+        {Native=native,NativeOnly=true,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+native.Hash)))};
     private static Snapshot WithPvfRewards(Snapshot snapshot,LocalDungeonPvFRewardCatalog rewards)=>snapshot with
         {PvfRewards=rewards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+rewards.Hash)))};
     private static Snapshot WithAreaMonsterCards(Snapshot snapshot,LocalAreaMonsterCardGroupingCatalog cards)=>snapshot with
@@ -430,8 +434,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
-        if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
-        if(Current.FarmingBosses is {} bosses)ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
+        // The prepared production snapshot is PVF-only.  These catalogs are
+        // retained for offline source audits and synthetic tests, but their
+        // self-defined denominators are never part of a formal listener.
+        if(!Current.NativeOnly)
+        {
+            if(Current.IndependentCards is {} cards)ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
+            if(Current.FarmingBosses is {} bosses)ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
+        }
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
