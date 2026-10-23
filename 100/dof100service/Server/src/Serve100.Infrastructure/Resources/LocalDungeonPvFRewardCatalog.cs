@@ -20,7 +20,7 @@ namespace Serve100.Infrastructure.Resources;
 /// </summary>
 public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="LocalDungeonPvFCompletion/v6;difficulty-allow-list;secretshop-cash-rows;native-six-field-pool;weighted-without-replacement;final-boss-only";
+    public const string Policy="LocalDungeonPvFCompletion/v7;difficulty-allow-list;secretshop-dungeon-npc;difficulty-subpools;native-six-field-pool;weighted-without-replacement;final-boss-only";
     private const string ResourcePath="etc/secretshop.etc";
     private const int Budget=1024*1024;
     // The premium-card material and the dedicated clear material are owned by
@@ -32,27 +32,29 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     internal sealed record Row(uint Item,uint Price,uint Quantity,uint Weight);
     internal sealed record NativePool(byte SelectionCount,ImmutableArray<Row> Rows);
     internal sealed record NativeNpcChoice(uint Dungeon,uint Npc,ImmutableArray<uint> Weights);
-    internal sealed record NativeDifficultyPool(uint Dungeon,byte Difficulty,byte SelectionCount,byte Variant,ImmutableArray<Row> Rows);
+    internal sealed record NativeDifficultyPool(uint Npc,uint Dungeon,byte Difficulty,byte SelectionCount,byte Variant,ImmutableArray<Row> Rows);
     internal sealed record NativeSecretShopSnapshot(string Hash,ImmutableArray<NativeNpcChoice> NpcChoices,
         ImmutableDictionary<(uint Npc,uint Dungeon),NativePool> DungeonItems,
         ImmutableDictionary<(uint Npc,uint Dungeon),NativePool> CashItems,
         ImmutableArray<NativeDifficultyPool> DifficultyItems);
     private sealed record Candidate(Row Row,LocalItemTemplate? Template);
     private sealed record PreparedPool(byte SelectionCount,ImmutableArray<Candidate> Candidates,uint TotalWeight);
-    private readonly ImmutableDictionary<RewardKey,PreparedPool> _groups;
+    private sealed record PreparedNpcBranch(uint Npc,uint Weight,PreparedPool? Pool);
+    private sealed record PreparedGroup(ImmutableArray<PreparedNpcBranch> Branches);
+    private readonly ImmutableDictionary<RewardKey,PreparedGroup> _groups;
     private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> _definitions;
 
     public string Hash {get;}
     public int DungeonCount=>_groups.Count;
-    public int GroupCount=>_groups.Values.Sum(pool=>pool.Candidates.Length);
-    public int CompletionDungeonCount=>_groups.Values.Count(pool=>pool.Candidates.Any(IsCompletionCandidate));
-    public int CompletionGroupCount=>_groups.Values.Sum(pool=>pool.Candidates.Count(IsCompletionCandidate));
+    public int GroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.Pool?.Candidates.Length??0));
+    public int CompletionDungeonCount=>_groups.Values.Count(group=>group.Branches.Any(branch=>branch.Pool?.Candidates.Any(IsCompletionCandidate)==true));
+    public int CompletionGroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.Pool?.Candidates.Count(IsCompletionCandidate)??0));
 
     private static bool IsCompletionCandidate(Candidate candidate)
         =>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone;
 
     private LocalDungeonPvFRewardCatalog(string hash,
-        ImmutableDictionary<RewardKey,PreparedPool> groups,
+        ImmutableDictionary<RewardKey,PreparedGroup> groups,
         ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions)
     {_groups=groups;_definitions=definitions;Hash=hash;}
 
@@ -67,9 +69,9 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             .Select(group=>group.First()).ToArray();
         string source=resources.ReadText(ResourcePath,Budget);
         string sourceHash=resources.Probe(ResourcePath).Sha256;
-        var tables=Parse(source);
+        var native=ParseNative(source,prepared.Select(definition=>definition.Id).ToHashSet());
         var needed=new HashSet<uint>();
-        var selected=new Dictionary<RewardKey,NativePool>();
+        var selected=new Dictionary<RewardKey,ImmutableArray<(NativeNpcChoice Choice,NativePool? Pool,int Slot)>>();
         foreach(var definition in prepared)
         {
             // The catalog holds the base PVF row. GetForCharacter later
@@ -81,27 +83,43 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             {
                 var allow=AllowList(definition,variant);
                 if(allow.IsEmpty)continue;
-                // The second header field is the native selection count, not a
-                // difficulty/mode flag. Prefer the two-draw pool used by the
-                // supported farming rows, then fall back to a one-draw pool
-                // when the PVF has no two-draw entry for this dungeon.
-                if(!tables.TryGetValue((definition.Id,2),out var pool)
-                    &&!tables.TryGetValue((definition.Id,1),out pool))continue;
-                var filtered=pool.Rows.Where(row=>allow.Contains(row.Item)
-                    &&row.Weight>0&&row.Quantity>0).ToImmutableArray();
-                if(filtered.IsEmpty)continue;
-                selected[Key(variant)]=pool with {Rows=filtered};
-                foreach(var row in filtered)needed.Add(row.Item);
+                int slot=DifficultySlot(definition,variant);
+                var choices=native.NpcChoices.Where(choice=>choice.Dungeon==definition.Id).ToImmutableArray();
+                if(choices.IsEmpty||slot>=5)continue;
+                var branches=ImmutableArray.CreateBuilder<(NativeNpcChoice Choice,NativePool? Pool,int Slot)>();
+                foreach(var choice in choices)
+                {
+                    NativePool? pool=PoolFor(native,definition.Id,variant,slot,choice.Npc);
+                    if(pool is not null)
+                    {
+                        var filtered=pool.Rows.Where(row=>allow.Contains(row.Item)
+                            &&row.Weight>0&&row.Quantity>0).ToImmutableArray();
+                        pool=filtered.IsEmpty?null:pool with {Rows=filtered};
+                        if(pool is not null)foreach(var row in pool.Rows)needed.Add(row.Item);
+                    }
+                    branches.Add((choice,pool,slot));
+                }
+                if(branches.Any(branch=>branch.Choice.Weights[slot]>0))selected[Key(variant)]=branches.ToImmutable();
             }
         }
         items.Prepare(needed);
-        var groups=ImmutableDictionary.CreateBuilder<RewardKey,PreparedPool>();
+        var groups=ImmutableDictionary.CreateBuilder<RewardKey,PreparedGroup>();
         foreach(var pair in selected)
         {
-            var candidates=pair.Value.Rows.Select(row=>new Candidate(row,items.Get(row.Item))).ToImmutableArray();
-            ulong total=0;foreach(var candidate in candidates)total=checked(total+candidate.Row.Weight);
-            if(candidates.IsEmpty||total==0||total>int.MaxValue)continue;
-            groups[pair.Key]=new(pair.Value.SelectionCount,candidates,checked((uint)total));
+            var branches=ImmutableArray.CreateBuilder<PreparedNpcBranch>();
+            foreach(var (choice,pool,slot) in pair.Value)
+            {
+                PreparedPool? preparedPool=null;
+                if(pool is not null)
+                {
+                    var candidates=pool.Rows.Select(row=>new Candidate(row,items.Get(row.Item))).ToImmutableArray();
+                    ulong total=0;foreach(var candidate in candidates)total=checked(total+candidate.Row.Weight);
+                    if(!candidates.IsEmpty&&total>0&&total<=int.MaxValue)
+                        preparedPool=new(pool.SelectionCount,candidates,checked((uint)total));
+                }
+                branches.Add(new(choice.Npc,choice.Weights[slot],preparedPool));
+            }
+            if(branches.Any(branch=>branch.Weight>0))groups[pair.Key]=new(branches.ToImmutable());
         }
         var frozen=prepared.Where(definition=>groups.Keys.Any(key=>key.Dungeon==definition.Id&&key.Maze==definition.MazeIndex))
             .ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex));
@@ -112,9 +130,15 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         {
             identity.Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze)
                 .Append('|').Append(pair.Key.Difficulty).Append('|').Append(pair.Key.ChallengeStage).Append('\n');
-            identity.Append("draws=").Append(pair.Value.SelectionCount).Append('|');
-            foreach(var candidate in pair.Value.Candidates)
-                identity.Append(candidate.Row.Item).Append(',').Append(candidate.Row.Price).Append(',').Append(candidate.Row.Quantity).Append(',').Append(candidate.Row.Weight).Append(';');
+            foreach(var branch in pair.Value.Branches)
+            {
+                identity.Append("npc=").Append(branch.Npc).Append("@").Append(branch.Weight).Append('|');
+                if(branch.Pool is null){identity.Append("none\n");continue;}
+                identity.Append("draws=").Append(branch.Pool.SelectionCount).Append('|');
+                foreach(var candidate in branch.Pool.Candidates)
+                    identity.Append(candidate.Row.Item).Append(',').Append(candidate.Row.Price).Append(',').Append(candidate.Row.Quantity).Append(',').Append(candidate.Row.Weight).Append(';');
+                identity.Append('\n');
+            }
             identity.Append('\n');
         }
         // Freeze the complete PVF-selected source rows as well. Unsupported
@@ -126,8 +150,14 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         {
             identity.Append("source|").Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze)
                 .Append('|').Append(pair.Key.Difficulty).Append('|').Append(pair.Key.ChallengeStage).Append('|');
-            identity.Append("draws=").Append(pair.Value.SelectionCount).Append('|');
-            foreach(var row in pair.Value.Rows)identity.Append(row.Item).Append(',').Append(row.Price).Append(',').Append(row.Quantity).Append(',').Append(row.Weight).Append(';');
+            foreach(var (choice,pool,slot) in pair.Value)
+            {
+                identity.Append("npc=").Append(choice.Npc).Append("@").Append(slot).Append('|').Append(string.Join(',',choice.Weights)).Append('|');
+                if(pool is null){identity.Append("none\n");continue;}
+                identity.Append("draws=").Append(pool.SelectionCount).Append('|');
+                foreach(var row in pool.Rows)identity.Append(row.Item).Append(',').Append(row.Price).Append(',').Append(row.Quantity).Append(',').Append(row.Weight).Append(';');
+                identity.Append('\n');
+            }
             identity.Append('\n');
         }
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen);
@@ -169,6 +199,58 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             ?ImmutableHashSet<uint>.Empty:prepared.DifficultyDropItems[slot].ToImmutableHashSet();
     }
 
+    private static int DifficultySlot(LocalDungeonDefinition prepared,LocalDungeonDefinition variant)
+    {
+        if(prepared.ChallengeStages.IsEmpty)return Math.Clamp((int)variant.Difficulty,0,4);
+        var enabled=prepared.DifficultyDropItems.Select((items,index)=>(items,index))
+            .Where(row=>!row.items.IsEmpty).Select(row=>row.index).ToArray();
+        int stage=Array.IndexOf(prepared.ChallengeStages.ToArray(),variant.ChallengeStage);
+        return stage<0||stage>=enabled.Length?5:enabled[stage];
+    }
+
+    private static NativePool? PoolFor(NativeSecretShopSnapshot native,uint dungeon,
+        LocalDungeonDefinition variant,int difficultySlot,uint npc)
+    {
+        NativePool? pool=null;
+        // [dungeon item difficulty] is the native override for the challenge
+        // reward branch. Its difficulty field is one-based while the dungeon
+        // definition's enabled PVF slot is zero-based. Some 100 PVFs contain a
+        // single override shared by both challenge stages, so a unique row is
+        // retained when no exact one-based slot exists.
+        if(!variant.ChallengeStages.IsEmpty)
+        {
+            var rows=native.DifficultyItems.Where(row=>row.Dungeon==dungeon&&row.Npc==npc).ToArray();
+            if(rows.Length!=0)
+            {
+                var exact=rows.Where(row=>row.Difficulty==difficultySlot+1
+                    ||row.Variant==variant.ChallengeStage).ToArray();
+                var chosen=exact.Length!=0?exact:rows.Length==1?rows:[];
+                if(chosen.Length!=0)
+                {
+                    byte draws=chosen[0].SelectionCount;
+                    if(chosen.Any(row=>row.SelectionCount!=draws))
+                        throw new InvalidDataException("PVF dungeon difficulty pools disagree on draw count");
+                    pool=new(draws,chosen.SelectMany(row=>row.Rows).ToImmutableArray());
+                }
+            }
+        }
+        if(pool is null&&native.CashItems.TryGetValue((npc,dungeon),out var cash))pool=cash;
+        return pool;
+    }
+
+    private static PreparedPool? SelectPool(PreparedGroup group,Func<uint,uint> next)
+    {
+        ulong total=0;foreach(var branch in group.Branches)total=checked(total+branch.Weight);
+        if(total==0||total>uint.MaxValue)return null;
+        uint draw=next(checked((uint)total));
+        foreach(var branch in group.Branches)
+        {
+            if(draw<branch.Weight)return branch.Pool;
+            draw-=branch.Weight;
+        }
+        throw new InvalidDataException("PVF dungeon NPC weights are inconsistent");
+    }
+
     internal static Dictionary<(uint Dungeon,byte SelectionCount),NativePool> Parse(string source)
     {
         if(source.Length>Budget)throw new InvalidDataException("PVF dungeon completion source exceeds the preparation budget");
@@ -207,27 +289,34 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     /// first stage is <c>[dungeon npc]</c>: each dungeon row has five weights
     /// whose columns are the PVF difficulty indices and whose column total is
     /// 10000. The selected NPC then owns its dungeon, cash, or difficulty pool.
-    /// This snapshot is intentionally audit-only until the wire trigger and
-    /// draw count are matched to a native settlement capture.
+    /// The same snapshot is used by preparation and retained by the resource
+    /// tests so the server cannot silently fall back to a merged cash pool.
     /// </summary>
-    internal static NativeSecretShopSnapshot ParseNative(string source)
+    internal static NativeSecretShopSnapshot ParseNative(string source,IReadOnlySet<uint>? requiredDungeons=null)
     {
         if(source.Length>Budget)throw new InvalidDataException("PVF secret-shop source exceeds the preparation budget");
         var npcSection=LocalGameplayResourceText.Section(source,"dungeon npc");
         var numbers=LocalGameplayResourceText.Integers(npcSection).ToArray();
         if(numbers.Length<1||numbers[0]<0)throw new InvalidDataException("PVF dungeon NPC table is truncated");
-        var choices=ImmutableArray.CreateBuilder<NativeNpcChoice>();int at=1;
-        // The table begins with one global NPC row containing only NPC plus
-        // five weights. All following rows are dungeon,NPC,five weights.
-        if(at+5<numbers.Length&&numbers[at]==1000)at+=6;
-        while(at<numbers.Length)
+        var choices=ImmutableArray.CreateBuilder<NativeNpcChoice>();
+        // The current 100 PVF keeps a short legacy/default prefix before the
+        // dungeon rows. Do not infer its width from the first NPC: scan only
+        // complete seven-field rows and accept the dungeon identities required
+        // by the prepared catalog. This also accepts older PVFs whose prefix
+        // is absent and preserves the native repeated rows.
+        for(int at=1;at+6<numbers.Length;at++)
         {
-            if(at+6>=numbers.Length)throw new InvalidDataException("PVF dungeon NPC row is truncated");
-            uint dungeon=checked((uint)numbers[at++]);uint npc=checked((uint)numbers[at++]);
-            var weights=numbers[at..(at+5)].Select(value=>checked((uint)value)).ToImmutableArray();at+=5;
-            if(dungeon==0||npc==0||weights.Any(value=>value>10_000))throw new InvalidDataException("PVF dungeon NPC row is invalid");
+            if(numbers[at]<=0||numbers[at+1]<=0||numbers[(at+2)..(at+7)].Any(value=>value<0||value>10_000))continue;
+            uint dungeon=checked((uint)numbers[at]);
+            if(requiredDungeons is not null&&!requiredDungeons.Contains(dungeon))continue;
+            if(requiredDungeons is null&&dungeon<100_000_000)continue;
+            uint npc=checked((uint)numbers[at+1]);
+            var weights=numbers[(at+2)..(at+7)].Select(value=>checked((uint)value)).ToImmutableArray();
             choices.Add(new(dungeon,npc,weights));
+            at+=6;
         }
+        if(choices.Count==0&&requiredDungeons is not null&&requiredDungeons.Count!=0)
+            throw new InvalidDataException("PVF dungeon NPC table has no prepared dungeon rows");
         var item=ImmutableDictionary.CreateBuilder<(uint,uint),NativePool>();
         var cash=ImmutableDictionary.CreateBuilder<(uint,uint),NativePool>();
         var difficulties=ImmutableArray.CreateBuilder<NativeDifficultyPool>();
@@ -255,7 +344,7 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             {
                 var values=LocalGameplayResourceText.Integers(block).ToArray();
                 if(values.Length<4||(values.Length-4)%6!=0)throw new InvalidDataException("PVF dungeon difficulty row is malformed");
-                difficulties.Add(new(checked((uint)values[0]),CheckedByte(values[1],"dungeon difficulty"),
+                difficulties.Add(new(npc,checked((uint)values[0]),CheckedByte(values[1],"dungeon difficulty"),
                     CheckedByte(values[2],"dungeon difficulty draw count"),CheckedByte(values[3],"dungeon difficulty variant"),Rows(values,4)));
             }
         }
@@ -284,7 +373,10 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
                 :old with {Rows=old.Rows.AddRange(current.Rows)};
         static IEnumerable<string> ItemBlocks(string text)
         {
-            foreach(Match match in Regex.Matches(text,@"(?ims)^\[dungeon\]\s*(.*?)^\[/dungeon item\]",RegexOptions.CultureInvariant))
+            // Older synthetic PVF fixtures used [/dungeon item], while the
+            // 100 resource uses the native [/dungeon] close tag. Both carry
+            // the same six-field item pool and must remain readable.
+            foreach(Match match in Regex.Matches(text,@"(?ims)^\[dungeon\]\s*(.*?)^\[/dungeon(?: item)?\]",RegexOptions.CultureInvariant))
                 yield return match.Groups[1].Value;
         }
     }
@@ -301,14 +393,16 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         if(run.Definition is not {} definition||run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready
             ||!run.DungeonCleared||run.Death is not null||definition.DisableClearReward
             ||!definition.UsesOrdinaryRewards||definition.Difficulty>=5
-            ||!_groups.TryGetValue(Key(definition),out var pool)
+            ||!_groups.TryGetValue(Key(definition),out var group)
             ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
             ||!prepared.MatchesPreparedVariant(definition))return null;
         _=rewardWeight; // The PVF clear row is independent of the daily card entitlement.
+        var draw=new CompletionDraw(run,definition,Hash);
+        var pool=SelectPool(group,draw.Next);
+        if(pool is null)return null;
         var guide=pool.Candidates.Where(candidate=>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone)
             .ToImmutableArray();
         if(guide.IsEmpty)return null;
-        var draw=new CompletionDraw(run,definition,Hash);
         var remaining=pool.Candidates.ToList();
         var items=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
         for(int pick=0;pick<pool.SelectionCount&&remaining.Count>0;pick++)
@@ -365,7 +459,7 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         Func<uint,uint>? random=null)
     {
         if(run.Definition is not {} definition||run.RunId==Guid.Empty||definition.Difficulty>=5
-            ||!_groups.TryGetValue(Key(definition),out var groups)
+            ||!_groups.TryGetValue(Key(definition),out var group)
             ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
             ||!prepared.MatchesPreparedVariant(definition))return [];
         var room=run.Room??definition.Start;int index=actor-LocalDungeonNavigation.ActorBase(run);
@@ -378,6 +472,8 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             uint value=random is null?(uint)stable.Next(upper):random(upper);
             return value<upper?value:throw new InvalidDataException("PVF dungeon completion draw exceeds its bound");
         }
+        var groups=SelectPool(group,Next);
+        if(groups is null)return [];
         var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
         var remaining=groups.Candidates.ToList();
         for(int pick=0;pick<groups.SelectionCount&&remaining.Count>0;pick++)

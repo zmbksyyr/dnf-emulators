@@ -97,6 +97,7 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal((uint)100100001,graph.DungeonItems[(1002U,100000176U)].Rows.Single(row=>row.Item>100000000).Item);
         Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
         Check.Equal(1,graph.DifficultyItems.Length);
+        Check.Equal((uint)1002,graph.DifficultyItems[0].Npc);
         Check.Equal((byte)2,graph.DifficultyItems[0].SelectionCount);
         Check.Equal((byte)1,graph.DifficultyItems[0].Variant);
         return Task.CompletedTask;
@@ -118,8 +119,12 @@ internal static partial class MainlineDungeonResourceTests
         }
         Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Variant==1&&row.Rows.Any(item=>item.Item==10312874)));
         Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Rows.Any(item=>item.Item==10313659)));
+        Check.True(graph.DifficultyItems.Any(row=>row.Npc==1002&&row.Dungeon==100000214));
+        Check.True(graph.DifficultyItems.Any(row=>row.Npc==1004&&row.Dungeon==100000214));
         Check.True(graph.DungeonItems.ContainsKey((1002U,100000176U)));
         Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
+        Check.True(graph.NpcChoices.Any(row=>row.Dungeon==100000214&&row.Npc==1002&&row.Weights[0]==100));
+        Check.True(graph.NpcChoices.Any(row=>row.Dungeon==100000214&&row.Npc==1004&&row.Weights[4]==104));
         return Task.CompletedTask;
     }
     private static Task MapNames()
