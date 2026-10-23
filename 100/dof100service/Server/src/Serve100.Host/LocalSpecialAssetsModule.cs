@@ -20,8 +20,10 @@ public static class LocalSpecialAssetsModule
         if(ordinary.Count==0)ordinary.AddRange(c.Worn.Select(LocalAssetsModule.EquipmentView));
         if(ordinary.All(r=>r.Slot!=12) && basic.Weapon is {} weapon)ordinary.Add(new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119]));
         var worn=state.Items.Where(r=>r.Location==3 && r.Template.Kind!=LocalSpecialItemKind.Pet).Select(EquipmentView);
-        var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Template.Kind==LocalSpecialItemKind.Pet);
+        var pet=state.Items.SingleOrDefault(r=>r.Location==3 && r.Slot==26 && r.Template.Kind==LocalSpecialItemKind.Pet);
+        var skin=state.Items.SingleOrDefault(r=>r.Location==3 && r.Slot==33 && r.Template.Kind==LocalSpecialItemKind.Pet);
         return basic with {Worn=ordinary.Concat(worn).OrderBy(r=>r.Slot).ToArray(),Pet=pet is null?null:CreatureView(pet,true),
+            PetSkin=skin is null?null:CreatureView(skin),
             Skills=LocalSkillStyles.Page(c.Gameplay,0).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
             SecondSkills=c.Gameplay.SkillStyles is null?null:LocalSkillStyles.Page(c.Gameplay,1).Skills.Select(s=>new LocalActorSkillView(s.Slot,s.Id,s.Level)).ToArray(),
             SkillStyle=LocalSkillStyles.NativeIndex(c.Gameplay),
@@ -71,7 +73,8 @@ public static class LocalSpecialAssetsModule
             (13,PetBagPacket(c,assets)),
             (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay)).ToArray())),
             (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),
-            (14,LocalSpecialAssetsPackets.PetWorn(rows.SingleOrDefault(r=>r.Location==3 && r.Pet is not null) is {} pet?ItemView(pet):null)),
+            (14,LocalSpecialAssetsPackets.PetWorn(rows.SingleOrDefault(r=>r.Location==3 && r.Slot==26 && r.Pet is not null) is {} pet?ItemView(pet):null,
+                rows.SingleOrDefault(r=>r.Location==3 && r.Slot==33 && r.Pet is not null) is {} skin?ItemView(skin):null,c.Gameplay.PetSkinUnlocked)),
             (14,LocalSpecialAssetsPackets.AvatarWorn(rows.Where(r=>r.Location==3 && r.Avatar is not null).Select(ItemView).ToArray()))];
     }
     private sealed class ProjectionHandler(IFrameHandler inner) : IFrameHandler
@@ -106,7 +109,8 @@ public static class LocalSpecialAssetsModule
                 throw new ProtocolException("Special move omitted its committed complete projection");
             var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets);
             var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))};
-            if(move.SourceList==7 || move.DestinationList==7){notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
+            if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
+            {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
             if(move.SourceList==1 || move.DestinationList==1){notices.Add(special[0]);notices.Add(special[5]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
             await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveAccepted(move.SourceList,move.SourceSlot,move.Count,move.DestinationList,move.DestinationSlot)),token);
             foreach(var body in notices)await Notice(context,packet.Sequence,body.Opcode,body.Body,token);return new("LocalSpecialAssets"+result.Result);

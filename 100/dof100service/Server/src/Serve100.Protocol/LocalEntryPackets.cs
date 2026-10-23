@@ -43,6 +43,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
 {
     public IReadOnlyList<LocalEquipmentView> Worn { get; init; } = [];
     public LocalCreatureView? Pet { get; init; }
+    public LocalCreatureView? PetSkin { get; init; }
     public LocalNameTagView? NameTag { get; init; }
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
@@ -241,6 +242,7 @@ public static class LocalEntryPackets
             throw new ProtocolException("Invalid complete worn projection");
         foreach(var row in character.Worn)LocalEquipmentPackets.Validate(row);
         if(character.Pet is {} pet)_=LocalSpecialAssetsPackets.Creatures([pet]);
+        if(character.PetSkin is {} skin)_=LocalSpecialAssetsPackets.Creatures(character.Pet is {} equipped?[equipped,skin]:[skin]);
         if(character.Skills is null || character.Skills.Count>255 || character.Skills.Any(s=>s.Id==0 || s.Level==0)
             || character.Skills.Select(s=>s.Id).Distinct().Count()!=character.Skills.Count || character.Skills.Select(s=>s.Slot).Distinct().Count()!=character.Skills.Count)
             throw new ProtocolException("Invalid actual learned actor skill set");
@@ -385,7 +387,7 @@ public static class LocalEntryPackets
         writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0)
             .U32(uint.MaxValue).U32(uint.MaxValue).U8(0).U32(0).U8(0);
         // Pinned100 3749D90 consumes the optional town pet template, bounded name and actual alive flag.
-        var pet=character.Pet;writer.U32(pet is {TownDisplay:true}?pet.TemplateId:0)
+        var pet=character.Pet;writer.U32(pet is {TownDisplay:true}?(character.PetSkin is {RemainingSeconds:not 0} skin?skin.TemplateId:pet.TemplateId):0)
             .Block(pet is {TownDisplay:true}?CharacterEncoding.GetBytes(pet.Name):[]).U8(pet is null?(byte)0:(byte)1)
             .U8(0).U8(0).U32(0).U32(0).U32(0).U32(1)
             .Raw(new byte[8])
@@ -404,7 +406,7 @@ public static class LocalEntryPackets
     {
         Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
-        EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null);
+        EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null,full?character.PetSkin:null);
         // Binding retains the existing actor; full creates the saved weapon.
         // Native0374B1C0 is the slot30 NameTag endpoint, not a pet template/serial pair.
         writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle);
@@ -418,7 +420,7 @@ public static class LocalEntryPackets
     {
         Validate(character);var writer=new PacketWriter(8192).U8(3).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[8])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
-        EquipmentRows(writer,Equipment(character),character.Pet);
+        EquipmentRows(writer,Equipment(character),character.Pet,character.PetSkin);
         return writer.U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle).Raw(new byte[2]).U8(character.Pet?.Level??0)
             .Raw(new byte[12]).Raw(new byte[5]).U32(0).U16(0).U32(0).U32(0).U8(0)
             .U8(0).U32(0).U8(0).U8(0).Bytes();
@@ -426,11 +428,12 @@ public static class LocalEntryPackets
     private static IReadOnlyList<LocalEquipmentView> Equipment(LocalCharacterView character)=>character.Worn.Count!=0
         ?character.Worn.OrderBy(row=>row.Slot).ToArray():character.Weapon is {} weapon
             ?[new(12,weapon.TemplateId,weapon.QualitySeed,weapon.Durability,new byte[119])]:[];
-    private static void EquipmentRows(PacketWriter writer,IReadOnlyList<LocalEquipmentView> worn,LocalCreatureView? pet=null)
+    private static void EquipmentRows(PacketWriter writer,IReadOnlyList<LocalEquipmentView> worn,LocalCreatureView? pet=null,LocalCreatureView? skin=null)
     {
-        writer.U8(checked((byte)(worn.Count+(pet is null?0:1))));
+        writer.U8(checked((byte)(worn.Count+(pet is null?0:1)+(skin is null?0:1))));
         foreach(var row in worn)writer.Raw(LocalEquipmentPackets.ActorRow(row));
         if(pet is not null)writer.Raw(LocalEquipmentPackets.ActorCreature(pet));
+        if(skin is not null)writer.Raw(LocalEquipmentPackets.ActorCreature(skin,33));
         writer.U32(0);
     }
     public static byte[] Position(LocalCharacterView character)

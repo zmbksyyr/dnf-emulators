@@ -4,18 +4,56 @@ namespace Serve100.Host;
 
 public static class LocalAuraSkinModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action prepare)
-    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,857),new Handler(prepare));}
-    private sealed class Handler(Action prepare):IFrameHandler
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(Action prepare,Action<uint>? preparePet=null)
+    {yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,857),new Handler(prepare,preparePet));}
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> PetUseRoutes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,Action<uint> prepare)
+    {
+        foreach(var route in routes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:507}
+                ?new(route.Key,new PetUseHandler(route.Value,prepare)):route;
+    }
+    private static void PreparePetSource(RouteContext context,ushort slot,Action<uint> prepare)
+    {
+        var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>()??throw new InvalidDataException("Pet skin owner has no inventory");
+        var source=LocalItemRules.All(assets).SingleOrDefault(row=>row.Location==0&&row.Slot==slot)
+            ??throw new InvalidDataException("Pet skin unlock ticket is absent");
+        prepare(source.Template.TemplateId);
+    }
+    private sealed class PetUseHandler(IFrameHandler inner,Action<uint> prepare):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalQuestTicketPackets.Read(packet.Body);
+            if(dto.Action!=230)return await inner.HandleAsync(packet,context,token);
+            if(dto.List!=0||dto.Reserved!=0||dto.Argument0!=0||dto.Argument1!=0)
+            {
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(dto)),token);
+                return new("LocalPetSkinRejected","Pet skin use requires its native zero arguments and ordinary source list");
+            }
+            await LocalRevivalModule.ProjectionGate.WaitAsync(token);
+            try{return await UseAsync(packet,context,token,()=>PreparePetSource(context,dto.Slot,prepare),(dto.Slot,33),dto);}
+            finally{LocalRevivalModule.ProjectionGate.Release();}
+        }
+    }
+    private sealed class Handler(Action prepare,Action<uint>? preparePet):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var request=LocalAuraSkinPackets.Read(packet.Body);
+            Action preparation=request.Target==33&&preparePet is not null?()=>PreparePetSource(context,request.Source,preparePet):prepare;
+            return await UseAsync(packet,context,token,preparation,request,null);
+        }
+    }
+    private static async ValueTask<RouteResult> UseAsync(WirePacket packet,RouteContext context,CancellationToken token,
+        Action prepare,(ushort Source,ushort Target) request,LocalQuestTicketDto? dto)
+    {
+            byte[] Rejected()=>dto is null?LocalAuraSkinPackets.Rejected(request.Target):LocalQuestTicketPackets.Rejected(dto);
+            byte[] Accepted()=>dto is null?LocalAuraSkinPackets.Accepted(request.Target):LocalQuestTicketPackets.Accepted(dto);
             try{await Task.Run(prepare,token);}
             catch(InvalidDataException ex)
             {
                 await context.RecordResultAsync("LocalAuraSkinRejected",ex.Message);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,857,packet.Sequence,LocalAuraSkinPackets.Rejected(request.Target)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,Rejected()),token);
                 return new("LocalAuraSkinRejected",ex.Message);
             }
             var result=await context.Session.SubmitAsync(new LocalAuraSkinCommand(packet.Sequence,request.Source,request.Target),token);
@@ -27,17 +65,18 @@ public static class LocalAuraSkinModule
                 var character=outcome.Account.Selected??throw new ProtocolException("Aura skin committed character is absent");
                 var assets=outcome.Assets??throw new ProtocolException("Aura skin committed inventory is absent");
                 LocalAssetsRules.Validate(assets,outcome.Account);
-                // Native03F85FF0 checks bit3 of the actor's existing equipment-slot mask.
+                // ACK507 debits its old local source; send it before replacing the authoritative bag.
+                if(dto is not null)bodies.Add((1,507,Accepted()));
+                // Native03F85FF0/03F85FC0 check bit3/bit5 of the same actor equipment mask.
                 bodies.Add((0,2,LocalEntryPackets.Mode1(LocalEntryModule.View(character))));
-                bodies.Add((1,857,LocalAuraSkinPackets.Accepted(request.Target)));
+                if(dto is null)bodies.Add((1,857,Accepted()));
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             }
-            else bodies.Add((1,857,LocalAuraSkinPackets.Rejected(request.Target)));
+            else bodies.Add((1,packet.Opcode,Rejected()));
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalAuraSkin"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
-                {request.Source,request.Target,outcome.Reason,Unlocked=outcome.Account.Selected?.Gameplay.AuraSkinUnlocked,Revision=outcome.Assets?.Revision,ClientUI="NOT_OBSERVED"}));
+                {request.Source,request.Target,outcome.Reason,Unlocked=request.Target==33?outcome.Account.Selected?.Gameplay.PetSkinUnlocked:outcome.Account.Selected?.Gameplay.AuraSkinUnlocked,Revision=outcome.Assets?.Revision,ClientUI="NOT_OBSERVED"}));
             return new("LocalAuraSkin"+outcome.Result,outcome.Reason);
-        }
     }
 }
