@@ -42,7 +42,7 @@ public sealed class LocalDungeonClearRewardSource
         return Parse(text,resources.Probe(ResourcePath).Sha256);
     }
 
-    public static LocalDungeonClearRewardSource Parse(string text,string sourceHash)
+    public static LocalDungeonClearRewardSource Parse(string text,string sourceHash,bool allowZeroTail=false)
     {
         if(text.Length>Budget||!ValidHash(sourceHash))
             throw new InvalidDataException("PVF clear-reward source exceeds the preparation bound or lacks its byte hash");
@@ -52,8 +52,9 @@ public sealed class LocalDungeonClearRewardSource
         var itemType=Unsigned(SectionTokens(text,"drop item type prob"),"drop item type prob",64);
         var difficulty=Decimals(SectionTokens(text,"dungeon difficulty drop bonusrate"),"dungeon difficulty drop bonusrate",5);
         var rarity=Unsigned(SectionTokens(text,"basis of rarity dicision"),"basis of rarity dicision",8);
-        if(rarity.Any(value=>value>1000004)||!rarity.SequenceEqual(rarity.Order()))
-            throw new InvalidDataException("PVF clear-reward rarity thresholds are not ordered");
+        if(rarity.Any(value=>value>1000004)||(!allowZeroTail&&!rarity.SequenceEqual(rarity.Order()))
+            ||allowZeroTail&&!OrderedWithZeroTail(rarity))
+            throw new InvalidDataException("PVF clear-reward rarity thresholds are not ordered: "+string.Join(' ',rarity));
         var party=ParsePartyBonuses(Section(text,"party member drop bonusrate"));
         var gold=Decimals(SectionTokens(text,"dungeon difficulty gold drop bonusrate"),"dungeon difficulty gold drop bonusrate",5);
         var counts=Unsigned(SectionTokens(text,"reward item rate per map max count"),"reward item rate per map max count",64);
@@ -125,4 +126,10 @@ public sealed class LocalDungeonClearRewardSource
         return values.Select(value=>decimal.Parse(value,NumberStyles.Float,CultureInfo.InvariantCulture)).ToImmutableArray();
     }
     private static bool ValidHash(string hash)=>hash is {Length:64}&&hash.All(Uri.IsHexDigit);
+    private static bool OrderedWithZeroTail(ImmutableArray<uint> values)
+    {
+        var prefix=values.TakeWhile(value=>value!=0).ToArray();
+        return values.Skip(prefix.Length).All(value=>value==0)
+            &&prefix.SequenceEqual(prefix.Order());
+    }
 }

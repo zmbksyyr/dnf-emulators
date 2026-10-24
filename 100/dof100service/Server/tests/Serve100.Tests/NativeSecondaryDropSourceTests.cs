@@ -46,8 +46,16 @@ internal static class NativeSecondaryDropSourceTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var source=LocalDungeonSecondaryDropSource.Prepare(resources);
         Check.Equal(LocalDungeonSecondaryDropSource.Paths.Length,source.Sources.Length);
-        Check.True(source.Sources.Single(row=>row.Path.EndsWith("monseter_extra.etc",StringComparison.Ordinal)).DeclaredCount==7);
-        Check.Equal("dungeon difficulty drop prob",source.Sources.Single(row=>row.Path.EndsWith("monster_hell.etc",StringComparison.Ordinal)).ProbabilityTag);
+        var extra=source.Sources.Single(row=>row.Path.EndsWith("monseter_extra.etc",StringComparison.Ordinal));
+        Check.True(extra.DeclaredCount==7&&extra.ProbabilityRows.Length==7&&extra.RarityThresholds.Length==32);
+        var hell=source.Sources.Single(row=>row.Path.EndsWith("monster_hell.etc",StringComparison.Ordinal));
+        Check.Equal("dungeon difficulty drop prob",hell.ProbabilityTag);Check.True(hell.ProbabilityRows.Length==2&&hell.RarityThresholds.Length==16);
+        var objectSource=source.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.Ordinal));
+        Check.True(objectSource.ProbabilityRows.Length==4&&objectSource.MonsterBonus.Length==20);
+        var tog=source.Sources.Single(row=>row.Path.EndsWith("togclearreward.etc",StringComparison.Ordinal));
+        Check.True(tog.TowerClearReward is not null);
+        var control=source.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_control.etc",StringComparison.Ordinal));
+        Check.True(control.Control is not null&&control.Control.GoldLevelRates.Length==400);
         Check.True(source.Sources.All(row=>row.Hash.Length==64));
         return Task.CompletedTask;
     }

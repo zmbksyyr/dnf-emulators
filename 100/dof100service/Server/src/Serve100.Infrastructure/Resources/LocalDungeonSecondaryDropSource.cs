@@ -7,10 +7,9 @@ using System.Text.RegularExpressions;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>
-/// Read-only inventory of PVF drop resources that do not share the ordinary
-/// monster-death grammar.  It intentionally exposes source rows and hashes but
-/// has no roll or grant method until the native event and packet consumer are
-/// identified.
+/// Bounded, read-only projection of PVF drop resources that do not share the
+/// ordinary monster-death grammar.  The service freezes the native rows and
+/// hashes here; the matching server owners decide when each channel is rolled.
 /// </summary>
 public sealed class LocalDungeonSecondaryDropSource
 {
@@ -19,13 +18,32 @@ public sealed class LocalDungeonSecondaryDropSource
         "etc/itemdropinfo_monseter_extra.etc",
         "etc/itemdropinfo_monster_hell.etc",
         "etc/itemdropinfo_object.etc",
-        "etc/itemdropinfo_togclearreward.etc"
+        "etc/itemdropinfo_togclearreward.etc",
+        "etc/itemdropinfo_control.etc"
     ];
     private const int Budget=1024*1024;
 
     public sealed record Profile(string Name,ImmutableArray<decimal> Values);
+    public sealed record ProbabilityRow(byte MinimumLevel,byte MaximumLevel,ImmutableArray<uint> Values);
+    public sealed record ControlSnapshot(ImmutableArray<uint> GoldPartyKeys,ImmutableArray<decimal> GoldPartyRates,
+        ImmutableArray<uint> GoldLevelRates,ImmutableArray<uint> EquipmentPartyKeys,ImmutableArray<decimal> EquipmentPartyRates,
+        ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
     public sealed record Snapshot(string Path,string Hash,string ProbabilityTag,int DeclaredCount,
-        ImmutableArray<Profile> Profiles,ImmutableHashSet<string> Sections);
+        ImmutableArray<Profile> Profiles,ImmutableHashSet<string> Sections)
+    {
+        // These are the native numeric rows consumed by the service-side
+        // secondary channels.  The original text remains the source of truth;
+        // this projection only freezes bounded PVF values and never invents a
+        // denominator or an item identity.
+        public ImmutableArray<ProbabilityRow> ProbabilityRows {get;init;}=[];
+        public ImmutableArray<uint> RarityThresholds {get;init;}=[];
+        public ImmutableArray<decimal> DifficultyBonus {get;init;}=[];
+        public ImmutableArray<decimal> PartyBonus {get;init;}=[];
+        public ImmutableArray<decimal> MonsterBonus {get;init;}=[];
+        public ImmutableArray<uint> ItemDropRefTable {get;init;}=[];
+        public ControlSnapshot? Control {get;init;}
+        public LocalDungeonClearRewardSource? TowerClearReward {get;init;}
+    }
 
     private readonly ImmutableArray<Snapshot> _sources;
     private LocalDungeonSecondaryDropSource(ImmutableArray<Snapshot> sources)=>_sources=sources;
@@ -47,6 +65,11 @@ public sealed class LocalDungeonSecondaryDropSource
         if(string.IsNullOrWhiteSpace(path)||text.Length>Budget||!ValidHash(sourceHash))
             throw new InvalidDataException("PVF secondary drop source lacks a bounded text or byte hash");
         var sections=SectionNames(text);
+        if(path.EndsWith("itemdropinfo_control.etc",StringComparison.OrdinalIgnoreCase))
+        {
+            string controlHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path+"|"+sourceHash.ToUpperInvariant()+"\n"+text)));
+            return new Snapshot(path,controlHash,"control",0,[],sections){Control=ParseControl(text)};
+        }
         string probabilityTag=sections.Contains("drop prob")?"drop prob":
             sections.Contains("dungeon difficulty drop prob")?"dungeon difficulty drop prob":
             throw new InvalidDataException("PVF secondary drop source has no probability section");
@@ -57,7 +80,30 @@ public sealed class LocalDungeonSecondaryDropSource
         if(profiles.IsDefaultOrEmpty||profiles.Any(profile=>profile.Values.IsDefaultOrEmpty))
             throw new InvalidDataException("PVF secondary drop probability rows are empty");
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path+"|"+sourceHash.ToUpperInvariant()+"\n"+text)));
-        return new(path,hash,probabilityTag,count,profiles,sections);
+        Snapshot snapshot;
+        try
+        {
+            snapshot=new Snapshot(path,hash,probabilityTag,count,profiles,sections)
+            {
+                ProbabilityRows=ProbabilityRows(probabilityTag,profiles,count),
+                RarityThresholds=RarityValues(text,probabilityTag,count),
+                DifficultyBonus=OptionalDecimals(text,"dungeon difficulty drop bonusrate",25),
+                PartyBonus=path.EndsWith("itemdropinfo_togclearreward.etc",StringComparison.OrdinalIgnoreCase)
+                    ?[]:OptionalDecimals(text,"party member drop bonusrate",20),
+                MonsterBonus=OptionalDecimals(text,"monster type drop bonusrate",20),
+                ItemDropRefTable=OptionalUnsigned(text,"item drop ref table")
+            };
+        }
+        catch(InvalidDataException error){throw new InvalidDataException(path+": "+error.Message,error);}
+        if(path.EndsWith("itemdropinfo_togclearreward.etc",StringComparison.OrdinalIgnoreCase))
+        {
+            // The ToG table is a clear-reward grammar, not a monster death
+            // table.  Parse it with the same bounded clear-reward reader so its
+            // profile, party, difficulty and map-count rows are available to
+            // settlement without treating them as ordinary ground drops.
+            snapshot=snapshot with {TowerClearReward=LocalDungeonClearRewardSource.Parse(text,sourceHash,allowZeroTail:true)};
+        }
+        return snapshot;
     }
 
     private static ImmutableArray<Profile> ParseProfiles(string body)
@@ -79,6 +125,77 @@ public sealed class LocalDungeonSecondaryDropSource
         return result.ToImmutable();
     }
 
+    private static ImmutableArray<ProbabilityRow> ProbabilityRows(string tag,ImmutableArray<Profile> profiles,int declared)
+    {
+        // A named ToG profile stores four-field level ranges and is deliberately
+        // kept as a settlement profile.  Monster/object/hell tables use the
+        // seven-field (min,max,five native columns) row grammar.
+        var values=profiles.SelectMany(row=>row.Values).ToImmutableArray();
+        if(values.Length!=declared*7)return [];
+        var rows=ImmutableArray.CreateBuilder<ProbabilityRow>(declared);
+        int expected=1;
+        for(int at=0;at<values.Length;at+=7)
+        {
+            decimal minimumValue=values[at],maximumValue=values[at+1];
+            if(minimumValue!=decimal.Truncate(minimumValue)||maximumValue!=decimal.Truncate(maximumValue)
+                ||minimumValue is <=0 or >byte.MaxValue||maximumValue<minimumValue||maximumValue>byte.MaxValue
+                ||minimumValue!=expected||values.Skip(at+2).Take(5).Any(value=>value!=decimal.Truncate(value)||value>10000))return [];
+            uint minimum=checked((uint)minimumValue),maximum=checked((uint)maximumValue);
+            rows.Add(new((byte)minimum,(byte)maximum,values.Skip(at+2).Take(5).Select(value=>checked((uint)value)).ToImmutableArray()));
+            expected=checked((int)maximum+1);
+        }
+        return rows.ToImmutable();
+    }
+
+    private static ImmutableArray<uint> OptionalUnsigned(string text,string tag)
+    {
+        if(!HasSection(text,tag))return [];
+        string[] tokens=Body(text,tag).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Any(token=>!uint.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
+            throw new InvalidDataException("PVF secondary drop section contains an invalid unsigned value: "+tag);
+        return tokens.Select(token=>uint.Parse(token,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
+    }
+    private static ImmutableArray<uint> RarityValues(string text,string probabilityTag,int declared)
+    {
+        var values=OptionalUnsigned(text,"basis of rarity dicision");
+        // monster_hell prefixes the rarity profiles with their native profile
+        // count; the other secondary tables store the threshold rows directly.
+        if(probabilityTag=="dungeon difficulty drop prob"&&values.Length==declared*8+1&&values[0]==declared)
+            return values[1..];
+        return values;
+    }
+    private static ImmutableArray<decimal> OptionalDecimals(string text,string tag,int expected)
+    {
+        if(!HasSection(text,tag))return [];
+        string body=Body(text,tag);
+        // ToG stores [dungeon type] child blocks inside its party section;
+        // that grammar is parsed by LocalDungeonClearRewardSource below.
+        if(body.Contains('[',StringComparison.Ordinal))return [];
+        string[] tokens=body.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length!=expected&&!(expected==25&&tokens.Length==5)
+            ||tokens.Any(token=>!decimal.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out decimal value)||value<0))
+            throw new InvalidDataException("PVF secondary drop section is incomplete: "+tag);
+        return tokens.Select(token=>decimal.Parse(token,NumberStyles.Float,CultureInfo.InvariantCulture)).ToImmutableArray();
+    }
+    private static ControlSnapshot ParseControl(string text)
+    {
+        static (ImmutableArray<uint> Keys,ImmutableArray<decimal> Rates) Pair(string body,string name)
+        {
+            string[] tokens=body.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(tokens.Length==0||tokens.Length%2!=0)throw new InvalidDataException("PVF drop control row is incomplete: "+name);
+            int split=tokens.Length/2;
+            var keys=tokens[..split].Select(token=>uint.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out uint value)?value:throw new InvalidDataException("PVF drop control key is invalid: "+name)).ToImmutableArray();
+            var rates=tokens[split..].Select(token=>decimal.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out decimal value)&&value>=0?value:throw new InvalidDataException("PVF drop control rate is invalid: "+name)).ToImmutableArray();
+            return (keys,rates);
+        }
+        var gold=Pair(Body(text,"control of gold drop amount rate"),"gold amount");
+        var goldLevel=OptionalUnsigned(text,"control of gold drop amount rate per level");
+        var equipment=Pair(Body(text,"control of equipment drop prob"),"equipment probability");
+        var equipmentLevel=OptionalUnsigned(text,"control of equipment drop prob per level range");
+        var durability=Pair(Body(text,"control of durability decrease rate"),"durability");
+        return new(gold.Keys,gold.Rates,goldLevel,equipment.Keys,equipment.Rates,equipmentLevel,durability.Keys,durability.Rates);
+    }
+
     private static ImmutableArray<decimal> Numbers(string text,string label)
     {
         string[] tokens=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
@@ -93,6 +210,8 @@ public sealed class LocalDungeonSecondaryDropSource
         if(!match.Success)throw new InvalidDataException("PVF secondary drop section is missing: "+tag);
         return match.Groups[1].Value;
     }
+    private static bool HasSection(string text,string tag)
+        =>Regex.IsMatch(text,"(?m)^\\["+Regex.Escape(tag)+"\\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
 
     private static ImmutableHashSet<string> SectionNames(string text)
         =>Regex.Matches(text,"(?m)^\\[([^/\\r\\n][^\\r\\n]*)\\]",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))

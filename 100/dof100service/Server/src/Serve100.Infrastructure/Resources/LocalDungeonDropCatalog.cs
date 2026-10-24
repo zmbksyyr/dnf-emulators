@@ -17,9 +17,9 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// equipment and the second generic stackable channel are independent rolls.
 /// Preparation borrows the shared provider; Roll uses only the immutable snapshot.
 /// </summary>
-public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonCompletionRewardCatalog
+public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v6;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v7;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -67,6 +67,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
+        internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
     }
     public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
     {_resources=resources;_items=items;}
@@ -84,6 +85,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int AreaMonsterCardItemCount=>Current.AreaMonsterCards?.ItemCount??0;
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
+    public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
+    public bool NativeControlLoaded=>Current.Secondary?.Sources.Any(row=>row.Control is not null)==true;
     public int PvfCompletionDungeonCount=>Current.PvfRewards?.CompletionDungeonCount??0;
     public int PvfCompletionGroupCount=>Current.PvfRewards?.CompletionGroupCount??0;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
@@ -181,6 +184,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 // Synthetic resource fixtures can predate independent cards.
             }
+            // The five secondary resources are frozen together. Their native
+            // selectors remain separate: extra monster rows augment an
+            // ordinary death, hell rows require the dungeon's [hell dungeon]
+            // flag, object rows are consumed only by passive-object deaths and
+            // ToG rows stay on the clear/settlement owner.
+            try{snapshot=WithSecondary(snapshot,LocalDungeonSecondaryDropSource.Prepare(_resources));}
+            catch(FileNotFoundException)
+            {
+                // Older synthetic fixtures predate the secondary resources.
+            }
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -208,6 +221,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {AreaMonsterCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
     private static Snapshot WithIndependentCards(Snapshot snapshot,LocalIndependentCardDropCatalog cards)=>snapshot with
         {IndependentCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
+    private static Snapshot WithSecondary(Snapshot snapshot,LocalDungeonSecondaryDropSource secondary)=>snapshot with
+        {Secondary=secondary,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
+            string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
 
     public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash)
     {
@@ -409,6 +425,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
             StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
             definition.DisableDrops,definition.UsesOrdinaryMonsterDrops,definition.AllowsOrdinaryMonsterDrops,
+            definition.HellDungeon,definition.TowerOfGrief,
             QuestConnections=definition.QuestConnections.Order().ToArray(),
             Rooms=LocalDungeonNavigation.OrderedRooms(definition).Select(room=>new
             {
@@ -472,6 +489,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
+        // [drop prob] in itemdropinfo_monseter_extra.etc is the second
+        // ordinary hostile-monster channel.  Hell dungeons select the native
+        // hell table instead of adding both grammars to one death.
+        ordinary=ordinary.AddRange(RollSecondaryMonster(run,actor,monster));
         // The formal listener combines the native monster channels with the
         // explicitly selected PVF independent-card source. The dedicated
         // farming-Boss pool is used only when the generic independent table
@@ -484,6 +505,115 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             &&Current.FarmingBosses is {} bosses&&bosses.Covers(run,actor,monster))
             ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
         return Current.PvfRewards is {} rewards?ordinary.AddRange(rewards.Roll(run,actor,monster)):ordinary;
+    }
+    public bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
+    {
+        if(Current.Secondary is not {} secondary||run.Definition is not {} definition||definition.DisableDrops
+            ||room.PassiveObjectCodes.IsDefault||room.PassiveObjectCodes.Count(code=>code==objectCode)!=1
+            ||objectCode<402||objectCode>=ushort.MaxValue)return false;
+        var source=secondary.Sources.SingleOrDefault(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.OrdinalIgnoreCase));
+        return source is not null&&source.ProbabilityRows.Length!=0;
+    }
+    public ImmutableArray<LocalDungeonDropReward> RollObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
+    {
+        if(!SupportsObject(run,room,objectCode))return [];
+        var source=Current.Secondary!.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.OrdinalIgnoreCase));
+        byte level=run.RewardLevel!=0?run.RewardLevel:run.Definition!.MinimumLevel;
+        var synthetic=new LocalDungeonMonster(objectCode,level,0,BlocksRoom:false);
+        return RollSecondaryChannels(run,checked((ushort)objectCode),synthetic,source,objectMode:true);
+    }
+    private ImmutableArray<LocalDungeonDropReward> RollSecondaryMonster(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    {
+        var secondary=Current.Secondary;
+        if(secondary is null||run.Definition is not {} definition||definition.DisableDrops
+            ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null)return [];
+        var path=definition.HellDungeon?"itemdropinfo_monster_hell.etc":"itemdropinfo_monseter_extra.etc";
+        var source=secondary.Sources.SingleOrDefault(row=>row.Path.EndsWith(path,StringComparison.OrdinalIgnoreCase));
+        return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false);
+    }
+    private ImmutableArray<LocalDungeonDropReward> RollSecondaryChannels(LocalDungeonState run,ushort actor,
+        LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode)
+    {
+        var snapshot=Current;
+        if(source.ProbabilityRows.IsDefaultOrEmpty||run.Definition is not {} definition)return [];
+        var row=source.ProbabilityRows.FirstOrDefault(candidate=>monster.Level>=candidate.MinimumLevel&&monster.Level<=candidate.MaximumLevel);
+        if(row is null||row.Values.Length<5)return [];
+        var draw=new StableDraw(run.Seed,run.RunId,actor,monster,source.Hash);
+        int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
+        int party=Math.Clamp((int)run.PartyMemberCount,1,4)-1;
+        int monsterKind=Math.Clamp((int)monster.Type,0,3);
+        decimal Bonus(ImmutableArray<decimal> values,int stride,int slot,decimal fallback=1)
+            =>values.Length==0?fallback:values.Length>=stride*(slot+1)?values[stride*slot+difficulty]:fallback;
+        decimal partyBonus=source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[party]:1;
+        decimal monsterBonus=source.MonsterBonus.Length>=4*(monsterKind+1)?source.MonsterBonus[monsterKind]:1;
+        var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
+        bool IsHit(uint basis,decimal multiplier)
+            =>basis!=0&&draw.Next(10_000)<checked((ulong)Math.Clamp(decimal.Floor(basis*multiplier),0,10_000));
+        if(source.Path.EndsWith("itemdropinfo_monster_hell.etc",StringComparison.OrdinalIgnoreCase))
+        {
+            // Hell uses one five-column difficulty row rather than the normal
+            // difficulty/party/type multiplier matrices. Select the active
+            // native difficulty column once, then use its first rarity profile.
+            uint chance=row.Values[Math.Clamp(difficulty,0,row.Values.Length-1)];
+            if(!IsHit(chance,1))return [];
+            return PickSecondaryItem(snapshot,source,run,draw,monster,0,equipment:true);
+        }
+        if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
+        uint goldBasis=row.Values[0];
+        decimal goldMultiplier=Bonus(source.DifficultyBonus,5,0)*partyBonus*monsterBonus;
+        if(IsHit(goldBasis,goldMultiplier))
+        {
+            decimal amount=gold.Amount*(100-gold.Variance)/100m;
+            amount*=goldMultiplier;
+            uint value=checked((uint)Math.Max(1,decimal.Floor(amount)));
+            rewards.Add(new(value));
+        }
+        for(int channel=1;channel<=3;channel++)
+        {
+            decimal multiplier=Bonus(source.DifficultyBonus,5,channel)*
+                (source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[channel*4+party]:1)*
+                (source.MonsterBonus.Length>=4*(monsterKind+1)?source.MonsterBonus[channel*4+monsterKind]:1);
+            if(!IsHit(row.Values[channel],multiplier))continue;
+            bool equipment=channel==2;
+            int profile=channel-1;
+            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,equipment);
+            if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
+        }
+        return rewards.ToImmutable();
+    }
+    private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
+        LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
+        LocalDungeonMonster monster,int profile,bool equipment)
+    {
+        if(source.RarityThresholds.Length<8*(profile+1))return [];
+        uint roll=checked((uint)draw.Next(1_000_000));int rarity=profile*8;
+        while(rarity<profile*8+8&&roll>=source.RarityThresholds[rarity])rarity++;
+        if(rarity>=profile*8+8||!snapshot.Pools.TryGetValue((monster.Level,rarity-profile*8,equipment),out var pool)||pool.IsEmpty)return [];
+        ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.CreationWeight);
+        ulong value=draw.Next(total);LocalDungeonDropCandidate? selected=null;
+        foreach(var candidate in pool)
+        {
+            if(value<candidate.CreationWeight){selected=candidate;break;}
+            value-=candidate.CreationWeight;
+        }
+        if(selected?.Template is not {} template)return [];
+        return equipment
+            ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
+            :[new(0,template){StackCount=1}];
+    }
+    private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level)
+    {
+        var control=Current.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
+        if(control is null||rewards.IsEmpty)return rewards;
+        // This PVF section is an explicit level/rate pair.  Apply only that
+        // unambiguous native control here; the other vectors remain frozen in
+        // the snapshot for their matching native consumers.
+        decimal factor=1;
+        for(int at=0;at+1<control.GoldLevelRates.Length;at+=2)
+            if(control.GoldLevelRates[at]==level){factor=control.GoldLevelRates[at+1]/1000m;break;}
+        if(factor==1)return rewards;
+        return rewards.Select(reward=>reward.Template is null&&reward.Gold>0
+            ?reward with {Gold=checked((uint)Math.Max(1,decimal.Floor(reward.Gold*factor)))}:reward).ToImmutableArray();
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
@@ -548,7 +678,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 else
                     rewards.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
             }
-            return rewards.ToImmutable();
+            return ApplyControls(rewards.ToImmutable(),monster.Level);
         }
         else
         {

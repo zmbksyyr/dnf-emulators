@@ -26,6 +26,16 @@ public interface ILocalDungeonDropCatalog
     string Hash { get; }
     ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
 }
+/// <summary>PVF object-drop channel.  It is separate from monster drops so a
+/// passive-object report cannot be mistaken for a generated monster actor.
+/// Implementations must return an empty array when the frozen room has no
+/// native object source.</summary>
+public interface ILocalDungeonObjectDropCatalog
+{
+    string Hash { get; }
+    bool SupportsObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)=>false;
+    ImmutableArray<LocalDungeonDropReward> RollObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode);
+}
 // A ground object is a frozen reward qualification. Inventory UID allocation belongs to the pickup transaction.
 public sealed record LocalDungeonGroundDrop(uint ObjectKey,byte RoomX,byte RoomY,ushort MonsterActor,
     ushort OwnerActorKey,string DeathKey,LocalDungeonDropReward Reward)

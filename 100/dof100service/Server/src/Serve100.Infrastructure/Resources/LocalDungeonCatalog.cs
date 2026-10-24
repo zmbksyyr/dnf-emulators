@@ -420,6 +420,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
+                HellDungeon=Match(text,@"^\[hell dungeon\]").Success,
+                TowerOfGrief=Match(text,@"(?im)^\[(?:tower of grief|towerofgrief)\]").Success
+                    ||text.Contains("tower of grief",StringComparison.OrdinalIgnoreCase),
                 EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue,
                 DifficultyDropItems=DifficultyDropItems(text)};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;

@@ -42,6 +42,11 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public bool DisableDrops { get; init; }
     public bool DisableClearReward { get; init; }
     public bool DisableExperience { get; init; }
+    // Native resource selectors for the secondary PVF drop grammars.  These
+    // flags are frozen from the dungeon text; they are not inferred from the
+    // requested difficulty or from a server-owned dungeon id list.
+    public bool HellDungeon { get; init; }
+    public bool TowerOfGrief { get; init; }
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
