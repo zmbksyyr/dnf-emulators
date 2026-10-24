@@ -122,7 +122,10 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
             || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
-        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        // Native grade24 is mission, distinct from repeat4 and daily mission26.
+        // Known objective owners use the existing permanent completion policy;
+        // this does not open daily, event or account reset semantics.
+        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,

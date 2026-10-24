@@ -12,7 +12,8 @@ internal static class LocalMainlineQuestDrops
     // challenge and unresolved item owners remain rejected here.
     private static readonly ImmutableHashSet<ushort> Supported=[3229,3233,3284,3291,3293,3297,3453,3459,3481,3489,
         3524,3545,3594,3597,3632,3635,3661,3668,3669,3710,3735,3747,6925,
-        12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,5654,6053,6056,6059,7342];
+        12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,5654,6053,6056,6059,7342,
+        6394,7921,7989,7993];
     internal static ImmutableArray<LocalQuestDropRule> Parse(ushort id,string grade,LocalQuestKind kind,
         ImmutableArray<LocalQuestItemRequirement> materials,ImmutableArray<int> destinationDungeons,string text)
     {
@@ -20,7 +21,7 @@ internal static class LocalMainlineQuestDrops
         foreach(string tag in new[]{"monster reward item","enemy reward item"})
         {
             var blocks=LocalGameplayResourceText.Blocks(text,tag);if(blocks.Length==0)continue;
-            if(!Supported.Contains(id)||grade is not ("epic" or "side")||kind!=LocalQuestKind.Seeking)
+            if(!Supported.Contains(id)||grade is not ("epic" or "side" or "mission")||kind!=LocalQuestKind.Seeking)
                 throw new InvalidDataException("Quest drop owner is outside the verified mainline collection scope");
             if(blocks.Length!=1||Regex.Matches(text,@"(?im)^\[/"+Regex.Escape(tag)+@"\]\s*$").Count!=1)throw new InvalidDataException("Duplicate quest drop declaration");
             var values=LocalGameplayResourceText.Integers(blocks[0]);int width=tag=="monster reward item"?7:8;
