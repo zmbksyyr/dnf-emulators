@@ -452,8 +452,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         oculusEquipment.Prepare(),LocalOculusBossEquipmentRules.Policy,LocalOculusBossEquipmentRules.ReferenceEpic,
                         LocalOculusBossEquipmentRules.Denominator,LocalOculusBossEquipmentRules.ReferenceMythic,LocalOculusBossEquipmentRules.Denominator);
                 if(cardRewards is not null)
-                    log.LogInformation("LocalFreeCardRewardsReady Levels={Levels} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
-                        cardRewards.Prepare(),LocalDungeonCardRewardCatalog.Policy,cardRewards.Hash);
+                    log.LogInformation("LocalFreeCardRewardsReady Levels={Levels} Candidates={Candidates} Unsupported={Unsupported} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
+                        cardRewards.Prepare(),cardRewards.EquipmentCandidateCount,cardRewards.UnsupportedEquipmentCount,LocalDungeonCardRewardCatalog.Policy,cardRewards.Hash);
                 if(paidCardRewards is not null)
                     log.LogInformation("LocalPaidCardRewardsReady Candidates={Candidates} Unsupported={Unsupported} Policy={Policy} Hash={Hash} Source=itemdropinfo_clearreward.etc ClientUI=NOT_OBSERVED",
                         paidCardRewards.Prepare(preparedDungeons.PreparedDefinitions()),paidCardRewards.PoolCount,LocalDungeonPaidCardRewardCatalog.Policy,paidCardRewards.Hash);

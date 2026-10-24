@@ -1,3 +1,7 @@
+using System.Buffers.Binary;
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 
@@ -47,6 +51,8 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
+        yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
+        yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
     }
     private static LocalDungeonCardRewardCatalog Catalog(string common=Common,string clear=Clear)
         =>LocalDungeonCardRewardCatalog.Parse(common,clear,CommonHash,ClearHash);
@@ -125,6 +131,82 @@ internal static class LocalDungeonCardRewardCatalogTests
         return Task.CompletedTask;
     }
 
+    private const string Equipment="""
+        [grade]
+        5
+        [rarity]
+        0
+        [creation rate]
+        2
+        [minimum level]
+        1
+        [equipment type]
+        `[weapon]` 18
+        [attach type]
+        `[free]`
+        [usable job]
+        `[all]`
+        [durability]
+        45
+        """;
+    private static string EquipmentClear=>NativeClear.Replace("800000 999900 999900 1000000","1000000 1000000 1000000 1000000",StringComparison.Ordinal);
+    private static LocalDungeonDropCandidate EquipmentRow(uint id=10)
+        =>LocalDungeonDropCatalog.ParseEquipment(id,Equipment,CommonHash);
+    private static LocalDungeonCardRewardCatalog EquipmentCatalog(params LocalDungeonDropCandidate[] rows)
+        =>LocalDungeonCardRewardCatalog.ParseNative(Common,EquipmentClear,CommonHash,ClearHash,rows.ToImmutableArray());
+    private static Task UnsupportedEquipment()
+    {
+        var known=EquipmentRow();
+        var unknown=LocalDungeonDropCatalog.ParseEquipment(11,Equipment.Replace("[creation rate]\n2","[creation rate]\n8",StringComparison.Ordinal)
+            +"\n[random option]\n1",CommonHash);
+        Check.True(unknown.Template is null);
+        var catalog=EquipmentCatalog(known,unknown);int grants=0,empty=0;
+        for(uint seed=0;seed<64;seed++)
+        {
+            var run=Run(seed:seed) with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+            var plan=catalog.Plan(run,12);
+            // Independent digest construction chooses a position in the full
+            // ten-unit source domain, including the unsupported eight units.
+            using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+            {writer.Write(run.RunId.ToByteArray());writer.Write(seed);writer.Write(run.RewardLevel);writer.Write(12U);
+                writer.Write(Convert.FromHexString(plan.ResourceHash));writer.Write(2U);}
+            ulong draw=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10;
+            if(draw<2){grants++;Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+            else{empty++;Check.True(plan.Items.IsDefaultOrEmpty,"Unsupported draw must not transfer its weight to supported equipment");}
+            Check.True(plan.Gold>0);
+            Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
+        }
+        Check.True(grants>0&&empty>0);
+        var blank=new LocalItemTemplate(222,LocalItemKind.Stackable,9,64,ushort.MaxValue,100,0,1,ushort.MaxValue,CommonHash);
+        string clear=EquipmentClear+"\n[gold card blank item]\n10000 222 3\n[/gold card blank item]";
+        var blanks=new Dictionary<uint,LocalItemTemplate>{{222,blank}};
+        var unsupportedOnly=LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[unknown],blanks);
+        var cleared=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        Check.True(unsupportedOnly.Plan(cleared,12).Items.IsDefaultOrEmpty,
+            "Unsupported equipment must not reroll into a configured blank-card material");
+        var miss=LocalDungeonCardRewardCatalog.ParseNative(Common,clear.Replace("`default` 1 200 10000 0","`default` 1 200 0 0",StringComparison.Ordinal),
+            CommonHash,ClearHash,[unknown],blanks);
+        var blankPlan=miss.Plan(cleared,12);Check.Equal(222U,blankPlan.Items.Single().Template.TemplateId);
+        Check.Equal(3U,blankPlan.Items.Single().Count);LocalDungeonSettlementRules.ValidateFreePlan(blankPlan);
+        var changedBlank=LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[unknown],
+            new Dictionary<uint,LocalItemTemplate>{{222,blank with {ResourceHash=new string('D',64)}}});
+        Check.True(unsupportedOnly.Hash!=changedBlank.Hash);
+        return Task.CompletedTask;
+    }
+    private static Task EquipmentIdentity()
+    {
+        var first=EquipmentRow();var second=EquipmentRow(11);
+        var catalog=EquipmentCatalog(first,second);
+        Check.Equal(catalog.Hash,EquipmentCatalog(second,first).Hash);
+        var run=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        Check.Equal(JsonSerializer.Serialize(catalog.Plan(run,12)),JsonSerializer.Serialize(EquipmentCatalog(second,first).Plan(run,12)));
+        Check.True(catalog.Hash!=EquipmentCatalog(first,second with {CreationWeight=8}).Hash);
+        Check.True(catalog.Hash!=EquipmentCatalog(first,second with {Template=null}).Hash,
+            "Changing supported instance semantics must invalidate the frozen card plan");
+        Check.True(catalog.Hash!=EquipmentCatalog(first,second with {DefinitionHash=new string('C',64)}).Hash);
+        return Task.CompletedTask;
+    }
+
     // Called by the Full resource case with its already-open shared provider.
     // No independent PVF load, runtime owner, player database or client is required.
     public static void ActualResources(PvfResourceProvider provider)
@@ -143,6 +225,11 @@ internal static class LocalDungeonCardRewardCatalogTests
         // gold-only fixture above.
         var native=new LocalDungeonCardRewardCatalog(provider,new LocalPvfItemTemplates(provider));
         Check.Equal(200,native.Prepare());
+        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(5450,native.UnsupportedEquipmentCount);
+        var withoutEquipment=LocalDungeonCardRewardCatalog.ParseNative(provider.ReadText("etc/itemdropinfo_common.etc",1024*1024),
+            provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024),provider.Probe("etc/itemdropinfo_common.etc").Sha256,
+            provider.Probe("etc/itemdropinfo_clearreward.etc").Sha256);
+        Check.True(native.Hash!=withoutEquipment.Hash,"Production preparation must bind the loaded equipment pool");
         var nativePlan=native.Plan(Run(1),10);
         Check.True(nativePlan.Gold is >=13 and <=16);
         Check.True(nativePlan.Items.IsDefaultOrEmpty||nativePlan.Items.All(item=>item.Template is not null));

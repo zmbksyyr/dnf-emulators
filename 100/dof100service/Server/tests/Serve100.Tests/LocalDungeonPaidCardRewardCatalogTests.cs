@@ -191,6 +191,12 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Check.True(granted,"Actual high-level ordinary pool must produce a supported frozen reward");
         }
         string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
+    }
+    // Challenge definitions are supplied by the mainline resource owner with
+    // its prepared quest catalog; the Gran-only fixture has no farming gates.
+    public static void ActualChallengeResources(PvfResourceProvider provider,LocalPvfItemTemplates items,
+        IReadOnlyCollection<LocalDungeonDefinition> definitions,ILocalDungeonPaidCardRewardCatalog catalog)
+    {
         var challenge=new LocalGhentPremiumCardRewardCatalog(provider,items,catalog,challengeOnly:true);
         Check.True(challenge.Prepare(definitions)>0,"Challenge premium card source must prepare its PVF reward containers");
         foreach(uint dungeon in LocalFarmingDungeonRules.ChallengeIds)

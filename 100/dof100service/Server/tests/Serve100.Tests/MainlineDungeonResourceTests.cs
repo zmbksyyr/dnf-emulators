@@ -269,6 +269,7 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(drops.PreparedLevels.Contains(100));
         AssertOrdinaryBossDrops(drops,pvfRewards,definitions);
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
+        LocalDungeonPaidCardRewardCatalogTests.ActualChallengeResources(resources,items,definitions,paid);
         GhentActual(resources,catalog,drops,paid);
         MemoryLandActual(resources,catalog,drops,paid);
         FarmingChallengeActual(resources,items,catalog,drops,paid);
