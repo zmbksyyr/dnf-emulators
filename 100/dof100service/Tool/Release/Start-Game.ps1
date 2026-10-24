@@ -29,8 +29,25 @@ function Save-ReleaseJson([string]$Path, $Value) {
     $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
         [IO.File]::WriteAllText($temporary, ($Value | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
-        else { [IO.File]::Move($temporary, $Path) }
+        $deadline=[DateTime]::UtcNow.AddSeconds(2)
+        do {
+            try {
+                if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary, $Path, [NullString]::Value) }
+                else { [IO.File]::Move($temporary, $Path) }
+                return
+            } catch {
+                $cause=$_.Exception
+                while($cause.InnerException){$cause=$cause.InnerException}
+                $code=$cause.HResult -band 0xffff
+                # Readers without FILE_SHARE_DELETE can transiently block ReplaceFile.
+                # Only these errors guarantee the original names remain intact.
+                if($cause -isnot [IO.IOException] -or $code -notin @(32,33,1175) -or
+                    [DateTime]::UtcNow -ge $deadline){
+                    throw [IO.IOException]::new(('无法原子保存启动记录：'+$Path+'；Windows错误='+$code+'；'+$cause.Message),$cause)
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        } while($true)
     } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
 }
 function Test-ReleasePath([string]$Left, [string]$Right) {
