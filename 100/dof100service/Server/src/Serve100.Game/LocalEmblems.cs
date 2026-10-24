@@ -1,10 +1,19 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
 // Native100 emblem-page capacity is a fixed72, independent of ordinary bag expansion.
-public static class LocalEmblemRules
+public static partial class LocalEmblemRules
 {
-    public static bool IsTemplateId(uint id)=>id is >=2500000 and <=2500004 or >=2510000 and <=2510004
-        or >=2520000 and <=2520004 or >=2530000 and <=2530004;
-    public static bool IsEmblem(LocalItemTemplate template)=>(IsTemplateId(template.TemplateId)||template.PvfGiftItem)&&template.Kind==LocalItemKind.Stackable
+    // The PVF reserves bag slots289..360 exclusively for avatar emblems. Colour and
+    // grade come from each item's [avatar emblem target type], never from its id range.
+    public static bool IsEmblem(LocalItemTemplate template)=>template.Kind==LocalItemKind.Stackable
         &&template.FirstBagSlot==289&&template.LastBagSlot==360;
+    public static bool Matches(ushort socketType,int bit)=>bit!=0&&(socketType&bit)==bit;
+    // A socketed item changes only the native socket block: count at[60], emblems at[61..68].
+    public static bool SameExceptEquipmentSockets(LocalItemAsset a,LocalItemAsset b)=>a.InstanceId==b.InstanceId
+        &&a.Template==b.Template&&a.Count==b.Count&&a.Location==b.Location&&a.Slot==b.Slot&&a.Attributes==b.Attributes
+        &&LocalItemRules.Bytes(a.Detail,b.Detail)&&a.Raw119.Length==119&&b.Raw119.Length==119
+        &&a.Raw119.AsSpan(0,60).SequenceEqual(b.Raw119.AsSpan(0,60))
+        &&a.Raw119.AsSpan()[69..].SequenceEqual(b.Raw119.AsSpan()[69..]);
 }

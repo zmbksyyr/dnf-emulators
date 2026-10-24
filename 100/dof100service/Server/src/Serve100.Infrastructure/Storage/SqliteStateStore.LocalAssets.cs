@@ -188,6 +188,15 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDrillAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDrillPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,drill:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarEmblemAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEmblemPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,emblem:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentEmblemAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEquipmentEmblemPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,equipmentEmblem:plan);
+    public async ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentSocketAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEquipmentSocketPlan plan,CancellationToken token)
+        =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,equipmentSocket:plan);
     public async ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
         =>await PrepareGameplayChangeCore(expected,before,plan.Character,plan.Assets,null,token,conversion:plan);
@@ -208,7 +217,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         LocalCrystalSelectionPlan? crystalSelection=null,LocalEquipmentDurabilityPlan? durability=null,LocalSkillStylePurchase? skillStyle=null,LocalTeleportPlan? teleport=null,LocalAvatarAbilityChangePlan? avatarAbility=null,
         LocalAvatarCompoundPlan? compound=null,LocalAbsoluteAvatarPlan? absoluteCompound=null,LocalUniqueAvatarPlan? uniqueAvatar=null,
         LocalAvatarDrillPlan? drill=null,LocalAvatarConversionPlan? conversion=null,LocalAvatarDisassemblyPlan? avatarDisassembly=null,LocalAuraSkinPlan? auraSkin=null,
-        LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null)
+        LocalQualityBoxPlan? qualityBox=null,LocalContainerCouponPlan? containerCoupon=null,LocalCargoStageGiftPlan? cargoStageGift=null,LocalSeriaExchangeProof? seriaPurchase=null,ILocalCommerceCatalog? seriaCatalog=null,LocalNpcPurchaseProof? npcPurchase=null,ILocalCommerceCatalog? npcCatalog=null,LocalAvatarCloneMovePlan? cloneMove=null,LocalAccountCargoGoldCommand? accountCargoGold=null,
+        LocalEmblemPlan? emblem=null,LocalEquipmentEmblemPlan? equipmentEmblem=null,LocalEquipmentSocketPlan? equipmentSocket=null)
     {
         LocalAssetsRules.Validate(before,expected);
         if(cloneMove is not null)
@@ -247,6 +257,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(expected,before,absoluteCompound);
         if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(expected,before,uniqueAvatar);
         if(drill is not null)LocalAvatarDrillRules.ValidatePlan(expected,before,drill);
+        if(emblem is not null)LocalEmblemRules.ValidatePlan(expected,before,emblem);
+        if(equipmentEmblem is not null)LocalEquipmentEmblemRules.ValidatePlan(expected,before,equipmentEmblem);
+        if(equipmentSocket is not null)LocalEquipmentSocketRules.ValidatePlan(expected,before,equipmentSocket);
         if(conversion is not null)LocalAvatarConversionRules.ValidatePlan(expected,before,conversion);
         if(avatarDisassembly is not null)LocalAvatarDisassemblyRules.ValidatePlan(expected,before,avatarDisassembly);
         if(skillStyle is not null)LocalSkillStyles.ValidatePurchase(expected,before,nextCharacter,next,skillStyle,premiumCatalog!,freeTemplates!,premiumAvatars,skillCatalog!);
@@ -285,7 +298,11 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(conversion is not null)verifiedCharacter=LocalAvatarConversionRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(avatarDisassembly is not null)verifiedCharacter=LocalAvatarDyeRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(uniqueAvatar is not null)verifiedAssets=verifiedAssets with {UniqueAvatarGauge=before.UniqueAvatarGauge};
-        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog);
+        ImmutableHashSet<Guid>? socketedItems=null;
+        if(equipmentEmblem is not null)socketedItems=LocalEquipmentEmblemRules.SocketedItems(equipmentEmblem);
+        if(equipmentSocket is not null)socketedItems=(socketedItems??ImmutableHashSet<Guid>.Empty).Union(LocalEquipmentSocketRules.SocketedItems(equipmentSocket));
+        LocalAssetsRules.ValidateGameplayPlan(expected,before,verifiedCharacter,verifiedAssets,repairCatalog,craftCatalog,craftTemplates,freePurchase,freeCatalog,freeTemplates,seriaPurchase,seriaCatalog,npcPurchase,npcCatalog,
+            emblem is null?null:LocalEmblemRules.SocketedAvatars(emblem),socketedItems);
         LocalAssetCarryingRules.ValidateTransition(expected,before,next,nextCharacter);
         if(playerMail is not null)LocalPlayerMailValidation.ValidatePlan(expected,before,playerMail);
         if(battlePassCombat is not null)_=battlePassCombat.Events(expected,before,next);
@@ -336,6 +353,9 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(absoluteCompound is not null)LocalAbsoluteAvatarRules.ValidatePlan(current,actual,absoluteCompound);
             if(uniqueAvatar is not null)LocalUniqueAvatarRules.ValidatePlan(current,actual,uniqueAvatar);
             if(drill is not null)LocalAvatarDrillRules.ValidatePlan(current,actual,drill);
+            if(emblem is not null)LocalEmblemRules.ValidatePlan(current,actual,emblem);
+            if(equipmentEmblem is not null)LocalEquipmentEmblemRules.ValidatePlan(current,actual,equipmentEmblem);
+            if(equipmentSocket is not null)LocalEquipmentSocketRules.ValidatePlan(current,actual,equipmentSocket);
             if(conversion is not null)LocalAvatarConversionRules.ValidatePlan(current,actual,conversion);
             if(avatarDisassembly is not null)LocalAvatarDisassemblyRules.ValidatePlan(current,actual,avatarDisassembly);
             if(premium is not null)LocalPremiumRules.ValidatePlan(current,actual,nextCharacter,next,premium,premiumCatalog!,premiumAvatars,freeTemplates);
