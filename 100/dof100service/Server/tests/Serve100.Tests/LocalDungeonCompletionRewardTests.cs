@@ -13,6 +13,7 @@ internal static class LocalDungeonCompletionRewardTests
     {
         yield return("Dungeon completion accepts PVF quantities without a fixed total or stack split",NativeQuantity);
         yield return("Dungeon completion actual grants accept the frozen PVF item quantities and reject an altered total",GrantIdentity);
+        yield return("Dungeon completion validates every supported PVF item instead of assuming time-guide stone",MixedItems);
     }
 
     private static LocalDungeonCompletionRewardPlan Plan(uint total)
@@ -45,6 +46,23 @@ internal static class LocalDungeonCompletionRewardTests
         LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,actual);
         Check.Throws<InvalidDataException>(()=>LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,
             actual.SetItem(0,actual[0] with {Granted=actual[0].Granted+1})));
+        return Task.CompletedTask;
+    }
+
+    private static Task MixedItems()
+    {
+        var other=Template with {TemplateId=10313056};
+        var rows=ImmutableArray.Create(
+            new LocalDungeonCompletionItemReward(Template,5,new(0,0),new byte[119].ToImmutableArray(),[]),
+            new LocalDungeonCompletionItemReward(other,4,new(0,0),new byte[119].ToImmutableArray(),[]));
+        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,new string('C',64),100000002,0,1,9,rows);
+        LocalDungeonCompletionRewardRules.Validate(plan);
+        var actual=ImmutableArray.Create(
+            new LocalAssetGrantResult(Guid.NewGuid(),Template.TemplateId,0,121,5),
+            new LocalAssetGrantResult(Guid.NewGuid(),other.TemplateId,0,122,4));
+        LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,actual);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,
+            actual.SetItem(1,actual[1] with {Granted=3})));
         return Task.CompletedTask;
     }
 }

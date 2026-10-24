@@ -95,8 +95,12 @@ public static class LocalDungeonCompletionRewardRules
         if(completion is not null)
         {
             Validate(completion);
-            expected[TimeGuideStone]=expected.GetValueOrDefault(TimeGuideStone)+completion.Total;
-            templates[TimeGuideStone]=completion.Items[0].Template;
+            foreach(var row in completion.Items)
+            {
+                uint templateId=row.Template.TemplateId;
+                expected[templateId]=expected.GetValueOrDefault(templateId)+row.Count;
+                templates[templateId]=row.Template;
+            }
         }
         if(expected.Count==0)
         {

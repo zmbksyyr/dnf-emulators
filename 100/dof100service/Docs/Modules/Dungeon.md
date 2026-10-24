@@ -343,11 +343,11 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 `itemdropinfo_monseter_extra.etc`、`itemdropinfo_monster_hell.etc`、`itemdropinfo_object.etc`、`itemdropinfo_togclearreward.etc` 和 `itemdropinfo_clearreward.etc` 已完成只读资源审计；[LocalDungeonSecondaryDropSource](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonSecondaryDropSource.cs) 固定前四张表的原始概率字段、声明行数和资源hash，通关表由 [LocalDungeonClearRewardSource](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonClearRewardSource.cs) 保存。`itemdropinfo_control.etc` 的金币、装备概率和耐久控制字段也只保留审计记录。各自的触发对象、结算通知、控制字段作用和抽样顺序尚未由原生协议确认，生产不会把它们套入普通死亡或固定通关奖励。
 最终Boss的PVF掉落池已由`LocalDungeonPvFRewardCatalog`注册到生产Host：先按`[dungeon npc]`的五列难度权重选择NPC，再按当前难度的`[difficulty dropitem list]`筛选`secretshop.etc`中的`[dungeon]`或`[dungeon item difficulty]`地面池；`[dungeon cash item]`单独作为通关结算池，不再把结算池错误地当成地面池。服务端保留PVF数量、抽取次数和权重，命中的堆叠物品作为地面对象发布，包含PVF列出的时间引导石、材料和其他可创建物品，不直接写入结算背包。挑战模式按阶段选择PVF的难度子池，挑战付费翻牌则读取`[dungeon premium card reward challenge]`的阶段行和`10317871`等原生容器。怪物独立卡片表也已注册；区域卡池仍关闭，避免重复抽样。洞察专用结算通知、免费/付费翻牌及其余未确认的原生语义继续只使用已接通的PVF来源，不补发服务端固定常量。
 
-正式副本执行器使用 `nativeDropOnly` 闸门：普通死亡使用 `itemdropinfo_monseter.etc`、PVF最终Boss地面池、Boss独立/专属装备回退池和已选定的`independent_drop_card.etc`来源；旧洞察常量、觉醒材料、任务自定义掉落、区域卡池和普通/付费翻牌目录仍不参与正式监听。旧目录和常量仅用于离线资源审计与历史收据读取。
+正式副本执行器使用 `nativeDropOnly` 闸门：普通死亡使用 `itemdropinfo_monseter.etc`、PVF最终Boss地面池、Boss独立/专属装备回退池、`independent_drop_card.etc`、`worlddrop.etc`与`independent_drop.etc`的觉醒印章来源，并按已解析的主线任务掉落规则生成任务物品；区域卡池仍关闭，普通/付费翻牌目录按结算模块单独处理。觉醒资源与任务收据均绑定当前死亡、资源hash和资产事务，旧目录和常量仅用于离线资源审计与历史收据读取。
 
 匹配客户端C2S43的完整20字节输入通过现有串行owner处理。拾取核对当前run、已加载房间、存活玩家、真实死亡receipt、归属和完整地面资格；坐标和未知字节保留但不授奖。装备UID在拾取共同事务内创建，金币增量、永久拾取receipt、角色revision及地面消费一起提交。精确重试重读当前资产和原收据，只回复ACK及绝对库存投影，不重发39增量反馈或再次入库；同对象的完整输入改变、旧run、旧owner、Loading、背包满和钱包溢出明确拒绝。已提交但发送失败保持实际库存事实；COMMIT结果不明保留原异常并停止owner，重连读实际资产。
 
-普通金币和装备的通知及拾取格式见[协议](../Protocols/Dungeon.md)。觉醒印章、洞察终点Boss材料和其他专属池只在对应原生触发证据确认后接入，不由旧服务端常量补发。主线任务物品解析和历史回执仍保留，但生产已停用未确认的服务端概率抽样；规则与重复物件边界见[主线收集物品](Quests.md#主线收集物品)。插件仍须走客户端原生死亡报告；未知对象与归属FFFF的报告不授予经验或掉落。自动验证与客户端验收分开，游戏内落地显示、拾取反馈及重连背包由用户实际验收。
+普通金币和装备的通知及拾取格式见[协议](../Protocols/Dungeon.md)。觉醒印章使用PVF的`worlddrop.etc`与`independent_drop.etc`快照，任务物品使用PVF任务的`[monster reward item]`／`[enemy reward item]`规则；二者均由正式死亡事务写入并保留完整收据。主线任务规则只接受当前支持的主线收集任务与已准备模板，未知对象与归属FFFF的报告不授予经验或掉落。插件仍须走客户端原生死亡报告；自动验证与客户端验收分开，游戏内落地显示、拾取反馈及重连背包由用户实际验收。
 
 ## 免费翻牌金币
 

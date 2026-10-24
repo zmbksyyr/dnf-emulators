@@ -48,7 +48,9 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     public int CompletionGroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.CompletionPool?.Candidates.Count(IsCompletionCandidate)??0));
 
     private static bool IsCompletionCandidate(Candidate candidate)
-        =>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone;
+        =>candidate.Template is {Kind:LocalItemKind.Stackable} template
+            &&LocalItemRules.ValidTemplate(template)
+            &&candidate.Row.Quantity>0&&candidate.Row.Quantity<=template.StackLimit;
 
     private LocalDungeonPvFRewardCatalog(string hash,
         ImmutableDictionary<RewardKey,PreparedGroup> groups,
@@ -416,11 +418,13 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     }
 
     /// <summary>
-    /// Free-card settlement owns the time-guide rows from the same PVF cash
-    /// pool as the final Boss. The pool header is the native draw count and
-    /// each selected row keeps its PVF quantity; the server does not invent a
-    /// 23..28 range or a second probability denominator. A stable draw makes
-    /// the result replayable before the free-card claim commits the grant.
+    /// Free-card settlement owns the supported stackable rows from the same
+    /// PVF cash pool as the final Boss. The pool header is the native draw
+    /// count and each selected row keeps its PVF quantity; the server does not
+    /// invent a 23..28 range or a second probability denominator. A stable
+    /// draw makes the result replayable before the free-card claim commits the
+    /// grant. Unsupported equipment/package rows retain their native weight
+    /// but are not emitted by this stackable settlement owner.
     /// </summary>
     public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
     {
@@ -434,9 +438,6 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         var draw=new CompletionDraw(run,definition,Hash);
         var pool=SelectPool(group,draw.Next,true);
         if(pool is null)return null;
-        var guide=pool.Candidates.Where(candidate=>candidate.Row.Item==LocalDungeonCompletionRewardRules.TimeGuideStone)
-            .ToImmutableArray();
-        if(guide.IsEmpty)return null;
         var remaining=pool.Candidates.ToList();
         var items=ImmutableArray.CreateBuilder<LocalDungeonCompletionItemReward>();
         for(int pick=0;pick<pool.SelectionCount&&remaining.Count>0;pick++)
@@ -451,10 +452,9 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
                 value-=candidate.Row.Weight;
             }
             if(selected is null)throw new InvalidDataException("PVF completion weights are inconsistent");
-            if(selected.Row.Item!=LocalDungeonCompletionRewardRules.TimeGuideStone)continue;
             if(selected.Template is not {Kind:LocalItemKind.Stackable} template
                 ||!LocalItemRules.ValidTemplate(template)||selected.Row.Quantity>template.StackLimit)
-                throw new InvalidDataException("PVF time-guide row has no valid stackable template");
+                continue;
             var grant=LocalGiftBoxRules.Grant(template,selected.Row.Quantity,DateTimeOffset.UnixEpoch);
             items.Add(new(template,selected.Row.Quantity,grant.Attributes,grant.Raw119,ImmutableArray<byte>.Empty));
         }
