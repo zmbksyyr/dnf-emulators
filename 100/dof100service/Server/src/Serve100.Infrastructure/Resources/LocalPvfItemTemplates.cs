@@ -192,7 +192,9 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
                 "amulet"=>19,"wrist"=>20,"ring"=>21,"support"=>22,"magic stone"=>23,"earring"=>25,"flag"=>32,
                 _=>throw new InvalidDataException("Special equipment requires an independent detail owner")};
             kind=label=="weapon"?LocalItemKind.Weapon:LocalItemKind.Equipment;first=9;last=64;limit=1;
-            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),1,ushort.MaxValue,fallback:45));
+            // Native flag equipment has no durability. Preserve its explicit
+            // resource zero instead of inventing wear or excluding the drop.
+            durability=checked((ushort)Integer(CommerceResourceTexts.Section(definition,"durability"),label=="flag"?0u:1u,ushort.MaxValue,fallback:45));
         }
         else
         {

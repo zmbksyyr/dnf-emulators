@@ -27,6 +27,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
+        yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
         yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
         yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);

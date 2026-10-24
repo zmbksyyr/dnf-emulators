@@ -197,7 +197,7 @@ internal static class IndependentDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
-        Check.True(catalog.TemplateCount>=2926);
+        Check.True(catalog.TemplateCount>=2956);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {
@@ -238,6 +238,14 @@ internal static class IndependentDropTests
             var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item!]);
             var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.Equal(id,reward.Template!.TemplateId);Check.Equal(1U,reward.ItemCount);Check.Equal(0U,reward.QualitySeed);
+            LocalDungeonDropRules.ValidateReward(reward);
+        }
+        foreach(uint id in Enumerable.Range(100380021,30).Select(x=>(uint)x))
+        {
+            var item=items.Get(id);Check.True(item is {Kind:LocalItemKind.Equipment,WornSlot:32,WornSlotIsNative:true,MaximumDurability:0});
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item!]);
+            var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.Equal(id,reward.Template!.TemplateId);Check.Equal((ushort)0,reward.Durability);Check.True(reward.QualitySeed>0);
             LocalDungeonDropRules.ValidateReward(reward);
         }
         Console.WriteLine($"Independent PVF: records={catalog.RecordCount}, retained={catalog.SupportedRecordCount}, templates={catalog.TemplateCount}, hash={catalog.Hash}");
