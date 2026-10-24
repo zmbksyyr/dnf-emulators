@@ -314,14 +314,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
     {
         // Native token0FF8 reads one I32 into equipment resource+748; the
         // instance copies that static skill requirement from its template.
-        // Reuse the same typed equip checks as the per-job vector. These are
-        // the three scalar-skill weapon families present in the current PVF.
+        // Reuse the typed equip checks for the PVF's allowed jobs. A weapon
+        // may restrict one of these native families to a single job (for
+        // example a deep-abyss buff weapon); do not require the entire family.
         string value=CommerceResourceTexts.Section(definition,"required skill").Trim();
         if(kind!=LocalItemKind.Weapon||LegacyQualificationStart.Matches(definition).Count!=1
             ||LegacyQualificationField.Matches(definition).Count!=1
             ||FieldsInScope(definition,"required skill",[]).Count!=1
             ||!ushort.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)
-            ||jobs!=(skill switch {34=>(1<<1)|(1<<7),91=>(1<<3)|(1<<8)|(1<<10),83=>1<<6,_=>0}))
+            ||!LegacySkillJobs(skill,jobs))
             throw new InvalidDataException("Legacy weapon skill differs from its verified native job family");
         if(tokens is null)
         {
@@ -341,6 +342,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         }
         return new(true,Enumerable.Range(0,16).Where(job=>(jobs&(1<<job))!=0)
             .Select(job=>new LocalWeaponJobSkill((byte)job,skill)).ToImmutableArray());
+    }
+    private static bool LegacySkillJobs(ushort skill,ushort jobs)
+    {
+        int family=skill switch
+        {
+            33=>(1<<0)|(1<<9),95=>1<<11,
+            34=>(1<<1)|(1<<7),91=>(1<<3)|(1<<8)|(1<<10),83=>1<<6,_=>0
+        };
+        return jobs!=0 && (jobs&family)==jobs;
     }
     private static IReadOnlyList<GiftResourceScript.Field> FieldsInScope(string definition,string name,string[] enclosing)
     {

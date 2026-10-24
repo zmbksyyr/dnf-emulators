@@ -21,7 +21,7 @@ internal static class WeaponQualificationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Weapon qualification native literal I32 closed mapping rejects malformed and unrelated permissions",Resource);
-        yield return("Legacy weapon scalar skill preserves three native families across drop gift and equip permission",LegacyResource);
+        yield return("Legacy weapon scalar skill preserves native families and restricted job subsets across acquisition and wear",LegacyResource);
         yield return("Weapon qualification structural value and both wear swap directions use current positive skill without blocking unequip",Rules);
         yield return("Weapon qualification SQLite frozen reload rollback committed recovery and legacy hash invalidation",Storage);
         yield return("Weapon qualification legacy reserved JSON same complete template recovers before real SQLite claim and reload",LegacyReserved);
@@ -30,7 +30,11 @@ internal static class WeaponQualificationTests
     private static Task LegacyResource()
     {
         foreach(var (skill,labels,jobs) in new (ushort,string,byte[])[]{
-            (34,"`[fighter]` `[at fighter]`",[1,7]),(91,"`[mage]` `[at mage]` `[creator mage]`",[3,8,10]),(83,"`[thief]`",[6])})
+            (34,"`[fighter]` `[at fighter]`",[1,7]),(91,"`[mage]` `[at mage]` `[creator mage]`",[3,8,10]),(83,"`[thief]`",[6]),
+            (33,"`[swordman]` `[demonic swordman]`",[0,9]),
+            (33,"`[swordman]`",[0]),(33,"`[demonic swordman]`",[9]),(95,"`[at swordman]`",[11]),
+            (34,"`[fighter]`",[1]),(34,"`[at fighter]`",[7]),
+            (91,"`[mage]`",[3]),(91,"`[at mage]`",[8]),(91,"`[creator mage]`",[10])})
         {
             string basis=Base.Replace("`[swordman]` `[demonic swordman]` `[at swordman]`",labels);
             string scalar="[required skill]\n"+skill+"\n";
@@ -56,6 +60,11 @@ internal static class WeaponQualificationTests
                     var missing=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Skills=skills}}};
                     Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(missing,assets,Move(bag,worn)));
                 }
+                foreach(byte foreign in Enumerable.Range(0,16).Select(x=>(byte)x).Except(jobs))
+                {
+                    var other=Account(worn.Weapon,[new(skill,1,102)],foreign);
+                    Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(other,assets with {Owner=other.OwnerGuid},Move(bag,worn)));
+                }
             }
             foreach(var invalid in new IReadOnlyList<LocalItemRequirementToken>?[]{null,[new(3,0,"[required skill]")],
                 [new(3,0,"[required skill]"),new(0,skill+1)],[new(3,0,"[required skill]"),new(8,skill)],
@@ -67,7 +76,7 @@ internal static class WeaponQualificationTests
                 Check.True(rejected.Template is null);Check.Equal(37U,rejected.CreationWeight);
             }
             foreach(string invalid in new[]{definition+scalar,definition+"[/required skill]\n",
-                definition.Replace(labels,"`[all]`"),definition.Replace("[weapon]","[coat]"),
+                definition.Replace(labels,"`[all]`"),definition.Replace(labels,"`[gunner]`"),definition.Replace("[weapon]","[coat]"),
                 basis+"[if]\n"+scalar+"[/if]\n",definition+Definition()[Base.Length..]})
                 Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,invalid,Hash,tokens));
         }

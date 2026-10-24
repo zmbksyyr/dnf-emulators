@@ -197,7 +197,7 @@ internal static class IndependentDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
-        Check.True(catalog.TemplateCount>=2956);
+        Check.True(catalog.TemplateCount>=2965);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {
@@ -247,6 +247,22 @@ internal static class IndependentDropTests
             var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.Equal(id,reward.Template!.TemplateId);Check.Equal((ushort)0,reward.Durability);Check.True(reward.QualitySeed>0);
             LocalDungeonDropRules.ValidateReward(reward);
+        }
+        var jobLists=LocalGameplayResourceText.List(resources.ReadText("skill/skilllist.lst",1024*1024),"skill");
+        foreach(var (id,job,skill) in new (uint,byte,ushort)[]{
+            (101040543,0,33),(101040545,11,95),(101040547,9,33),(102030534,1,34),(102030536,7,34),
+            (106040524,3,91),(106040526,8,91),(106040528,10,91),(106040531,3,91)})
+        {
+            var item=items.Get(id);Check.True(item is {Kind:LocalItemKind.Weapon,MinimumLevel:95,FirstBagSlot:9,LastBagSlot:64});
+            Check.Equal((ushort)(1<<job),item!.UsableJobs);Check.True(item.MaximumDurability>0);
+            Check.True(item.WeaponQualification.Jobs.SequenceEqual(new LocalWeaponJobSkill[]{new(job,skill)}));
+            var skills=LocalGameplayResourceText.List(resources.ReadText(jobLists[job],1024*1024),"skill");
+            Check.True(skills.TryGetValue(skill,out var path));
+            Check.True(LocalGameplayResourceText.Blocks(resources.ReadText(path!,1024*1024),"name").Any(name=>!string.IsNullOrWhiteSpace(name)));
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item]);
+            var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.Equal(item,reward.Template);Check.Equal(item.MaximumDurability,reward.Durability);
+            Check.True(reward.QualitySeed>0);LocalDungeonDropRules.ValidateReward(reward);
         }
         Console.WriteLine($"Independent PVF: records={catalog.RecordCount}, retained={catalog.SupportedRecordCount}, templates={catalog.TemplateCount}, hash={catalog.Hash}");
         return Task.CompletedTask;

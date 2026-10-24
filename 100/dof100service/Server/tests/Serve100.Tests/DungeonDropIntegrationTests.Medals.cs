@@ -29,10 +29,10 @@ internal static partial class DungeonDropIntegrationTests
         await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
         Check.True((await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.IsEmpty);SealFailure(f,false);
         byte[] core=Core(9,100380021,reward.QualitySeed,0);
-        await PickMedal(socket,id,24,core,false);var item=f.Assets.Items.Single();var uid=item.InstanceId;
+        await PickOrdinaryGroundItem(socket,id,24,core,false);var item=f.Assets.Items.Single();var uid=item.InstanceId;
         Check.True(uid!=Guid.Empty);Check.Equal((ushort)0,item.Attributes.Durability);Check.Equal(MedalDropTests.Template,item.Template);
         Check.True(item.Detail.IsEmpty);revision=f.Character.Revision;
-        await PickMedal(socket,id,26,core,true);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+        await PickOrdinaryGroundItem(socket,id,26,core,true);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
         var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.Equal(2,durable.Receipts.Count);
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,40);
@@ -40,7 +40,7 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(item.Attributes,restored.Attributes);Check.Bytes(item.Raw119.ToArray(),restored.Raw119.ToArray());
         Check.Equal(2,f.Assets.Receipts.Count);
     }
-    private static async Task PickMedal(Socket socket,ushort id,ushort seq,byte[] core,bool replay)
+    private static async Task PickOrdinaryGroundItem(Socket socket,ushort id,ushort seq,byte[] core,bool replay)
     {
         await LocalEntryTests.Send(socket,43,ItemPickup,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
         if(!replay)
