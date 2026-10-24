@@ -17,12 +17,16 @@ namespace Serve100.Infrastructure.Resources;
 /// source. The pool header selects the number of weighted draws, and each
 /// six-field row stores quantity before weight. The final Boss owner draws from
 /// the filtered PVF pool without replacement; unsupported rows retain their
-/// weight and produce no object when selected. Existing ordinary, card,
+/// weight and produce no object when selected. An exact
+/// <c>itemdropinfo_clearreward.etc</c> <c>[dungeon_index specific reward rate]</c>
+/// row is a native completion override for that dungeon index; it is selected
+/// once with its source weights and does not merge with the generic cash pool.
+/// Existing ordinary, card,
 /// awakening and Oculus reward owners remain intact.
 /// </summary>
 public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="LocalDungeonPvFCompletion/v8;difficulty-allow-list;secretshop-dungeon-npc;ground-and-clear-pools;difficulty-subpools;native-six-field-pool;weighted-without-replacement;final-boss-only";
+    public const string Policy="LocalDungeonPvFCompletion/v9;difficulty-allow-list;secretshop-dungeon-npc;clearreward-dungeon-index-override;ground-and-clear-pools;difficulty-subpools;native-six-field-pool;weighted-without-replacement;final-boss-only";
     private const string ResourcePath="etc/secretshop.etc";
     private const int Budget=1024*1024;
     private readonly record struct RewardKey(uint Dungeon,byte Maze,byte Difficulty,ushort ChallengeStage);
@@ -36,16 +40,19 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         ImmutableArray<NativeDifficultyPool> DifficultyItems);
     private sealed record Candidate(Row Row,LocalItemTemplate? Template);
     private sealed record PreparedPool(byte SelectionCount,ImmutableArray<Candidate> Candidates,uint TotalWeight);
+    private sealed record IndexedPreparedPool(ImmutableArray<Candidate> Candidates,uint TotalWeight);
     private sealed record PreparedNpcBranch(uint Npc,uint Weight,PreparedPool? Pool,PreparedPool? CompletionPool);
     private sealed record PreparedGroup(ImmutableArray<PreparedNpcBranch> Branches);
     private readonly ImmutableDictionary<RewardKey,PreparedGroup> _groups;
     private readonly ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> _definitions;
+    private readonly ImmutableDictionary<(uint Dungeon,byte Maze),IndexedPreparedPool> _indexedClearRewards;
 
     public string Hash {get;}
     public int DungeonCount=>_groups.Count;
     public int GroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.Pool?.Candidates.Length??0));
     public int CompletionDungeonCount=>_groups.Values.Count(group=>group.Branches.Any(branch=>branch.CompletionPool?.Candidates.Any(IsCompletionCandidate)==true));
     public int CompletionGroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.CompletionPool?.Candidates.Count(IsCompletionCandidate)??0));
+    public int IndexedClearRewardDungeonCount=>_indexedClearRewards.Count;
 
     private static bool IsCompletionCandidate(Candidate candidate)
         =>candidate.Template is {} template
@@ -54,8 +61,9 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
 
     private LocalDungeonPvFRewardCatalog(string hash,
         ImmutableDictionary<RewardKey,PreparedGroup> groups,
-        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions)
-    {_groups=groups;_definitions=definitions;Hash=hash;}
+        ImmutableDictionary<(uint Dungeon,byte Maze),LocalDungeonDefinition> definitions,
+        ImmutableDictionary<(uint Dungeon,byte Maze),IndexedPreparedPool> indexedClearRewards)
+    {_groups=groups;_definitions=definitions;_indexedClearRewards=indexedClearRewards;Hash=hash;}
 
     public static LocalDungeonPvFRewardCatalog Prepare(PvfResourceProvider resources,
         LocalPvfItemTemplates items,IEnumerable<LocalDungeonDefinition> definitions)
@@ -69,6 +77,13 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         string source=resources.ReadText(ResourcePath,Budget);
         string sourceHash=resources.Probe(ResourcePath).Sha256;
         var native=ParseNative(source,prepared.Select(definition=>definition.Id).ToHashSet());
+        LocalDungeonClearRewardSource? clearRewards=null;
+        try{clearRewards=LocalDungeonClearRewardSource.Prepare(resources);}
+        catch(FileNotFoundException)
+        {
+            // Synthetic PVF fixtures can predate the separate clear-reward
+            // source. The secret-shop completion path remains valid there.
+        }
         var needed=new HashSet<uint>();
         var selected=new Dictionary<RewardKey,ImmutableArray<(NativeNpcChoice Choice,NativePool? Pool,NativePool? CompletionPool,int Slot)>>();
         foreach(var definition in prepared)
@@ -97,6 +112,16 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
                 if(branches.Any(branch=>branch.Choice.Weights[slot]>0))selected[Key(variant)]=branches.ToImmutable();
             }
         }
+        // A dungeon-index specific clear row is an exact native override. Only
+        // variant 0 is eligible here: the current 100 PVF uses that variant
+        // for ordinary settlement, while non-zero variants lack a proven
+        // selector in the game protocol and remain audit-only.
+        var indexedRows=clearRewards?.Native.DungeonIndexRewardRates
+            .Where(row=>row.Variant==0&&prepared.Any(definition=>definition.Id==row.DungeonIndex))
+            .GroupBy(row=>row.DungeonIndex)
+            .ToImmutableDictionary(group=>group.Key,group=>group.SelectMany(row=>row.Items).ToImmutableArray())
+            ??ImmutableDictionary<uint,ImmutableArray<LocalDungeonClearRewardSource.RewardItem>>.Empty;
+        foreach(var row in indexedRows.Values.SelectMany(rows=>rows))needed.Add(row.Item);
         items.Prepare(needed);
         var groups=ImmutableDictionary.CreateBuilder<RewardKey,PreparedGroup>();
         foreach(var pair in selected)
@@ -124,10 +149,28 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             }
             if(branches.Any(branch=>branch.Weight>0))groups[pair.Key]=new(branches.ToImmutable());
         }
-        var frozen=prepared.Where(definition=>groups.Keys.Any(key=>key.Dungeon==definition.Id&&key.Maze==definition.MazeIndex))
+        var indexed=ImmutableDictionary.CreateBuilder<(uint Dungeon,byte Maze),IndexedPreparedPool>();
+        foreach(var definition in prepared)
+        {
+            if(!indexedRows.TryGetValue(definition.Id,out var rows)||rows.IsEmpty)continue;
+            var candidates=rows.Select(row=>new Candidate(new Row(row.Item,0,row.Quantity,row.Weight),items.Get(row.Item))).ToImmutableArray();
+            ulong total=0;foreach(var candidate in candidates)total=checked(total+candidate.Row.Weight);
+            if(!candidates.IsEmpty&&total>0&&total<=int.MaxValue)
+                indexed[(definition.Id,definition.MazeIndex)]=new(candidates,checked((uint)total));
+        }
+        var frozen=prepared.Where(definition=>groups.Keys.Any(key=>key.Dungeon==definition.Id&&key.Maze==definition.MazeIndex)
+                ||indexed.ContainsKey((definition.Id,definition.MazeIndex)))
             .ToImmutableDictionary(definition=>(definition.Id,definition.MazeIndex));
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(ResourcePath).Append('|')
             .Append(sourceHash.ToUpperInvariant()).Append('\n');
+        identity.Append("clearreward=").Append(clearRewards?.Hash??"missing").Append('\n');
+        foreach(var pair in indexed.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze))
+        {
+            identity.Append("indexed|").Append(pair.Key.Dungeon.ToString(CultureInfo.InvariantCulture)).Append('|').Append(pair.Key.Maze).Append('|');
+            foreach(var candidate in pair.Value.Candidates)
+                identity.Append(candidate.Row.Item).Append(',').Append(candidate.Row.Quantity).Append(',').Append(candidate.Row.Weight).Append(';');
+            identity.Append('\n');
+        }
         foreach(var pair in groups.OrderBy(pair=>pair.Key.Dungeon).ThenBy(pair=>pair.Key.Maze)
             .ThenBy(pair=>pair.Key.Difficulty).ThenBy(pair=>pair.Key.ChallengeStage))
         {
@@ -158,7 +201,7 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             }
             identity.Append('\n');
         }
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen);
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString()))),groups.ToImmutable(),frozen,indexed.ToImmutable());
 
         static NativePool? Filter(NativePool? pool,ImmutableHashSet<uint> allow,HashSet<uint> needed)
         {
@@ -431,11 +474,13 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         if(run.Definition is not {} definition||run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready
             ||!run.DungeonCleared||run.Death is not null||definition.DisableClearReward
             ||!definition.UsesOrdinaryRewards||definition.Difficulty>=5
-            ||!_groups.TryGetValue(Key(definition),out var group)
             ||!_definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)
             ||!prepared.MatchesPreparedVariant(definition))return null;
         _=rewardWeight; // The PVF clear row is independent of the daily card entitlement.
         var draw=new CompletionDraw(run,definition,Hash);
+        if(_indexedClearRewards.TryGetValue((definition.Id,definition.MazeIndex),out var indexed))
+            return PlanIndexed(run,definition,draw,indexed);
+        if(!_groups.TryGetValue(Key(definition),out var group))return null;
         var pool=SelectPool(group,draw.Next,true);
         if(pool is null)return null;
         var remaining=pool.Candidates.ToList();
@@ -467,6 +512,28 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
         uint totalCount=(uint)totalValue;
         var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,definition.Id,
             definition.MazeIndex,definition.Difficulty,totalCount,items.ToImmutable());
+        LocalDungeonCompletionRewardRules.Validate(plan);return plan;
+    }
+
+    private LocalDungeonCompletionRewardPlan? PlanIndexed(LocalDungeonState run,LocalDungeonDefinition definition,
+        CompletionDraw draw,IndexedPreparedPool pool)
+    {
+        // The indexed section has no draw-count header: one weighted native row
+        // is the complete result. Unsupported templates retain their weight and
+        // deliberately produce no grant instead of falling back to another row.
+        uint value=draw.Next(pool.TotalWeight);Candidate? selected=null;
+        foreach(var candidate in pool.Candidates)
+        {
+            if(value<candidate.Row.Weight){selected=candidate;break;}
+            value-=candidate.Row.Weight;
+        }
+        if(selected?.Template is not {} template||!IsCompletionCandidate(selected))return null;
+        uint? qualitySeed=template.Kind==LocalItemKind.Stackable
+            ?null:checked(1u+draw.Next(999_999_998));
+        var grant=LocalGiftBoxRules.Grant(template,selected.Row.Quantity,DateTimeOffset.UnixEpoch,qualitySeed);
+        var item=new LocalDungeonCompletionItemReward(template,selected.Row.Quantity,grant.Attributes,grant.Raw119,ImmutableArray<byte>.Empty);
+        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,Hash,definition.Id,
+            definition.MazeIndex,definition.Difficulty,selected.Row.Quantity,[item]);
         LocalDungeonCompletionRewardRules.Validate(plan);return plan;
     }
 
