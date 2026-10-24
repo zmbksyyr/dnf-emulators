@@ -22,7 +22,7 @@ public static class LocalEquipmentPackets
     private static void Validate(LocalEquipmentView row,bool creature)
     {
         if(row.TemplateId is 0 or uint.MaxValue || (row.QualitySeed==0 || !creature && row.QualitySeed>=999999999)
-            || (creature?row.Slot!=26:row.Slot is >32 or 24 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
+            || (creature?row.Slot is not (26 or 33):row.Slot is >32 or 24 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
             || row.LinkedTemplateId==uint.MaxValue || row.LinkedRaw is null || row.LinkedRaw.Length>30
             || row.AvatarSockets is null || row.AvatarSockets.Length>30 || row.AvatarColors is null || row.AvatarColors.Length>4
             || row.Slot>11 && (row.AvatarSockets.Length!=0 || row.AvatarColors.Length!=0)
@@ -43,11 +43,11 @@ public static class LocalEquipmentPackets
         Validate(row);return ActorRowBody(row,null);
     }
     // 033EDEBF -> CreateData+28 -> object+1308: type26 adds signed remaining seconds.
-    public static byte[] ActorCreature(LocalCreatureView pet)
+    public static byte[] ActorCreature(LocalCreatureView pet,byte slot=26)
     {
         _=LocalSpecialAssetsPackets.Creatures([pet]);
         byte[] raw=pet.Core119??new byte[119];
-        var row=new LocalEquipmentView(26,pet.TemplateId,pet.NativeSerial,0,raw);
+        var row=new LocalEquipmentView(slot,pet.TemplateId,pet.NativeSerial,0,raw);
         if(pet.RemainingSeconds< -1)throw new ProtocolException("Invalid creature remaining lifetime");
         Validate(row,true);return ActorRowBody(row,unchecked((uint)pet.RemainingSeconds));
     }

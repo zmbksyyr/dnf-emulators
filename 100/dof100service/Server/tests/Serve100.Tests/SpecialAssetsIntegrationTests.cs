@@ -1,4 +1,4 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Net;
 using System.Net.Sockets;
@@ -20,9 +20,10 @@ internal static partial class SpecialAssetsIntegrationTests
     {
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
         yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
-        yield return("Aura skin TCP source slot9 to11 insert replace rollback replay and cold restore",AuraSkinTcp);
+        yield return("Pet skin TCP slot33 insert replace rollback replay remove and cold reconnect",PetSkinTcp);
         yield return("Special real SQLite UID detail serial rollback complete move and restart",Storage);
         yield return("Special real TCP28B avatar pet artifact move suffix actor and reloaded projection",Tcp);
+        yield return("Aura skin TCP source slot9 to11 insert replace rollback replay and cold restore",AuraSkinTcp);
     }
     private static SqliteConnection Open(string path)
     {path=Path.GetFullPath(path);if(OperatingSystem.IsWindows() && !path.StartsWith(@"\\?\"))path=@"\\?\"+path;var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,ForeignKeys=true,Pooling=false}.ToString());db.Open();return db;}

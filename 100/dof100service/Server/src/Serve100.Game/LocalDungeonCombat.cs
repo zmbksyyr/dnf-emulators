@@ -9,6 +9,10 @@ namespace Serve100.Game;
 public interface ILocalDungeonExperienceCatalog
 {
     uint Reward(uint monsterLevel,uint playerLevel,uint type,decimal multiplier);
+    uint Reward(LocalDungeonDefinition dungeon,uint monsterLevel,uint playerLevel,uint type)
+        =>Reward(monsterLevel,playerLevel,type,dungeon.ExperienceMultiplier);
+    uint Reward(LocalDungeonDefinition dungeon,LocalDungeonMonster monster,uint playerLevel)
+        =>Reward(dungeon,monster.Level,playerLevel,LocalDungeonNamedExperienceRules.IsNamed(dungeon,monster)?2U:monster.Type);
     string Hash { get; }
 }
 public sealed record LocalDungeonDeathCommand(uint ActorKey,ushort ReportedOwnerKey,ImmutableArray<byte> CompleteBody) : SessionCommand
@@ -509,7 +513,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     Apply:true,Reason:"Waiting for committed boss death"));
             }
         }
-        uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
+        uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null?0:experience.Reward(run.Definition,monster,run.RewardLevel);
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {

@@ -101,3 +101,5 @@ ACK34原错误7及本服扩展0x7F01现在复用原生公告窗口显示领取�
 ### APC GM聊天与动态创建
 
 `//apc 编号 [等级] [阵营]`通过已有授权GM聊天桥接发送；中文阵营友方/中立/敌方转换为0/1/2，其他四种命令的ASCII字节合同不变。接收扩展和原生compact41创建依据见[GM协议](../../Docs/Protocols/Gm.md)。生成器`gm_apc_stub.py`由`build_stubs.py`合并，最终使用已提交`Stubs.cs`，普通编译不需要Python。新增验证命令为 `python ClientTools/Launcher/Test-GmApcDispatch.py`，与`Test-GmBridge.py`一起执行。更新此功能后必须使用新启动器重新进入游戏。
+
+线程活动帧检查对暂不可用的栈快照采取延后安装：活线程的SP越出已读TEB栈范围、边界未初始化或长度无法表示时，不读取该栈、不安装补丁，恢复进程后由既有启动循环重新取快照；持续异常仍受原启动截止约束。保留线程归属、读取失败和原字节拒绝。首次延后记录THREAD_SNAPSHOT_DEFERRED及SP/Limit/Base以便诊断；日志不包含栈内容。

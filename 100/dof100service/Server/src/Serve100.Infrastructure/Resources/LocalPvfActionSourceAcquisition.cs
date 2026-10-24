@@ -12,7 +12,8 @@ internal static class LocalPvfActionSourceAcquisition
         "attach type","minimum level","stack limit","usable period","expiration date","daily delete item","weekly delete item",
         "icon","icon mark","field image","move wav","stackable type","action type","/action type","use action packet",
         "action usable place","/action usable place","need material","/need material","daily purchase limit","purchase limit","/purchase limit",
-        "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group"
+        "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group",
+        "item category","/item category"
     };
 
     internal static bool RequireMetadata(GiftResourceScript script)
@@ -21,14 +22,17 @@ internal static class LocalPvfActionSourceAcquisition
         bool candidate=script.Fields.Any(field=>field.Name=="action type"
             &&Regex.IsMatch(field.Value,@"^`\[(?:open creature skin slot|change avatar)\]`(?:\s|$)",RegexOptions.CultureInvariant));
         if(!candidate)return false;
-        if(script.Fields.Any(field=>!Fields.Contains(field.Name)))
-            throw new InvalidDataException("Action source has unsupported acquisition metadata");
+        if(script.Fields.FirstOrDefault(field=>!Fields.Contains(field.Name)) is {} unsupported)
+            throw new InvalidDataException("Action source has unsupported acquisition metadata: "+unsupported.Name);
         if(script.Fields.GroupBy(field=>field.Name,StringComparer.Ordinal).Any(group=>group.Key!="int data"&&group.Count()!=1))
             throw new InvalidDataException("Action source has duplicated metadata");
         string action=Block(script,"action type",true);
         bool skin=action=="`[open creature skin slot]`";
         var conversion=Regex.Match(action,@"^`\[change avatar\]`\s+(.+)$",RegexOptions.CultureInvariant|RegexOptions.Singleline);
         if(!skin&&!conversion.Success)throw new InvalidDataException("Action source parameters are incomplete");
+        string category=Block(script,"item category");
+        if(category.Length!=0&&(!skin||category!="`event`"))
+            throw new InvalidDataException("Action source item category is outside the verified event-ticket metadata");
         if(script.Section("stackable type")!=(skin?"`[etc]` 1":"`[etc]` 0"))
             throw new InvalidDataException("Action source requires its complete native stackable type");
 

@@ -226,6 +226,7 @@ internal static class Program
                 .Concat(Group(nameof(ScriptTerminalTransactionTests),ScriptTerminalTransactionTests.Cases()))
                 .Concat(Group(nameof(FrostGateTests),FrostGateTests.Cases())).Concat(suite=="full"?Group(nameof(FrostGateTests),FrostGateTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.CinematicFullCases()):[])
+                .Concat(suite=="full"?Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.ExperienceFullCases()):[])
                 .Concat(Group(nameof(AwakeningMaterialResourceTests),AwakeningMaterialResourceTests.Cases()))
                 .Concat(Group(nameof(PvfStartupIntegrityTests),PvfStartupIntegrityTests.Cases()))
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
