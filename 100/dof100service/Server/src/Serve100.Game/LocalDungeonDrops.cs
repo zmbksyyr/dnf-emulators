@@ -230,9 +230,13 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             }
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
+            var raw=LocalMythologyRules.Raw(drop.Reward.Mythology);
+            if(drop.Reward.Template?.InitialSealed==true)
+                raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(13,1);
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
-                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability){Mythology=drop.Reward.Mythology},
-                    LocalMythologyRules.Raw(drop.Reward.Mythology))]:[];
+                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,
+                    Binding:template.InitialSealed?(byte)1:(byte)0){Mythology=drop.Reward.Mythology},
+                    raw)]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));

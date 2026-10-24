@@ -88,6 +88,10 @@ internal static class DungeonDropProtocolTests
             ..new byte[105],..Convert.FromHexString("FFFF3412")];
         byte[] expected=[..Convert.FromHexString("92010200"),..equipmentRow,..goldRow,0,0,255,0];
         byte[] actual=LocalDungeonDropPackets.DeathNotice(402,[equipment,gold],0x1234);
+        var sealedExpected=expected.ToArray();sealedExpected[21]=1;
+        Check.Bytes(sealedExpected,LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=1},gold],0x1234));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=2}],0x1234));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold with {Binding=1}],0x1234));
         Check.Bytes(expected,actual);Check.Equal(262,actual.Length);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(actual.AsSpan(2)));
         Check.Bytes(Convert.FromHexString("920100000000FF00"),LocalDungeonDropPackets.DeathNotice(402,[],0));

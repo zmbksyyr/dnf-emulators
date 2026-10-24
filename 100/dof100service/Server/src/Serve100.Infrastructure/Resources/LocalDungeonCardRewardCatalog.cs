@@ -148,6 +148,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash)
                 .Append('|').Append(row.Template?.ResourceHash??"unsupported").Append('\n');
+        foreach(var row in equipment.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
+            identity.Append("acquisition|").Append(row.Id).Append('|').Append(row.Template?.InitialSealed==true).Append('|').Append(row.RequiresMagicSeal).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
         return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),
@@ -272,7 +274,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
                 catch(InvalidDataException){ }
             }
             items.Prepare(parsed.Where(row=>row.Template is not null).Select(row=>row.Id));
-            foreach(var row in parsed)candidates.Add(row.Template is null?row:row with {Template=items.Get(row.Id)});
+            foreach(var row in parsed)candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,items));
         }
         return candidates.Where(row=>row.CreationWeight>0).ToImmutableArray();
     }
@@ -311,7 +313,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         selectedEquipment=chosen is not null;
         if(chosen?.Template is not {} template)return default;
         uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
-        return [new(template,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[])];
+        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        return [new(template,grant.Attributes,grant.Raw119,[])];
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectBlankItem(Snapshot snapshot,LocalDungeonState run,
         uint weightedKills,string hash)

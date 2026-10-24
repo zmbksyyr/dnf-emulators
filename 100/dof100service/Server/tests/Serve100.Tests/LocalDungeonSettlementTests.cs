@@ -1446,11 +1446,12 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(priorRevision+1,unknown.Account.Selected.Revision);Check.Equal(0L,unknown.Assets.Gold);
         Check.True(unknown.Settlement!.PaidCardRevealed && !unknown.Settlement.EmptyCardRevealed);Check.Equal(1,unknownCatalog.Calls.Count);
     }
-    private static LocalDungeonPaidCardItemReward PaidItem()=>new(
-        new LocalItemTemplate(811,LocalItemKind.Equipment,9,64,14,1,45,1,ushort.MaxValue,new('E',64)){WornSlotIsNative=true},
-        new(123456,45),new byte[119].ToImmutableArray(),[]);
-    private static LocalDungeonPaidCardRewardPlan PaidPlan(uint cost=20,uint gold=7)
-        =>new("SyntheticPaidCard/v1",new('D',64),cost,gold,[PaidItem()]);
+    private static LocalDungeonPaidCardItemReward PaidItem(bool sealedItem=false)=>new(
+        new LocalItemTemplate(811,LocalItemKind.Equipment,9,64,14,1,45,1,ushort.MaxValue,new('E',64))
+            {WornSlotIsNative=true,PvfGiftItem=sealedItem,InitialSealed=sealedItem},
+        new(123456,45,Binding:sealedItem?(byte)1:(byte)0),new byte[119].ToImmutableArray().SetItem(13,sealedItem?(byte)1:(byte)0),[]);
+    private static LocalDungeonPaidCardRewardPlan PaidPlan(uint cost=20,uint gold=7,bool sealedItem=false)
+        =>new("SyntheticPaidCard/v1",new('D',64),cost,gold,[PaidItem(sealedItem)]);
     private sealed class PaidRewards(LocalDungeonPaidCardRewardPlan? reward=null) : ILocalDungeonPaidCardRewardCatalog
     {
         public string Hash=>new('D',64);
@@ -1484,12 +1485,13 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static async Task PaidRewardAtomic()
     {
+        foreach(bool sealedItem in new[]{false,true})
         foreach(bool freeFirst in new[]{false,true})
         {
-            var paid=new PaidRewards();var free=new CardRewards();var f=await PaidRewardFixture("paid-atomic-"+freeFirst,paid,free);
+            var paid=new PaidRewards(PaidPlan(sealedItem:sealedItem));var free=new CardRewards();var f=await PaidRewardFixture("paid-atomic-"+freeFirst+"-"+sealedItem,paid,free);
             string frozen=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result;
             var result=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(frozen)!;
-            Check.Equal(JsonSerializer.Serialize(PaidPlan()),JsonSerializer.Serialize(result.PaidCardReward));
+            Check.Equal(JsonSerializer.Serialize(PaidPlan(sealedItem:sealedItem)),JsonSerializer.Serialize(result.PaidCardReward));
             Check.Equal(1,paid.Calls.Count);Check.Equal((f.Run.RunId,5U),paid.Calls.Single());
             Check.Equal(100L,f.Assets.Gold);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
             Check.True(f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Grants.IsEmpty);
@@ -1512,7 +1514,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(before.Selected!.Revision+1,f.Account.Selected!.Revision);Check.Equal(run,f.Run);
             Check.Equal(character,JsonSerializer.Serialize(f.Account.Selected with {Revision=0}));
             Check.True(f.Settlement!.PaidCardRevealed);Check.Equal(freeFirst,f.Settlement.EmptyCardRevealed);
-            var item=LocalItemRules.All(f.Assets).Single();var expected=PaidItem();
+            var item=LocalItemRules.All(f.Assets).Single();var expected=PaidItem(sealedItem);
             Check.True(item.InstanceId!=Guid.Empty);Check.Equal(expected.Template,item.Template);Check.Equal(expected.Attributes,item.Attributes);
             Check.Bytes(expected.Raw119.ToArray(),item.Raw119.ToArray());Check.True(item.Detail.IsEmpty);Check.Equal(1U,item.Count);
             Check.Equal((byte)0,item.Location);Check.Equal((ushort)9,item.Slot);

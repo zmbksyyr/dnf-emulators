@@ -269,7 +269,17 @@ internal static class DungeonDropResourceTests
             Check.True(unsupported.Template is null);
             Check.Equal(1U,unsupported.CreationWeight);
         }
-        Check.True(Candidate(script:Equipment.Replace("`[free]`","`[sealing]`")).Template is null);
+        foreach(string attach in new[]{"trade","sealing","sealing trade"})
+        {
+            var acquired=Candidate(script:Equipment.Replace("`[free]`","`["+attach+"]`"));
+            Check.True(acquired.Template is not null);
+            Check.Equal(attach!="trade",acquired.Template!.InitialSealed);
+            Check.Equal(attach!="trade",acquired.Template.PvfGiftItem);
+        }
+        var magic=Candidate(script:Equipment.Replace("[rarity]\n0","[rarity]\n2")+"\n[random option]\n1");
+        Check.True(magic.Template is not null&&magic.RequiresMagicSeal&&!magic.Template.InitialSealed);
+        Check.True(Candidate(script:Equipment.Replace("[rarity]\n0","[rarity]\n2")+"\n[random option]\n2").Template is null);
+        Check.True(Candidate(script:Equipment.Replace("`[free]`","`[account]`")).Template is null);
         Check.True(Candidate(script:Equipment+"\n[attach type]\n`[free]`").Template is null);
         Check.True(Candidate(script:Equipment+"\n[random option]\n0").Template is not null);
         Check.True(Candidate(script:Equipment+"\n[skill apply condition]\n[lower bound level]\n1\n[upper bound level]\n15").Template is not null);

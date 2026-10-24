@@ -119,6 +119,11 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.Equal((uint)ReferenceDraw(run,12,catalog.Hash,3,999999998)+1,item.Attributes.QualitySeed);
         Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
         Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(Catalog(definition,[known]).Plan(run,12)));
+        var sealedCatalog=Catalog(definition,[Candidate(script:Equipment.Replace("`[free]`","`[sealing]`"))]);
+        var sealedPlan=sealedCatalog.Plan(run,12);var sealedItem=sealedPlan.Items.Single();
+        Check.True(sealedItem.Template.InitialSealed);Check.Equal((byte)1,sealedItem.Attributes.Binding);
+        Check.Equal((byte)1,sealedItem.Raw119[13]);LocalDungeonSettlementRules.ValidatePaidPlan(sealedPlan);
+        Check.True(catalog.Hash!=sealedCatalog.Hash);
         return Task.CompletedTask;
     }
     private static Task Unavailable()
@@ -167,7 +172,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     {
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
         Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
-        Check.Equal(2564,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(5450,catalog.UnsupportedCount);
+        Check.Equal(6162,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(1852,catalog.UnsupportedCount);
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,122,3000),catalog.PoolInfo(22,0));

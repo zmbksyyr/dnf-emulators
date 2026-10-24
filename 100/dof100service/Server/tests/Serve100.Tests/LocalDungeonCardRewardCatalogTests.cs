@@ -204,6 +204,12 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.True(catalog.Hash!=EquipmentCatalog(first,second with {Template=null}).Hash,
             "Changing supported instance semantics must invalidate the frozen card plan");
         Check.True(catalog.Hash!=EquipmentCatalog(first,second with {DefinitionHash=new string('C',64)}).Hash);
+        var sealedRow=LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("`[free]`","`[sealing]`"),CommonHash);
+        var sealedCatalog=EquipmentCatalog(sealedRow);var sealedPlan=sealedCatalog.Plan(run,12);
+        var item=sealedPlan.Items.Single();Check.True(item.Template.InitialSealed);
+        Check.Equal((byte)1,item.Attributes.Binding);Check.Equal((byte)1,item.Raw119[13]);
+        LocalDungeonSettlementRules.ValidateFreePlan(sealedPlan);
+        Check.True(sealedCatalog.Hash!=EquipmentCatalog(first).Hash);
         return Task.CompletedTask;
     }
 
@@ -225,7 +231,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         // gold-only fixture above.
         var native=new LocalDungeonCardRewardCatalog(provider,new LocalPvfItemTemplates(provider));
         Check.Equal(200,native.Prepare());
-        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(5450,native.UnsupportedEquipmentCount);
+        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(1852,native.UnsupportedEquipmentCount);
         var withoutEquipment=LocalDungeonCardRewardCatalog.ParseNative(provider.ReadText("etc/itemdropinfo_common.etc",1024*1024),
             provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024),provider.Probe("etc/itemdropinfo_common.etc").Sha256,
             provider.Probe("etc/itemdropinfo_clearreward.etc").Sha256);

@@ -9,7 +9,11 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLevel,int Rarity,uint CreationWeight,
-    string DefinitionHash,LocalItemTemplate? Template,bool Equipment=true);
+    string DefinitionHash,LocalItemTemplate? Template,bool Equipment=true)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RequiresMagicSeal {get;init;}
+}
 
 /// <summary>
 /// Server-side PVF ground-drop snapshot. Ordinary monster rewards mirror the
@@ -19,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v8;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v9;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -155,7 +159,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 _items.Prepare(batch);
             }
-            var prepared=candidates.Select(row=>row.Template is null?row:row with {Template=_items.Get(row.Id)}).ToImmutableArray();
+            var prepared=candidates.Select(row=>PreparedCandidate(row,_items)).ToImmutableArray();
             var snapshot=Create(common,ground,prepared,frozen,nativeMode:true);
             snapshot=WithNative(snapshot,ParseNative(ground,_resources.Probe("etc/itemdropinfo_monseter.etc").Sha256));
             // The generic independent table owns every supported monster row.
@@ -271,14 +275,29 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // exclusion, rather than an unsupported item detail whose creation
         // weight should be retained for a later failed selection.
         RejectDisabledRandomDrop(script);
-        LocalItemTemplate? template;
+        LocalItemTemplate? template;bool magicSeal=false;
         try
         {
-            RequireOrdinaryDrop(script);
+            var acquisition=RequireOrdinaryDrop(script,equipment:true);
+            magicSeal=acquisition.MagicSeal;
+            if(magicSeal&&rarity is not (2 or 3))throw new InvalidDataException("Magic-seal acquisition requires a supported rarity");
             template=LocalPvfItemTemplates.Parse(id,true,script,definitionHash);
+            if(acquisition.Sealed)template=template with {PvfGiftItem=true,InitialSealed=true};
         }
         catch(InvalidDataException){template=null;}
-        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template);
+        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template){RequiresMagicSeal=magicSeal};
+    }
+
+    // All three acquisition channels share the ordinary template owner and
+    // the same unseal catalog. Preserve the source's initial sealing policy
+    // when ordinary preparation returns its reusable, unsealed template.
+    internal static LocalDungeonDropCandidate PreparedCandidate(LocalDungeonDropCandidate row,LocalPvfItemTemplates items)
+    {
+        if(row.Template is null)return row;
+        var template=items.Get(row.Id);
+        if(row.RequiresMagicSeal&&items.GetMagicSeal(row.Id) is null)template=null;
+        if(template is not null&&row.Template.InitialSealed)template=template with {PvfGiftItem=true,InitialSealed=true};
+        return row with {Template=template};
     }
 
     public static LocalDungeonDropCandidate ParseStackable(uint id,string script,string definitionHash)
@@ -343,10 +362,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
     }
 
-    private static void RequireOrdinaryDrop(string script)
+    private static (bool Sealed,bool MagicSeal) RequireOrdinaryDrop(string script,bool equipment=false)
     {
-        // New ordinary instances have binding=0, no detail and zero special core bytes.
-        // A sealed or random-option template therefore needs an independent detail owner.
+        // Fresh magic-seal equipment has no rolled options; its later C393
+        // mutation owns that state. Sealed equipment uses the existing typed
+        // InitialSealed acquisition policy, including its ground core byte.
         // Scan unquoted tags, including inline and padded declarations. Quoted PVF
         // values such as `[free]` and explain text cannot establish a declaration.
         var tags=new List<(string Name,int Start,int End)>();
@@ -378,14 +398,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 }
             return found<0?"":script[tags[found].End..(found+1<tags.Count?tags[found+1].Start:script.Length)].Trim();
         }
-        if(LocalGameplayResourceText.Tag(Section("attach type"))!="free")
+        string attach=LocalGameplayResourceText.Tag(Section("attach type"));
+        if(attach!="free"&&(!equipment||attach is not ("trade" or "sealing" or "sealing trade")))
             throw new InvalidDataException("Ground template requires unimplemented attachment rules");
         string random=Section("random option");
-        if(random.Length>0 && random!="0")
+        if(random.Length>0 && random!="0"&&(!equipment||random!="1"))
             throw new InvalidDataException("Ground template requires unimplemented random-option detail");
         foreach(var tag in tags)
             if(Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
                 throw new InvalidDataException("Ground template requires unimplemented permission or instance detail");
+        return (attach is "sealing" or "sealing trade",random=="1");
     }
 
     private static Snapshot Create(string common,string ground,IEnumerable<LocalDungeonDropCandidate> candidates,

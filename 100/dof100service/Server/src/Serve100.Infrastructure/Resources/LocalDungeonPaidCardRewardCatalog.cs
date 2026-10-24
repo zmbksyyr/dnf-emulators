@@ -72,7 +72,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 // Only the centralized ordinary creation owner prepares supported templates.
                 _items.Prepare(parsed.Where(row=>row.Template is not null).Select(row=>row.Id));
                 foreach(var row in parsed)
-                    candidates.Add(row.Template is null?row:row with {Template=_items.Get(row.Id)});
+                    candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,_items));
             }
             var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen);
             Volatile.Write(ref _snapshot,snapshot);return snapshot.Candidates;
@@ -121,7 +121,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         int variance=checked((int)random.Next(checked((ulong)(goldRow.Variance*2+1))))-goldRow.Variance;
         ulong gold=checked((ulong)goldRow.Amount*(uint)(100+variance))/100;
         if(gold is 0 or >uint.MaxValue)throw new InvalidDataException("Paid card inherited gold is zero or exceeds the wallet width");
-        LocalDungeonPaidCardItemReward item=new(template,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[]);
+        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        LocalDungeonPaidCardItemReward item=new(template,grant.Attributes,grant.Raw119,[]);
         return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],(uint)gold,[item]);
     }
 
@@ -195,6 +196,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             Template=row.Template is null?null:new {row.Template.TemplateId,row.Template.ResourceHash,row.Template.Kind,
                 row.Template.MinimumLevel,row.Template.StackLimit,row.Template.MaximumDurability}
         }));
+        foreach(var row in rows.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
+            Append(JsonSerializer.Serialize(new {Acquisition=row.Id,Sealed=row.Template?.InitialSealed==true,row.RequiresMagicSeal}));
         foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
         {
             definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,

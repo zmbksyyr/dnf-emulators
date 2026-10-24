@@ -13,6 +13,7 @@ internal static class DungeonDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon ground pickup commits equipment UID gold and complete permanent receipts once",PickupAndReceipt);
+        yield return("Dungeon sealed equipment survives ground pickup rollback and durable replay",SealedAcquisition);
         yield return("Dungeon pickup refuses stale room owner capacity and source replacement and rolls SQL back",RefusalsAndRollback);
         yield return("Dungeon pickup requires hex rule provenance and intact committed ground qualification",QualificationReceipt);
         yield return("Dungeon actual committed pickup with lost COMMIT result retires owner and restores once",UnknownCommit);
@@ -41,9 +42,17 @@ internal static class DungeonDropTests
         Check.True(effect.Prepared is null);
         Check.Equal(LocalDungeonPickupStatus.Rejected,((LocalDungeonPickupOutcome)effect.Outcome!).Result);
     }
-    private static async Task PickupAndReceipt()
+    private static Task PickupAndReceipt()=>PickupAndReceipt(false);
+    private static async Task SealedAcquisition()
     {
-        var fixture=await Fixture.Create("receipt",[Equipment,Gold]);
+        await PickupAndReceipt(true);
+        await RefusalsAndRollback(true);
+    }
+    private static LocalDungeonDropReward EquipmentReward(bool sealedItem)=>sealedItem
+        ?Equipment with {Template=Weapon with {PvfGiftItem=true,InitialSealed=true}}:Equipment;
+    private static async Task PickupAndReceipt(bool sealedItem)
+    {
+        var fixture=await Fixture.Create("receipt",[EquipmentReward(sealedItem),Gold]);
         var equipment=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is not null);
         var gold=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is null);
         var command=Pickup(equipment.ObjectKey);var before=fixture.Assets;
@@ -57,6 +66,12 @@ internal static class DungeonDropTests
             Check.True(effect.Prepared.Commit() is null);fixture.Apply(proposed);
         }
         var weapon=fixture.Assets.Weapons.Single();var uid=weapon.Weapon.InstanceId;
+        var acquired=LocalItemRules.All(fixture.Assets).Single();
+        Check.Equal(sealedItem,acquired.Template.InitialSealed);
+        Check.Equal(sealedItem?(byte)1:(byte)0,acquired.Attributes.Binding);
+        Check.Equal(acquired.Attributes.Binding,acquired.Raw119[13]);
+        Check.True(acquired.Attributes.MagicSeal is null&&acquired.Raw119.Skip(0x47).Take(16).All(value=>value==0));
+        Check.Equal(acquired.Attributes.Binding,Serve100.Host.LocalDungeonDropsModule.Wire(equipment).Binding);
         Check.Equal(345678901U,weapon.Weapon.QualitySeed);Check.Equal((ushort)45,weapon.Weapon.Durability);
         Check.Equal((ushort)9,weapon.Slot);Check.Equal(1L,Scalar(fixture.File,"SELECT COUNT(*) FROM local_weapon_assets WHERE location=0 AND slot=9 AND quality_seed=345678901 AND durability=45"));
         Check.True(!fixture.Run.GroundDrops.ContainsKey(equipment.ObjectKey));Check.True(fixture.Run.GroundDrops.ContainsKey(gold.ObjectKey));
@@ -77,13 +92,15 @@ internal static class DungeonDropTests
         Rejected(await fixture.Execute(command with {CompleteBody=changed.ToImmutableArray()}));
         var durable=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
         var durableAssets=await fixture.Store.ReadAssetsAsync(durable,default);
+        Check.True(LocalItemRules.Same(acquired,LocalItemRules.All(durableAssets).Single()));
         Check.Equal(revision,durable.Selected!.Revision);Check.Equal(uid,durableAssets.Weapons.Single().Weapon.InstanceId);
         Check.Equal(17L,durableAssets.Gold);Check.Equal(receipt.Input,durableAssets.Receipts[key].Input);
         Check.Equal(receipt.Result,durableAssets.Receipts[key].Result);
     }
-    private static async Task RefusalsAndRollback()
+    private static Task RefusalsAndRollback()=>RefusalsAndRollback(false);
+    private static async Task RefusalsAndRollback(bool sealedItem)
     {
-        var fixture=await Fixture.Create("rollback",[Equipment,Gold]);
+        var fixture=await Fixture.Create("rollback",[EquipmentReward(sealedItem),Gold]);
         var equipment=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is not null);
         var gold=fixture.Run.GroundDrops.Values.Single(drop=>drop.Reward.Template is null);
         var command=Pickup(equipment.ObjectKey);
