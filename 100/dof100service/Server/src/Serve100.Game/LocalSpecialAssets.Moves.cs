@@ -63,7 +63,7 @@ public static class LocalSpecialMoveRules
                 throw new InvalidDataException("Special source is locked or expired");
             if(list==3&&slot==11&&row.Template.Kind==LocalSpecialItemKind.Avatar&&!profile.AuraSkinUnlocked)throw new InvalidDataException("Aura skin slot is not unlocked");
             if(list==3&&slot==33&&!profile.PetSkinUnlocked)throw new InvalidDataException("Pet skin slot is not unlocked");
-            if(list==3 && (!(row.Template.WornSlot==slot || row.Template.Kind==LocalSpecialItemKind.Pet && slot==33) || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
+            if(list==3 && (!LocalSpecialAssetsRules.FitsWornSlot(row.Template,slot) || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0))throw new InvalidDataException("Special instance does not fit the current wearer or endpoint");
         }
         if(source is not null){Check(source,destinationList,destinationSlot);rows[rows.IndexOf(source)]=source with {Location=destinationList,Slot=destinationSlot};}

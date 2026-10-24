@@ -9,7 +9,7 @@ public sealed record LocalAvatarSocketLayout(ushort First,ushort Second=0,ushort
 {
     public ushort At(int index)=>index switch {0=>First,1=>Second,2=>Third,3=>Fourth,4=>Fifth,_=>throw new ArgumentOutOfRangeException(nameof(index))};
 }
-// WornSlot always belongs to the pinned100 native actor space, including aura-skin11 and creature26.
+// PVF default worn type; an ordinary aura (9) also fits the native appearance endpoint (11).
 public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind Kind,ushort WornSlot,
     ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
 {
@@ -60,6 +60,11 @@ public static class LocalSpecialAssetsRules
         {LocalSpecialItemKind.Avatar=>(1,0,checked((ushort)(119+expansion))),LocalSpecialItemKind.Pet=>(7,0,159),LocalSpecialItemKind.PetArtifact=>(7,160,215),
             _=>throw new InvalidDataException("Unknown special asset kind")};
     }
+    // Native0397A8DE..0397A93C permits equipment type9 at aura appearance slot11.
+    // Keep the template type intact: the destination is an instance location, not a new template.
+    public static bool FitsWornSlot(LocalSpecialTemplate template,ushort slot)=>template.WornSlot==slot
+        || template.Kind==LocalSpecialItemKind.Avatar && template.WornSlot==9 && slot==11
+        || template.Kind==LocalSpecialItemKind.Pet && slot==33;
     public static Guid DetailIdentity(LocalSpecialAsset row)=>row.Avatar?.DetailId??row.Pet?.DetailId??row.Artifact?.DetailId??Guid.Empty;
     public static bool ValidTemplate(LocalSpecialTemplate t)=>t.TemplateId is >0 and <uint.MaxValue && t.MinimumLevel>0 && t.UsableJobs>0
         && (t.ResourceExpiration is null or >0 and <=int.MaxValue) && t.RelativeLifetimeSeconds<=int.MaxValue
@@ -87,8 +92,7 @@ public static class LocalSpecialAssetsRules
                 || (row.Template.Kind==LocalSpecialItemKind.Avatar?row.Attributes.Durability>254:row.Attributes.Durability>row.Template.MaximumDurability)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && (row.Core153[0x27]>2 || row.Core153[0x3c]>2 || row.Core153[0x47]>3)
                 || row.Template.Kind!=LocalSpecialItemKind.Pet && row.Attributes.QualitySeed is 0 or >=999999999
-                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3
-                    && (row.Slot==row.Template.WornSlot || row.Template.Kind==LocalSpecialItemKind.Pet && row.Slot==33))
+                || !(row.Location==bag.List && row.Slot>=bag.First && row.Slot<=bag.Last || row.Location==3 && FitsWornSlot(row.Template,row.Slot))
                 || (row.Avatar is not null?1:0)+(row.Pet is not null?1:0)+(row.Artifact is not null?1:0)!=1)
                 throw new InvalidDataException("Special asset complete core, instance or position is invalid");
             Guid detail=DetailIdentity(row);if(creating?detail!=Guid.Empty:detail==Guid.Empty || !identities.Add(detail))
