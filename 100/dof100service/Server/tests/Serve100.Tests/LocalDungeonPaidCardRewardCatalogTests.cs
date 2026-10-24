@@ -78,6 +78,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
+        yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
     }
     private static LocalDungeonDefinition Definition(string hash=CommonHash)
     {
@@ -139,7 +140,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
         }
         Check.True(grants>0&&rejections>0);
-        foreach(var excluded in new[]{known with {Grade=25},known with {MinimumLevel=25,Template=known.Template! with {MinimumLevel=25}},
+        foreach(var excluded in new[]{known with {Grade=26},known with {Grade=14},
             known with {Rarity=1},known with {CreationWeight=0}})
             NoCharge(Catalog(definition,[excluded]).Plan(Run(definition),12),"paid-card-empty-rarity-pool");
         NoCharge(Catalog(definition,[known],clear:Clear.Replace("[gold card create rate]\n1","[gold card create rate]\n0")).Plan(Run(definition),12),"paid-card-not-created");
@@ -163,6 +164,23 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.Throws<InvalidDataException>(()=>catalog.Plan(run,0));Check.Throws<InvalidDataException>(()=>catalog.Price(101));
         return Task.CompletedTask;
     }
+    private static Task EquipmentWindow()
+    {
+        var definition=Definition();var run=Run(definition);
+        LocalDungeonDropCandidate Row(int grade,int minimum=20)=>Candidate(10,
+            Equipment.Replace("[grade]\n22","[grade]\n"+grade,StringComparison.Ordinal)
+                .Replace("[minimum level]\n20","[minimum level]\n"+minimum,StringComparison.Ordinal));
+        foreach(var row in new[]{Row(15),Row(25),Row(22,99)})
+        {
+            var plan=Catalog(definition,[row]).Plan(run,12);
+            Check.True(plan.UnavailableReason is null);Check.Equal(1,plan.Items.Length);
+            Check.Equal(row.MinimumLevel,plan.Items.Single().Template.MinimumLevel);
+            LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+        }
+        foreach(var row in new[]{Row(14),Row(26),Row(22) with {CreationWeight=0}})
+            NoCharge(Catalog(definition,[row]).Plan(run,12),"paid-card-empty-rarity-pool");
+        return Task.CompletedTask;
+    }
     private static void NoCharge(LocalDungeonPaidCardRewardPlan plan,string reason)
     {Check.Equal(reason,plan.UnavailableReason);Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty&&!plan.Items.IsDefault);}
 
@@ -175,10 +193,11 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.Equal(8014,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(0,catalog.UnsupportedCount);
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
-        // Six scalar-skill weapons per window now preserve their qualification
-        // instead of being unsupported. Counts and total PVF weights are unchanged.
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,130,0),catalog.PoolInfo(22,0));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,130,0),catalog.PoolInfo(22,1));
+        // The level22 PVF grade interval15..25 includes sixty-five upper-edge
+        // candidates per common rarity. Minimum wear level25 does not remove
+        // them from acquisition; all prepared instances retain that restriction.
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(195,96625,195,0),catalog.PoolInfo(22,0));
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(195,94750,195,0),catalog.PoolInfo(22,1));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,136,0),catalog.PoolInfo(100,0));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,137,0),catalog.PoolInfo(100,1));
         for(byte level=1;level<=100;level++){Check.Equal((uint)(120*level-20),catalog.Price(level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo(level,rarity);}

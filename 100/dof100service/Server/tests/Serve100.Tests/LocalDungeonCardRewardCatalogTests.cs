@@ -53,6 +53,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
         yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
+        yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
     }
     private static LocalDungeonCardRewardCatalog Catalog(string common=Common,string clear=Clear)
         =>LocalDungeonCardRewardCatalog.Parse(common,clear,CommonHash,ClearHash);
@@ -149,7 +150,8 @@ internal static class LocalDungeonCardRewardCatalogTests
         [durability]
         45
         """;
-    private static string EquipmentClear=>NativeClear.Replace("800000 999900 999900 1000000","1000000 1000000 1000000 1000000",StringComparison.Ordinal);
+    private static string EquipmentClear=>NativeClear.Replace("800000 999900 999900 1000000","1000000 1000000 1000000 1000000",StringComparison.Ordinal)
+        .Replace("1 7 3","1 7 3\n5 7 3",StringComparison.Ordinal);
     private static LocalDungeonDropCandidate EquipmentRow(uint id=10)
         =>LocalDungeonDropCatalog.ParseEquipment(id,Equipment,CommonHash);
     private static LocalDungeonCardRewardCatalog EquipmentCatalog(params LocalDungeonDropCandidate[] rows)
@@ -210,6 +212,29 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.Equal((byte)1,item.Attributes.Binding);Check.Equal((byte)1,item.Raw119[13]);
         LocalDungeonSettlementRules.ValidateFreePlan(sealedPlan);
         Check.True(sealedCatalog.Hash!=EquipmentCatalog(first).Hash);
+        return Task.CompletedTask;
+    }
+
+    private static Task EquipmentWindow()
+    {
+        var run=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        string clear=EquipmentClear.Replace("5 7 3","5 2 3",StringComparison.Ordinal);
+        LocalDungeonDropCandidate Row(int grade,int minimum=1)=>LocalDungeonDropCatalog.ParseEquipment(10,
+            Equipment.Replace("[grade]\n5","[grade]\n"+grade,StringComparison.Ordinal)
+                .Replace("[minimum level]\n1","[minimum level]\n"+minimum,StringComparison.Ordinal),CommonHash);
+        LocalDungeonCardRewardCatalog With(LocalDungeonDropCandidate row)=>LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[row]);
+        foreach(var row in new[]{Row(3),Row(8),Row(5,9)})
+        {
+            var plan=With(row).Plan(run,12);var item=plan.Items.Single();
+            Check.Equal(10U,item.Template.TemplateId);Check.Equal(row.MinimumLevel,item.Template.MinimumLevel);
+            LocalDungeonSettlementRules.ValidateFreePlan(plan);
+        }
+        foreach(var row in new[]{Row(2),Row(9),Row(5) with {CreationWeight=0}})
+            Check.True(With(row).Plan(run,12).Items.IsDefaultOrEmpty);
+        // Level200 has a gold row but no PVF equipment window. It must not
+        // silently acquire the historic hard-coded down7/up3 window.
+        var missing=With(Row(199)).Plan(run with {RewardLevel=200},12);
+        Check.True(missing.Gold>0&&missing.Items.IsDefaultOrEmpty);
         return Task.CompletedTask;
     }
 

@@ -143,7 +143,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(var row in blankItems)
             identity.Append("B|").Append(row.Weight).Append('|').Append(row.Item).Append('|').Append(row.Quantity).Append('\n');
         equipment=equipment.OrderBy(row=>row.Id).ToImmutableArray();
-        if(!equipment.IsEmpty)identity.Append("free-equipment-retain-unsupported-no-reroll/v1\n");
+        if(!equipment.IsEmpty)identity.Append("free-equipment-retain-unsupported-no-reroll/v2;pvf-grade-window-inclusive;no-wear-level-filter;no-window-fallback\n");
         foreach(var row in equipment)
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash)
@@ -301,9 +301,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
         if(rarity>=4)return default;
-        var window=snapshot.Windows.TryGetValue(run.RewardLevel,out var selected)?selected:new Window(7,3);
+        if(!snapshot.Windows.TryGetValue(run.RewardLevel,out var window))return default;
+        // Use the same PVF grade interval as ordinary ground equipment. An
+        // acquired item's minimum level remains its wear restriction, not a
+        // second chance filter. Missing resource rows cannot invent a window.
         var pool=snapshot.Equipment.Where(row=>row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
-            &&row.Grade<=run.RewardLevel+window.Up&&row.MinimumLevel<=run.RewardLevel+2).ToArray();
+            &&row.Grade<=run.RewardLevel+window.Up).ToArray();
         ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
         if(total==0)return default;
         ulong pick=Sample(run,weightedKills,hash,2)%total;LocalDungeonDropCandidate? chosen=null;
