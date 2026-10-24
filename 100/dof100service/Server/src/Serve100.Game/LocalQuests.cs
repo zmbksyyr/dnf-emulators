@@ -600,7 +600,7 @@ public static class LocalQuestsRules
     private static void RequireChildCompletion(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition child,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
         var result=ReadChildCompletion(c,assets,child);
-        if(result is not null&&LocalQuestMixedDungeonParents.TownPredecessor(child))
+        if(result is not null&&(LocalQuestMixedDungeonParents.TownPredecessor(child)||LocalQuestMixedDungeonParents.MedicinePredecessor(child)))
         {
             if(result.DungeonRunId!=Guid.Empty)throw new InvalidDataException("Town predecessor has an unexpected dungeon claim source");
             return;

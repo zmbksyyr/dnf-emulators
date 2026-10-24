@@ -311,4 +311,6 @@ prepared在COMMIT前验证实际材料化结果及全部授权事实，确定COM
 
 3492按资源顺序要求城镇会面子任务3510（NPC563）已领取，再进入163的3511连接迷宫1完成地图91577；城镇前置使用永久领取收据，不伪造副本run。3494要求子任务3817在163地图91597完成电影2123并领取，再清除3818目标地图91599。电影结束和领取事实永久保存，允许回城领取或重连后继续；终项及父任务领取仍核对真实房间死亡/清除收据，不能只凭客户端remaining或手工clearflag完成。
 
-上述两条资源匹配链由[LocalQuestMixedDungeonParents](../../Server/src/Serve100.Game/LocalQuestMixedDungeonParents.cs)限定，不放宽其他混合父任务。副本内及回城后先领终项、再领父任务均保留原run事实；事务回滚、重复领取、跨owner和新run恢复由QuestDungeonCompletionTests覆盖。
+3273「抵达诺伊佩拉」另按资源顺序要求城镇子任务5149实际交付诺顿的药剂10165046×3并领取，再通过已接受的5150进入239的子任务连接迷宫，清除70154。交药沿普通材料事务扣除并保存永久领取收据；父任务领取复验该收据与终项房间事实，不能用clearflag或父hint跳过交药、接取和清图。已交药的旧角色直接沿现有收据继续，无需重接或再次扣料；回城及重连后仍可领取已完成的终项与父任务。
+
+上述三条资源匹配链由[LocalQuestMixedDungeonParents](../../Server/src/Serve100.Game/LocalQuestMixedDungeonParents.cs)限定，不放宽其他混合父任务。副本内及回城后先领终项、再领父任务均保留原run事实；事务回滚、重复领取、跨owner和新run恢复由QuestDungeonCompletionTests覆盖。
