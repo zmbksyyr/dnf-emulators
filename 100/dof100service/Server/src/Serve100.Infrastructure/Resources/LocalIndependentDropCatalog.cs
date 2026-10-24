@@ -23,7 +23,7 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights/v2";
+    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition/v3";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(uint Monster,uint DirectItem,
@@ -62,9 +62,7 @@ public sealed class LocalIndependentDropCatalog
         var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item))
             .Concat(resource.Entries.Where(entry=>entry.Flag==2&&entry.Main.IsEmpty).Select(entry=>entry.DirectItem))
             .Where(id=>id>0).Distinct().Order().ToArray();
-        items.Prepare(ids);
-        var templates=ids.Where(id=>items.Get(id) is not null)
-            .ToImmutableDictionary(id=>id,id=>items.Get(id)!);
+        var templates=LocalMonsterDropItemTemplates.Prepare(resources,items,ids);
         return Create(resource,templates);
     }
 
@@ -83,7 +81,7 @@ public sealed class LocalIndependentDropCatalog
     private static LocalIndependentDropCatalog Create(Resource resource,
         ImmutableDictionary<uint,LocalItemTemplate> templates)
     {
-        if(templates.Any(pair=>!LocalItemRules.ValidTemplate(pair.Value)))
+        if(templates.Any(pair=>!LocalMonsterDropItemTemplates.Supported(pair.Value)))
             throw new InvalidDataException("Independent-drop template is invalid");
         // Template availability must not change the PVF lottery. Keep every
         // weight and row, including an entirely unavailable replacement pool:
@@ -216,7 +214,7 @@ public sealed class LocalIndependentDropCatalog
             {if(draw<candidate.Weight){selected=candidate.Item;break;}draw-=candidate.Weight;}
             if(selected==0||!_templates.TryGetValue(selected,out var template))continue;
             if(template.Kind==LocalItemKind.Stackable)
-            {result.Add(new(0,template){StackCount=quantity});continue;}
+            {result.Add(new(0,template){StackCount=quantity,PvfDungeonReward=template.PvfGiftItem});continue;}
             for(uint count=0;count<quantity;count++)
                 result.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
         }

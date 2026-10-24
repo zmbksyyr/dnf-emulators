@@ -40,7 +40,11 @@ internal static class IndependentDropTests
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
         yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
+        yield return("Independent drops retain complete ordinary-source stack qualification and reject special acquisition metadata",IntactAcquisition);
     }
+
+    public static IEnumerable<(string,Func<Task>)> FullCases()
+    {yield return("Independent drops actual PVF acquire intact recipes materials consumables and boxes without changing records",ActualAcquisition);}
 
     private static Task DenominatorsAndReplacement()
     {
@@ -159,5 +163,44 @@ internal static class IndependentDropTests
         BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(32),counter);
         ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
         Check.True(sample>=unchecked(0UL-bound)%bound);return sample%bound;
+    }
+
+    private static Task IntactAcquisition()
+    {
+        const uint id=6001;
+        string source=Wrap(InlineRow($"{id} 1").Replace("1 1 1 1 1 0 0 -1 1","3 3 3 3 3 0 0 -1 1",StringComparison.Ordinal));
+        var run=Run(Definition(900));
+        foreach(var (kind,subtype,slot) in new[]{("recipe",1,65),("waste",1,65),("waste",5,65),("material",3,121),("material expert job",1,233),("booster",0,65)})
+        {
+            string script=$"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stack limit]\n100\n[stackable type]\n`[{kind}]` {subtype}\n";
+            var item=LocalPvfGiftItemTemplates.Parse(id,false,script,new('E',64),monsterTemplateSource:true);
+            var catalog=LocalIndependentDropCatalog.Parse(source,[item]);
+            var reward=catalog.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.True(reward.PvfDungeonReward);Check.Equal(3U,reward.StackCount);Check.Equal(item,reward.Template);
+            Check.Equal((ushort)slot,item.FirstBagSlot);LocalDungeonDropRules.ValidateReward(reward);
+            foreach(var unsupported in new[]{item with {RelativeLifetimeSeconds=86400},item with {ResourceExpiration=2000000000},
+                item with {DailyDeletion=true},item with {WeeklyDeletionDay=1},item with {AccountAfterFirstTrade=true},
+                item with {FatigueTimeMonthlyDeletion=true},item with {PetConsumable=true},item with {AccountCommonInventory=true}})
+                Check.Throws<InvalidDataException>(()=>LocalIndependentDropCatalog.Parse(source,[unsupported]));
+        }
+        return Task.CompletedTask;
+    }
+    private static Task ActualAcquisition()
+    {
+        using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
+        var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
+        Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
+        Check.True(catalog.TemplateCount>=2841);
+        var run=Run(Definition(900));
+        foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
+        {
+            var item=items.Get(id);Check.True(item is {PvfGiftItem:true});Check.Equal(slot,item!.FirstBagSlot);
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item]);
+            var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.Equal(item,reward.Template);Check.Equal(1U,reward.ItemCount);LocalDungeonDropRules.ValidateReward(reward);
+        }
+        Console.WriteLine($"Independent PVF: records={catalog.RecordCount}, retained={catalog.SupportedRecordCount}, templates={catalog.TemplateCount}, hash={catalog.Hash}");
+        return Task.CompletedTask;
     }
 }

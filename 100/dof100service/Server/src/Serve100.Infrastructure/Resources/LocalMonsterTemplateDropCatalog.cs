@@ -46,22 +46,8 @@ public sealed class LocalMonsterTemplateDropCatalog
         catch(FileNotFoundException){return new(ImmutableDictionary<uint,MonsterPools>.Empty,ImmutableDictionary<uint,LocalItemTemplate>.Empty);}
         var index=sourceIndex.Entries;
         var monsters=Read(index.OrderBy(p=>p.Key).Select(p=>(checked((uint)p.Key),resources.ReadText(p.Value,1024*1024))));
-        var stackable=resources.ReadCommerceIndex("stackable").Entries;
-        var equipment=resources.ReadCommerceIndex("equipment").Entries;
         var ids=monsters.Values.SelectMany(Rows).Where(r=>r.Probability>0).Select(r=>r.Item).Distinct().Order().ToArray();
-        var existing=ids.Where(id=>stackable.ContainsKey(id)||equipment.ContainsKey(id)).ToArray();
-        items.Prepare(existing);
-        foreach(uint id in existing)
-        {
-            if(items.Get(id) is not null||equipment.ContainsKey(id))continue;
-            string path=stackable[id],text=resources.ReadText(path,1024*1024);
-            LocalItemTemplate template;
-            try{template=LocalPvfGiftItemTemplates.Parse(id,false,text,resources.Probe(path).Sha256,monsterTemplateSource:true);}
-            catch(InvalidDataException){continue;} // Keep this row's failed selection; never reroll another item.
-            items.RegisterGiftTemplates([template]);
-        }
-        var templates=existing.Where(id=>items.Get(id) is {} t&&Supported(t))
-            .ToImmutableDictionary(id=>id,id=>items.Get(id)!);
+        var templates=LocalMonsterDropItemTemplates.Prepare(resources,items,ids);
         return new(monsters,templates);
     }
 
@@ -70,17 +56,10 @@ public sealed class LocalMonsterTemplateDropCatalog
     {
         var monsters=Read(sources);
         var catalog=templates.ToImmutableDictionary(t=>t.TemplateId);
-        if(catalog.Values.Any(t=>!Supported(t)))
+        if(catalog.Values.Any(t=>!LocalMonsterDropItemTemplates.Supported(t)))
             throw new InvalidDataException("Monster-local drop template is unsupported");
         return new(monsters,catalog);
     }
-
-    private static bool Supported(LocalItemTemplate t)=>LocalItemRules.ValidTemplate(t)
-        &&t.Kind is LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon
-        &&t.ResourceExpiration is null&&t.RelativeLifetimeSeconds==0&&!t.DailyDeletion
-        &&t.WeeklyDeletionDay is null&&!t.FatigueTimeMonthlyDeletion&&!t.AccountCommonInventory
-        &&!t.CashPackage&&!t.CashPackageReward&&!t.FateCollection&&!t.PetConsumable
-        &&!t.AccountAfterFirstTrade&&t.MythologyHash is null;
 
     private static ImmutableDictionary<uint,MonsterPools> Read(IEnumerable<(uint Monster,string Text)> sources)
     {
