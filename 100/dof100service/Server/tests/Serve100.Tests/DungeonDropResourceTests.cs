@@ -103,6 +103,7 @@ internal static class DungeonDropResourceTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
+        yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
@@ -303,6 +304,27 @@ internal static class DungeonDropResourceTests
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropCatalog.ParseEquipment(10,Equipment.Replace("[minimum level]\n1\n",""),DefinitionHash));
         // Real ground tables include zero upper windows at levels outside this finite pool.
         Check.True(LocalDungeonDropCatalog.Parse(Common,Ground.Replace("5 3 3","5 3 3 89 6 0"),[row],[definition]).PoolCount==1);
+        return Task.CompletedTask;
+    }
+    private static Task EquipmentEffectScopes()
+    {
+        const string then="[then]\n[target]\n`myself` -1\n[equipment duration]\n5000\n[attack speed]\n`+` 10\n[/then]\n";
+        foreach(string effect in new[]{then,"[multiple then]\n"+then+then+"[/multiple then]\n",
+            "[if]\n[character]\n`swordman` -1 -1\n[/if]\n"+then})
+        {
+            var row=Candidate(script:Equipment+"\n"+effect);
+            Check.True(row.Template is not null);
+            Check.Equal(Candidate().Template,row.Template);
+            Check.True(row.Template!.ResourceExpiration is null&&row.Template.RelativeLifetimeSeconds==0);
+        }
+        foreach(string invalid in new[]{"[equipment duration]\n5000",then.Replace("[/then]",""),
+            then.Replace("[/then]","[/if]"),"[other]\n"+then+"[/other]",
+            "[character]\n`swordman` -1 -1","[if]\n[usable period]\n1\n[/if]",
+            then.Replace("[equipment duration]","[expiration date]"),then+"[usable period]\n1"})
+        {
+            var row=Candidate(script:Equipment+"\n"+invalid);
+            Check.True(row.Template is null);Check.Equal(1U,row.CreationWeight);
+        }
         return Task.CompletedTask;
     }
     private static Task StableSamples()

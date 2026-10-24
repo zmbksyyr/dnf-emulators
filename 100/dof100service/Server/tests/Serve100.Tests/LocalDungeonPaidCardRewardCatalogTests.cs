@@ -172,13 +172,16 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     {
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
         Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
-        Check.Equal(6162,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(1852,catalog.UnsupportedCount);
+        Check.Equal(6704,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(1310,catalog.UnsupportedCount);
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,122,3000),catalog.PoolInfo(22,0));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,122,3000),catalog.PoolInfo(22,1));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,128,1600),catalog.PoolInfo(100,0));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,129,1200),catalog.PoolInfo(100,1));
+        // The two native job-qualified lightswords in each level/rarity window
+        // retain their weights (375 each at22, 200/150 each at100). Only their
+        // support status changes; candidate counts and total weights do not.
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,124,2250),catalog.PoolInfo(22,0));
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,124,2250),catalog.PoolInfo(22,1));
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,130,1200),catalog.PoolInfo(100,0));
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,131,900),catalog.PoolInfo(100,1));
         for(byte level=1;level<=100;level++){Check.Equal((uint)(120*level-20),catalog.Price(level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo(level,rarity);}
         var definition=definitions.First(row=>row.Id==3&&row.QuestConnections.IsEmpty);
         foreach(byte level in new byte[]{22,100})

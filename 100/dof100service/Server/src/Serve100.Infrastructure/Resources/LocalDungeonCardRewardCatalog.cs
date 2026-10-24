@@ -268,7 +268,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
                 try
                 {
                     string script=resources.ReadText(path,Budget);
-                    var row=LocalDungeonDropCatalog.ParseEquipment(id,script,resources.Probe(path).Sha256);
+                    var row=LocalDungeonDropCatalog.ReadEquipmentCandidate(resources,id,path,script);
                     if(row is not null)parsed.Add(row);
                 }
                 catch(InvalidDataException){ }

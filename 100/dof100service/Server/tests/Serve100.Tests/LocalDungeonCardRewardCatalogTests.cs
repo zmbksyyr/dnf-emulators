@@ -229,9 +229,18 @@ internal static class LocalDungeonCardRewardCatalogTests
         // The production owner also freezes the conventional equipment pool
         // and can carry a native free-card item without changing the legacy
         // gold-only fixture above.
-        var native=new LocalDungeonCardRewardCatalog(provider,new LocalPvfItemTemplates(provider));
+        var items=new LocalPvfItemTemplates(provider);
+        var native=new LocalDungeonCardRewardCatalog(provider,items);
         Check.Equal(200,native.Prepare());
-        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(1852,native.UnsupportedEquipmentCount);
+        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(1310,native.UnsupportedEquipmentCount);
+        Check.True(items.Get(24139) is {Kind:LocalItemKind.Equipment,RelativeLifetimeSeconds:0});
+        Check.True(items.Get(104010527) is {Kind:LocalItemKind.Weapon});
+        foreach(uint id in new uint[]{28200,101040033})
+        {
+            var qualification=items.Get(id)!.WeaponQualification;
+            Check.True(qualification.Jobs.SequenceEqual(new LocalWeaponJobSkill[]{new(0,33),new(9,33),new(11,95)}));
+            Check.True(!qualification.Allows(0,[]));Check.True(qualification.Allows(0,[new(33,1,ushort.MaxValue)]));
+        }
         var withoutEquipment=LocalDungeonCardRewardCatalog.ParseNative(provider.ReadText("etc/itemdropinfo_common.etc",1024*1024),
             provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024),provider.Probe("etc/itemdropinfo_common.etc").Sha256,
             provider.Probe("etc/itemdropinfo_clearreward.etc").Sha256);

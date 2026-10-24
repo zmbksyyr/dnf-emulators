@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v9;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v10;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -146,7 +146,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 try{script=_resources.ReadText(entry.Value,Budget);}
                 catch(InvalidDataException){continue;}
                 LocalDungeonDropCandidate? row;
-                try{row=entry.Equipment?ParseEquipment(entry.Id,script,_resources.Probe(entry.Value).Sha256):ParseStackable(entry.Id,script,_resources.Probe(entry.Value).Sha256);}
+                try{row=entry.Equipment?ReadEquipmentCandidate(_resources,entry.Id,entry.Value,script):ParseStackable(entry.Id,script,_resources.Probe(entry.Value).Sha256);}
                 catch(InvalidDataException){continue;}
                 if(row is null)continue;
                 candidates.Add(row);
@@ -264,7 +264,19 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {Secondary=secondary,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
             string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
 
-    public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash)
+    internal static LocalDungeonDropCandidate ReadEquipmentCandidate(PvfResourceProvider resources,uint id,string path,string script)
+    {
+        IReadOnlyList<LocalItemRequirementToken>? tokens=null;
+        if(LocalPvfItemTemplates.HasQualificationField(script))
+        {
+            try{tokens=resources.ReadWeaponRequirementTokens(path);}
+            catch(InvalidDataException){/* Retain its weight as an unsupported qualification, not an excluded row. */}
+        }
+        return ParseEquipment(id,script,resources.Probe(path).Sha256,tokens);
+    }
+
+    public static LocalDungeonDropCandidate ParseEquipment(uint id,string script,string definitionHash,
+        IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         int grade=Scalar(script,"grade"),rarity=Scalar(script,"rarity"),weight=Scalar(script,"creation rate");
         int minimum=Scalar(script,"minimum level");
@@ -281,7 +293,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             var acquisition=RequireOrdinaryDrop(script,equipment:true);
             magicSeal=acquisition.MagicSeal;
             if(magicSeal&&rarity is not (2 or 3))throw new InvalidDataException("Magic-seal acquisition requires a supported rarity");
-            template=LocalPvfItemTemplates.Parse(id,true,script,definitionHash);
+            template=LocalPvfItemTemplates.Parse(id,true,script,definitionHash,tokens);
             if(acquisition.Sealed)template=template with {PvfGiftItem=true,InitialSealed=true};
         }
         catch(InvalidDataException){template=null;}
@@ -404,9 +416,36 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         string random=Section("random option");
         if(random.Length>0 && random!="0"&&(!equipment||random!="1"))
             throw new InvalidDataException("Ground template requires unimplemented random-option detail");
+        var closes=tags.Where(tag=>tag.Name.StartsWith('/')).Select(tag=>tag.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var scopes=new Stack<string>();
         foreach(var tag in tags)
-            if(Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
+        {
+            if(tag.Name.StartsWith('/'))
+            {
+                if(scopes.Count==0||!scopes.Peek().Equals(tag.Name,StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Ground template contains an unmatched scope");
+                scopes.Pop();continue;
+            }
+            // These declarations belong to the template's trigger conditions
+            // and effects, not to an acquired instance's lifetime or owner.
+            // Keep top-level and unrelated nested declarations unsupported.
+            bool effect=equipment&&tag.Name.Equals("equipment duration",StringComparison.OrdinalIgnoreCase)
+                &&(scopes.SequenceEqual(["/then"],StringComparer.OrdinalIgnoreCase)
+                    ||scopes.SequenceEqual(["/then","/multiple then"],StringComparer.OrdinalIgnoreCase));
+            bool condition=equipment&&tag.Name.Equals("character",StringComparison.OrdinalIgnoreCase)
+                &&scopes.SequenceEqual(["/if"],StringComparer.OrdinalIgnoreCase);
+            // The ordinary template parser validates the entire closed native
+            // job/I32 vector and persists its equip restriction. Never accept
+            // an inline or padded alias that that parser would not recognize.
+            bool qualification=equipment&&scopes.Count==0&&tag.Name=="required job skill"
+                &&(tag.Start==0||script[tag.Start-1]=='\n')
+                &&script[tag.Start..tag.End]=="[required job skill]";
+            if(!effect&&!condition&&!qualification&&Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
                 throw new InvalidDataException("Ground template requires unimplemented permission or instance detail");
+            string close="/"+tag.Name;
+            if(closes.Contains(close))scopes.Push(close);
+        }
+        if(scopes.Count!=0)throw new InvalidDataException("Ground template contains an incomplete scope");
         return (attach is "sealing" or "sealing trade",random=="1");
     }
 

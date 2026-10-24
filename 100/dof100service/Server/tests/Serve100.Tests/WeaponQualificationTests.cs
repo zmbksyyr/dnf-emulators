@@ -29,6 +29,20 @@ internal static class WeaponQualificationTests
     private static Task Resource()
     {
         var template=Template();Check.True(template.WeaponQualification.Verified);
+        string dropDefinition=Definition()+"[grade]\n1\n[rarity]\n0\n[creation rate]\n37\n[attach type]\n`[free]`\n";
+        var drop=LocalDungeonDropCatalog.ParseEquipment(Id,dropDefinition,Hash,Tokens());
+        Check.Equal(template,drop.Template);Check.Equal(37U,drop.CreationWeight);
+        foreach(var native in new IReadOnlyList<LocalItemRequirementToken>?[]{null,
+            Tokens().Select(token=>token with {Value=token.Value==33?95:token.Value}).ToArray()})
+        {
+            var unsupported=LocalDungeonDropCatalog.ParseEquipment(Id,dropDefinition,Hash,native);
+            Check.True(unsupported.Template is null);Check.Equal(37U,unsupported.CreationWeight);
+        }
+        foreach(string malformed in new[]{dropDefinition.Replace("[required job skill]","[ required job skill ]"),
+            dropDefinition.Replace("[required job skill]","[name] `inline` [required job skill]"),
+            dropDefinition.Replace("[required job skill]","[if]\n[required job skill]").Replace("[/required job skill]","[/required job skill]\n[/if]"),
+            dropDefinition+"[required skill]\n33\n"})
+            Check.True(LocalDungeonDropCatalog.ParseEquipment(Id,malformed,Hash,Tokens()).Template is null);
         Check.Equal(template,LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,Tokens()));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,

@@ -66,7 +66,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                     if(!index.TryGetValue(id,out string? path))throw new InvalidDataException("Paid card compatibility equipment is absent: "+id);
                     string script=_resources.ReadText(path,Budget);
                     RequireConventionalType(script);
-                    parsed.Add(LocalDungeonDropCatalog.ParseEquipment(id,script,_resources.Probe(path).Sha256));
+                    parsed.Add(LocalDungeonDropCatalog.ReadEquipmentCandidate(_resources,id,path,script));
                 }
                 // Unsupported candidates remain in the snapshot with their original weights.
                 // Only the centralized ordinary creation owner prepares supported templates.
