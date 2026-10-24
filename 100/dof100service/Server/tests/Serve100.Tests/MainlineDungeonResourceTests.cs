@@ -184,6 +184,11 @@ internal static partial class MainlineDungeonResourceTests
         var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
         MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        var noire=definitions.Single(d=>d.Id==239&&d.MazeIndex==2);
+        var noireRoom=noire.Rooms.Single(r=>r.MapId==70168);
+        Check.True(LocalNoireCinematic.SharedLayer(noire,noireRoom));Check.True(LocalNoireCinematic.Quest(quests.Get(3275)!));
+        Check.Equal(1,noireRoom.CinematicDestroys.Length);Check.Equal(426U,noireRoom.CinematicDestroys[0].Movie);
+        Check.Equal((byte)0,noireRoom.CinematicDestroys[0].Index);Check.True(noireRoom.CinematicDestroys[0].TriggerIndex is null);
         var guardQuest=quests.Get(3265)!;
         Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
         var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));

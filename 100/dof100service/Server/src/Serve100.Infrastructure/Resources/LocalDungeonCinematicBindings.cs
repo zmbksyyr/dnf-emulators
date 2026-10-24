@@ -20,6 +20,13 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
         if(definition.QuestConnections.IsEmpty||definition.Id is 100000194 or 100000325)return definition;
         var rooms=definition.Rooms.Select(room=>
         {
+            if(LocalNoireCinematic.SharedLayer(definition,room))
+            {
+                var noireBindings=Prepare(room.CinematicLayer!,false);
+                if(noireBindings.Length!=1||noireBindings[0] is not {Index:0,Movie:426,TriggerIndex:null})
+                    throw new InvalidDataException("Noire layer lacks its final movie426 destruction");
+                return room with {CinematicDestroys=noireBindings};
+            }
             if(room.Monsters.IsEmpty||!room.MapAliases.IsEmpty||room.CinematicLayer is not null
                 ||room.Monsters.Any(m=>m.Code==107000909))return room;
             bool upperTerminal=definition.Id==100000175&&definition.MazeIndex==1
