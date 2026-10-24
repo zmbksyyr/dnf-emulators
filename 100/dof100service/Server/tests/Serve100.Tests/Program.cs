@@ -171,6 +171,7 @@ internal static class Program
                 .Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropResourceTests),DungeonDropResourceTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
                 .Concat(Group(nameof(FarmingBossDropTests),FarmingBossDropTests.Cases()))
                 .Concat(Group(nameof(IndependentDropTests),IndependentDropTests.Cases()))
+                .Concat(Group(nameof(IndependentCardDropTests),IndependentCardDropTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(IndependentDropTests),IndependentDropTests.FullCases()):[])
                 .Concat(Group(nameof(MonsterTemplateDropTests),MonsterTemplateDropTests.Cases()))
                 .Concat(Group(nameof(MonsterSourceAcquisitionTests),MonsterSourceAcquisitionTests.Cases()))

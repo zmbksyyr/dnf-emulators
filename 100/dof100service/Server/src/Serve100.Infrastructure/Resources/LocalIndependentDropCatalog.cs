@@ -23,7 +23,7 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained/v6";
+    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;quantity-per-difficulty/v7";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(uint Monster,uint DirectItem,
@@ -151,7 +151,6 @@ public sealed class LocalIndependentDropCatalog
             // selected denominator policy, a threshold at/above the denominator
             // always passes the single draw; it is not an absent record or extra
             // draw count. Other difficulty columns and quantities remain intact.
-            bool quantitySupported=!header[8..13].Any(value=>value<=0||value>ushort.MaxValue);
             var main=ImmutableArray<Candidate>.Empty;var replacement=ImmutableArray<Candidate>.Empty;
             if(header[16] is 1 or 5)
             {Tag("[list]");main=Pool("[/list]");}
@@ -167,7 +166,6 @@ public sealed class LocalIndependentDropCatalog
                 if(Number()!=1||Number()!=2)throw new InvalidDataException("Independent-drop replacement condition mode changed");
                 replacement=Pool("[/replace list]");conditions=ids.ToImmutable();
             }
-            if(!quantitySupported)continue;
             if(header[16] is 1 or 2 or 5)
             {
                 if(header[16]==2&&main.IsEmpty&&header[2]==0)throw new InvalidDataException("Independent-drop external entry has no item or list");
@@ -187,8 +185,11 @@ public sealed class LocalIndependentDropCatalog
         var room=run.Room??definition.Start;int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(run.RunId==Guid.Empty||offset<0||offset>=room.Monsters.Length||room.Monsters[offset]!=monster)
             throw new InvalidDataException("Independent-drop actor does not match the current generated room");
+        bool Eligible(Entry entry)=>(entry.LevelMin==0||monster.Level>=entry.LevelMin)
+            &&(entry.LevelMax==0||monster.Level<=entry.LevelMax)
+            &&(entry.Difficulty<0||entry.Difficulty==definition.Difficulty);
         bool replacement=definition.Difficulty==4
-            &&entries.Any(entry=>entry.Flag==5&&entry.DungeonConditions.Contains(definition.Id));
+            &&entries.Any(entry=>entry.Flag==5&&entry.DungeonConditions.Contains(definition.Id)&&Eligible(entry));
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
         var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
@@ -196,10 +197,13 @@ public sealed class LocalIndependentDropCatalog
         {
             if(entry.Flag==1&&replacement)continue;
             if(entry.Flag==5&&(!replacement||!entry.DungeonConditions.Contains(definition.Id)))continue;
-            if(entry.LevelMin!=0&&(monster.Level<entry.LevelMin||entry.LevelMax!=0&&monster.Level>entry.LevelMax))continue;
-            if(entry.Difficulty>=0&&entry.Difficulty!=definition.Difficulty)continue;
+            if(!Eligible(entry))continue;
             uint probability=entry.Probabilities[difficulty],quantity=entry.Quantities[difficulty];
-            if(probability==0||quantity==0)continue;
+            // An inactive or unsupported quantity in another difficulty must
+            // not discard this row or re-enable a second compatibility pool.
+            // An eligible replacement with zero chance/quantity still replaces
+            // flag1: eligibility is distinct from whether its draw produces an item.
+            if(probability==0||quantity==0||quantity>ushort.MaxValue)continue;
             uint denominator=entry.Flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator;
             if(random.Next(denominator)>=probability)continue;
             var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;

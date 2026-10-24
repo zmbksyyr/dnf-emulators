@@ -15,7 +15,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalIndependentCardDropCatalog
 {
     public const int ProbabilityDenominator=1_000_000;
-    public const string Policy="IndependentDropCard/all-records;flag3-direct;flag4-weighted-list;million-denominator/v1";
+    public const string Policy="IndependentDropCard/all-records;flag3-direct;flag4-weighted-list;million-denominator;independent-level-bounds;quantity-per-difficulty;over-denominator-threshold-retained/v2";
     private sealed record Entry(uint Monster,uint Item,ImmutableArray<int> Probabilities,ImmutableArray<int> Quantities,
         int LevelMin,int LevelMax,int Difficulty,byte Flag,ImmutableArray<(uint Item,uint Weight)> List);
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,ImmutableArray<Entry>> Entries,
@@ -126,11 +126,11 @@ public sealed class LocalIndependentCardDropCatalog
         {
             if(entry.Item>0&&_snapshot.AreaReferencedItems.Contains(entry.Item)
                 &&entry.Probabilities.All(value=>value==0))continue;
-            if(entry.LevelMin>0&&entry.LevelMax>0&&(monster.Level<entry.LevelMin||monster.Level>entry.LevelMax))continue;
+            if(entry.LevelMin>0&&monster.Level<entry.LevelMin||entry.LevelMax>0&&monster.Level>entry.LevelMax)continue;
             if(entry.Difficulty>=0&&entry.Difficulty!=definition.Difficulty)continue;
             int probability=entry.Probabilities[difficulty];
-            int quantity=entry.Quantities[0];
-            if(probability<=0||quantity<=0||probability>ProbabilityDenominator)continue;
+            int quantity=entry.Quantities[difficulty];
+            if(probability<=0||quantity<=0)continue;
             if(random.Next(ProbabilityDenominator)>=(ulong)probability)continue;
             uint item=entry.Item;
             if(entry.Flag==4)

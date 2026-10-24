@@ -38,6 +38,9 @@ internal static class IndependentDropTests
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
         yield return("Independent drops ignore disabled PVF flag0 placeholder rows",DisabledRowsAreIgnored);
         yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
+        yield return("Independent drops enforce separate lower upper and difficulty eligibility",IndependentBounds);
+        yield return("Independent drops replace ordinary rows only with an eligible challenge record",ReplacementEligibility);
+        yield return("Independent drops retain other difficulty columns when one quantity is zero or unsupported",DifficultyQuantities);
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
         yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
@@ -130,6 +133,66 @@ internal static class IndependentDropTests
 
     private static string Wrap(string rows)=>"[independent drop]\n"+rows+"[/independent drop]";
     private static string InlineRow(string pool)=>"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 1\n[list]\n"+pool+"\n[/list]\n";
+    private static LocalDungeonState RunAt(byte level,byte difficulty=0)
+    {
+        var room=new LocalDungeonRoom(0,0,100,[new(700,level,3)]);
+        return Run(Definition(901) with {Start=room,Rooms=[room],Difficulty=difficulty});
+    }
+    private static Task IndependentBounds()
+    {
+        foreach(var (minimum,maximum,difficulty) in new (int,int,int)[]{(0,99,-1),(100,0,-1),(99,100,-1),(0,0,2)})
+        {
+            string source=InlineRow("100140512 1").Replace("0 0 -1 1\n",$"{minimum} {maximum} {difficulty} 1\n",StringComparison.Ordinal);
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(source),[Inline]);
+            foreach(byte level in new byte[]{98,99,100,101})foreach(byte mode in new byte[]{0,2,4})
+            {
+                var run=RunAt(level,mode);
+                bool eligible=(minimum==0||level>=minimum)&&(maximum==0||level<=maximum)&&(difficulty<0||mode==difficulty);
+                Check.Equal(eligible?1:0,catalog.Roll(run,402,run.Room!.Monsters[0]).Length);
+            }
+        }
+        return Task.CompletedTask;
+    }
+    private static Task ReplacementEligibility()
+    {
+        string replacement="0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 99 -1 5\n[list]\n100140512 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n100140511 1\n[/replace list]\n";
+        foreach(var (row,level,expected) in new (string,byte,uint)[]{
+            (replacement,99,Replacement.TemplateId),(replacement,100,Inline.TemplateId),
+            (replacement.Replace("0 99 -1 5","100 0 -1 5",StringComparison.Ordinal),99,Inline.TemplateId),
+            (replacement.Replace("0 99 -1 5","100 0 -1 5",StringComparison.Ordinal),100,Replacement.TemplateId),
+            (replacement.Replace("0 99 -1 5","0 0 2 5",StringComparison.Ordinal),99,Inline.TemplateId)})
+        {
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+row),[Inline,Replacement]);
+            var run=RunAt(level,4);var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
+            Check.Equal(1,result.Length);Check.Equal(expected,result[0].Template!.TemplateId);
+        }
+        foreach(string row in new[]{replacement.Replace("1 1 1 1 1 0 99","1 1 1 1 0 0 99",StringComparison.Ordinal),
+            replacement.Replace("1000000 1000000 1000000 1000000 1000000","1000000 1000000 1000000 1000000 0",StringComparison.Ordinal)})
+        {
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+row),[Inline,Replacement]);
+            Check.Equal(2,catalog.SupportedRecordCount);var run=RunAt(99,4);
+            Check.True(catalog.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
+        }
+        return Task.CompletedTask;
+    }
+    private static Task DifficultyQuantities()
+    {
+        foreach(int flag in new[]{1,2})
+        {
+            uint denominator=flag==1?1_000_000U:100_000_000U;
+            string row=$"0 700 {(flag==1?0:External.TemplateId)} {string.Join(' ',Enumerable.Repeat(denominator,5))} 0 1 2 65536 3 0 0 -1 {flag}\n"
+                +(flag==1?"[list]\n100140512 1\n[/list]\n":"");
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(row),[flag==1?Inline:External]);
+            Check.Equal(1,catalog.SupportedRecordCount);Check.True(catalog.HasSupportedEntries(700));
+            foreach(byte difficulty in new byte[]{0,1,2,3,4})
+            {
+                var run=RunAt(100,difficulty);var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
+                Check.Equal(new[]{0,1,2,0,3}[difficulty],result.Length);
+                Check.True(result.All(r=>r.Template!.TemplateId==(flag==1?Inline.TemplateId:External.TemplateId)));
+            }
+        }
+        return Task.CompletedTask;
+    }
     private static Task UnavailableWeights()
     {
         // One available interval, one unavailable interval, then a second
