@@ -51,16 +51,24 @@ public sealed record LocalDungeonSettlementReceiptInput(string Version,Guid Owne
     ImmutableArray<uint> MonsterExperienceTotals,string Body)
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<LocalDungeonNamedExperience>? NamedExperience {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalOculusClearQualification? Oculus { get; init; }
 }
 public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMilliseconds,byte RankPoint,ImmutableArray<uint> MonsterExperienceTotals,
     uint ClearExperienceAward=0,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]LocalDungeonCardRewardPlan? FreeCardReward=null,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]LocalDungeonPaidCardRewardPlan? PaidCardReward=null)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public uint RankExperienceAward {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<LocalDungeonNamedExperience>? NamedExperience {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonSpecialRewardPlan? SpecialReward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalOculusClearRewardPlan? OculusReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonClearExperienceProof? ClearExperience { get; init; }
 }
 public sealed record LocalDungeonFreeCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,LocalDungeonCardRewardPlan Reward)
@@ -186,6 +194,7 @@ public static class LocalDungeonSettlementRules
         if(bossIndex<0 || bossIndex>=room.Monsters.Length || room.Monsters[bossIndex].Type!=3
             || !run.DeadActors.Contains(bossActor))throw new InvalidDataException("Boss confirmation is outside this run's committed spawn");
         var totals=new ulong[4];bool clearReceipt=false;var known=ImmutableHashSet.CreateBuilder<ushort>();
+        var named=new SortedDictionary<uint,ulong>();
         int offset=run.ActorFirst;
         foreach(var candidate in LocalDungeonNavigation.OrderedRooms(definition))
         {
@@ -197,6 +206,10 @@ public static class LocalDungeonSettlementRules
                 byte type=candidate.Monsters[i].Type;
                 if(type>3)throw new InvalidDataException("Unknown experience category in committed spawn");
                 totals[type]+=death.ExperienceAward;
+                if(death.ExperienceAward>0&&LocalDungeonNamedExperienceRules.IsNamed(definition,candidate.Monsters[i]))
+                {
+                    uint code=candidate.Monsters[i].Code;named[code]=named.GetValueOrDefault(code)+death.ExperienceAward;
+                }
                 if(death.DungeonCleared)
                 {
                     if(death.ClearElapsedMilliseconds!=run.ClearElapsedMilliseconds
@@ -207,11 +220,13 @@ public static class LocalDungeonSettlementRules
             }
             offset=checked(offset+candidate.Monsters.Length+candidate.Companions.Length);
         }
+        if(named.Count>256)throw new InvalidDataException("Named experience exceeds native projection budget");
         if(!clearReceipt || run.DeadActors.Any(actor=>!known.Contains(actor))
             || oculus is null&&!totals.Select(n=>(uint)Math.Min(uint.MaxValue,n)).SequenceEqual(run.MonsterExperienceTotals))
             throw new InvalidDataException("Settlement totals or clear qualification lack matching permanent death receipts");
         return new(oculus is null?Version:LocalOculusClearRules.Policy,run.Owner,run.Epoch,run.CharacterId,run.RunId,definition.Id,definition.MazeIndex,room.MapId,
-            bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan())){Oculus=oculus};
+            bossActor,definition.ResourceHash,run.ClearElapsedMilliseconds,run.MonsterExperienceTotals,Convert.ToBase64String(body.AsSpan()))
+            {Oculus=oculus,NamedExperience=named.Count==0?null:named.Select(p=>new LocalDungeonNamedExperience(p.Key,(uint)Math.Min(uint.MaxValue,p.Value))).ToImmutableArray()};
     }
     public static LocalDungeonSettlementReceiptInput ReadEntry(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
         LocalOculusClearQualification? oculus=null)
@@ -249,10 +264,12 @@ public static class LocalDungeonSettlementRules
                 || input.Body!=Convert.ToBase64String(body)
                 || receipt.Input!=JsonSerializer.Serialize(entry with {Body=input.Body})
                 || receipt.Result!=JsonSerializer.Serialize(result) || result.RankPoint!=body[10]
-                || result.ClearExperienceAward!=0 || result.ElapsedMilliseconds!=entry.ElapsedMilliseconds
+                || result.ElapsedMilliseconds!=entry.ElapsedMilliseconds
                 || result.MonsterExperienceTotals.IsDefault
-                || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals))
+                || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals)
+                || !LocalDungeonNamedExperienceRules.Same(result.NamedExperience,entry.NamedExperience))
                 throw new InvalidDataException("Settlement result differs from its complete frozen entry and report");
+            LocalDungeonClearExperienceRules.Validate(result,run);
             if(result.FreeCardReward is {} reward && (reward.Gold==0 || string.IsNullOrWhiteSpace(reward.Policy)
                 || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64} || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c))))
                 throw new InvalidDataException("Frozen free-card reward is invalid");
@@ -394,7 +411,9 @@ public static class LocalDungeonSettlementRules
 public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,ILocalAssetsStore assetsStore,ICommandExecutor next,
     ILocalDungeonCardRewardCatalog? cardRewards=null,ILocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
     ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
-    ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null) : ICommandExecutor
+    ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null,
+    ILocalDungeonClearExperienceCatalog? clearExperience=null,ILocalProgressionCatalog? progression=null,
+    ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     // One plan under this executor's existing serial session owner, no assets
@@ -478,6 +497,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 confirmation=new(first.Actor,pending.CharacterId,first.CompleteBody);
             }
             LocalDungeonSettlementReceiptInput input;LocalDungeonSettlementReceiptResult result;string key;bool replay;
+            var nextCharacter=account.Selected!;
             LocalDungeonSettlementState state;
             LocalDungeonSettlementStatus status;
             if(confirmation is {} boss)
@@ -567,7 +587,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:
                             run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:cardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)),PaidCardReward:
                             run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:paidCardRewards?.Plan(run,LocalDungeonSettlementRules.RewardWeight(account,assets,run)))
-                        {SpecialReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
+                        {NamedExperience=entry.NamedExperience,SpecialReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
                             specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),OculusReward=oculusPlan};
                     if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null))
                         throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
@@ -579,7 +599,30 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     if(result.SpecialReward is {} specialPlan)LocalDungeonSpecialRewardRules.Validate(specialPlan);
                     state=state with {PaidCardRevealed=LocalDungeonSettlementRules.HasPaidCardClaim(assets,run,result)};
-                    if(result.RankPoint!=play.RankPoint || result.ClearExperienceAward!=0
+                    if(!replay&&scope is null&&LocalDungeonClearExperienceRules.Eligible(run.Definition)&&clearExperience is not null)
+                    {
+                        var rate=clearExperience.ClearExperience;
+                        ulong before=nextCharacter.Gameplay.Progression.Experience;
+                        uint basis=LocalDungeonClearExperienceRules.Award(entry.MonsterExperienceTotals,rate,before);
+                        var rankRate=clearExperience.RankExperience;
+                        uint rank=rankRate is null?0:LocalDungeonClearExperienceRules.RankAward(basis,play.RankPoint,rankRate,before);
+                        uint award=checked(basis+rank);
+                        if(award>0)
+                        {
+                            var change=LocalProgressionRules.AddExperience(nextCharacter.Job,nextCharacter.Level,nextCharacter.Stats,
+                                nextCharacter.Gameplay.Progression,award,progression??throw new InvalidDataException("Clear experience progression is unavailable"));
+                            byte previousLevel=nextCharacter.Level;
+                            nextCharacter=nextCharacter with {Level=change.Level,Stats=change.Stats,
+                                Gameplay=LocalSkillBuilds.ApplyProgression(nextCharacter.Gameplay,change.Progression)};
+                            if(change.Level!=previousLevel&&(change.Progression.GrowType&15)!=0&&skills is not null)
+                                nextCharacter=nextCharacter with {Gameplay=LocalSkillsRules.Advance(nextCharacter.Job,change.Level,
+                                    nextCharacter.Gameplay,change.Progression.GrowType,skills)};
+                        }
+                        result=result with {ClearExperienceAward=basis,RankExperienceAward=rank,ClearExperience=new(LocalDungeonClearExperienceRules.Policy,rate,
+                            before,nextCharacter.Gameplay.Progression.Experience){Rank=rankRate}};
+                    }
+                    LocalDungeonClearExperienceRules.Validate(result,run);
+                    if(result.RankPoint!=play.RankPoint
                         || result.ElapsedMilliseconds!=entry.ElapsedMilliseconds
                         || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals))
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
@@ -616,11 +659,11 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
             }
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt);
-            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],[],new(),receipt,nextCharacter);
+            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,nextCharacter,planned,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,planned);
+                LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,planned);
                 var success=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(status,write.ProposedAccount,run,state,write.ProposedAssets,result,true)
                     {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});

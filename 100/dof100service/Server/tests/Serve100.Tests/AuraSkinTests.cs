@@ -44,9 +44,75 @@ internal static class AuraSkinTests
         yield return("Aura skin857 atomic ticket and permanent flag rollback forgery stale owner repeat and cold restore",Storage);
         yield return("Aura skin857 TCP committed mask before native ACK inventory and replay rejection",Tcp);
         yield return("Aura skin857 uncertain commit retires owner and restores only actual saved facts",Unknown);
+        yield return("Pet skin action source accepts complete event category and rejects unknown malformed metadata",PetMetadata);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual PVF490700411 retains native material source and complete acquisition requirements",Actual);}
+    {
+        yield return("Actual PVF490700411 retains native material source and complete acquisition requirements",Actual);
+        yield return("Actual PVF three pet skin tickets use507 and857 preserve legacy GM sources debit once and cold restore",ActualPets);
+    }
+    private static Task PetMetadata()
+    {
+        string resource=Resource.Replace("\r","").Replace("[weight]\n0\n","").Replace("`[material]` 0","`[etc]` 1")+
+            "\n[action type]\n`[open creature skin slot]`\n[/action type]\n[use action packet]\n0\n[item category]\n`event`\n[/item category]\n";
+        var item=LocalPvfGiftItemTemplates.Parse(490022060,false,resource,new('C',64));
+        Check.Equal((uint)490022060,item.TemplateId);Check.Equal((ushort)65,item.FirstBagSlot);
+        foreach(string invalid in new[]{resource.Replace("`event`","`unknown`"),resource.Replace("[/item category]",""),
+            resource+"[unknown acquisition field]\n1\n",resource+"[item category]\n`event`\n[/item category]\n"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(490022060,false,invalid,new('C',64)));
+        return Task.CompletedTask;
+    }
+    private sealed class UnexpectedPetUse:IFrameHandler
+    {
+        public ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+            =>throw new InvalidOperationException("Pet skin request escaped its handler");
+    }
+    private static async Task ActualPets()
+    {
+        if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
+        using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
+        foreach(var entry in new[]{(Id:490020769u,Path:"stackable/490020001/chn_490020769.stk"),
+            (Id:490022060u,Path:"stackable/490022001/chn_490022060.stk"),(Id:490703887u,Path:"stackable/cash/chn_490703887.stk")})
+        foreach(ushort opcode in new ushort[]{507,857})
+        {
+            var catalog=new LocalAuraSkinCatalog(provider);catalog.PreparePet(entry.Id);
+            Check.True(catalog.Source is null);
+            foreach(uint other in new uint[]{490020769,490022060,490703887}.Where(id=>id!=entry.Id))Check.True(catalog.PetSource(other) is null);
+            var template=catalog.PetSource(entry.Id)!;Check.True(template is not null);
+            string definition=provider.ReadText(entry.Path,1024*1024);
+            // Recreate the previous GM fallback without changing the original hash or stored creation facts.
+            var legacy=LocalPvfItemTemplates.ParseGm(entry.Id,false,definition+"\n[unknown acquisition field]\n0\n",template!.ResourceHash)!;
+            Check.True(LocalItemRules.SameBoxSourceTemplate(legacy,template),"legacy GM source must remain usable");
+            var(f,_)=await Create();
+            var granted=LocalAssetsRules.PlanGrant(f.Account,f.Assets,LocalGiftBoxRules.Grant(legacy,2,DateTimeOffset.UtcNow));
+            var source=LocalItemRules.All(granted).First(row=>row.Template.TemplateId==entry.Id);
+            if(opcode==507){granted=LocalItemRules.WithItems(granted,LocalItemRules.All(granted).Select(row=>row.InstanceId==source.InstanceId?row with {Slot=3}:row));source=source with {Slot=3};}
+            using(var save=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
+            {save.Commit();f.Account=save.ProposedAccount;f.Assets=save.ProposedAssets;}
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            await using var owner=new GameSession(8,new Bootstrap(f,new LocalAuraSkinExecutor(f.Store,catalog,new FoundationExecutor())));
+            await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AuraBoot"));
+            var routes=LocalAuraSkinModule.Routes(catalog.Prepare,catalog.PreparePet).Append(new KeyValuePair<RouteKey,IFrameHandler>(
+                new(TransportKind.Game,PacketDirection.ClientToServer,1,507),new UnexpectedPetUse()));
+            await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalAuraSkinModule.PetUseRoutes(routes,catalog.PreparePet)),new MemorySink(),NullLogger.Instance,()=>owner);
+            await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
+            using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
+            var dto=new LocalQuestTicketDto(source.Slot,0,0,230,0,0);
+            byte[] body=opcode==507?new PacketWriter(19).U16(source.Slot).U8(0).U32(0).U32(230).U32(0).U32(0).Bytes():new PacketWriter(4).U16(source.Slot).U16(33).Bytes();
+            await LocalEntryTests.Send(socket,opcode,body,77);
+            if(opcode==507)Check.Bytes(LocalQuestTicketPackets.Accepted(dto),(await LocalEntryTests.ReadExpected(socket,1,507,77)).Body);
+            Check.Equal((byte)32,(byte)((await LocalEntryTests.ReadExpected(socket,0,2,77)).Body[127]&32));
+            if(opcode==857)Check.Bytes(LocalAuraSkinPackets.Accepted(33),(await LocalEntryTests.ReadExpected(socket,1,857,77)).Body);
+            await LocalEntryTests.ReadExpected(socket,0,13,77);
+            f.Account=owner.Snapshot.Get<LocalAccountSnapshot>()!;f.Assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.True(f.Account.Selected!.Gameplay.PetSkinUnlocked);Check.True(!f.Account.Selected.Gameplay.AuraSkinUnlocked);
+            Check.Equal((uint)1,LocalItemRules.All(f.Assets).Where(row=>row.Template.TemplateId==entry.Id).Aggregate(0u,(sum,row)=>sum+row.Count));
+            string committed=f.Facts();await LocalEntryTests.Send(socket,opcode,body,77);
+            Check.Bytes(opcode==507?LocalQuestTicketPackets.Rejected(dto):LocalAuraSkinPackets.Rejected(33),(await LocalEntryTests.ReadExpected(socket,1,opcode,77)).Body);
+            Check.Equal(committed,f.Facts());await f.Reconnect(Guid.NewGuid());Check.True(f.Account.Selected!.Gameplay.PetSkinUnlocked);
+            Check.Equal((byte)32,(byte)(LocalEntryModule.View(f.Account.Selected).EquipmentSlotMask&32));
+        }
+    }
     private static LocalAuraSkinCommand Request(ushort source=121)=>new(857,source,11);
     private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create()
     {

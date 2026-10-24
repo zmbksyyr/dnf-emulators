@@ -52,6 +52,8 @@ try {
     # Orchestration fixtures do not bind production ports or depend on running user servers.
     $fixtureEntry=[IO.File]::ReadAllText((Join-Path $Root 'Tool/Release/Start-Game.ps1')).Replace('[int[]]$Ports = @(7001,10019)','[int[]]$Ports = @(0)')
     $fixtureEntry=$fixtureEntry.Replace('        Stop-ReleaseBlockingServers','        # Foreign production servers are not part of this orchestration fixture.')
+    # Synthetic helpers must retain the test owner's privilege level for identity checks.
+    $fixtureEntry=$fixtureEntry.Replace("if (!`$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { `$start.Verb = 'RunAs' }",'# Fixture helpers stay at the test owner privilege level.')
     [IO.File]::WriteAllText((Join-Path $testRoot 'Start-Game.ps1'),$fixtureEntry,[Text.UTF8Encoding]::new($true))
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/Launcher'))|Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $testRoot 'ClientTools/ResourceCompatibility'))|Out-Null
@@ -234,6 +236,8 @@ function Invoke-QuickTestPlugin {
         Assert ($testServer.WaitForExit(15000)) 'Normal game exit left the server running'
         Assert ($watcher.WaitForExit(10000)) 'Exit watcher did not finish after shutdown'
         Assert ((Read-ReleaseJson $sessionPath).State -eq 'Stopped') 'Graceful stop not recorded'
+        Assert ((Read-ReleaseJson $sessionPath).GameExit.ExitCode -eq 0) 'Observed synthetic game exit code was not retained'
+        Assert ((Read-ReleaseJson $sessionPath).GameExit.Hex -eq '00000000') 'Game exit code hexadecimal value was not retained'
         Assert (![IO.File]::Exists((Join-Path $testRoot 'runtime/game-start.lock'))) 'Game exit left the startup lock file'
     } finally { $watcher.Dispose();$testServer.Dispose();$testServer=$null }
     & $shell -NoProfile -STA -File $entry -Root $testRoot -NonInteractive

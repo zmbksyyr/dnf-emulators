@@ -252,7 +252,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
         if(rename is not null)verifiedCharacter=LocalPetRenameRules.RestoreDetails(verifiedCharacter,expected.Selected!);
         if(battlePass is not null)LocalBattlePassRules.ValidatePlan(expected,before,battlePass,battlePassTemplates!);
         if(battlePassMission is not null)LocalBattlePassMissionRules.ValidatePlan(expected,before,battlePassMission);
-        if(auraSkin is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {AuraSkinUnlocked=expected.Selected!.Gameplay.AuraSkinUnlocked}};
+        if(auraSkin is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with
+            {AuraSkinUnlocked=expected.Selected!.Gameplay.AuraSkinUnlocked,PetSkinUnlocked=expected.Selected.Gameplay.PetSkinUnlocked}};
         if(skillStyle is not null)verifiedCharacter=verifiedCharacter with {Gameplay=verifiedCharacter.Gameplay with {SkillStyles=expected.Selected!.Gameplay.SkillStyles}};
         var verifiedAssets=skillStyle is null&&premium is null&&battlePass is null&&battlePassMission is null?next:next with {Premium=before.Premium};
         if(luckyBox is not null)verifiedAssets=verifiedAssets with {TreasureGauge=before.TreasureGauge};
@@ -413,7 +414,7 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                     update.Parameters.AddWithValue("$returnY",character.RoomReturnPoint is {} r4?(object)r4.Y:DBNull.Value);
                     update.Parameters.AddWithValue("$returnDirection",character.RoomReturnPoint is {} r5?(object)r5.Direction:DBNull.Value);
                 }
-                update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(character.Gameplay));
+                update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,character.Id,character.Gameplay,token));
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
                 update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);
                 if(receipts.Utf8 is not null)update.Parameters.AddWithValue("$receipts",receipts.Utf8);

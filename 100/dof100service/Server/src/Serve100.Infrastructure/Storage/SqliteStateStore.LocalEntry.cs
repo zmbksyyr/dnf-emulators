@@ -168,7 +168,7 @@ public sealed partial class SqliteStateStore
                     position.Parameters.AddWithValue("$town",selected.Town);position.Parameters.AddWithValue("$area",selected.Area);
                     position.Parameters.AddWithValue("$state",selected.State);
                     position.Parameters.AddWithValue("$direction",selected.Direction);position.Parameters.AddWithValue("$wireTail",selected.WireTail);
-                    if(arrival)position.Parameters.AddWithValue("$gameplay",JsonSerializer.Serialize(selected.Gameplay));
+                    if(arrival)position.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,selected.Id,selected.Gameplay,token));
                     position.Parameters.AddWithValue("$returnTown",selected.RoomReturnPoint is {} r1?(object)r1.Town:DBNull.Value);
                     position.Parameters.AddWithValue("$returnArea",selected.RoomReturnPoint is {} r2?(object)r2.Area:DBNull.Value);
                     position.Parameters.AddWithValue("$returnX",selected.RoomReturnPoint is {} r3?(object)r3.X:DBNull.Value);
@@ -215,7 +215,7 @@ public sealed partial class SqliteStateStore
             {
                 using var pet=db.CreateCommand();pet.Transaction=transaction;
                 pet.CommandText="UPDATE local_entry_characters SET gameplay_json=$profile,revision=revision+1 WHERE id=$id AND revision=$revision";
-                pet.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(frozen));pet.Parameters.AddWithValue("$id",selected.Id);
+                pet.Parameters.AddWithValue("$profile",await SerializeGameplayAsync(db,transaction,selected.Id,frozen,token));pet.Parameters.AddWithValue("$id",selected.Id);
                 pet.Parameters.AddWithValue("$revision",selected.Revision);
                 if(await pet.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
             }

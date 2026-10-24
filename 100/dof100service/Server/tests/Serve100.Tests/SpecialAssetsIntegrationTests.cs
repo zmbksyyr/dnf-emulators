@@ -21,6 +21,8 @@ internal static partial class SpecialAssetsIntegrationTests
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
         yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
         yield return("Pet nickname TCP default clear custom preservation movement and cold reconnect without saved mutation",PetNamesTcp);
+
+        yield return("Pet skin TCP slot33 insert replace rollback replay remove and cold reconnect",PetSkinTcp);
         yield return("Special real SQLite UID detail serial rollback complete move and restart",Storage);
         yield return("Special real TCP28B avatar pet artifact move suffix actor and reloaded projection",Tcp);
     }

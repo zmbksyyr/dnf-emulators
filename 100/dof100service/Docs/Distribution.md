@@ -31,3 +31,7 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 启动编排专项可从仓库根使用 Windows PowerShell 5.1 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Tool\Test-ReleaseStartup.ps1`。该测试使用独立合成客户端文件和服务端进程，覆盖选择与取消、目录复用、并发启动拒绝、旧就绪记录拒绝、游戏退出后的自动停服与再次启动、旧监视器回收、进程身份拒绝及启动失败，不启动真实游戏。发布后的真实工具另运行 `ClientTools/ResourceCompatibility/DNF100ResourceLauncher.exe --self-test`；`一键启动.bat -CheckOnly` 可核对真实客户端兼容性，但不代表游戏界面已验收。
 
 发布目录保留第三方许可和依赖metadata；源码来源/整仓许可状态见LICENSE_STATUS与THIRD_PARTY_NOTICES。PUBLISH成功不等于已推送、部署、UI通过或授权完成。正式发布应附实际被测提交与DLL哈希，源码后续变化重新生成测试身份。
+
+启动记录采用同目录临时文件和原子替换。读取程序未共享删除权限时，Windows错误32、33或1175可在2秒内重试；持续占用、只读或其他失败保留原记录并报告具体路径与错误码，不通过删掉原文件再写入来规避。Tool/Test-ReleaseJson.ps1在Windows PowerShell 5.1下验证真实读取占用解除、限时失败、原文保留及临时清理。
+
+退出监视从已核对身份并保留句柄的游戏进程读取退出码，随会话记录GameExit.ExitCode、Hex和ObservedUtc保存；退出码是诊断依据，不能单独证明退出原因。

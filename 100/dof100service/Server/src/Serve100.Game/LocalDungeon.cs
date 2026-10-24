@@ -34,6 +34,10 @@ public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray
 }
 public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte MazeIndex, byte BossX, byte BossY, LocalDungeonRoom Start)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonStoryExperience? StoryExperience {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<uint>? NamedMonsterCodes {get;init;}
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
     public decimal ExperienceMultiplier { get; init; }=1;
     public string ResourceHash { get; init; }="";
@@ -52,6 +56,7 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||SelectableDifficulties.Contains(candidate.Difficulty)&&(candidate with {Difficulty=Difficulty})==this;
 }
+public sealed record LocalDungeonStoryExperience(ImmutableArray<uint> BonusPercents);
 public interface ILocalDungeonCatalog
 {
     ImmutableArray<uint> Available(int gate, byte level);
