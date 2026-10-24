@@ -20,6 +20,8 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         [drop prob]
         `default` 1 200 10000 0 `event` 1 200 9000 100
         [/drop prob]
+        [drop item type prob]
+        0 10000 0 0
         [basis of rarity dicision]
         1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
         [gold card create rate]
@@ -76,6 +78,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
         yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
+        yield return("Paid card item-type weights preserve unsupported categories without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
         yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
@@ -117,7 +120,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         var item=plan.Items.Single();Check.Equal(10U,item.Template.TemplateId);Check.Equal((ushort)45,item.Attributes.Durability);
         Check.Equal(119,item.Raw119.Length);Check.True(item.Raw119.All(value=>value==0));Check.True(item.Detail.IsEmpty&&!item.Detail.IsDefault);
         Check.True(item.Attributes.QualitySeed is >0 and <999999999);
-        Check.Equal((uint)ReferenceDraw(run,12,catalog.Hash,3,999999998)+1,item.Attributes.QualitySeed);
+        Check.Equal((uint)ReferenceDraw(run,12,catalog.Hash,4,999999998)+1,item.Attributes.QualitySeed);
         Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
         Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(Catalog(definition,[known]).Plan(run,12)));
         var sealedCatalog=Catalog(definition,[Candidate(script:Equipment.Replace("`[free]`","`[sealing]`"))]);
@@ -125,6 +128,40 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.True(sealedItem.Template.InitialSealed);Check.Equal((byte)1,sealedItem.Attributes.Binding);
         Check.Equal((byte)1,sealedItem.Raw119[13]);LocalDungeonSettlementRules.ValidatePaidPlan(sealedPlan);
         Check.True(catalog.Hash!=sealedCatalog.Hash);
+        return Task.CompletedTask;
+    }
+    private static Task ItemTypeSelection()
+    {
+        var definition=Definition();var known=Candidate();
+        LocalDungeonPaidCardRewardCatalog With(string weights)=>Catalog(definition,[known],
+            clear:Clear.Replace("0 10000 0 0",weights,StringComparison.Ordinal));
+        foreach(var (weights,type) in new[]{("10000 0 0 0",1),("0 10000 0 0",2),("0 0 10000 0",3),("0 0 0 10000",4)})
+        {
+            var plan=With(weights).Plan(Run(definition),12);
+            if(type==2){Check.True(plan.UnavailableReason is null);Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+            else NoCharge(plan,"paid-card-unsupported-item-type:"+type);
+            LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+        }
+        NoCharge(With("0 0 0 0").Plan(Run(definition),12),"paid-card-empty-item-type-domain");
+        foreach(var (weights,ordinaryWeight,total) in new[]{("0 7 0 3",7UL,10UL),("0 4294967295 0 4294967295",4294967295UL,8589934590UL)})
+        {
+            var catalog=With(weights);int ordinary=0,unavailable=0;var positions=new HashSet<ulong>();
+            for(uint seed=0;seed<256;seed++)
+            {
+                var run=Run(definition,seed:seed);var plan=catalog.Plan(run,12);
+                ulong position=ReferenceDraw(run,12,catalog.Hash,1,total);positions.Add(position);
+                if(position<ordinaryWeight)
+                {ordinary++;Check.True(plan.UnavailableReason is null);Check.Equal(catalog.Price(22),plan.Cost);Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+                else{unavailable++;NoCharge(plan,"paid-card-unsupported-item-type:4");}
+                Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
+            }
+            Check.True(ordinary>0&&unavailable>0);
+            if(total==10)Check.True(positions.SetEquals(Enumerable.Range(0,10).Select(value=>(ulong)value)));
+        }
+        foreach(string malformed in new[]{"0 10000 0","0 10000 0 0 0","0 -1 0 0","0 4294967296 0 0"})
+            Check.Throws<InvalidDataException>(()=>With(malformed));
+        Check.Throws<InvalidDataException>(()=>Catalog(definition,[known],clear:
+            Clear.Replace("[drop item type prob]\n0 10000 0 0\n","",StringComparison.Ordinal)));
         return Task.CompletedTask;
     }
     private static Task Unavailable()
@@ -135,7 +172,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         for(uint seed=0;seed<64;seed++)
         {
             var run=Run(definition,seed:seed);var plan=catalog.Plan(run,12);
-            if(ReferenceDraw(run,12,catalog.Hash,2,10)<2){grants++;Check.True(plan.UnavailableReason is null);Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+            if(ReferenceDraw(run,12,catalog.Hash,3,10)<2){grants++;Check.True(plan.UnavailableReason is null);Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
             else{rejections++;NoCharge(plan,"paid-card-unsupported-instance:11");}
             Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
         }
@@ -191,6 +228,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
         Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
         Check.Equal(8014,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(0,catalog.UnsupportedCount);
+        Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
         // The level22 PVF grade interval15..25 includes sixty-five upper-edge
@@ -204,17 +242,21 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         var definition=definitions.First(row=>row.Id==3&&row.QuestConnections.IsEmpty);
         foreach(byte level in new byte[]{22,100})
         {
-            bool granted=false;
-            for(uint seed=0;seed<32;seed++)
+            bool granted=false,otherType=false;
+            for(uint seed=0;seed<256;seed++)
             {
                 var run=Run(definition,level,seed);var plan=catalog.Plan(run,12);
                 Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
+                if(ReferenceDraw(run,12,catalog.Hash,1,10000)>=9500)
+                {otherType=true;NoCharge(plan,"paid-card-unsupported-item-type:4");}
+                else Check.True(plan.UnavailableReason!="paid-card-unsupported-item-type:4");
                 if(plan.UnavailableReason is not null){Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty);continue;}
                 granted=true;Check.Equal(catalog.Price(level),plan.Cost);Check.Equal(1,plan.Items.Length);
                 Check.True(level==22?plan.Gold is >=164 and <=213:plan.Gold is >=1577 and <=1888);
                 var item=plan.Items.Single();Check.Equal(119,item.Raw119.Length);Check.True(item.Detail.IsEmpty);Check.True(LocalItemRules.ValidTemplate(item.Template));
             }
             Check.True(granted,"Actual high-level ordinary pool must produce a supported frozen reward");
+            Check.True(otherType,"Actual PVF type4 weight must retain its unavailable, no-charge branch");
         }
         string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
     }

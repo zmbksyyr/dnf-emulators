@@ -21,6 +21,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     private const string Rules="normal-prepared-runs;default-profile;level1..100;pvf-grade-window-inclusive;no-wear-level-filter;"
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
+        +"item-type-weighted/v1;one-based;type2-conventional;other-types-unavailable;weight-sum;"
         +"sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
     private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
@@ -34,7 +35,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> Pools,ImmutableArray<uint> Rarity,
         uint CreateRateParts,ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles,
         ImmutableDictionary<string,string> SpecialRules,ImmutableDictionary<(uint,byte),LocalDungeonDefinition> Definitions,
-        int Candidates,int Unsupported);
+        int Candidates,int Unsupported)
+    {
+        public ImmutableArray<uint> ItemTypes {get;init;}=[];
+        public ulong ItemTypeWeight {get;init;}
+    }
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Paid card rewards must be prepared before listening");
     public LocalDungeonPaidCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
     {_resources=resources;_items=items;}
@@ -42,6 +47,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public string Hash=>Current.Hash;
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
+    public ImmutableArray<uint> DropItemTypeProbabilities=>Current.ItemTypes;
     public ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles=>Current.Profiles;
     public ImmutableDictionary<string,string> PreservedSpecialRules=>Current.SpecialRules;
     public uint Price(byte level)=>level is >=1 and <=100&&Current.Costs.TryGetValue(level,out uint price)
@@ -105,6 +111,15 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         var random=new StableDraw(run,weightedKills,snapshot.Hash);
         if(random.Next(100000000)>=checked((ulong)profile.Probability*snapshot.CreateRateParts))
             return Unavailable("paid-card-not-created");
+        if(snapshot.ItemTypeWeight==0)return Unavailable("paid-card-empty-item-type-domain");
+        ulong typePick=random.Next(snapshot.ItemTypeWeight);int itemType=0;
+        foreach(uint weight in snapshot.ItemTypes)
+        {itemType++;if(typePick<weight)break;typePick-=weight;}
+        // Same explicit inference as free cards: reconstructed reference slot2
+        // selects conventional equipment, slot4 avatars. Matching PVF avatars
+        // have no positive creation weights; unsupported categories must not
+        // reroll or charge. This is not recovered N9 server selection code.
+        if(itemType!=2)return Unavailable("paid-card-unsupported-item-type:"+itemType.ToString(CultureInfo.InvariantCulture));
         uint roll=checked((uint)random.Next(1000000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
         if(rarity>=snapshot.Rarity.Length||snapshot.Pools[(run.RewardLevel,rarity)].IsEmpty)
@@ -158,6 +173,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             ||createRate is <0 or >1||createRate*10000!=decimal.Truncate(createRate*10000))
             throw new InvalidDataException("Paid card creation rate requires a supported exact probability");
         var profiles=ProbabilityProfiles(clear);
+        string[] typeTokens=Tokens(clear,"drop item type prob");
+        if(typeTokens.Length!=4||typeTokens.Any(value=>!uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
+            throw new InvalidDataException("Paid card item types require four unsigned weights");
+        var itemTypes=typeTokens.Select(value=>uint.Parse(value,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
+        ulong itemTypeWeight=0;foreach(uint weight in itemTypes)itemTypeWeight=checked(itemTypeWeight+weight);
         var special=ImmutableDictionary.CreateBuilder<string,string>(StringComparer.Ordinal);
         foreach(string tag in SpecialTags)special.Add(tag,LocalGameplayResourceText.Section(clear,tag));
         ValidateSpecialGroups(special["specific goldcard group"]);
@@ -210,7 +230,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         }));
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
-            definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null));
+            definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
+            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight};
     }
 
     private static ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> ProbabilityProfiles(string clear)
