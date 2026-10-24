@@ -54,7 +54,9 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public byte ServerGroup { get; init; }
     public byte Channel { get; init; }
     public LocalDisguiseView? Disguise { get; init; }
+    public LocalUniqueAvatarActionView? UniqueAvatarAction {get;init;}
 }
+public sealed record LocalUniqueAvatarActionView(byte Action,byte Kind);
 public sealed record LocalDisguiseView(byte Kind,uint TemplateId);
 public sealed record LocalActorSkillView(ushort Slot,ushort Id,byte Level);
 public sealed record LocalNameTagView(uint TemplateId,uint ExpiresAt);
@@ -372,13 +374,17 @@ public static class LocalEntryPackets
     }
     public static byte[] Level(LocalCharacterView character)
     {Validate(character);return new PacketWriter(4).U32(character.Level).Bytes();}
-    public static byte[] Mode0(LocalCharacterView character)
+    public static byte[] Mode0(LocalCharacterView character)=>Mode0(character,false);
+    public static byte[] Mode0(LocalCharacterView character,bool nativeTownProfile140)
     {
         Validate(character);var writer=new PacketWriter(1024).U8(0).U16(1).U8(character.ServerGroup).U8(character.Channel);
         // AF044 03750C6D copies raw[10] to player info+4DC: the reservation
         // event flag, not character level. 039F845D rejects class tickets when
         // it is positive. Ordinary characters have no reservation entitlement.
-        var raw=new byte[71];raw[7]=1;raw[44]=1;Array.Fill(raw,(byte)255,67,4);
+        if(character.UniqueAvatarAction is {} action&&(action.Action is <1 or >3||action.Kind>31||!nativeTownProfile140))
+            throw new ProtocolException("Unique avatar action requires a matching native140 town profile");
+        var raw=new byte[nativeTownProfile140?140:71];raw[7]=1;raw[44]=1;Array.Fill(raw,(byte)255,67,4);
+        if(nativeTownProfile140){raw[131]=character.UniqueAvatarAction?.Action??1;raw[132]=character.UniqueAvatarAction?.Kind??0;}
         String(writer.Raw(raw).U16(character.Id),character.Name).U8(character.Job).U8(character.GrowType)
             .U8(character.Level).Raw(new byte[3]);
         writer.U8(14);

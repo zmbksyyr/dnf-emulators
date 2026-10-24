@@ -138,6 +138,8 @@ internal static class Program
                 .Concat(Group(nameof(AvatarCompoundTests),AvatarCompoundTests.Cases()))
                 .Concat(Group(nameof(AbsoluteAvatarTests),AbsoluteAvatarTests.Cases()))
                 .Concat(Group(nameof(UniqueAvatarTests),UniqueAvatarTests.Cases()))
+                .Concat(Group(nameof(UniqueAvatarActionTests),UniqueAvatarActionTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(UniqueAvatarActionTests),UniqueAvatarActionTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(UniqueAvatarTests),UniqueAvatarTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(AbsoluteAvatarTests),AbsoluteAvatarTests.FullCases()):[])
                 .Concat(suite=="full"?Group(nameof(AvatarCompoundTests),AvatarCompoundTests.FullCases()):[])

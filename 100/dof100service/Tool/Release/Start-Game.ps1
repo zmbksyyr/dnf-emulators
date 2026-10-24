@@ -366,6 +366,7 @@ function Invoke-ReleaseStart {
         $bridgeConfig = Read-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json')
         $bridgeConfig.client.localGmCommands = ($ready.LocalGmCommands -eq $true)
         $bridgeConfig.client.nativePartyNotices = $ready.NativePartyNotices
+        $bridgeConfig.client | Add-Member -NotePropertyName nativeTownProfile140 -NotePropertyValue ($ready.PSObject.Properties.Name -contains 'NativeTownProfile140' -and $ready.NativeTownProfile140 -eq $true) -Force
         Save-ReleaseJson (Join-Path $bridge 'runtime/config/instance.json') $bridgeConfig
         Write-Host '服务端已就绪，正在启动游戏；如出现管理员权限提示，请允许。'
         $start = @{FilePath=$resource;ArgumentList=(($arguments | ForEach-Object { Quote-ReleaseArgument $_ }) -join ' ');WorkingDirectory=$client;WindowStyle='Hidden';PassThru=$true}

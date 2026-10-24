@@ -42,8 +42,10 @@ public sealed class TcpServer : IAsyncDisposable
     public string RunId => _runId;
     public bool NativePartyNotices { get; }
     public bool NativeChannelInformation { get; }
+    public bool NativeTownProfile140 {get;}
     public TcpServer(ServerOptions options, RouteRegistry routes, IDiagnosticSink diagnostics, ILogger log,
-        Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false)
+        Func<GameSession>? sessionFactory = null, IConnectionLifecycle? lifecycle = null, string? runId = null,bool nativePartyNotices=false,bool nativeChannelInformation=false,
+        bool nativeTownProfile140=false)
     {
         options.Validate(); _options=options; _routes=routes;_diagnostics=diagnostics;_log=log;
         if(nativeChannelInformation && options.AdditionalGameChannels.Keys.Any(id=>id is not
@@ -53,6 +55,7 @@ public sealed class TcpServer : IAsyncDisposable
         _lifecycle=lifecycle;
         _runId=runId ?? RuntimeLogging.ProcessRunId;
         NativePartyNotices=nativePartyNotices;NativeChannelInformation=nativeChannelInformation;
+        NativeTownProfile140=nativeTownProfile140;
         _slots=new(options.MaximumConnections,options.MaximumConnections);
     }
     public async Task StartAsync(CancellationToken cancellationToken = default)
@@ -446,7 +449,7 @@ public sealed class TcpServer : IAsyncDisposable
         {
             if (_server._lifecycle != null)
                 await _server._lifecycle.OpenedAsync(_kind,new(_session,QueueSendAsync,
-                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation},_closed.Token);
+                    (outcome,detail)=>Trace([],outcome,detail)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
             await DispatchAsync();
         }
         private async Task ReceiveAsync()
@@ -510,7 +513,7 @@ public sealed class TcpServer : IAsyncDisposable
                         using var scope=_server._log.BeginScope(RuntimeLogging.Context(_server._runId,_session.Id,frame.Correlation.TraceId,
                             frame.Correlation.RequestTraceId,_localEndpoint,_remoteEndpoint,packet.Class,packet.Opcode,
                             _kind==TransportKind.Game ? packet.Sequence : null,_session.Snapshot));
-                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation},_closed.Token);
+                        var result=await handler.HandleAsync(packet,new(_session,QueueSendAsync,(outcome,detail)=>Trace(raw,outcome,detail,payload:payload)){ChannelId=_channelId,NativePartyNotices=_server.NativePartyNotices,NativeChannelInformation=_server.NativeChannelInformation,NativeTownProfile140=_server.NativeTownProfile140},_closed.Token);
                         await Trace(raw,result.Outcome,result.Detail,payload:payload);
                         await DispatchCompleted(raw,result.Outcome,result.Detail,payload);
                     }
