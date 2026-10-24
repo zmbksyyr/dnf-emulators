@@ -13,6 +13,7 @@ namespace Serve100.Infrastructure.Resources;
 /// </summary>
 public sealed class LocalDungeonSecondaryDropSource
 {
+    public enum SourceKind { MonsterExtra, MonsterHell, Object, TowerClearReward, Control }
     public static readonly ImmutableArray<string> Paths =
     [
         "etc/itemdropinfo_monseter_extra.etc",
@@ -35,7 +36,7 @@ public sealed class LocalDungeonSecondaryDropSource
         ImmutableArray<uint> GoldLevelRates,ImmutableArray<uint> EquipmentPartyKeys,ImmutableArray<decimal> EquipmentPartyRates,
         ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<EquipmentLevelControl> EquipmentLevelControls,
         ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
-    public sealed record Snapshot(string Path,string Hash,string ProbabilityTag,int DeclaredCount,
+    public sealed record Snapshot(string Path,string Hash,SourceKind Kind,string ProbabilityTag,int DeclaredCount,
         ImmutableArray<Profile> Profiles,ImmutableHashSet<string> Sections)
     {
         // These are the native numeric rows consumed by the service-side
@@ -48,6 +49,10 @@ public sealed class LocalDungeonSecondaryDropSource
         public ImmutableArray<decimal> PartyBonus {get;init;}=[];
         public ImmutableArray<decimal> MonsterBonus {get;init;}=[];
         public ImmutableArray<uint> ItemDropRefTable {get;init;}=[];
+        // Freeze this native adjustment row into the rule identity. Its
+        // internal shift semantics are not proven by an original server trace,
+        // so no guessed rarity adjustment is applied at runtime.
+        public ImmutableArray<int> RarityControl {get;init;}=[];
         public ImmutableArray<ItemDropWindow> ItemDropWindows {get;init;}=[];
         public ControlSnapshot? Control {get;init;}
         public LocalDungeonClearRewardSource? TowerClearReward {get;init;}
@@ -73,10 +78,16 @@ public sealed class LocalDungeonSecondaryDropSource
         if(string.IsNullOrWhiteSpace(path)||text.Length>Budget||!ValidHash(sourceHash))
             throw new InvalidDataException("PVF secondary drop source lacks a bounded text or byte hash");
         var sections=SectionNames(text);
+        SourceKind kind=path.EndsWith("itemdropinfo_monseter_extra.etc",StringComparison.OrdinalIgnoreCase)?SourceKind.MonsterExtra:
+            path.EndsWith("itemdropinfo_monster_hell.etc",StringComparison.OrdinalIgnoreCase)?SourceKind.MonsterHell:
+            path.EndsWith("itemdropinfo_object.etc",StringComparison.OrdinalIgnoreCase)?SourceKind.Object:
+            path.EndsWith("itemdropinfo_togclearreward.etc",StringComparison.OrdinalIgnoreCase)?SourceKind.TowerClearReward:
+            path.EndsWith("itemdropinfo_control.etc",StringComparison.OrdinalIgnoreCase)?SourceKind.Control:
+            throw new InvalidDataException("PVF secondary drop source is not registered");
         if(path.EndsWith("itemdropinfo_control.etc",StringComparison.OrdinalIgnoreCase))
         {
             string controlHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path+"|"+sourceHash.ToUpperInvariant()+"\n"+text)));
-            return new Snapshot(path,controlHash,"control",0,[],sections){Control=ParseControl(text)};
+            return new Snapshot(path,controlHash,kind,"control",0,[],sections){Control=ParseControl(text)};
         }
         string probabilityTag=sections.Contains("drop prob")?"drop prob":
             sections.Contains("dungeon difficulty drop prob")?"dungeon difficulty drop prob":
@@ -91,7 +102,7 @@ public sealed class LocalDungeonSecondaryDropSource
         Snapshot snapshot;
         try
         {
-            snapshot=new Snapshot(path,hash,probabilityTag,count,profiles,sections)
+            snapshot=new Snapshot(path,hash,kind,probabilityTag,count,profiles,sections)
             {
                 ProbabilityRows=ProbabilityRows(probabilityTag,profiles,count),
                 RarityThresholds=RarityValues(text,probabilityTag,count),
@@ -99,7 +110,8 @@ public sealed class LocalDungeonSecondaryDropSource
                 PartyBonus=path.EndsWith("itemdropinfo_togclearreward.etc",StringComparison.OrdinalIgnoreCase)
                     ?[]:OptionalDecimals(text,"party member drop bonusrate",20),
                 MonsterBonus=OptionalDecimals(text,"monster type drop bonusrate",20),
-                ItemDropRefTable=OptionalUnsigned(text,"item drop ref table")
+                ItemDropRefTable=OptionalUnsigned(text,"item drop ref table"),
+                RarityControl=OptionalSigned(text,"item drop rarity control")
             };
             snapshot=snapshot with {ItemDropWindows=ParseItemDropWindows(snapshot.ItemDropRefTable)};
         }
@@ -163,6 +175,15 @@ public sealed class LocalDungeonSecondaryDropSource
         if(tokens.Any(token=>!uint.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
             throw new InvalidDataException("PVF secondary drop section contains an invalid unsigned value: "+tag);
         return tokens.Select(token=>uint.Parse(token,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
+    }
+    private static ImmutableArray<int> OptionalSigned(string text,string tag)
+    {
+        if(!HasSection(text,tag))return [];
+        string[] tokens=Body(text,tag).Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        if(tokens.Length==0||tokens.Length%5!=0
+            ||tokens.Any(token=>!int.TryParse(token,NumberStyles.Integer,CultureInfo.InvariantCulture,out _)))
+            throw new InvalidDataException("PVF secondary drop section contains an invalid signed value: "+tag);
+        return tokens.Select(token=>int.Parse(token,NumberStyles.Integer,CultureInfo.InvariantCulture)).ToImmutableArray();
     }
     private static ImmutableArray<uint> RarityValues(string text,string probabilityTag,int declared)
     {

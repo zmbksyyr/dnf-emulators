@@ -47,20 +47,27 @@ internal static class NativeSecondaryDropSourceTests
         var source=LocalDungeonSecondaryDropSource.Prepare(resources);
         Check.Equal(LocalDungeonSecondaryDropSource.Paths.Length,source.Sources.Length);
         var extra=source.Sources.Single(row=>row.Path.EndsWith("monseter_extra.etc",StringComparison.Ordinal));
+        Check.Equal(LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra,extra.Kind);
         Check.True(extra.DeclaredCount==7&&extra.ProbabilityRows.Length==7&&extra.RarityThresholds.Length==32
-            &&extra.ItemDropRefTable.Length==600&&extra.ItemDropWindows.Length==200);
+            &&extra.ItemDropRefTable.Length==600&&extra.ItemDropWindows.Length==200
+            &&extra.RarityControl.SequenceEqual(new[]{2,13,17,0,-5}));
         Check.Equal((byte)1,extra.ItemDropWindows[0].Level);
         Check.Equal((byte)0,extra.ItemDropWindows[0].Down);
         Check.Equal((byte)3,extra.ItemDropWindows[0].Up);
         Check.Equal((byte)200,extra.ItemDropWindows[^1].Level);
         var hell=source.Sources.Single(row=>row.Path.EndsWith("monster_hell.etc",StringComparison.Ordinal));
+        Check.Equal(LocalDungeonSecondaryDropSource.SourceKind.MonsterHell,hell.Kind);
         Check.Equal("dungeon difficulty drop prob",hell.ProbabilityTag);Check.True(hell.ProbabilityRows.Length==2&&hell.RarityThresholds.Length==16
-            &&hell.ItemDropWindows.Length==200);
+            &&hell.ItemDropWindows.Length==200&&hell.RarityControl.SequenceEqual(new[]{2,13,17,0,-5}));
         var objectSource=source.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.Ordinal));
-        Check.True(objectSource.ProbabilityRows.Length==4&&objectSource.MonsterBonus.Length==20);
+        Check.Equal(LocalDungeonSecondaryDropSource.SourceKind.Object,objectSource.Kind);
+        Check.True(objectSource.ProbabilityRows.Length==4&&objectSource.MonsterBonus.Length==20
+            &&objectSource.RarityControl.SequenceEqual(new[]{2,13,17,0,-5}));
         var tog=source.Sources.Single(row=>row.Path.EndsWith("togclearreward.etc",StringComparison.Ordinal));
-        Check.True(tog.TowerClearReward is not null);
+        Check.Equal(LocalDungeonSecondaryDropSource.SourceKind.TowerClearReward,tog.Kind);
+        Check.True(tog.TowerClearReward is not null&&tog.RarityControl.SequenceEqual(new[]{2,13,17,0,-5}));
         var control=source.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_control.etc",StringComparison.Ordinal));
+        Check.Equal(LocalDungeonSecondaryDropSource.SourceKind.Control,control.Kind);
         Check.True(control.Control is not null&&control.Control.GoldLevelRates.Length==400
             &&control.Control.EquipmentLevelControls.Length==1);
         var controls=control.Control!;

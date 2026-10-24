@@ -19,7 +19,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v7;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v8;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-free-no-random-detail;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -511,13 +511,13 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(Current.Secondary is not {} secondary||run.Definition is not {} definition||definition.DisableDrops
             ||room.PassiveObjectCodes.IsDefault||room.PassiveObjectCodes.Count(code=>code==objectCode)!=1
             ||objectCode<402||objectCode>=ushort.MaxValue)return false;
-        var source=secondary.Sources.SingleOrDefault(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.OrdinalIgnoreCase));
+        var source=secondary.Sources.SingleOrDefault(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object);
         return source is not null&&source.ProbabilityRows.Length!=0;
     }
     public ImmutableArray<LocalDungeonDropReward> RollObject(LocalDungeonState run,LocalDungeonRoom room,uint objectCode)
     {
         if(!SupportsObject(run,room,objectCode))return [];
-        var source=Current.Secondary!.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_object.etc",StringComparison.OrdinalIgnoreCase));
+        var source=Current.Secondary!.Sources.Single(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object);
         byte level=run.RewardLevel!=0?run.RewardLevel:run.Definition!.MinimumLevel;
         var synthetic=new LocalDungeonMonster(objectCode,level,0,BlocksRoom:false);
         return RollSecondaryChannels(run,checked((ushort)objectCode),synthetic,source,objectMode:true);
@@ -527,14 +527,18 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var secondary=Current.Secondary;
         if(secondary is null||run.Definition is not {} definition||definition.DisableDrops
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null)return [];
-        var path=definition.HellDungeon?"itemdropinfo_monster_hell.etc":"itemdropinfo_monseter_extra.etc";
-        var source=secondary.Sources.SingleOrDefault(row=>row.Path.EndsWith(path,StringComparison.OrdinalIgnoreCase));
+        var kind=definition.HellDungeon?LocalDungeonSecondaryDropSource.SourceKind.MonsterHell:
+            LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra;
+        var source=secondary.Sources.SingleOrDefault(row=>row.Kind==kind);
         return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false);
     }
     private ImmutableArray<LocalDungeonDropReward> RollSecondaryChannels(LocalDungeonState run,ushort actor,
         LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode)
     {
         var snapshot=Current;
+        if(objectMode!= (source.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object)
+            ||!objectMode&&source.Kind is not (LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
+                or LocalDungeonSecondaryDropSource.SourceKind.MonsterHell))return [];
         if(source.ProbabilityRows.IsDefaultOrEmpty||run.Definition is not {} definition)return [];
         var row=source.ProbabilityRows.FirstOrDefault(candidate=>monster.Level>=candidate.MinimumLevel&&monster.Level<=candidate.MaximumLevel);
         if(row is null||row.Values.Length<5)return [];
@@ -549,7 +553,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
         bool IsHit(uint basis,decimal multiplier)
             =>basis!=0&&draw.Next(10_000)<checked((ulong)Math.Clamp(decimal.Floor(basis*multiplier),0,10_000));
-        if(source.Path.EndsWith("itemdropinfo_monster_hell.etc",StringComparison.OrdinalIgnoreCase))
+        if(source.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterHell)
         {
             // Hell uses one five-column difficulty row rather than the normal
             // difficulty/party/type multiplier matrices. Select the active
