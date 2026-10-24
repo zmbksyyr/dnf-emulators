@@ -191,7 +191,7 @@ internal static partial class DungeonDropIntegrationTests
     {
         Check.Equal((byte)0,body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));
         Check.Equal((ushort)(item?3:2),BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3)));Check.Equal(5+(item?3:2)*119,body.Length);
-        Check.Bytes(Core(0,0,gold,0),body.AsSpan(5,119).ToArray());Check.Bytes(Core(1,1,0,0),body.AsSpan(124,119).ToArray());
+        Check.Bytes(Core(0,0,gold,0),body.AsSpan(5,119).ToArray());Check.Bytes(Core(1,1,10,0),body.AsSpan(124,119).ToArray());
         if(item)Check.Bytes(Core(9,120,345678901,45),body.AsSpan(243,119).ToArray());
     }
     private static void AssertFrozenDeath(Fixture f,ushort actor,LocalDungeonGroundDrop drop,byte[] body)
@@ -268,9 +268,14 @@ internal static partial class DungeonDropIntegrationTests
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
             =>actual.PrepareAssetsAsync(expected,before,next,token);
-        public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+            LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PrepareBattlePassCombatAsync(expected,before,character,next,proof,token));
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PrepareGameplayChangeAsync(expected,before,character,next,token));
+        private async ValueTask<IPreparedLocalAssetsWrite> PrepareWithCommitFault(Func<ValueTask<IPreparedLocalAssetsWrite>> prepare)
         {
-            var prepared=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);
+            var prepared=await prepare();
             if(!LoseNextCommit)return prepared;LoseNextCommit=false;return new CommitFaultWrite(prepared,Error);
         }
     }

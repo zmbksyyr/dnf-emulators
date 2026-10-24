@@ -149,7 +149,7 @@ internal static class DungeonDropTests
             command.ExecuteNonQuery();
         }
         var stack=new LocalItemTemplate(121,LocalItemKind.Stackable,65,120,ushort.MaxValue,100,0,1,1,new('A',64));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(0,stack)));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(1,stack)));
         Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ObjectKey(drop.MonsterActor,16));
         Check.True(LocalDungeonDropRules.ObjectKey(402,0)!=LocalDungeonDropRules.ObjectKey(403,0));
         await fixture.Commit(Pickup(drop.ObjectKey));Check.Equal(1,fixture.Assets.Weapons.Length);
