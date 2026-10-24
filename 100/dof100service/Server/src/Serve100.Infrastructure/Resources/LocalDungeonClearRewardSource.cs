@@ -49,6 +49,12 @@ public sealed class LocalDungeonClearRewardSource
     {
         public ImmutableArray<uint> DungeonIndexes=>Entries.Select(entry=>entry.DungeonIndex).ToImmutableArray();
     }
+    public sealed record ClearRewardGoldRate(uint DungeonIndex,uint Rate);
+    public sealed record SpecialClearRewardItemGroup(ImmutableArray<uint> DungeonIndexes,
+        ImmutableArray<SpecialClearRewardItem> Items);
+    public sealed record SpecialClearRewardItem(uint Item,uint Variant,uint Weight,uint Quantity);
+    public sealed record CardSlotReward(string Slot,uint Item,uint Weight,uint Quantity);
+    public sealed record CardSlotRewardTable(string Name,ImmutableArray<CardSlotReward> Rewards);
     // These declarations are part of the same native clear-reward resource,
     // but their owner and packet trigger are not proven by the current server
     // protocol.  Keep the exact section body in the immutable snapshot instead
@@ -65,6 +71,9 @@ public sealed class LocalDungeonClearRewardSource
         ImmutableArray<SpecialDungeonClearReward> SpecialDungeonClearRewards)
     {
         public ImmutableArray<NativeSection> AdditionalNativeSections {get;init;}=[];
+        public ImmutableArray<ClearRewardGoldRate> ClearRewardGoldRates {get;init;}=[];
+        public ImmutableArray<SpecialClearRewardItemGroup> SpecialClearRewardItemGroups {get;init;}=[];
+        public ImmutableArray<CardSlotRewardTable> CardSlotRewardTables {get;init;}=[];
     }
 
     private readonly Snapshot _snapshot;
@@ -108,11 +117,17 @@ public sealed class LocalDungeonClearRewardSource
         var privilege=ParsePrivilegeServiceRewardRates(OptionalSection(text,"dungeon index privilege service reward rate"));
         var special=ParseSpecialDungeonClearRewards(OptionalSection(text,"special dungeon clear reward"));
         var additional=ParseAdditionalNativeSections(text);
+        var clearGold=ParseClearRewardGoldRates(OptionalSection(text,"clear reward gold"));
+        var specialItems=ParseSpecialClearRewardItemGroups(OptionalSection(text,"special clear reward item"));
+        var cardSlots=ParseCardSlotRewardTables(OptionalSection(text,"cardslot specific reward table"));
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed,privilege,special)
         {
-            AdditionalNativeSections=additional
+            AdditionalNativeSections=additional,
+            ClearRewardGoldRates=clearGold,
+            SpecialClearRewardItemGroups=specialItems,
+            CardSlotRewardTables=cardSlots
         });
     }
 
@@ -262,6 +277,71 @@ public sealed class LocalDungeonClearRewardSource
             string body=OptionalSection(text,tag);
             if(body.Length!=0||Regex.IsMatch(text,"(?m)^\\["+Regex.Escape(tag)+"\\]",RegexOptions.CultureInvariant))
                 result.Add(new(tag,body));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<ClearRewardGoldRate> ParseClearRewardGoldRates(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var values=Unsigned(Tokens(body),"clear reward gold",512);
+        if(values.Length==0||values.Length%2!=0)throw new InvalidDataException("PVF clear-reward gold rows are incomplete");
+        var result=ImmutableArray.CreateBuilder<ClearRewardGoldRate>(values.Length/2);var seen=new HashSet<uint>();
+        for(int at=0;at<values.Length;at+=2)
+        {
+            if(values[at]==0||values[at+1]>1000000||!seen.Add(values[at]))
+                throw new InvalidDataException("PVF clear-reward gold row is invalid or repeated");
+            result.Add(new(values[at],values[at+1]));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<SpecialClearRewardItemGroup> ParseSpecialClearRewardItemGroups(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<SpecialClearRewardItemGroup>();
+        foreach(string group in LocalGameplayResourceText.Blocks(body,"group"))
+        {
+            var indexes=Unsigned(Tokens(LocalGameplayResourceText.Section(group,"dungeon")),"special clear reward dungeon",256);
+            if(indexes.IsEmpty||indexes.Any(value=>value==0)||indexes.Distinct().Count()!=indexes.Length)
+                throw new InvalidDataException("PVF special clear-reward group dungeon list is invalid");
+            var values=Unsigned(SectionTokens(group,"reward item"),"special clear reward item",1024);
+            if(values.Length==0||values.Length%4!=0)
+                throw new InvalidDataException("PVF special clear-reward item rows are incomplete");
+            var items=ImmutableArray.CreateBuilder<SpecialClearRewardItem>(values.Length/4);
+            for(int at=0;at<values.Length;at+=4)
+            {
+                if(values[at]==0||values[at+2]==0||values[at+3]==0)
+                    throw new InvalidDataException("PVF special clear-reward item row is invalid");
+                items.Add(new(values[at],values[at+1],values[at+2],values[at+3]));
+            }
+            result.Add(new(indexes,items.ToImmutable()));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<CardSlotRewardTable> ParseCardSlotRewardTables(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<CardSlotRewardTable>();var names=new HashSet<string>(StringComparer.Ordinal);
+        foreach(string table in LocalGameplayResourceText.Blocks(body,"table"))
+        {
+            Match header=Regex.Match(table,@"^\s*`(?<name>[^`]+)`(?<rows>[\s\S]*)$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            if(!header.Success||!names.Add(header.Groups["name"].Value))
+                throw new InvalidDataException("PVF cardslot reward table name is invalid or repeated");
+            string rows=header.Groups["rows"].Value;var rewards=ImmutableArray.CreateBuilder<CardSlotReward>();int consumed=0;
+            foreach(Match row in Regex.Matches(rows,@"\s*`(?<slot>[^`]+)`\s+(?<item>\d+)\s+(?<weight>\d+)\s+(?<quantity>\d+)",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+            {
+                if(row.Index!=consumed||!uint.TryParse(row.Groups["item"].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint item)
+                    ||!uint.TryParse(row.Groups["weight"].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint weight)
+                    ||!uint.TryParse(row.Groups["quantity"].Value,NumberStyles.None,CultureInfo.InvariantCulture,out uint quantity)
+                    ||weight==0||quantity==0)
+                    throw new InvalidDataException("PVF cardslot reward row is malformed");
+                rewards.Add(new(row.Groups["slot"].Value,item,weight,quantity));consumed=row.Index+row.Length;
+            }
+            if(rewards.Count==0||!string.IsNullOrWhiteSpace(rows[consumed..]))
+                throw new InvalidDataException("PVF cardslot reward table is incomplete");
+            result.Add(new(header.Groups["name"].Value,rewards.ToImmutable()));
         }
         return result.ToImmutable();
     }

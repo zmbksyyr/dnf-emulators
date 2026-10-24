@@ -92,7 +92,7 @@ internal static class NativeClearRewardResourceTests
         5400
         [/dungeon]
         [reward item]
-        10310936 1 50
+        10310936 1 50 1
         [/reward item]
         [/group]
         [/special clear reward item]
@@ -145,6 +145,11 @@ internal static class NativeClearRewardResourceTests
             &&row.Body.Contains("abaddon_special_3",StringComparison.Ordinal)));
         Check.True(source.Native.AdditionalNativeSections.Any(row=>row.Name=="clear reward gold"
             &&row.Body.Contains("5400 937",StringComparison.Ordinal)));
+        Check.Equal((uint)937,source.Native.ClearRewardGoldRates[0].Rate);
+        Check.Equal((uint)5400,source.Native.SpecialClearRewardItemGroups[0].DungeonIndexes[0]);
+        Check.Equal((uint)10310936,source.Native.SpecialClearRewardItemGroups[0].Items[0].Item);
+        Check.Equal("card 1",source.Native.CardSlotRewardTables[0].Rewards[0].Slot);
+        Check.Equal((uint)490014289,source.Native.CardSlotRewardTables[0].Rewards[0].Item);
         return Task.CompletedTask;
     }
     private static Task Reject()
@@ -170,6 +175,11 @@ internal static class NativeClearRewardResourceTests
         Check.True(additional.All(tag=>source.Native.AdditionalNativeSections.Any(row=>row.Name==tag)));
         Check.True(source.Native.AdditionalNativeSections.Single(row=>row.Name=="cardslot specific reward table")
             .Body.Contains("abaddon_special_3",StringComparison.Ordinal));
+        Check.True(source.Native.ClearRewardGoldRates.Length>0);
+        Check.True(source.Native.SpecialClearRewardItemGroups.Length>0);
+        Check.True(source.Native.CardSlotRewardTables.Length>0);
+        Check.True(source.Native.CardSlotRewardTables.SelectMany(row=>row.Rewards)
+            .Any(row=>row.Item==10313060&&row.Weight==10000));
         return Task.CompletedTask;
     }
 }
