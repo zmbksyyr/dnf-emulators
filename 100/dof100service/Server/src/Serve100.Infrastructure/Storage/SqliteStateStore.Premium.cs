@@ -33,6 +33,11 @@ public sealed partial class SqliteStateStore
             _=>throw new InvalidDataException("Unimplemented saved account premium type")
         };
         await rows.DisposeAsync();
+        using(var slots=db.CreateCommand())
+        {
+            slots.Transaction=transaction;slots.CommandText="SELECT character_slot_expansion FROM local_entry_accounts WHERE account='local'";
+            state=state with {CharacterSlotExpansion=checked((byte)Convert.ToInt32(await slots.ExecuteScalarAsync(token),System.Globalization.CultureInfo.InvariantCulture))};
+        }
         state=state with {Services=await ReadCharacterServices(db,transaction,token)};
         using(var pass=db.CreateCommand())
         {
@@ -47,6 +52,15 @@ public sealed partial class SqliteStateStore
         LocalAssetsSnapshot next,CancellationToken token)
     {
         if(before.Premium==next.Premium)return;
+        if(before.Premium.CharacterSlotExpansion!=next.Premium.CharacterSlotExpansion)
+        {
+            _=LocalCharacterSlots.Capacity(next.Premium);
+            using var slots=db.CreateCommand();slots.Transaction=transaction;
+            slots.CommandText="UPDATE local_entry_accounts SET character_slot_expansion=$next WHERE account='local' AND character_slot_expansion=$before";
+            slots.Parameters.AddWithValue("$next",next.Premium.CharacterSlotExpansion);
+            slots.Parameters.AddWithValue("$before",before.Premium.CharacterSlotExpansion);
+            if(await slots.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();
+        }
         await SaveCharacterServices(db,transaction,before.Premium.Services,next.Premium.Services,token);
         if(before.Premium.BattlePass!=next.Premium.BattlePass)
         {

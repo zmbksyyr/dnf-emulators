@@ -30,6 +30,9 @@ public static class LocalCashCartRules
         {var t=Template(id);return new(t,count,new(t.Kind==LocalItemKind.Stackable?0u:Seed(),t.MaximumDurability));}
         var ordinaryLines=cashLines.Where(row=>row.Ordinary).ToImmutableArray();
         var cashOffers=ordinaryLines.Select(row=>catalog.ResolveCash(character,row.Commodity)).ToImmutableArray();
+        // Native basket validation admits at most one character-slot service per checkout.
+        if(cashOffers.Count(offer=>offer.CharacterSlot is not null)>1)
+            throw new InvalidDataException("Only one character slot expansion is allowed per checkout");
         if(cashOffers.Where((offer,i)=>offer.Commodity!=ordinaryLines[i].Commodity||offer.Count==0
             ||!offer.NativeFreePointOnly&&(offer.Cera==0&&offer.Gold==0||offer.Cera!=0&&offer.Gold!=0)).Any())
             throw new InvalidDataException("Cash offer differs from the requested complete cart");
@@ -98,6 +101,8 @@ public static class LocalCashCartRules
                     throw new InvalidDataException("Account cash purchase limit is reached");
                 purchases=purchases.SetItem(cashOffer.AccountRestriction,new(window.Start,bought));
             }
+            if(cashOffer.CharacterSlot is not null)
+            {premiumState=LocalCharacterSlots.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.BattlePass is not null)
             {premiumState=LocalBattlePassRules.Buy(premiumState,cashOffer);continue;}
             if(cashOffer.Premium is {} premium)

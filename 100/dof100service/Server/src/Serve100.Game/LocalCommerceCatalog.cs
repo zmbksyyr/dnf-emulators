@@ -9,6 +9,7 @@ public sealed record LocalNpcOffer(uint TemplateId,uint UnitPrice,bool Equipment
 public sealed record LocalCashBonus(uint TemplateId,uint Count);
 public sealed record LocalCashOffer(uint Commodity,uint TemplateId,uint Count,uint Cera)
 {
+    public LocalCharacterSlotOffer? CharacterSlot {get;init;}
     public LocalSkillStyleOffer? SkillStyle {get;init;}
     public LocalBattlePassOffer? BattlePass { get; init; }
     public uint Gold { get; init; }
