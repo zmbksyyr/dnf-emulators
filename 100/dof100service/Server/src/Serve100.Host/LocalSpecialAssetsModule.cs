@@ -5,11 +5,11 @@ namespace Serve100.Host;
 
 public static class LocalSpecialAssetsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,Action<IEnumerable<uint>>? prepareClones=null)
     {
         foreach(var route in routes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:19}
-                ?new(route.Key,new MoveHandler(route.Value)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
+                ?new(route.Key,new MoveHandler(route.Value,prepareClones)):route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                     ?new(route.Key,new ProjectionHandler(route.Value)):route;
     }
     // Pure adapter: root builds ordinary/stat facts first. This method never calls root View and cannot recurse.
@@ -37,7 +37,7 @@ public static class LocalSpecialAssetsModule
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
         {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
             AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
-            AvatarLifetimeSeconds=AvatarLifetime(row,now)};
+            AvatarLifetimeSeconds=AvatarLifetime(row,now),LinkedTemplateId=row.Template.WornSlot<=7&&row.Avatar is {Option:<uint.MaxValue} clone?clone.Option:0};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
     {
@@ -91,13 +91,24 @@ public static class LocalSpecialAssetsModule
             return result;
         }
     }
-    private sealed class MoveHandler(IFrameHandler ordinary) : IFrameHandler
+    private sealed class MoveHandler(IFrameHandler ordinary,Action<IEnumerable<uint>>? prepareClones) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalAssetsPackets.ReadMove(packet.Body);var request=new LocalAssetMove(packet.Sequence,dto.SourceList,dto.SourceSlot,dto.SourceInstance,dto.Count,
                 dto.DestinationList,dto.DestinationSlot,dto.DestinationInstance,dto.DestinationStack,dto.ActorIndex,dto.State0,dto.State1);
             if(!LocalSpecialMoveRules.IsSpecialRoute(request))return await ordinary.HandleAsync(packet,context,token);
+            if(prepareClones is not null)
+            {
+                var rows=context.Session.Snapshot.Get<LocalAccountSnapshot>()?.Selected?.Gameplay.SpecialAssets.Items??[];
+                var endpoints=rows.Where(x=>x.Avatar is not null&&x.Template.WornSlot<=7&&
+                    (x.Location==(request.SourceList==17?3:request.SourceList)&&x.Slot==request.SourceSlot
+                    ||x.Location==(request.DestinationList==17?3:request.DestinationList)&&x.Slot==request.DestinationSlot)).ToArray();
+                var ids=endpoints.SelectMany(x=>new[]{x.Template.TemplateId,x.Avatar!.Option}).Where(x=>x!=0).Distinct().ToArray();
+                try{await Task.Run(()=>prepareClones(ids),token);}
+                catch(InvalidDataException ex)
+                {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssetsRejected",ex.Message);}
+            }
             var effect=await context.Session.SubmitAsync(new LocalSpecialAssetsMoveCommand(request),token);
             var result=effect.Outcome as LocalSpecialAssetsOutcome??throw new ProtocolException("Special owner returned an unexpected result");
             await context.RecordResultAsync("LocalSpecialAssets"+result.Result,System.Text.Json.JsonSerializer.Serialize(new{result.Reason,

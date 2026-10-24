@@ -12,7 +12,7 @@
 
 `LocalPvfGiftSpecialResources` 在资源准备阶段冻结时装型号、合法属性表、初始孔、宠物名称及宠物装备颜色；`LocalGiftSpecialRewards` 仅在规划阶段创建完整153B core和专用detail。纯时装选择盒可要求完整类别或正数个候选，不依赖九件套数量或模板ID白名单。绝对期限、已解析为秒的相对期限和已确认的UTC+8 06:00每日/每周删除界在同一次规划中取最早值，冻结到typed ExpiresAt与core56，提交和重连不重新计算。Gift资源的sealing/sealing trade分别保留原生attach3/4；本服明确的新获取政策以InitialSealed创建Binding/Core13为1、Core89为0，不据此声称已观察到原服发放行为，旧商城模板缺省false不改变。PVF原始ResourcePeriod另行保留为有符号值，单位及起点未核实且没有已验证秒数时拒绝创建，不能把限时实例默认为永久。资源目录只准备显式根，最多32768个来源，缓存由该资源owner持有并按其生命周期释放，无后台任务。
 
-移动只修改 `Location/Slot`，原实例 GUID、detail GUID、属性、完整 core153 和全部 detail 守恒。读库与预提交都核对 owner、epoch、selected character、revision、完整旧档案和普通钱包/库存。COMMIT成功后一次发布 actual account/assets，已知回滚返回失败；未知提交保持原异常并结束原 owner，由重连恢复真实事实。零变化不申请写事务。同连接 ImmediateReplay 仅识别完全相同请求及未变化的角色/账号 post-commit revision；重连和新序号不被当作永久去重身份。
+普通移动只修改 `Location/Slot`，原实例 GUID、detail GUID、属性、完整 core153 和全部 detail 守恒。下述克隆穿戴通过独立完整移动证明，仅额外改变入槽克隆实例的外观 option。读库与预提交都核对 owner、epoch、selected character、revision、完整旧档案和普通钱包/库存。COMMIT成功后一次发布 actual account/assets，已知回滚返回失败；未知提交保持原异常并结束原 owner，由重连恢复真实事实。零变化不申请写事务。同连接 ImmediateReplay 仅识别完全相同请求及未变化的角色/账号 post-commit revision；重连和新序号不被当作永久去重身份。
 
 ## 容器与本版协议
 
@@ -48,7 +48,15 @@ Host对永久实例（ExpiresAt为空）投影0，对有效限时实例投影`Ex
 
 当前独立Release harness包含原Commerce8项和Special6项，实际14/14通过；受影响Host及依赖项目0warning/0error。完整真实PVF、统一候选BuildId与主任务恢复链验收由root串行执行，不把本检出结果冒充最终候选。原生/UI实际点击、动画、提示和外观显示为 **NOT_OBSERVED**；本模块未运行整库PVF或在线游戏验证。
 
-未迁移宠物喂养、改名、进化、计时消耗、专用改造、avatar借用/clone外观、商城未接入的其他特殊商品、特殊邮件附件及跨角色转移。不存在可靠来源/消费者/完整detail的操作继续拒绝，普通移动成功不表示这些功能或官方特殊属性效果已经实现。
+未迁移的其他专用改造、商城未接入的特殊商品、特殊邮件附件及跨角色转移继续按各自模块的来源和完整detail约束拒绝，普通移动成功不表示这些功能或官方特殊属性效果已经实现。
+
+## 克隆装扮穿戴外观
+
+八个普通装扮部位的C19穿戴，经PVF `item category` 的完整 `clear avatar` token识别克隆类别，普通／稀有／神器使用同一规则，不按名称或固定编号判断。入槽时复制事务前同部位装扮的模板；原穿戴件也是克隆时复制其已保存的实际外观option，空槽或未带外观的克隆来源得到0。克隆物品卸到背包保留该字段，下次入槽按当时同部位重新选择；背包内交换不复制外观。复制不消耗原款式物品、不复制属性、能力、徽章、染色或UID，不使克隆装扮获得原款式的套装特效资格。
+
+Host在owner队列外只准备本次两个端点及其option引用，最多4个模板；资源目录最多32768项，随DI owner释放，无后台工作。Game核对完整实例冻结hash、原生部位和引用款式资源，沿原移动规则保留职业、等级、锁、期限和容量拒绝。`PrepareAvatarCloneMoveAsync`在现有SQLite外层事务重验完整计划后，才允许该次移动的精确option变化；普通通用保存仍不能任意改写外观、detail、资产或角色事实。已知回滚不移动或修改外观，未知COMMIT退休原owner并从实际持久事实恢复；发送失败不撤销或重跑已提交复制。
+
+N13／N14沿用原有avatar suffix的optionU32；角色Mode0／1／3把同一option投影到既有借用模板字段，其他核心字节保留。无数据库schema升级，不修改DNF.exe、启动器或PVF。`AvatarCloneMoveTests`核对三类、八部位、克隆间换装、空槽、完整身份守恒、独立字节、真实TCP、伪造证明、回滚、旧owner、即时重放、发送失败、未知提交与冷恢复。实际资源检查使用显式外部PVF。2026-10-25用户确认本次克隆装扮穿戴复制修复游戏内测试通过；未逐一记录的其他职业、全部款式及跨场景表现不扩大验收范围。
 
 
 ## 装扮染色
