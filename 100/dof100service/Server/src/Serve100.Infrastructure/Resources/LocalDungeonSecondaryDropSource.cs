@@ -26,9 +26,15 @@ public sealed class LocalDungeonSecondaryDropSource
     public sealed record Profile(string Name,ImmutableArray<decimal> Values);
     public sealed record ProbabilityRow(byte MinimumLevel,byte MaximumLevel,ImmutableArray<uint> Values);
     public sealed record ItemDropWindow(byte Level,byte Down,byte Up);
+    // [control of equipment drop prob per level range] stores two unsigned
+    // bounds followed by one native rate for each of the five difficulty
+    // columns. Keep the bounds wider than a byte: the 100 PVF uses 0..1000
+    // as its open-ended level window.
+    public sealed record EquipmentLevelControl(uint MinimumLevel,uint MaximumLevel,ImmutableArray<uint> Rates);
     public sealed record ControlSnapshot(ImmutableArray<uint> GoldPartyKeys,ImmutableArray<decimal> GoldPartyRates,
         ImmutableArray<uint> GoldLevelRates,ImmutableArray<uint> EquipmentPartyKeys,ImmutableArray<decimal> EquipmentPartyRates,
-        ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
+        ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<EquipmentLevelControl> EquipmentLevelControls,
+        ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
     public sealed record Snapshot(string Path,string Hash,string ProbabilityTag,int DeclaredCount,
         ImmutableArray<Profile> Profiles,ImmutableHashSet<string> Sections)
     {
@@ -213,7 +219,26 @@ public sealed class LocalDungeonSecondaryDropSource
         var equipment=Pair(Body(text,"control of equipment drop prob"),"equipment probability");
         var equipmentLevel=OptionalUnsigned(text,"control of equipment drop prob per level range");
         var durability=Pair(Body(text,"control of durability decrease rate"),"durability");
-        return new(gold.Keys,gold.Rates,goldLevel,equipment.Keys,equipment.Rates,equipmentLevel,durability.Keys,durability.Rates);
+        var controls=EquipmentLevelControls(equipmentLevel);
+        return new(gold.Keys,gold.Rates,goldLevel,equipment.Keys,equipment.Rates,equipmentLevel,controls,durability.Keys,durability.Rates);
+    }
+    private static ImmutableArray<EquipmentLevelControl> EquipmentLevelControls(ImmutableArray<uint> values)
+    {
+        if(values.IsEmpty)return [];
+        if(values.Length%7!=0||values.Length/7>256)
+            throw new InvalidDataException("PVF equipment level control rows are incomplete");
+        var rows=ImmutableArray.CreateBuilder<EquipmentLevelControl>(values.Length/7);
+        uint next=values[0];
+        for(int at=0;at<values.Length;at+=7)
+        {
+            uint minimum=values[at],maximum=values[at+1];
+            if(minimum>maximum||minimum!=next||values.Skip(at+2).Take(5).Any(rate=>rate>10000))
+                throw new InvalidDataException("PVF equipment level control ranges are not contiguous");
+            rows.Add(new(minimum,maximum,values.Skip(at+2).Take(5).ToImmutableArray()));
+            if(maximum==uint.MaxValue)break;
+            next=checked(maximum+1);
+        }
+        return rows.ToImmutable();
     }
 
     private static ImmutableArray<decimal> Numbers(string text,string label)

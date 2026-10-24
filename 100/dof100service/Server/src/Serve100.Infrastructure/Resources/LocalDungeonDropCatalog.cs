@@ -555,7 +555,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // difficulty/party/type multiplier matrices. Select the active
             // native difficulty column once, then use its first rarity profile.
             uint chance=row.Values[Math.Clamp(difficulty,0,row.Values.Length-1)];
-            if(!IsHit(chance,1))return [];
+            if(!IsHit(chance,EquipmentDropControl(snapshot,monster.Level,difficulty)))return [];
             // Hell's single equipment channel is still an ordinary ground
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
@@ -580,8 +580,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             decimal multiplier=Bonus(source.DifficultyBonus,5,channel)*
                 (source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[channel*4+party]:1)*
                 (source.MonsterBonus.Length>=4*(monsterKind+1)?source.MonsterBonus[channel*4+monsterKind]:1);
-            if(!IsHit(row.Values[channel],multiplier))continue;
             bool equipment=channel==2;
+            decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
+            if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
             var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,equipment);
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
@@ -642,6 +643,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         return rewards.Select(reward=>reward.Template is null&&reward.Gold>0
             ?reward with {Gold=checked((uint)Math.Max(1,decimal.Floor(reward.Gold*factor)))}:reward).ToImmutableArray();
     }
+    private static decimal EquipmentDropControl(Snapshot snapshot,int level,int difficulty)
+    {
+        var control=snapshot.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
+        if(control is null||control.EquipmentLevelControls.IsEmpty)return 1;
+        var row=control.EquipmentLevelControls.FirstOrDefault(candidate=>level>=candidate.MinimumLevel&&level<=candidate.MaximumLevel);
+        if(row is null||row.Rates.Length<5)return 1;
+        return row.Rates[Math.Clamp(difficulty,0,4)]/1000m;
+    }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var snapshot=Current;
@@ -681,7 +690,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind]);
-                if(random.Next(10_000)>=chance)continue;
+                ulong equipmentChance=checked((ulong)Math.Clamp(decimal.Floor(chance*(channel==2
+                    ?EquipmentDropControl(snapshot,monster.Level,difficulty):1)),0,10_000));
+                if(random.Next(10_000)>=equipmentChance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // The native server does not choose a random rarity profile:
                 // generic channel 1 uses profile 0, channel 2 profile 1 and

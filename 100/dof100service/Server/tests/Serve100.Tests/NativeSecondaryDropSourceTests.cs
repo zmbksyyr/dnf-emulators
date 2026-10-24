@@ -61,7 +61,12 @@ internal static class NativeSecondaryDropSourceTests
         var tog=source.Sources.Single(row=>row.Path.EndsWith("togclearreward.etc",StringComparison.Ordinal));
         Check.True(tog.TowerClearReward is not null);
         var control=source.Sources.Single(row=>row.Path.EndsWith("itemdropinfo_control.etc",StringComparison.Ordinal));
-        Check.True(control.Control is not null&&control.Control.GoldLevelRates.Length==400);
+        Check.True(control.Control is not null&&control.Control.GoldLevelRates.Length==400
+            &&control.Control.EquipmentLevelControls.Length==1);
+        var controls=control.Control!;
+        Check.Equal((uint)0,controls.EquipmentLevelControls[0].MinimumLevel);
+        Check.Equal((uint)1000,controls.EquipmentLevelControls[0].MaximumLevel);
+        Check.True(controls.EquipmentLevelControls[0].Rates.SequenceEqual(new uint[]{1000,1000,1000,1000,1000}));
         Check.True(source.Sources.All(row=>row.Hash.Length==64));
         return Task.CompletedTask;
     }
