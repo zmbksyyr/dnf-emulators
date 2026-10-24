@@ -108,6 +108,7 @@ internal static class DungeonDropResourceTests
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
+        yield return ("PVF control composes equipment multipliers before capping and zero gold removes only gold",NativeControlBoundaries);
         yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
         yield return ("Secondary monster hell and object pools use their own grade windows over the complete candidate source",SecondaryWindows);
@@ -323,7 +324,51 @@ internal static class DungeonDropResourceTests
         var zeroCatalog=LocalDungeonDropCatalog.Parse(Common,zeroParty,
             [Candidate(),StackCandidate(),StackCandidate(12,Stackable.Replace("[rarity]\n0","[rarity]\n2"))],[zeroDefinition]);
         var zeroRewards=zeroCatalog.Roll(Run(zeroDefinition),402,zeroDefinition.Start.Monsters[0]);
-        Check.Equal(1,zeroRewards.Length);Check.True(zeroRewards[0].Gold>0);
+        Check.True(zeroRewards.IsEmpty,"Zero amount and probability multipliers cannot create a minimum-one gold drop");
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeControlBoundaries()
+    {
+        string Control(int gold,int equipment)=>$"[control of gold drop amount rate]\n1 1\n[control of gold drop amount rate per level]\n5 {gold}\n"
+            +$"[control of equipment drop prob]\n1 1\n[control of equipment drop prob per level range]\n0 1000 {equipment} {equipment} {equipment} {equipment} {equipment}\n"
+            +"[control of durability decrease rate]\n1 1\n";
+        LocalDungeonSecondaryDropSource Controls(int gold,int equipment)=>LocalDungeonSecondaryDropSource.Parse([
+            ("etc/itemdropinfo_control.etc",Control(gold,equipment),DefinitionHash)]);
+        var definition=Definition();var run=Run(definition);var monster=definition.Start.Monsters[0];
+        var equipment=Candidate(10,Equipment.Replace("[rarity]\n0","[rarity]\n1"));
+        string one=string.Join(' ',Enumerable.Repeat("1",25)),two=string.Join(' ',Enumerable.Repeat("2",25));
+        string equipmentOnly=NativeGround.Replace("10000 10000 10000 10000 0","0 0 10000 0 0").Replace(one,two);
+        var capped=LocalDungeonDropCatalog.Parse(FixedGoldCommon,equipmentOnly,[equipment],[definition],secondary:Controls(1000,500));
+        // 10000 * 2 * 0.5 is certain, not a capped 10000 * 0.5 trial.
+        for(uint seed=0;seed<64;seed++)
+        {
+            var current=run with {Seed=seed};var result=capped.Roll(current,402,monster);
+            Check.Equal(10U,result.Single().Template!.TemplateId);
+            Check.True(result.SequenceEqual(capped.Roll(current,402,monster)));
+        }
+        var noEquipment=LocalDungeonDropCatalog.Parse(FixedGoldCommon,equipmentOnly,[equipment],[definition],secondary:Controls(1000,0));
+        Check.True(noEquipment.Roll(run,402,monster).IsEmpty);
+        // A zero level gold rate affects only gold, not independently rolled items.
+        var mixed=LocalDungeonDropCatalog.Parse(FixedGoldCommon,NativeGround,[equipment,StackCandidate()],[definition],secondary:Controls(0,1000));
+        var items=mixed.Roll(run,402,monster);Check.Equal(2,items.Length);Check.True(items.All(row=>row.Template is not null));
+        foreach(int rate in new[]{550,600,1000})
+        {
+            var positive=LocalDungeonDropCatalog.Parse(FixedGoldCommon,NativeGoldGround,[equipment],[definition],secondary:Controls(rate,1000));
+            Check.Equal(checked((uint)(rate/10)),positive.Roll(run,402,monster).Single().Gold);
+        }
+        // Secondary monster and passive-object gold pass through the same control.
+        string secondary=NativeGoldGround.Replace("5 0 3","1 0 0 2 0 0 3 0 0 4 0 0 5 0 3");
+        string primary=NativeGround.Replace("10000 10000 10000 10000 0","0 0 0 0 0");
+        var room=definition.Start with {PassiveObjectCodes=[500]};
+        var objectDefinition=definition with {Start=room,Rooms=[room]};var objectRun=Run(objectDefinition);
+        var sources=LocalDungeonSecondaryDropSource.Parse([
+            ("etc/itemdropinfo_monseter_extra.etc",secondary,DefinitionHash),
+            ("etc/itemdropinfo_object.etc",secondary,DefinitionHash),
+            ("etc/itemdropinfo_control.etc",Control(0,1000),DefinitionHash)]);
+        var other=LocalDungeonDropCatalog.Parse(FixedGoldCommon,primary,[equipment],[objectDefinition],secondary:sources);
+        Check.True(other.Roll(objectRun,402,monster).IsEmpty);
+        Check.True(other.SupportsObject(objectRun,room,500));Check.True(other.RollObject(objectRun,room,500).IsEmpty);
         return Task.CompletedTask;
     }
 

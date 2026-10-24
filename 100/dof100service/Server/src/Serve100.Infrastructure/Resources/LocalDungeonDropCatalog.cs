@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v14;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v15;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -44,14 +44,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     {
         internal NativeDropProbability? ForLevel(byte level)
             =>Probabilities.FirstOrDefault(row=>level>=row.MinimumLevel&&level<=row.MaximumLevel);
-        internal ulong Scale(uint basis,decimal difficulty,decimal party,decimal monster)
+        internal ulong Scale(uint basis,decimal difficulty,decimal party,decimal monster,decimal control=1)
         {
-            decimal value=basis*difficulty*party*monster;
+            decimal value=basis*difficulty*party*monster*control;
             if(value<=0)return 0;
             // [drop prob] and the matching serverparameter rows are native
             // 0..10000 values. Keep that denominator through the predicate;
             // converting it to a synthetic 2^32 threshold changes the native
             // rounding boundary for fractional difficulty/party multipliers.
+            // Apply the level control before flooring/capping the probability;
+            // capping 20000 before multiplying by 0.5 incorrectly yields 5000.
             return checked((ulong)decimal.Floor(Math.Min(10_000m,value)));
         }
         internal ulong GoldChance(uint basis,decimal difficulty)
@@ -848,6 +850,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         for(int at=0;at+1<control.GoldLevelRates.Length;at+=2)
             if(control.GoldLevelRates[at]==level){factor=control.GoldLevelRates[at+1]/1000m;break;}
         if(factor==1)return rewards;
+        if(factor==0)return rewards.Where(reward=>reward.Template is not null).ToImmutableArray();
         return rewards.Select(reward=>reward.Template is null&&reward.Gold>0
             ?reward with {Gold=checked((uint)Math.Max(1,decimal.Floor(reward.Gold*factor)))}:reward).ToImmutableArray();
     }
@@ -888,19 +891,21 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty]))
             {
                 decimal multiplier=native.MonsterBonus[monsterKind]*native.DifficultyBonus[difficulty]*native.PartyBonus[party];
-                decimal lower=gold.Amount*(100-gold.Variance)/100m*multiplier;
-                decimal upper=gold.Amount*(100+gold.Variance)/100m*multiplier;
-                uint min=checked((uint)Math.Max(1,decimal.Floor(lower)));
-                uint max=checked((uint)Math.Max(min,decimal.Floor(upper)));
-                rewards.Add(new(checked(min+checked((uint)random.Next((ulong)max-min+1)))));
+                if(multiplier>0)
+                {
+                    decimal lower=gold.Amount*(100-gold.Variance)/100m*multiplier;
+                    decimal upper=gold.Amount*(100+gold.Variance)/100m*multiplier;
+                    uint min=checked((uint)Math.Max(1,decimal.Floor(lower)));
+                    uint max=checked((uint)Math.Max(min,decimal.Floor(upper)));
+                    rewards.Add(new(checked(min+checked((uint)random.Next((ulong)max-min+1)))));
+                }
             }
             for(int channel=1;channel<=3;channel++)
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
-                    native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind]);
-                ulong equipmentChance=checked((ulong)Math.Clamp(decimal.Floor(chance*(channel==2
-                    ?EquipmentDropControl(snapshot,monster.Level,difficulty):1)),0,10_000));
-                if(random.Next(10_000)>=equipmentChance)continue;
+                    native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind],
+                    channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1);
+                if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // The native server does not choose a random rarity profile:
                 // generic channel 1 uses profile 0, channel 2 profile 1 and
