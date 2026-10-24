@@ -11,13 +11,13 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>
 /// Server-side snapshot of <c>etc/independent_drop.etc</c>.
 ///
-/// The 100-version probability policy used here is intentionally explicit:
-/// inline/list records (flag 1) use a 1,000,000-point roll, external/direct
-/// records (flag 2) use a 100,000,000-point roll, and a matching flag 5 record
-/// replaces flag 1 records for the same monster and dungeon.  The PVF remains
-/// the source of rows, quantities, conditions and list weights; these
-/// denominators and the replacement rule are the user-authorized server policy
-/// for this recovery build.
+/// The million-point denominator for inline/list records (flag 1 and flag 5)
+/// is a confirmed rule. External/direct records (flag 2) retain the previously
+/// specified 100,000,000-point roll; the paired PVF has no flag 2 records.
+/// A matching flag 5 replaces flag 1 records
+/// for the same monster and dungeon under the authorized recovery policy;
+/// that replacement interpretation is separate from the confirmed denominator.
+/// The PVF remains the source of rows, quantities, conditions and list weights.
 /// </summary>
 public sealed class LocalIndependentDropCatalog
 {

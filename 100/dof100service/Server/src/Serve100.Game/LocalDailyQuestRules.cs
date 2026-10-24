@@ -2,8 +2,8 @@ using System.Globalization;
 
 namespace Serve100.Game;
 
-// Character-owned daily collection cycle. The six-o'clock boundary reuses the
-// server's existing game day; it is a compatibility policy, not a proven N9 timer.
+// Character-owned daily collection cycle. UTC+8 06:00 is a confirmed game rule
+// and uses the existing game-day calculation. Legacy-save migration is separate.
 public static class LocalDailyQuestRules
 {
     public static bool IsKnown(ushort id)=>id is 2683 or 2901 or 2902 or 4099 or 4100 or 8714 or 10019;
