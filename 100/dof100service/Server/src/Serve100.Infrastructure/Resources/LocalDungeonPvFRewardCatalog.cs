@@ -597,10 +597,27 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
             }
             if(selected is null)
                 throw new InvalidDataException("PVF dungeon completion weights are inconsistent");
-            if(selected.Template is {Kind:LocalItemKind.Stackable} template
-                &&LocalItemRules.ValidTemplate(template)
-                &&selected.Row.Quantity<=template.StackLimit)
-                rewards.Add(new(0,template){StackCount=selected.Row.Quantity,PvfDungeonReward=true});
+            if(selected.Template is not {} template||!LocalItemRules.ValidTemplate(template))
+                continue;
+            if(template.Kind==LocalItemKind.Stackable)
+            {
+                // Stackable rows keep their PVF quantity and the explicit
+                // qualification marker used by the completion/settlement
+                // owner. Unsupported quantities retain their source weight
+                // but do not fall through to another row.
+                if(selected.Row.Quantity<=template.StackLimit)
+                    rewards.Add(new(0,template){StackCount=selected.Row.Quantity,PvfDungeonReward=true});
+                continue;
+            }
+            // The same [dungeon] / [dungeon item difficulty] pool may carry
+            // a single equipment row. It is a ground object, so it follows
+            // the ordinary equipment receipt shape and is deliberately not
+            // marked as a stackable PVF completion reward. A native quantity
+            // other than one cannot be represented by an equipment ground
+            // object and therefore remains an unsupported selected row.
+            if(template.Kind is LocalItemKind.Weapon or LocalItemKind.Equipment
+                &&selected.Row.Quantity==1)
+                rewards.Add(new(0,template,checked(1u+Next(999_999_998)),template.MaximumDurability));
         }
         return rewards.ToImmutable();
     }

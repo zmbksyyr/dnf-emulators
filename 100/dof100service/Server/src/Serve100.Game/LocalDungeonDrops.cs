@@ -13,9 +13,11 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     // preserved without a server-owned quantity range.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public uint StackCount {get;init;}
-    // A PVF [dungeon cash item] row is a stackable Boss ground reward. Keep
-    // its qualification explicit so it cannot be confused with the separate
-    // Oculus weekly material policy or ordinary monster-card quantities.
+    // A PVF [dungeon] / [dungeon item difficulty] stackable row is a Boss
+    // ground reward. Keep its qualification explicit so it cannot be
+    // confused with the separate Oculus weekly material policy or ordinary
+    // monster-card quantities. Equipment rows use the ordinary one-item
+    // ground shape because they need a quality seed and durability.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PvfDungeonReward {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
