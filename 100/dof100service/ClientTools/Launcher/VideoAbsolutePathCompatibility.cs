@@ -171,10 +171,10 @@ internal static partial class Program
                     byte[] bounds=Read(target.Handle,checked(BitConverter.ToInt64(basic,8)+8),16)
                         ??throw new InvalidDataException("无法读取剧情视频路径线程的栈边界。");
                     long top=BitConverter.ToInt64(bounds),bottom=BitConverter.ToInt64(bounds,8);
-                    if(sp<bottom||sp>top||top-sp>int.MaxValue)throw new InvalidDataException("剧情视频路径线程栈指针越界。");
-                    byte[] stack=Read(target.Handle,sp,checked((int)(top-sp)))??throw new InvalidDataException("无法读取剧情视频路径活动帧。");
+                    int stackBytes=OwnedThreadInspection.StackByteCount(bottom,top,sp);
+                    byte[] stack=Read(target.Handle,sp,stackBytes)??throw new InvalidDataException("无法读取剧情视频路径活动帧。");
                     return hasActiveFrame(target.Base,ip,stack);
-                    });
+                    },error=>ReportDeferredThreadSnapshot(target,thread.Id,error));
                     if(active)return false;
                 }
                 finally{Marshal.FreeHGlobal(allocation);Native.CloseHandle(handle);}
