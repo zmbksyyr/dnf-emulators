@@ -341,12 +341,22 @@ public static class LocalDungeonSettlementRules
         if(reward.Items.Length>126)throw new InvalidDataException("Free-card item count exceeds native capacity");
         foreach(var item in reward.Items)
         {
-            if(item is null||item.Template is null||item.StackCount is not null
-                ||!LocalItemRules.ValidTemplate(item.Template)||item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
-                ||item.Attributes.QualitySeed is 0 or >=999999999||item.Attributes.Durability>item.Template.MaximumDurability
+            if(item is null||item.Template is null||!LocalItemRules.ValidTemplate(item.Template)
                 ||item.Raw119.IsDefault||item.Raw119.Length!=119||item.Detail.IsDefault||!item.Detail.IsEmpty
-                ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,1,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                ||item.Attributes.Durability>item.Template.MaximumDurability)
                 throw new InvalidDataException("Free-card item qualification is invalid");
+            if(item.Template.Kind==LocalItemKind.Stackable)
+            {
+                if(item.StackCount is not uint count||count==0||count>item.Template.StackLimit
+                    ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0
+                    ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,count,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                    throw new InvalidDataException("Free-card blank item qualification is invalid");
+                continue;
+            }
+            if(item.StackCount is not null||item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
+                ||item.Attributes.QualitySeed is 0 or >=999999999
+                ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,1,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                throw new InvalidDataException("Free-card equipment qualification is invalid");
         }
     }
     private static void ValidateFreeGrants(LocalDungeonCardRewardPlan free,LocalDungeonSpecialRewardPlan? special,
@@ -356,7 +366,7 @@ public static class LocalDungeonSettlementRules
         var expected=new Dictionary<uint,long>();var templates=new Dictionary<uint,LocalItemTemplate>();
         if(!free.Items.IsDefaultOrEmpty)
             foreach(var item in free.Items)
-            {expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+1;templates[item.Template.TemplateId]=item.Template;}
+            {expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
         if(special is not null)
         {
             LocalDungeonSpecialRewardRules.Validate(special);

@@ -20,6 +20,7 @@ internal static partial class LocalDungeonSettlementTests
     {
         foreach(var row in FarmingCountCases())yield return row;
         foreach(var row in CardTimeoutCases())yield return row;
+        yield return("Free-card PVF blank stack grants retain quantity and ordinary validation",FreeCardBlankStackValidation);
         yield return("Memory Land premium crystal actual SQL split merge rollback unknown COMMIT and cold replay preserve one payment",MemoryPremiumAtomic);
         yield return("Memory Land premium real TCP native301 crystal quantity price and replay preserve one reward",MemoryPremiumTcp);
         yield return("Memory Land special card three daily grants isolated counters cold replay and exact06 reset",MemorySpecialDaily);
