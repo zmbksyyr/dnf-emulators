@@ -74,9 +74,11 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Template is {} timed&&HasLifetime(timed)&&!TimedSource(reward))
+            throw new InvalidDataException("Timed ground item requires the complete supported acquisition policy");
         if(reward.ExpiresAt is {} expiry&&(expiry is <=0 or >int.MaxValue
-            ||reward.Template is not {TemplateId:490020105,PvfGiftItem:true,WeeklyDeletionDay:4,Kind:LocalItemKind.Stackable}))
-            throw new InvalidDataException("Ground expiration lacks the prepared Wisdom weekly material source");
+            ||!TimedSource(reward)||reward.Template!.ResourceExpiration is {} end&&expiry>end))
+            throw new InvalidDataException("Ground expiration lacks its complete timed stackable source");
         if(reward.PvfDungeonReward)
         {
             if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
@@ -119,18 +121,39 @@ public static class LocalDungeonDropRules
             || reward.QualitySeed is 0 or >=999999999)
             throw new InvalidDataException("Ground item requires a complete supported ordinary reward");
     }
+    public static bool HasLifetime(LocalItemTemplate template)=>template.ResourceExpiration is not null
+        ||template.RelativeLifetimeSeconds>0||template.DailyDeletion||template.WeeklyDeletionDay is not null
+        ||template.FatigueTimeMonthlyDeletion;
+    private static bool TimedSource(LocalDungeonDropReward reward)=>reward.PvfDungeonReward
+        &&reward.Template is {Kind:LocalItemKind.Stackable,PvfGiftItem:true} template&&HasLifetime(template)
+        &&!template.AccountCommonInventory&&!template.AccountAfterFirstTrade&&!template.CashPackage
+        &&!template.CashPackageReward&&!template.FateCollection&&!template.PetConsumable;
+
     public static ImmutableArray<LocalDungeonGroundDrop> Freeze(LocalDungeonState run,LocalDungeonRoom room,
         ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards,DateTimeOffset? now=null)
     {
         if(rewards.IsDefault || rewards.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
             throw new InvalidDataException("Ground reward owner or capacity is invalid");
-        if(run.NextGroundSlot<1 || (long)run.NextGroundSlot+rewards.Length>ushort.MaxValue)
+        var when=now??DateTimeOffset.UtcNow;
+        var selected=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
+        foreach(var candidate in rewards)
+        {
+            ValidateReward(candidate);var reward=candidate;
+            if(TimedSource(reward))
+            {
+                // Freeze the acquisition deadline once with the death fact.
+                // An expired selection is empty; never reroll its weight or
+                // extend a stored deadline during pickup/replay/reconnect.
+                if((reward.ExpiresAt??reward.Template!.ResourceExpiration) is {} expiry&&expiry<=when.ToUnixTimeSeconds())continue;
+                reward=reward with {ExpiresAt=reward.ExpiresAt??LocalGiftBoxRules.Grant(reward.Template!,reward.ItemCount,when).Attributes.ExpiresAt};
+            }
+            selected.Add(reward);
+        }
+        if(run.NextGroundSlot<1 || (long)run.NextGroundSlot+selected.Count>ushort.MaxValue)
             throw new InvalidDataException("This run has exhausted its ground scene slots");
         string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
-        return rewards.Select((reward,index)=>
+        return selected.Select((reward,index)=>
         {
-            if(run.Definition?.Id==LocalWisdomRules.Dungeon&&reward.Template is {TemplateId:490020105,WeeklyDeletionDay:4} template)
-                reward=reward with {ExpiresAt=reward.ExpiresAt??LocalGiftBoxRules.Grant(template,reward.ItemCount,now??DateTimeOffset.UtcNow).Attributes.ExpiresAt};
             ValidateReward(reward);
             return new LocalDungeonGroundDrop(ObjectKey(actor,index),room.X,room.Y,actor,ownerActorKey,deathKey,reward)
                 {SceneSlot=checked((ushort)(run.NextGroundSlot+index))};
@@ -151,8 +174,8 @@ public static class LocalDungeonDropRules
                 || drop.SceneSlot is 0 or ushort.MaxValue || !slots.Add(drop.SceneSlot))
                 throw new InvalidDataException("Committed ground object differs from its generated death qualification");
             ValidateReward(drop.Reward);
-            if(drop.Reward.ExpiresAt is not null&&run.Definition?.Id!=LocalWisdomRules.Dungeon)
-                throw new InvalidDataException("Weekly ground material is outside its prepared Wisdom owner");
+            if(TimedSource(drop.Reward)&&drop.Reward.ExpiresAt is null)
+                throw new InvalidDataException("Committed timed ground item lacks its frozen deadline");
         }
     }
     public static bool BodyMatches(LocalDungeonPickupCommand command)=>!command.CompleteBody.IsDefault
@@ -195,8 +218,9 @@ public static class LocalDungeonDropRules
 }
 
 /// <summary>Consumes a committed ground qualification once through the same owner and actual asset transaction.</summary>
-public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandExecutor inner,TimeProvider? time=null) : ICommandExecutor
 {
+    private readonly TimeProvider _time=time??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
         if(command is not LocalDungeonPickupCommand pickup)return await inner.ExecuteAsync(command,context,token);
@@ -242,7 +266,7 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             var raw=LocalMythologyRules.Raw(drop.Reward.Mythology);
             if(drop.Reward.ExpiresAt is {} expiry)
             {
-                if(expiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())return Reject("The frozen ground item has expired");
+                if(expiry<=_time.GetUtcNow().ToUnixTimeSeconds())return Reject("The frozen ground item has expired");
                 raw=raw.IsDefault?new byte[119].ToImmutableArray():raw;
                 var core=raw.ToArray();BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),checked((int)expiry));raw=core.ToImmutableArray();
             }

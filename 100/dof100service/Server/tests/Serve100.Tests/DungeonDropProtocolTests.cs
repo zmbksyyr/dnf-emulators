@@ -10,6 +10,7 @@ internal static class DungeonDropProtocolTests
         yield return("Dungeon ground pickup preserves native20-byte request and opaque fields",PickupGrammar);
         yield return("Dungeon death notification matches independent119-byte ground rows",DeathRows);
         yield return("Awakening seal ground core carries quantity rather than equipment quality",MaterialRows);
+        yield return("Dungeon timed ground core preserves native signed expiration at offset56",TimedRows);
         yield return("Dungeon equipment and gold pickup use distinct native result branches",PickupReplies);
         yield return("Dungeon pickup inventory14 updates use absolute list0 rows without a replacement header",InventoryUpdate);
     }
@@ -32,6 +33,22 @@ internal static class DungeonDropProtocolTests
         Check.Equal(262,two.Length);Check.Equal(10312874U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(137)));
         Check.Equal(28U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(141)));
         Check.Equal(19,LocalDungeonDropPackets.PickupResult(stones,1,121).Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task TimedRows()
+    {
+        var drop=new LocalDungeonWireDrop(0x01920001,1,6001,1,false){IsStackable=true,ExpiresAt=1894572000};
+        var expected=new byte[135];
+        BinaryPrimitives.WriteUInt16LittleEndian(expected,402);expected[2]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),0x01920001);expected[8]=1;
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(10),6001);expected[14]=1;
+        BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(64),1894572000);
+        expected[127]=255;expected[128]=255;expected[129]=1;expected[133]=255;
+        Check.Bytes(expected,LocalDungeonDropPackets.DeathNotice(402,[drop],1));
+        foreach(var invalid in new[]{drop with {ExpiresAt=0},drop with {ExpiresAt=-1},
+            drop with {IsGold=true,ItemId=0,IsStackable=false},drop with {IsStackable=false,QualitySeed=1}})
+            Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[invalid],1));
         return Task.CompletedTask;
     }
 

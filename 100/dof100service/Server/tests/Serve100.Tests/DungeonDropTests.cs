@@ -8,7 +8,7 @@ using Serve100.Infrastructure.Storage;
 namespace Serve100.Tests;
 
 // Synthetic qualifications and independent SQLite files; no player database, PVF or client is used.
-internal static class DungeonDropTests
+internal static partial class DungeonDropTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
@@ -17,6 +17,8 @@ internal static class DungeonDropTests
         yield return("Dungeon pickup refuses stale room owner capacity and source replacement and rolls SQL back",RefusalsAndRollback);
         yield return("Dungeon pickup requires hex rule provenance and intact committed ground qualification",QualificationReceipt);
         yield return("Dungeon actual committed pickup with lost COMMIT result retires owner and restores once",UnknownCommit);
+        yield return("Dungeon timed selections freeze calendar and relative deadlines without reroll",TimedDeadlines);
+        yield return("Dungeon timed pickup preserves expiry across rollback replay and durable reload",TimedPickup);
     }
     private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,1,new string('A',64));
     private static readonly LocalDungeonDropReward Equipment=new(0,Weapon,345678901,45);
@@ -212,8 +214,9 @@ internal static class DungeonDropTests
         public required LocalAccountSnapshot Account {get;set;}
         public LocalAssetsSnapshot Assets {get;set;}=null!;
         public LocalDungeonState Run {get;set;}=null!;
+        public TimeProvider Clock {get;init;}=TimeProvider.System;
         public static async Task<Fixture> Create(string name,ImmutableArray<LocalDungeonDropReward> rewards,
-            Guid owner=default,SqliteStateStore? store=null,string? file=null)
+            Guid owner=default,SqliteStateStore? store=null,string? file=null,TimeProvider? clock=null)
         {
             file??=PathFor(name);store??=new SqliteStateStore(file);await store.InitializeLocalEntryAsync(default);
             LocalAccountSnapshot account;
@@ -224,7 +227,7 @@ internal static class DungeonDropTests
             using(var write=await store.PrepareCreateAsync(account,"DropTest",template,1,default)){write.Commit();account=write.Proposed;}
             using(var write=await store.PrepareSaveAsync(account,account with {Phase=LocalEntryPhase.TownReady,Selected=account.Characters.Single()},false,default))
             {write.Commit();account=write.Proposed;}
-            var fixture=new Fixture{File=file,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default)};
+            var fixture=new Fixture{File=file,Store=store,Account=account,Assets=await store.ReadAssetsAsync(account,default),Clock=clock??TimeProvider.System};
             await fixture.IssueSource(rewards,402);return fixture;
         }
         public async Task IssueSource(ImmutableArray<LocalDungeonDropReward> rewards,ushort actor)
@@ -235,7 +238,7 @@ internal static class DungeonDropTests
             {RunId=Guid.NewGuid(),ActorFirst=actor,RewardLevel=1,Room=room,DeadActors=ImmutableHashSet.Create(actor),
                 InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0)),MonsterExperienceTotals=[25,0,0,0]};
             var selected=Account.Selected!;
-            var drops=LocalDungeonDropRules.Freeze(Run,room,actor,selected.Id,rewards);
+            var drops=LocalDungeonDropRules.Freeze(Run,room,actor,selected.Id,rewards,Clock.GetUtcNow());
             Run=Run with {GroundDrops=drops.ToImmutableDictionary(drop=>drop.ObjectKey)};
             var body=new byte[74];BinaryPrimitives.WriteUInt32LittleEndian(body,actor);
             BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),selected.Id);
@@ -253,7 +256,7 @@ internal static class DungeonDropTests
             new(true,0,null,ImmutableDictionary<Type,IModuleState>.Empty.Add(typeof(LocalAccountSnapshot),account??Account)
                 .Add(typeof(LocalAssetsSnapshot),Assets).Add(typeof(LocalDungeonState),run??Run)));
         public ValueTask<CommandEffect> Execute(LocalDungeonPickupCommand command,LocalAccountSnapshot? account=null,LocalDungeonState? run=null)
-            =>new LocalDungeonPickupExecutor(Store,new FoundationExecutor()).ExecuteAsync(command,Context(account,run),default);
+            =>new LocalDungeonPickupExecutor(Store,new FoundationExecutor(),Clock).ExecuteAsync(command,Context(account,run),default);
         public void Apply(LocalDungeonPickupOutcome outcome){Account=outcome.Account;Assets=outcome.Assets!;Run=outcome.Run;}
         public async Task Commit(LocalDungeonPickupCommand command)
         {

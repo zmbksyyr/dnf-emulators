@@ -30,8 +30,8 @@ internal static class LocalMonsterDropItemTemplates
 
     internal static bool Supported(LocalItemTemplate t)=>LocalItemRules.ValidTemplate(t)
         &&t.Kind is LocalItemKind.Stackable or LocalItemKind.Equipment or LocalItemKind.Weapon
-        &&t.ResourceExpiration is null&&t.RelativeLifetimeSeconds==0&&!t.DailyDeletion
-        &&t.WeeklyDeletionDay is null&&!t.FatigueTimeMonthlyDeletion&&!t.AccountCommonInventory
+        &&(!LocalDungeonDropRules.HasLifetime(t)||t is {Kind:LocalItemKind.Stackable,PvfGiftItem:true})
+        &&!t.AccountCommonInventory
         &&!t.CashPackage&&!t.CashPackageReward&&!t.FateCollection&&!t.PetConsumable
         &&!t.AccountAfterFirstTrade&&t.MythologyHash is null;
 }

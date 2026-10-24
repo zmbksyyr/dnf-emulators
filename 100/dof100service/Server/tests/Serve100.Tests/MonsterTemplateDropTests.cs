@@ -114,6 +114,12 @@ internal static class MonsterTemplateDropTests
         }
         foreach(var (kind,subtype) in new[]{("material",8),("waste",2),("material",9),("quest",3)})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(123,false,Script(kind,subtype),Hash,monsterTemplateSource:true));
+        var timed=LocalPvfGiftItemTemplates.Parse(123,false,Script("waste",1)+"[usable period]\n14\n",Hash,monsterTemplateSource:true);
+        var catalog=LocalMonsterTemplateDropCatalog.Parse([(1U,Pool("item","123 10000"))],[timed]);
+        var run=Run();var now=DateTimeOffset.FromUnixTimeSeconds(1700000000);
+        var frozen=LocalDungeonDropRules.Freeze(run,run.Room!,402,1,Roll(catalog,run),now);
+        Check.Equal(1701209600L,frozen.Single().Reward.ExpiresAt!.Value);
+        Check.Equal(timed,frozen.Single().Reward.Template);
         return Task.CompletedTask;
     }
     private static Task Actual()

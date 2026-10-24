@@ -16,6 +16,7 @@ public static class LocalDungeonDropsModule
         drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:drop.Reward.ItemCount,
         drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability)
         {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable,
+            ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
             Binding=drop.Reward.Template?.InitialSealed==true?(byte)1:(byte)0};
     private sealed class Handler : IFrameHandler
     {

@@ -8,6 +8,7 @@ public sealed record LocalDungeonWireDrop(uint ObjectKey,ushort SceneSlot,uint I
 {
     public bool IsStackable {get;init;}
     public byte Binding {get;init;}
+    public int? ExpiresAt {get;init;}
 }
 
 /// <summary>Native pickup input. Coordinates and opaque fields are reported data, not pickup qualification.</summary>
@@ -50,7 +51,7 @@ public static class LocalDungeonDropPackets
                 throw new ProtocolException("Ground drop rows contain duplicate object keys or slots");
             w.U32(drop.ObjectKey).U16(drop.SceneSlot).U32(drop.ItemId)
                 .U32(drop.IsGold||drop.IsStackable?drop.Amount:drop.QualitySeed).U8(0).U16(drop.Durability).U8(drop.Binding)
-                .Raw(new byte[105]).U16(ushort.MaxValue).U16(ownerActorKey);
+                .Raw(new byte[42]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
         return w.Raw([0,0,255,0]).Bytes();
     }
@@ -89,6 +90,8 @@ public static class LocalDungeonDropPackets
             throw new ProtocolException("Ground row requires a nonzero object and ordinary scene slot");
         if(drop.Binding>1||drop.Binding!=0&&(drop.IsGold||drop.IsStackable))
             throw new ProtocolException("Ground binding requires a supported equipment acquisition state");
+        if(drop.ExpiresAt is {} expiry&&(expiry<=0||drop.IsGold||!drop.IsStackable))
+            throw new ProtocolException("Ground expiration requires a positive native stackable deadline");
         if(drop.IsGold)
         {
             if(drop.ItemId!=0 || drop.Amount==0 || drop.QualitySeed!=0 || drop.Durability!=0||drop.IsStackable)

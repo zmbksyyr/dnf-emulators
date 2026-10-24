@@ -178,9 +178,15 @@ internal static class IndependentDropTests
             var reward=catalog.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.True(reward.PvfDungeonReward);Check.Equal(3U,reward.StackCount);Check.Equal(item,reward.Template);
             Check.Equal((ushort)slot,item.FirstBagSlot);LocalDungeonDropRules.ValidateReward(reward);
-            foreach(var unsupported in new[]{item with {RelativeLifetimeSeconds=86400},item with {ResourceExpiration=2000000000},
-                item with {DailyDeletion=true},item with {WeeklyDeletionDay=1},item with {AccountAfterFirstTrade=true},
-                item with {FatigueTimeMonthlyDeletion=true},item with {PetConsumable=true},item with {AccountCommonInventory=true}})
+            foreach(var timed in new[]{item with {RelativeLifetimeSeconds=86400},item with {ResourceExpiration=2000000000},
+                item with {DailyDeletion=true},item with {WeeklyDeletionDay=1},item with {FatigueTimeMonthlyDeletion=true}})
+            {
+                var timedCatalog=LocalIndependentDropCatalog.Parse(source,[timed]);
+                var timedReward=timedCatalog.Roll(run,402,run.Room!.Monsters[0]).Single();
+                var frozen=LocalDungeonDropRules.Freeze(run,run.Room,402,1,[timedReward],DateTimeOffset.FromUnixTimeSeconds(1700000000));
+                Check.True(frozen.Single().Reward.ExpiresAt>1700000000);Check.Equal(timed,frozen.Single().Reward.Template);
+            }
+            foreach(var unsupported in new[]{item with {AccountAfterFirstTrade=true},item with {PetConsumable=true},item with {AccountCommonInventory=true}})
                 Check.Throws<InvalidDataException>(()=>LocalIndependentDropCatalog.Parse(source,[unsupported]));
         }
         return Task.CompletedTask;
@@ -191,7 +197,7 @@ internal static class IndependentDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
-        Check.True(catalog.TemplateCount>=2841);
+        Check.True(catalog.TemplateCount>=2906);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {
@@ -200,6 +206,28 @@ internal static class IndependentDropTests
             var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.Equal(item,reward.Template);Check.Equal(1U,reward.ItemCount);LocalDungeonDropRules.ValidateReward(reward);
         }
+        var timedIds=new uint[]{10094129,490013631,490013633,490013634,490014383,490020657}
+            .Concat(Enumerable.Range(10149044,45).Select(x=>(uint)x))
+            .Concat(Enumerable.Range(10162995,4).Select(x=>(uint)x))
+            .Concat(Enumerable.Range(490013764,10).Select(x=>(uint)x)).ToArray();
+        Check.Equal(65,timedIds.Length);int relative=0,weekly=0,absolute=0;
+        var now=new DateTimeOffset(2026,10,24,12,0,0,TimeSpan.FromHours(8));
+        foreach(uint id in timedIds)
+        {
+            var item=items.Get(id);Check.True(item is {PvfGiftItem:true,Kind:LocalItemKind.Stackable});
+            long expected;
+            if(item!.RelativeLifetimeSeconds>0)
+            {relative++;Check.True(item.RelativeLifetimeSeconds is 259200 or 1209600);expected=now.ToUnixTimeSeconds()+item.RelativeLifetimeSeconds;}
+            else if(item.WeeklyDeletionDay is not null)
+            {weekly++;Check.Equal((byte)4,item.WeeklyDeletionDay.Value);expected=new DateTimeOffset(2026,10,29,6,0,0,now.Offset).ToUnixTimeSeconds();}
+            else {absolute++;Check.True(item.ResourceExpiration is 1894572000 or 1900620000);expected=item.ResourceExpiration!.Value;}
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item]);
+            var rewards=selected.Roll(run,402,run.Room!.Monsters[0]);
+            var frozen=LocalDungeonDropRules.Freeze(run,run.Room,402,1,rewards,now);
+            Check.Equal(expected,frozen.Single().Reward.ExpiresAt!.Value);
+            LocalDungeonDropRules.ValidateDrops(run,run.Room,402,1,frozen);
+        }
+        Check.Equal(50,relative);Check.Equal(4,weekly);Check.Equal(11,absolute);
         Console.WriteLine($"Independent PVF: records={catalog.RecordCount}, retained={catalog.SupportedRecordCount}, templates={catalog.TemplateCount}, hash={catalog.Hash}");
         return Task.CompletedTask;
     }
