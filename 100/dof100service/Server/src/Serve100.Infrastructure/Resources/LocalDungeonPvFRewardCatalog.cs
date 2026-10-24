@@ -418,8 +418,8 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     }
 
     /// <summary>
-    /// Free-card settlement owns the supported stackable rows from the same
-    /// PVF cash pool as the final Boss. The pool header is the native draw
+    /// Free-card settlement owns the supported rows from the same PVF cash
+    /// pool as the final Boss. The pool header is the native draw
     /// count and each selected row keeps its PVF quantity; the server does not
     /// invent a 23..28 range or a second probability denominator. A stable
     /// draw makes the result replayable before the free-card claim commits the
