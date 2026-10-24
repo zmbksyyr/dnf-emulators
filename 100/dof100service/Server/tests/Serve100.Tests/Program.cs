@@ -243,6 +243,8 @@ internal static class Program
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
                 .Concat(Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.FullCases()):[])
+                .Concat(Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.FullCases()):[])
                 .Concat(Group(nameof(NativeSecondaryDropSourceTests),NativeSecondaryDropSourceTests.Cases()))
                 .Concat(Group(nameof(LocalAreaMonsterCardGroupingTests),LocalAreaMonsterCardGroupingTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalAreaMonsterCardGroupingTests),LocalAreaMonsterCardGroupingTests.FullCases()):[])

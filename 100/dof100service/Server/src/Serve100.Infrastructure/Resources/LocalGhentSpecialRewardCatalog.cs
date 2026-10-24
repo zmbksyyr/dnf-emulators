@@ -59,6 +59,11 @@ public sealed class LocalGhentSpecialRewardCatalog(PvfResourceProvider resources
             sources.Add(path);sources.Add(resources.Probe(path).Sha256);sources.Add(text);return text;
         }
         string special=Read("etc/dungeonspecialreward.etc");
+        // Validate and freeze the account/adventure sections as part of the
+        // same PVF source preparation. Their award owners are separate from
+        // this character daily-card catalog, so parsing them must not silently
+        // turn them into ordinary per-character grants.
+        _=LocalDungeonSpecialRewardNativeSource.Parse(special,resources.Probe("etc/dungeonspecialreward.etc").Sha256);
         string block=LocalGameplayResourceText.Blocks(special,"dungeon")
             .Single(row=>Regex.IsMatch(row,@"^\s*"+counter+@"\s"));
         int[] values=Numbers(block);

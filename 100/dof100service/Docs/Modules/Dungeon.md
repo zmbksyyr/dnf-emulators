@@ -160,7 +160,7 @@ class0/1734发送所有已准备日常副本的完整剩余次数快照，选角
 
 ## 根特每日特殊翻牌
 
-[LocalGhentSpecialRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentSpecialRewardCatalog.cs)在启动前读取本地只读PVF的`etc/dungeonspecialreward.etc`、四个材料/智能容器及`smartdroptable.etc`、`smartdropjob.etc`，冻结两种难度的普通日常kind0奖励。当前资源每日每角色6次，重置沿既有UTC+8 06:00日界；这是特殊奖励上限，次数用完仍可依疲劳和任务资格正常入场。特权kind4、周常kind2、组队kind1与账号额外权益尚未接入。
+[LocalGhentSpecialRewardCatalog](../../Server/src/Serve100.Infrastructure/Resources/LocalGhentSpecialRewardCatalog.cs)在启动前读取本地只读PVF的`etc/dungeonspecialreward.etc`、四个材料/智能容器及`smartdroptable.etc`、`smartdropjob.etc`，冻结两种难度的普通日常kind0奖励；同一预热阶段还会完整解析并hash绑定该文件的`[dungeon account]`和`[adventure level add reward]`原始记录。当前资源每日每角色6次，重置沿既有UTC+8 06:00日界；这是特殊奖励上限，次数用完仍可依疲劳和任务资格正常入场。特权kind4、周常kind2、组队kind1以及账号/冒险等级附加奖励仍未接入实际发奖，因为当前账号模型没有能证明其原生owner的账号权益或冒险等级状态；解析和冻结不会把这些记录误发给角色。
 
 普通难度材料容器10313357权重85195，智能容器10313337权重14805；冒险难度10313362/10313348分别8191/1809。按资源权重总和抽取，智能容器概率分别14.805%与18.09%，不将其解释为地面智能掉落的`creation rate=183`。两种容器都各给一组10313056“诺斯匹斯的文书”和490023243“诺斯匹斯的黄金文书”；普通每组21～24、冒险27～29，数量来自各独立booster分组。智能容器额外从职业/转职的武器和防具、六件公共装备中取一件；剑魂池为光剑、五件轻甲和六件公共装备。保留完整模板、品质、耐久与佩戴技能资格，不能用裸模板ID代替实例；三种旧式`required skill`武器严格核对原生整数并转成既有逐职业资格，未学习技能不能穿戴。
 

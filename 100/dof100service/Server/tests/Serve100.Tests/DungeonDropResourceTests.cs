@@ -123,6 +123,8 @@ internal static class DungeonDropResourceTests
         int count=catalog.Prepare(definitions);
         Check.True(count is >0 and <=65536);Check.Equal(count,catalog.PoolCount);
         Check.True(catalog.UnsupportedCount is >=0 && catalog.UnsupportedCount<=count);
+        Check.Equal(5,catalog.SecondarySourceCount);
+        Check.True(catalog.NativeControlLoaded);
         Check.Equal(64,catalog.Hash.Length);
         var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
             .Select(monster=>monster.Level).Distinct().Order();
