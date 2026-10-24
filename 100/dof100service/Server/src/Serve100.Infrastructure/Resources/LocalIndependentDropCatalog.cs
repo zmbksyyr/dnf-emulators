@@ -23,7 +23,7 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources/v5";
+    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained/v6";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(uint Monster,uint DirectItem,
@@ -147,13 +147,10 @@ public sealed class LocalIndependentDropCatalog
             // prepared.  Only the supported flag 1/2/5 rows below enter the
             // server-side snapshot.
             if(flag==0)continue;
-            // A few legacy PVF rows use a scale larger than the recovered
-            // flag denominator.  Keep parsing their complete payload so the
-            // following records remain aligned, then omit those rows from
-            // the supported snapshot instead of making the whole server
-            // unable to start.  The native-compatible rows retain their PVF
-            // probabilities and quantities unchanged.
-            bool probabilitySupported=!header[3..8].Any(value=>value>(flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator));
+            // Preserve each nonnegative PVF threshold. Under the explicitly
+            // selected denominator policy, a threshold at/above the denominator
+            // always passes the single draw; it is not an absent record or extra
+            // draw count. Other difficulty columns and quantities remain intact.
             bool quantitySupported=!header[8..13].Any(value=>value<=0||value>ushort.MaxValue);
             var main=ImmutableArray<Candidate>.Empty;var replacement=ImmutableArray<Candidate>.Empty;
             if(header[16] is 1 or 5)
@@ -170,7 +167,7 @@ public sealed class LocalIndependentDropCatalog
                 if(Number()!=1||Number()!=2)throw new InvalidDataException("Independent-drop replacement condition mode changed");
                 replacement=Pool("[/replace list]");conditions=ids.ToImmutable();
             }
-            if(!probabilitySupported||!quantitySupported)continue;
+            if(!quantitySupported)continue;
             if(header[16] is 1 or 2 or 5)
             {
                 if(header[16]==2&&main.IsEmpty&&header[2]==0)throw new InvalidDataException("Independent-drop external entry has no item or list");

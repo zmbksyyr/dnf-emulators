@@ -396,6 +396,8 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 
 普通金币和装备的通知及拾取格式见[协议](../Protocols/Dungeon.md)。觉醒印章使用PVF的`worlddrop.etc`与`independent_drop.etc`快照，任务物品使用PVF任务的`[monster reward item]`／`[enemy reward item]`规则；二者均由正式死亡事务写入并保留完整收据。主线任务规则只接受当前支持的主线收集任务与已准备模板，未知对象与归属FFFF的报告不授予经验或掉落。插件仍须走客户端原生死亡报告；自动验证与客户端验收分开，游戏内落地显示、拾取反馈及重连背包由用户实际验收。
 
+独立表的非负概率阈值即使高于当前授权分母也保留，不再整行丢弃。`flag1/flag5`继续使用百万分母、`flag2`继续使用亿分母，执行一次`draw(denominator) < PVF阈值`；达到或超过分母会命中这一抽，不解释成多抽或数量倍数。五个难度栏分别比较，其他栏的零值、原始数量、等级与难度资格、挑战替换和不可获取候选权重保持原规则。当前PVF中胆小的卡伊120141、绿色安图妮120121、蓝色安图妮120122的三条`flag1`记录均为4,000,000阈值，因此从整行遗漏恢复为上述单抽判断。这是沿用用户授权分母后的兼容语义，尚未获得100版原服对这三条活动记录的独立抽样证明；不自动开放这些活动怪物，也不追补历史奖励。新规则纳入计划hash，历史死亡与拾取收据不重新抽取。
+
 ## 免费翻牌金币
 
 [奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体现已注册到生产Host，结算沿已有69/70/71协议和永久收据事务。免费牌使用`itemdropinfo_clearreward.etc`的等级金币/难度字段，付费牌使用其创建率、稀有度、价格和装备权重；`[specific goldcard group]`、`[dungeon_index specific reward rate]`、`[dungeon index privilege service reward rate]`和`[special dungeon clear reward]`均已完整解析并纳入资源hash，但只有与当前运行时副本定义存在精确索引匹配的行才允许进入结算计划。当前已准备的日常副本没有匹配这些旧内容索引，因此这些专用行的运行时绑定数为0，不能把它们误套到根特、无底坑道、记忆之地等副本。免费牌未命中装备时会按PVF `[gold card blank item]`的权重选择堆叠物品并随同一张牌的永久收据发放，数量受模板堆叠上限约束；当前本版PVF该段为空，因此现有奖励不变。`[pcroom card blank item]`仍只冻结，因当前服务端没有已证实的PC房间上下文。`[chronicle set reward rate]`、`[static table]`、`[clear reward gold]`、`[special clear reward item]`和`[cardslot specific reward table]`仍只作为冻结的原生记录，尚未绑定到发奖触发、邮件所有者或当前副本选择器。特殊group、清除奖励通知语义和原生抽样顺序没有100原服证据，继续按当前最大可能性本地策略处理，并保留PVF只读。

@@ -37,6 +37,7 @@ internal static class IndependentDropTests
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
         yield return("Independent drops ignore disabled PVF flag0 placeholder rows",DisabledRowsAreIgnored);
+        yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
         yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
@@ -82,15 +83,48 @@ internal static class IndependentDropTests
         string source="[independent drop]\n"
             // The native PVF keeps disabled placeholders with zero quantities.
             +"0 700 100140510 300000 500000 700000 700000 700000 0 0 0 0 0 0 0 -1 0\n"
-            // Unsupported legacy scales are parsed for alignment and omitted.
+            // Active thresholds above the selected scale must not disappear.
             +"0 700 0 4000000 4000000 4000000 4000000 4000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140510 1\n[/list]\n"
             +"0 700 100140510 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n"
             +"[/independent drop]";
         var catalog=LocalIndependentDropCatalog.Parse(source,[External]);
         var run=Run(Definition(900));
         Check.Equal(3,catalog.RecordCount);
-        Check.Equal(1,catalog.SupportedRecordCount);
-        Check.Equal(1,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
+        Check.Equal(2,catalog.SupportedRecordCount);
+        Check.Equal(2,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
+        return Task.CompletedTask;
+    }
+
+    private static Task OverDenominatorThresholds()
+    {
+        foreach(byte flag in new byte[]{1,2,5})
+        {
+            uint denominator=flag==2?100_000_000U:1_000_000U;
+            string probabilities=$"0 0 {denominator} {denominator+1} 2147483647";
+            string row=$"0 700 {(flag==2?External.TemplateId:0)} {probabilities} 1 1 1 1 1 0 0 -1 {flag}\n";
+            if(flag!=2)row+="[list]\n100140512 1\n[/list]\n";
+            if(flag==5)row+="[replace list]\n[dungeon condition]\n1 901 1 2\n100140511 1\n[/replace list]\n";
+            var templates=flag==2?new[]{External}:flag==5?new[]{Inline,Replacement}:new[]{Inline};
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(row),templates);
+            Check.Equal(1,catalog.SupportedRecordCount);Check.True(catalog.HasSupportedEntries(700));
+            foreach(byte difficulty in new byte[]{0,1,2,3,4})
+            foreach(uint seed in new uint[]{0,1,123,uint.MaxValue})
+            {
+                var run=Run(Definition(901) with {Difficulty=difficulty}) with {Seed=seed};
+                var rewards=catalog.Roll(run,402,run.Room!.Monsters[0]);
+                int expected=flag==5?(difficulty==4?1:0):(difficulty>=2?1:0);
+                Check.Equal(expected,rewards.Length);
+                if(expected==1)
+                {
+                    Check.Equal(1U,rewards[0].ItemCount);
+                    Check.Equal(flag==2?External.TemplateId:flag==5?Replacement.TemplateId:Inline.TemplateId,rewards[0].Template!.TemplateId);
+                }
+            }
+        }
+        var noFallback=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+
+            "0 700 0 4000000 4000000 4000000 4000000 4000000 1 1 1 1 1 0 0 -1 5\n[list]\n999 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n998 1\n[/replace list]\n"),[Inline]);
+        var challenge=Run(Definition(901) with {Difficulty=4});
+        Check.Equal(0,noFallback.Roll(challenge,402,challenge.Room!.Monsters[0]).Length);
         return Task.CompletedTask;
     }
 
@@ -196,7 +230,8 @@ internal static class IndependentDropTests
         using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
-        Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
+        Check.Equal(2000,catalog.RecordCount);Check.Equal(685,catalog.SupportedRecordCount);
+        foreach(uint monster in new uint[]{120141,120121,120122})Check.True(catalog.HasSupportedEntries(monster));
         Check.True(catalog.TemplateCount>=2965);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
