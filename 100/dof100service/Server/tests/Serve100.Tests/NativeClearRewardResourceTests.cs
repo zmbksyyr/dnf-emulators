@@ -71,6 +71,36 @@ internal static class NativeClearRewardResourceTests
         [/dungeon index]
         [/dungeon type]
         [/special dungeon clear reward]
+        [gold card blank item]
+        [/gold card blank item]
+        [pcroom card blank item]
+        50 7454 1
+        [/pcroom card blank item]
+        [chronicle set reward rate]
+        [/chronicle set reward rate]
+        [static table]
+        [table]
+        1 10305786 50000 25
+        [/table]
+        [/static table]
+        [clear reward gold]
+        5400 937
+        [/clear reward gold]
+        [special clear reward item]
+        [group]
+        [dungeon]
+        5400
+        [/dungeon]
+        [reward item]
+        10310936 1 50
+        [/reward item]
+        [/group]
+        [/special clear reward item]
+        [cardslot specific reward table]
+        [table]
+        `abaddon_special_3` `card 1` 490014289 10000 10
+        [/table]
+        [/cardslot specific reward table]
         """;
 
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -110,6 +140,11 @@ internal static class NativeClearRewardResourceTests
         Check.Equal((uint)10305821,special.Entries[0].ClearRewards[0].Item);
         Check.Equal((uint)20000,special.Entries[0].ItemList.Maximum);
         Check.Equal((uint)101000783,special.Entries[0].ItemList.Items[1].Item);
+        Check.Equal(7,source.Native.AdditionalNativeSections.Length);
+        Check.True(source.Native.AdditionalNativeSections.Any(row=>row.Name=="cardslot specific reward table"
+            &&row.Body.Contains("abaddon_special_3",StringComparison.Ordinal)));
+        Check.True(source.Native.AdditionalNativeSections.Any(row=>row.Name=="clear reward gold"
+            &&row.Body.Contains("5400 937",StringComparison.Ordinal)));
         return Task.CompletedTask;
     }
     private static Task Reject()
@@ -130,6 +165,11 @@ internal static class NativeClearRewardResourceTests
         Check.True(source.Native.PrivilegeServiceRewardRates.Length>0);
         Check.True(source.Native.SpecialDungeonClearRewards.Length>0);
         Check.True(source.Native.SpecialDungeonClearRewards.All(row=>row.Entries.All(entry=>entry.ItemList.Items.Length>0)));
+        string[] additional={"gold card blank item","pcroom card blank item","chronicle set reward rate","static table",
+            "clear reward gold","special clear reward item","cardslot specific reward table"};
+        Check.True(additional.All(tag=>source.Native.AdditionalNativeSections.Any(row=>row.Name==tag)));
+        Check.True(source.Native.AdditionalNativeSections.Single(row=>row.Name=="cardslot specific reward table")
+            .Body.Contains("abaddon_special_3",StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 }

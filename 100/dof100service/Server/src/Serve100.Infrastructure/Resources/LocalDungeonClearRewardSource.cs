@@ -49,6 +49,12 @@ public sealed class LocalDungeonClearRewardSource
     {
         public ImmutableArray<uint> DungeonIndexes=>Entries.Select(entry=>entry.DungeonIndex).ToImmutableArray();
     }
+    // These declarations are part of the same native clear-reward resource,
+    // but their owner and packet trigger are not proven by the current server
+    // protocol.  Keep the exact section body in the immutable snapshot instead
+    // of silently dropping it.  Consumers must still prove the native trigger
+    // before turning any row into an award.
+    public sealed record NativeSection(string Name,string Body);
     public sealed record Snapshot(string Hash,ImmutableArray<ProbabilityProfile> Profiles,
         ImmutableArray<uint> DropKindProbabilities,ImmutableArray<uint> DropItemTypeProbabilities,
         ImmutableArray<decimal> DifficultyDropBonuses,ImmutableArray<uint> RarityThresholds,
@@ -56,7 +62,10 @@ public sealed class LocalDungeonClearRewardSource
         ImmutableArray<MapCountRate> MapCountRates,ImmutableArray<SpecificGoldcardGroup> SpecificGoldcardGroups,
         ImmutableArray<DungeonIndexRewardRate> DungeonIndexRewardRates,
         ImmutableArray<PrivilegeServiceRewardRate> PrivilegeServiceRewardRates,
-        ImmutableArray<SpecialDungeonClearReward> SpecialDungeonClearRewards);
+        ImmutableArray<SpecialDungeonClearReward> SpecialDungeonClearRewards)
+    {
+        public ImmutableArray<NativeSection> AdditionalNativeSections {get;init;}=[];
+    }
 
     private readonly Snapshot _snapshot;
     private LocalDungeonClearRewardSource(Snapshot snapshot)=>_snapshot=snapshot;
@@ -98,9 +107,13 @@ public sealed class LocalDungeonClearRewardSource
         var indexed=ParseDungeonIndexRewardRates(OptionalSection(text,"dungeon_index specific reward rate"));
         var privilege=ParsePrivilegeServiceRewardRates(OptionalSection(text,"dungeon index privilege service reward rate"));
         var special=ParseSpecialDungeonClearRewards(OptionalSection(text,"special dungeon clear reward"));
+        var additional=ParseAdditionalNativeSections(text);
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed,privilege,special));
+        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed,privilege,special)
+        {
+            AdditionalNativeSections=additional
+        });
     }
 
     private static ImmutableArray<ProbabilityProfile> ParseProfiles(string body,int rangeCount)
@@ -241,6 +254,18 @@ public sealed class LocalDungeonClearRewardSource
         return result.ToImmutable();
     }
 
+    private static ImmutableArray<NativeSection> ParseAdditionalNativeSections(string text)
+    {
+        var result=ImmutableArray.CreateBuilder<NativeSection>();
+        foreach(string tag in AdditionalSectionTags)
+        {
+            string body=OptionalSection(text,tag);
+            if(body.Length!=0||Regex.IsMatch(text,"(?m)^\\["+Regex.Escape(tag)+"\\]",RegexOptions.CultureInvariant))
+                result.Add(new(tag,body));
+        }
+        return result.ToImmutable();
+    }
+
     private static ImmutableArray<RewardItem> RewardItems(string[] values,string tag)
     {
         if(values.Length==0||values.Length%3!=0)
@@ -278,6 +303,16 @@ public sealed class LocalDungeonClearRewardSource
     }
 
     private static string Section(string text,string tag)=>LocalGameplayResourceText.Section(text,tag);
+    private static readonly string[] AdditionalSectionTags=
+    [
+        "gold card blank item",
+        "pcroom card blank item",
+        "chronicle set reward rate",
+        "static table",
+        "clear reward gold",
+        "special clear reward item",
+        "cardslot specific reward table"
+    ];
     private static string OptionalSection(string text,string tag)
         =>Regex.IsMatch(text,"(?m)^\\["+Regex.Escape(tag)+"\\]",RegexOptions.CultureInvariant)
             ?Section(text,tag):string.Empty;

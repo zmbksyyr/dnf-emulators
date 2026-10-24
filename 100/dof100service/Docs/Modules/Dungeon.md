@@ -351,7 +351,7 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 
 ## 免费翻牌金币
 
-[奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体现已注册到生产Host，结算沿已有69/70/71协议和永久收据事务。免费牌使用`itemdropinfo_clearreward.etc`的等级金币/难度字段，付费牌使用其创建率、稀有度、价格和装备权重；`[specific goldcard group]`、`[dungeon_index specific reward rate]`、`[dungeon index privilege service reward rate]`和`[special dungeon clear reward]`现在均完整解析并纳入资源hash，但后两类仍只作为冻结的原生记录，尚未绑定到发奖触发、邮件所有者或当前副本选择器。特殊group、清除奖励通知语义和原生抽样顺序没有100原服证据，继续按当前最大可能性本地策略处理，并保留PVF只读。`[drop kind prob]`与`[drop item type prob]`已纳入原生目录快照身份，字段变化会使旧准备结果失效；这些字段的运行时选择语义仍未在原生协议中确认，当前不把它们擅自解释为额外抽样。
+[奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体现已注册到生产Host，结算沿已有69/70/71协议和永久收据事务。免费牌使用`itemdropinfo_clearreward.etc`的等级金币/难度字段，付费牌使用其创建率、稀有度、价格和装备权重；`[specific goldcard group]`、`[dungeon_index specific reward rate]`、`[dungeon index privilege service reward rate]`和`[special dungeon clear reward]`现在均完整解析并纳入资源hash，同文件的`[gold card blank item]`、`[pcroom card blank item]`、`[chronicle set reward rate]`、`[static table]`、`[clear reward gold]`、`[special clear reward item]`和`[cardslot specific reward table]`也已进入只读快照，避免资源投影阶段丢失。后两类仍只作为冻结的原生记录，尚未绑定到发奖触发、邮件所有者或当前副本选择器。特殊group、清除奖励通知语义和原生抽样顺序没有100原服证据，继续按当前最大可能性本地策略处理，并保留PVF只读。`[drop kind prob]`与`[drop item type prob]`已纳入原生目录快照身份，字段变化会使旧准备结果失效；这些字段的运行时选择语义仍未在原生协议中确认，当前不把它们擅自解释为额外抽样。
 
 结算资源在监听前完成预热和hash冻结；免费牌按run/击杀权重生成冻结金币计划，并按PVF默认概率、稀有度阈值、等级窗口和装备权重生成可选的免费装备结果，未命中时保留金币空牌；付费牌按PVF创建率和装备池生成冻结计划，首次规划后不重抽，失败不扣费。旧收据仍按兼容规则读取，不补发历史奖励。
 
