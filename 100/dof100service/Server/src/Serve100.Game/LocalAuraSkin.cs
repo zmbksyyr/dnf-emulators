@@ -22,6 +22,7 @@ public sealed record LocalAuraSkinOutcome(LocalAuraSkinStatus Result,LocalAccoun
 public static class LocalAuraSkinRules
 {
     public const uint Ticket=490700411;
+    public const string MissingTicketReason="Skin unlock ticket is absent";
     public static bool IsPetTicket(uint id)=>id is 490020769 or 490022060 or 490703887;
     public static LocalAuraSkinPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuraSkinCommand request,ILocalAuraSkinCatalog catalog,long now)
     {
@@ -31,7 +32,7 @@ public static class LocalAuraSkinRules
             ||request.Target is not (11 or 33)||(request.Target==11?character.Gameplay.AuraSkinUnlocked:character.Gameplay.PetSkinUnlocked))
             throw new InvalidDataException("Skin unlock requires a living ready town character and a closed target slot");
         var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==request.Source)
-            ??throw new InvalidDataException("Skin unlock ticket is absent");
+            ??throw new InvalidDataException(MissingTicketReason);
         var template=(request.Target==11?catalog.Source:catalog.PetSource(source.Template.TemplateId))
             ??throw new InvalidDataException("Skin unlock ticket resource is unavailable");
         if((request.Target==11?template.TemplateId!=Ticket||template.FirstBagSlot!=121||template.LastBagSlot!=176:!IsPetTicket(template.TemplateId))

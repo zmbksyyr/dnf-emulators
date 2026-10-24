@@ -47,13 +47,15 @@ public static class LocalAuraSkinModule
     private static async ValueTask<RouteResult> UseAsync(WirePacket packet,RouteContext context,CancellationToken token,
         Action prepare,(ushort Source,ushort Target) request,LocalQuestTicketDto? dto)
     {
-            byte[] Rejected()=>dto is null?LocalAuraSkinPackets.Rejected(request.Target):LocalQuestTicketPackets.Rejected(dto);
+            byte[] Rejected(bool missingTicket=false)=>dto is null?LocalAuraSkinPackets.Rejected(request.Target,missingTicket):LocalQuestTicketPackets.Rejected(dto);
             byte[] Accepted()=>dto is null?LocalAuraSkinPackets.Accepted(request.Target):LocalQuestTicketPackets.Accepted(dto);
             try{await Task.Run(prepare,token);}
             catch(InvalidDataException ex)
             {
                 await context.RecordResultAsync("LocalAuraSkinRejected",ex.Message);
-                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,Rejected()),token);
+                // PreparePetSource rejects the native no-ticket sentinel before reading resources.
+                bool missingTicket=dto is null&&request.Target==33&&request.Source==ushort.MaxValue;
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,packet.Opcode,packet.Sequence,Rejected(missingTicket)),token);
                 return new("LocalAuraSkinRejected",ex.Message);
             }
             var result=await context.Session.SubmitAsync(new LocalAuraSkinCommand(packet.Sequence,request.Source,request.Target),token);
@@ -68,11 +70,18 @@ public static class LocalAuraSkinModule
                 // ACK507 debits its old local source; send it before replacing the authoritative bag.
                 if(dto is not null)bodies.Add((1,507,Accepted()));
                 // Native03F85FF0/03F85FC0 check bit3/bit5 of the same actor equipment mask.
-                bodies.Add((0,2,LocalEntryPackets.Mode1(LocalEntryModule.View(character))));
+                // The native equipment reader clears slots omitted from the actor list.
+                // Unlocking a slot must retain the complete saved outfit and both pets.
+                var view=LocalEntryModule.View(character);
+                bodies.Add((0,2,LocalActorProjection.Mode1(context,view,true)));
                 if(dto is null)bodies.Add((1,857,Accepted()));
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
+                foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets))
+                    bodies.Add((0,projection.Opcode,projection.Body));
+                bodies.Add((0,2,LocalActorProjection.Mode0(context,view)));
             }
-            else bodies.Add((1,packet.Opcode,Rejected()));
+            else bodies.Add((1,packet.Opcode,Rejected(outcome.Result==LocalAuraSkinStatus.Rejected&&request.Source==ushort.MaxValue
+                &&outcome.Reason==LocalAuraSkinRules.MissingTicketReason)));
             var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalAuraSkin"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
