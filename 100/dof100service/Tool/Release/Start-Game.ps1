@@ -238,6 +238,11 @@ function Invoke-ReleaseExitWatch([string]$PackageRoot, [string]$ExpectedRunId) {
         $session | Add-Member -NotePropertyName WatcherStartedUtcTicks -NotePropertyValue ([Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks)
         Save-ReleaseJson $sessionPath $session
         while (!$server.HasExited -and $game -and !$game.WaitForExit(500)) { }
+        if($game -and $game.HasExited){
+            $session | Add-Member -NotePropertyName GameExit -NotePropertyValue @{
+                ExitCode=$game.ExitCode;Hex=$game.ExitCode.ToString('X8');ObservedUtc=[DateTime]::UtcNow.ToString('o')
+            } -Force
+        }
         if ($server.HasExited) { return }
         # Serialize stop requests with replacement starts: an old watcher must never stop a new run.
         while (!$server.HasExited -and !$lease) {

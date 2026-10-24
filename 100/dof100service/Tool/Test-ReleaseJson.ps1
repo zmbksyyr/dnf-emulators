@@ -2,7 +2,7 @@
 param([string]$Root='')
 $ErrorActionPreference='Stop'
 if(!$Root){$Root=Split-Path -Parent $PSScriptRoot}
-. (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Library
+. (Join-Path $Root 'Tool/Release/Start-Game.ps1') -Root $Root -Library
 function Assert($Condition,[string]$Message){if(!$Condition){throw $Message}}
 Add-Type -TypeDefinition @'
 using System;
