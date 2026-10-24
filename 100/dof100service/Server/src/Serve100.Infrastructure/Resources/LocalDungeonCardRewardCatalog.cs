@@ -247,12 +247,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         uint mapRate=snapshot.MapRates.TryGetValue(checked((byte)Math.Min(byte.MaxValue,roomCount)),out uint rate)?rate:10000;
         decimal chance=probability*mapRate/10000m*(roomCount==0?0:(decimal)run.Visited.Count/roomCount);
         if(chance<=0)return default;
-        Span<byte> input=stackalloc byte[61];run.RunId.TryWriteBytes(input[..16]);BinaryPrimitives.WriteUInt32LittleEndian(input[16..],run.Seed);
-        input[20]=run.RewardLevel;BinaryPrimitives.WriteUInt32LittleEndian(input[21..],weightedKills);
-        Convert.FromHexString(hash).CopyTo(input[25..57]);BinaryPrimitives.WriteUInt32LittleEndian(input[57..],0);
-        ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
+        ulong sample=Sample(run,weightedKills,hash,0);
         if(sample%10000>=chance)return default;
-        uint roll=checked((uint)(sample%1_000_000));int rarity=0;
+        uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
         if(rarity>=4)return default;
         var window=snapshot.Windows.TryGetValue(run.RewardLevel,out var selected)?selected:new Window(7,3);
@@ -260,11 +257,18 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             &&row.Grade<=run.RewardLevel+window.Up&&row.MinimumLevel<=run.RewardLevel+2&&row.Template is not null).ToArray();
         ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
         if(total==0)return default;
-        ulong pick=sample%total;LocalDungeonDropCandidate? chosen=null;
+        ulong pick=Sample(run,weightedKills,hash,2)%total;LocalDungeonDropCandidate? chosen=null;
         foreach(var row in pool){if(pick<row.CreationWeight){chosen=row;break;}pick-=row.CreationWeight;}
         if(chosen?.Template is not {} template)return default;
-        uint quality=checked((uint)(sample%999_999_998)+1);
+        uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
         return [new(template,new(quality,template.MaximumDurability),ImmutableArray.CreateRange(new byte[119]),[])];
+    }
+    private static ulong Sample(LocalDungeonState run,uint weightedKills,string hash,uint attempt)
+    {
+        Span<byte> input=stackalloc byte[61];run.RunId.TryWriteBytes(input[..16]);BinaryPrimitives.WriteUInt32LittleEndian(input[16..],run.Seed);
+        input[20]=run.RewardLevel;BinaryPrimitives.WriteUInt32LittleEndian(input[21..],weightedKills);
+        Convert.FromHexString(hash).CopyTo(input[25..57]);BinaryPrimitives.WriteUInt32LittleEndian(input[57..],attempt);
+        return BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
     }
     private static string[] Tokens(string text)=>text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
     private static bool ValidHash(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);
