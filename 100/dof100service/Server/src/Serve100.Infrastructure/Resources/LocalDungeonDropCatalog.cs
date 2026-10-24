@@ -34,7 +34,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     private sealed record NativeDropProbability(byte MinimumLevel,byte MaximumLevel,ImmutableArray<uint> Per10000);
     private sealed record NativeDropRules(ImmutableArray<NativeDropProbability> Probabilities,
         ImmutableArray<decimal> DifficultyBonus,ImmutableArray<decimal> PartyBonus,ImmutableArray<decimal> MonsterBonus,
-        ImmutableArray<uint> RarityThresholds,
+        ImmutableArray<uint> RarityThresholds,NativeDropAuxiliarySections Auxiliary,
         string Hash)
     {
         internal NativeDropProbability? ForLevel(byte level)
@@ -51,6 +51,26 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         internal ulong GoldChance(uint basis,decimal difficulty)
             =>Scale(basis,difficulty,1,1);
+    }
+    /// <summary>
+    /// Parameters that accompany the ordinary monster channels in the native
+    /// PVF file.  Their ownership (first-boss qualification, condition rate,
+    /// gold quantity/volume and rarity-control offsets) is not yet proven by
+    /// a matching 100 server trace, so they are frozen into the resource
+    /// identity but deliberately not applied as a second random roll.
+    /// Keeping the raw signed vectors prevents the parser from silently
+    /// discarding fields while the protocol owner is being confirmed.
+    /// </summary>
+    private sealed record NativeDropAuxiliarySections(
+        ImmutableArray<int> FirstBossNamedMobHunting,
+        ImmutableArray<int> ConditionRate,
+        ImmutableArray<int> GoldQuantity,
+        ImmutableArray<int> GoldVolume,
+        ImmutableArray<int> RarityControl)
+    {
+        internal static NativeDropAuxiliarySections Empty {get;}=new([],[],[],[],[]);
+        internal bool IsPresent=>!FirstBossNamedMobHunting.IsEmpty||!ConditionRate.IsEmpty
+            ||!GoldQuantity.IsEmpty||!GoldVolume.IsEmpty||!RarityControl.IsEmpty;
     }
     private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
         ImmutableDictionary<(byte Level,int Rarity,bool Equipment),ImmutableArray<LocalDungeonDropCandidate>> Pools,
@@ -87,6 +107,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
     public bool NativeControlLoaded=>Current.Secondary?.Sources.Any(row=>row.Control is not null)==true;
+    /// <summary>Whether the optional native monster-drop vectors were present in the frozen PVF.</summary>
+    public bool NativeAuxiliarySectionsLoaded=>Current.Native?.Auxiliary.IsPresent==true;
+    public int NativeAuxiliaryFieldCount=>Current.Native is {} native
+        ?native.Auxiliary.FirstBossNamedMobHunting.Length+native.Auxiliary.ConditionRate.Length
+            +native.Auxiliary.GoldQuantity.Length+native.Auxiliary.GoldVolume.Length
+            +native.Auxiliary.RarityControl.Length:0;
     public int PvfCompletionDungeonCount=>Current.PvfRewards?.CompletionDungeonCount??0;
     public int PvfCompletionGroupCount=>Current.PvfRewards?.CompletionGroupCount??0;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Dungeon drops must be prepared before listening");
@@ -473,8 +499,28 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(rarity.Length!=32||rarity.Any(value=>value<0||value>1000004)
             ||rarity.Chunk(8).Any(profile=>profile[^1]<1000000||!profile.SequenceEqual(profile.Order())))
             throw new InvalidDataException("PVF monster rarity profiles are incomplete");
-        string identity=$"etc/itemdropinfo_monseter.etc|{sourceHash.ToUpperInvariant()}|{string.Join(' ',values)}|{string.Join(' ',difficulty)}|{string.Join(' ',party)}|{string.Join(' ',monster)}|{string.Join(' ',rarity)}";
-        return new(rows.ToImmutable(),difficulty,party,monster,rarity.Select(value=>(uint)value).ToImmutableArray(),Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+        var auxiliary=new NativeDropAuxiliarySections(
+            OptionalUnsigned(text,"first boss/named mob hunting",64),
+            OptionalUnsigned(text,"condition rate",128),
+            OptionalUnsigned(text,"gold quantity",64),
+            OptionalUnsigned(text,"gold volume",64),
+            OptionalSigned(text,"item drop rarity control",256));
+        string identity=$"etc/itemdropinfo_monseter.etc|{sourceHash.ToUpperInvariant()}|{string.Join(' ',values)}|{string.Join(' ',difficulty)}|{string.Join(' ',party)}|{string.Join(' ',monster)}|{string.Join(' ',rarity)}|aux={string.Join(' ',auxiliary.FirstBossNamedMobHunting)};{string.Join(' ',auxiliary.ConditionRate)};{string.Join(' ',auxiliary.GoldQuantity)};{string.Join(' ',auxiliary.GoldVolume)};{string.Join(' ',auxiliary.RarityControl)}";
+        return new(rows.ToImmutable(),difficulty,party,monster,rarity.Select(value=>(uint)value).ToImmutableArray(),auxiliary,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+    }
+    private static ImmutableArray<int> OptionalUnsigned(string text,string tag,int maximum)
+    {
+        var values=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,tag));
+        if(values.Length>maximum||values.Any(value=>value<0))
+            throw new InvalidDataException("PVF monster drop auxiliary section is invalid: "+tag);
+        return values;
+    }
+    private static ImmutableArray<int> OptionalSigned(string text,string tag,int maximum)
+    {
+        var values=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(text,tag));
+        if(values.Length>maximum)
+            throw new InvalidDataException("PVF monster drop auxiliary section is too large: "+tag);
+        return values;
     }
     private static ImmutableArray<decimal> Decimals(string text,string tag,int expected)
     {

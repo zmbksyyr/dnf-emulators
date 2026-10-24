@@ -105,6 +105,7 @@ internal static class DungeonDropResourceTests
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
+        yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
         yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
         yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
@@ -204,6 +205,32 @@ internal static class DungeonDropResourceTests
             [Candidate(),StackCandidate(),StackCandidate(12,Stackable.Replace("[rarity]\n0","[rarity]\n2"))],[zeroDefinition]);
         var zeroRewards=zeroCatalog.Roll(Run(zeroDefinition),402,zeroDefinition.Start.Monsters[0]);
         Check.Equal(1,zeroRewards.Length);Check.True(zeroRewards[0].Gold>0);
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeAuxiliaryVectors()
+    {
+        const string auxiliary="""
+            [first boss/named mob hunting]
+            1 1
+            [condition rate]
+            95 5 93 7 90 10 85 15
+            [gold quantity]
+            1 2 4 6
+            [gold volume]
+            100 110
+            [item drop rarity control]
+            2 13 17 0 -5 3 13 17 0 -5
+            """;
+        var definition=Definition();
+        var catalog=LocalDungeonDropCatalog.Parse(Common,NativeGround+"\n"+auxiliary,[Candidate()],[definition]);
+        Check.True(catalog.NativeAuxiliarySectionsLoaded);
+        Check.Equal(2+8+4+2+10,catalog.NativeAuxiliaryFieldCount);
+        var baseline=LocalDungeonDropCatalog.Parse(Common,NativeGround,[Candidate()],[definition]);
+        Check.True(catalog.Hash!=baseline.Hash,"Auxiliary PVF vectors must invalidate the frozen rule identity");
+        var rewards=catalog.Roll(Run(definition),402,definition.Start.Monsters[0]);
+        Check.True(rewards.SequenceEqual(catalog.Roll(Run(definition),402,definition.Start.Monsters[0])),
+            "Freezing auxiliary vectors must not add an unproven second random roll");
         return Task.CompletedTask;
     }
     private static Task NativeEligibility()
