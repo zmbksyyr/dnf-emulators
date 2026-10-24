@@ -73,6 +73,8 @@ public sealed record LocalQuestCompletionReceipt(ushort QuestId,string Objective
     public uint GoldAward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public uint DiscardedGoldAward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public long DailyDay {get;init;}
 }
 
 public static class LocalQuestsRules
@@ -267,7 +269,7 @@ public static class LocalQuestsRules
         // Mainline collection progress is the authoritative inventory, not a
         // synthetic kill counter. Every hand-in material must have a frozen
         // drop source in this dungeon; NPC hand-ins retain their town contract.
-        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side" or "mission" or "achievement")&&q.AwakeningAward is null
+        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side" or "mission" or "achievement" or "daily mission")&&q.AwakeningAward is null
             &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
             &&LocalQuestDrops.BelongsToDungeon(q,collection.Id,collection.Difficulty)
             &&q.Materials.All(material=>q.AcceptItems.Any(item=>item.Template==material.Template&&item.Count>=material.Count)
@@ -745,7 +747,7 @@ public static class LocalQuestsRules
 }
 
 public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatalog quests,ILocalProgressionCatalog progression,
-    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false) : ICommandExecutor
+    Func<uint,LocalItemTemplate?> items,ICommandExecutor inner,ILocalTownRoutes? towns=null,ILocalSkillCatalog? skills=null,bool delegatedCombat=false,Func<DateTimeOffset>? clock=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -794,7 +796,10 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
             // it does not confirm that objective in the current dungeon.
             bool mainlineAcceptance=command is LocalQuestAcceptCommand&&q.Parent==0&&q.Grade=="epic";
             if(inDungeon&&!mainlineAcceptance)LocalQuestsRules.RequireDungeonObjective(q,run!,quests);
-            var selected=account.Selected!;var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
+            var originalSelected=account.Selected!;
+            var refreshed=LocalDailyQuestRules.Refresh(originalSelected.Gameplay,quests,(clock??(()=>DateTimeOffset.UtcNow))(),LocalDailyQuestRules.Supported(q));
+            var selected=ReferenceEquals(refreshed,originalSelected.Gameplay)?originalSelected:originalSelected with {Gameplay=refreshed};
+            var character=selected;var next=before;uint experience=0;LocalGameplayStatus status;
             var replay=LocalQuestAcceptReplay.For(account,context.Snapshot.Get<LocalQuestAcceptReplay>());
             if(command is LocalQuestAcceptCommand)
             {
@@ -824,7 +829,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
                     LocalCommunicatorRules.RequireUsed(selected,before,q,selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(complete.Selection!=ushort.MaxValue || complete.Multiplier!=1 || complete.Tail!=ushort.MaxValue)throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
-                string key="quest:"+id;string input=JsonSerializer.Serialize(complete);
+                string key=LocalDailyQuestRules.CompletionKey(selected.Gameplay,q);string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
                 {
                     if(prior.Key!=key||prior.Revision<=0||prior.Revision>before.Revision||prior.Input!=input
@@ -833,6 +838,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     try{frozen=JsonSerializer.Deserialize<LocalQuestCompletionReceipt>(prior.Result)??throw new InvalidDataException("Quest receipt result is missing");}
                     catch(JsonException ex){throw new InvalidDataException("Quest receipt result is invalid",ex);}
                     if(frozen.QuestId!=id||frozen.ObjectiveHash!=q.Hash||frozen.Rewards.IsDefault
+                        ||frozen.DailyDay!=(LocalDailyQuestRules.Supported(q)?selected.Gameplay.Quests.DailyDay:0)
                         ||inDungeon&&frozen.DungeonRunId!=Guid.Empty&&frozen.DungeonRunId!=run!.RunId)
                         throw new InvalidDataException("Quest receipt result differs from its frozen objective or dungeon run");
                     LocalQuestQuestions.ValidateCompletion(selected,q,frozen);
@@ -929,15 +935,16 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         claim.Quest.Id==id?experience:claim.Award,character.Level,character.Gameplay.Progression.Sp,character.Gameplay.Progression.GrowType,claim.Grants)
                         {QuestionAnswer=claim.Quest.Kind==LocalQuestKind.Question?LocalQuestQuestions.RequireAnswered(selected,claim.Quest):null,
                             DungeonRunId=completionRun,ParentQuestId=claim.Quest.Id!=id?id:(ushort)0,
-                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=gold,DiscardedGoldAward=claim.Quest.GoldAward-gold});
+                            TerminalQuestId=claim.Quest.Id==id?terminal?.Id??0:(ushort)0,GoldAward=gold,DiscardedGoldAward=claim.Quest.GoldAward-gold,
+                            DailyDay=LocalDailyQuestRules.Supported(claim.Quest)?character.Gameplay.Quests.DailyDay:0});
                     next=LocalAssetsRules.PlanChange(account,next,LocalQuestsRules.Materials(next,claim.Quest),claim.Grants,new(Gold:gold),
-                        new("quest:"+claim.Quest.Id,claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
+                        new(LocalDailyQuestRules.CompletionKey(character.Gameplay,claim.Quest),claim.Quest.Id==id?input:JsonSerializer.Serialize(new LocalQuestCompleteCommand(claim.Quest.Id)),result),character);
                 }
                 status=LocalGameplayStatus.Completed;
                 if(terminal is not null)replay=replay.Forget(terminal.Id);
             }
             uint remaining=status is LocalGameplayStatus.Completed or LocalGameplayStatus.Abandoned?0:LocalQuestsRules.Remaining(character,next,q,quests,inDungeon);
-            if(ReferenceEquals(character,selected))
+            if(ReferenceEquals(character,originalSelected))
             {
                 // This client's already-active op31 replay consumes one ACK,
                 // then no further replies. Full projections re-trigger its

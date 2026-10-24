@@ -44,6 +44,9 @@ internal static partial class MainlineQuestDropTests
         yield return("Collection difficulty preserves PVF pairs and excludes lower unrelated and disabled sources",CollectionDifficulties);
         yield return("Legacy quest drop receipts retain frozen v1 draws and exact difficulty rules",LegacyDropReceipts);
         yield return("Achievement collection on a designated difficulty commits without clear card rewards",()=>Transaction(1,awakening:true));
+        yield return("Daily collection periods preserve unfinished progress and never reopen on a backward clock",DailyPeriods);
+        yield return("Daily collection death and claims persist once per day across rollback reopen and next-day acceptance",DailyClaims);
+        yield return("Quest rune reward acquisition preserves intact cores and rejects altered use or ownership metadata",DailyRuneRewards);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -53,6 +56,7 @@ internal static partial class MainlineQuestDropTests
         yield return("Actual5654 acceptance chalice and six blood sources retain their declared dungeon and completion materials",ActualAcceptanceCollection);
         yield return("Actual mission collection sources preserve per-monster rows duplicates rates and quest materials",ActualMissions);
         yield return("All sixty actual legacy awakening collection resources preserve minimum difficulty and empty awards",ActualLegacyAwakeningDrops);
+        yield return("Actual seven daily collections retain PVF source rates quantities limits and prepared materials",ActualDailyCollections);
     }
     private static Task ActualAcceptanceCollection()
     {
@@ -255,7 +259,7 @@ internal static partial class MainlineQuestDropTests
             using(effect.Prepared!){Check.True(effect.Prepared!.Commit() is null);var result=(LocalDungeonCombatOutcome)effect.Prepared.Success.Outcome!;
                 Account=result.Account;Assets=result.Assets!;Run=result.Run;return result;}
         }
-        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false,bool mission=false,bool awakening=false)
+        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false,bool mission=false,bool awakening=false,bool daily=false)
         {
             var f=new Fixture{Repeated=repeated,File=Path.Combine(Program.Work,"MAINLINE-DROP-"+Guid.NewGuid().ToString("N")+".db")};
             f.Store=new(f.File);await f.Store.InitializeLocalEntryAsync(default);
@@ -267,10 +271,11 @@ internal static partial class MainlineQuestDropTests
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady},false,default)){w.Commit();f.Account=w.Proposed;}
             string text=Text(kind,rate,cap:cap);
             if(mission)text=text.Replace("`[epic]`","`[mission]`",StringComparison.Ordinal);
+            if(daily)text=text.Replace("`[epic]`","`[daily mission]`",StringComparison.Ordinal)+"[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
             if(awakening)text=text.Replace("`[epic]`","`[achievement]`",StringComparison.Ordinal)
                 .Replace("900 14 -1","900 14 2",StringComparison.Ordinal)+"[dungeon info]\n14 2\n[/dungeon info]\n";
             if(alternativeDungeon)text=text.Replace("[/monster reward item]",$"901 15 -1 {Item} 2 100 2\n[/monster reward item]\n[dungeon info]\n14 -1 15 -1\n[/dungeon info]",StringComparison.Ordinal);
-            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(awakening?(ushort)158:mission?(ushort)7921:repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(daily?(ushort)4099:awakening?(ushort)158:mission?(ushort)7921:repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
             var hunt=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt enemy").Replace("100\n[/int data]","14 -1 900 3 1\n[/int data]"));
             f.Quests=new(repeated?[f.Quest,hunt]:[f.Quest]){Award=0};var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,f.Quest,f.Quests);
             if(repeated)accepted=LocalQuestsRules.Accept(accepted,f.Assets,hunt,f.Quests);

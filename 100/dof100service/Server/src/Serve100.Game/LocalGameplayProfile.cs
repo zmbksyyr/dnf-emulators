@@ -20,6 +20,8 @@ public sealed record LocalActiveQuest(string ObjectiveHash,ImmutableArray<uint> 
 public sealed record LocalQuestState(ImmutableDictionary<ushort,LocalActiveQuest> Active,
     ImmutableDictionary<ushort,byte> Cleared)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long DailyDay {get;init;}
     public static LocalQuestState Empty { get; }=new(ImmutableDictionary<ushort,LocalActiveQuest>.Empty,
         ImmutableDictionary<ushort,byte>.Empty);
 }

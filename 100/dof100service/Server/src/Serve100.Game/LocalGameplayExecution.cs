@@ -108,7 +108,9 @@ public sealed class LocalSkillsExecutor(ILocalAssetsStore store,ILocalSkillCatal
             LocalSkillTrainingPlan? training=null;LocalGameplayStatus status;
             if(initialize)
             {
-                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,(clock??(()=>DateTimeOffset.UtcNow))());
+                var now=(clock??(()=>DateTimeOffset.UtcNow))();
+                var initialized=LocalGameplayInitialization.Initialize(selected.Job,selected.Stats,profile,skills,progression,now);
+                if(quests is not null)initialized=LocalDailyQuestRules.Refresh(initialized,quests,now);
                 if(duel)initialized=LocalSkillBuilds.InitializeDuel(initialized);
                 if(ReferenceEquals(initialized,profile))return new("LocalSkills",new LocalGameplayOutcome(LocalGameplayStatus.Unchanged,account,before,Apply:true){TrainingSkills=LocalDuelTrainingSkills.Empty,AutoAllocation=LocalDuelAutoAllocation.Empty});
                 profile=initialized;status=LocalGameplayStatus.Initialized;

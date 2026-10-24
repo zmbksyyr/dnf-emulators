@@ -7,6 +7,27 @@ namespace Serve100.Infrastructure.Resources;
 // separate owner. Never reinterpret arbitrary throw/subtype2 items as materials.
 internal static class LocalQuestRewardItems
 {
+    // Native legacy kind7 uses the ordinary item constructor already verified
+    // for intact Battle Pass boxes. These exact quest sources retain their use
+    // parameters in PVF; acquiring one does not execute a rune/talisman draw.
+    internal static bool RuneBoxSource(uint id,GiftResourceScript script)
+    {
+        if(id is not (490014161 or 10310786))return false;
+        string[] allowed=["name","explain","grade","rarity","usable job","/usable job","attach type",
+            "minimum level","weight","price","cool time","icon","field image","stackable type","move wav",
+            "action type","/action type","action usable place","/action usable place"];
+        bool talisman=id==490014161;
+        if(script.Fields.Any(f=>!allowed.Contains(f.Name))||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()!=1)
+            ||script.Section("grade")!="1"||script.Section("rarity")!=(talisman?"2":"3")
+            ||script.Section("usable job")!="`[all]`"||script.Section("attach type")!="`[trade]`"
+            ||script.Section("minimum level")!="1"||script.Section("weight")!="1"||script.Section("price")!="0"
+            ||script.Section("cool time")!=(talisman?"":"100")||script.Section("stackable type")!="`[legacy]` 0"
+            ||script.Section("action type")!=(talisman?"`[rune random box]` 1 3":"`[rune random box]` 0 0")
+            ||script.Section("action usable place")!="`[village]`")
+            throw new InvalidDataException("Quest rune-box acquisition differs from its frozen ordinary source metadata");
+        return true;
+    }
+
     // These PVF collection objects share the ordinary quest-container core.
     // Acquisition/hand-in does not enable scripted use or account containers.
     internal static bool IsCollection(uint id)=>id is 10306388 or 10306389 or 10306390

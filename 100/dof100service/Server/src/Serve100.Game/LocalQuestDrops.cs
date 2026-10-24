@@ -25,7 +25,8 @@ public static class LocalQuestDrops
         difficulty is >=0 and <=4 && row.Code==code&&row.EnemyKind==kind&&(row.Dungeon==-1||row.Dungeon==dungeon)
         &&MeetsDifficulty(row.Difficulty,difficulty);
     public static bool Qualifies(LocalCharacter character,LocalQuestDefinition quest,ILocalQuestCatalog quests)=>
-        quest.UnsupportedReason is null&&quest.Kind==LocalQuestKind.Seeking&&(quest.Grade is "epic" or "side" or "mission" or "achievement")&&!quest.DropRules.IsDefaultOrEmpty
+        quest.UnsupportedReason is null&&quest.Kind==LocalQuestKind.Seeking&&(quest.Grade is "epic" or "side" or "mission" or "achievement" or "daily mission")&&!quest.DropRules.IsDefaultOrEmpty
+        &&(quest.Grade!="daily mission"||LocalDailyQuestRules.Supported(quest))
         &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests);
     public static bool BelongsToDungeon(LocalQuestDefinition quest,uint dungeon,int difficulty)
         =>(quest.DestinationRequirements.IsDefaultOrEmpty||quest.DestinationRequirements.Any(row=>row.Dungeon==dungeon&&MeetsDifficulty(row.MinimumDifficulty,difficulty)))

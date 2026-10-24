@@ -17,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool questRuneSource=!equipment&&LocalQuestRewardItems.RuneBoxSource(id,script);
         bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
@@ -163,7 +164,7 @@ public static class LocalPvfGiftItemTemplates
                 // Native kind12 shares the ordinary source core; rendering is a later use operation.
                 "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
-                "legacy" when passReward=>"waste",
+                "legacy" when passReward||questRuneSource=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
                 "avatar gift" when avatarSource=>"waste","unlimited waste" when plainUnlimited=>"waste",
                 "waste" or "etc" or "expert town potion" or "booster selection" or "booster"

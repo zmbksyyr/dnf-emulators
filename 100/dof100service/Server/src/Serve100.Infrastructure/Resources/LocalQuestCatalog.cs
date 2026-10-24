@@ -123,9 +123,12 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             || Scalar("creature kind",-1)>=0 || Scalar("expert job type",-1)>=0 || Scalar("is event",0)!=0 || Scalar("is account",0)!=0 || Scalar("exposed by npc",1)==0)
             throw new InvalidDataException("Event/account/creature/profession/hidden quest eligibility is unsupported");
         // Native grade24 is mission, distinct from repeat4 and daily mission26.
-        // Known objective owners use the existing permanent completion policy;
-        // this does not open daily, event or account reset semantics.
-        string grade=Tag("grade");if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
+        // Daily collection IDs use a character day cycle; event/account quests
+        // and other recurring objective owners are not opened by this parser.
+        string grade=Tag("grade");
+        bool dailyCollection=grade=="daily mission"&&LocalDailyQuestRules.IsKnown(id)&&Tag("type")=="seeking"
+            &&Data("main quest").IsEmpty&&Scalar("job change quest",0)==0&&Data("casecade clear").IsEmpty;
+        if(grade is not ("" or "normal" or "side" or "sub" or "epic" or "mission" or "achievement" or "common unique" or "realization" or "system") && !fateIntroduction&&!dailyCollection)throw new InvalidDataException("Repeated/daily or unknown quest grade is unsupported");
         int subtype=Scalar("sub type",-1);var data=Data("int data");if(data.IsEmpty)throw new InvalidDataException("Quest objective data is empty");
         string type=Tag("type");var kind=type switch {"meet npc"=>LocalQuestKind.MeetNpc,"clear map"=>LocalQuestKind.ClearMap,
             "hunt enemy"=>LocalQuestKind.HuntEnemy,"hunt monster"=>LocalQuestKind.HuntMonster,"seeking"=>LocalQuestKind.Seeking,
@@ -201,7 +204,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var dungeonInfo=dungeonBlocks.Length==0?ImmutableArray<int>.Empty:dungeonBlocks[0];
         if(dungeonBlocks.Any(block=>!block.SequenceEqual(dungeonInfo)))
             throw new InvalidDataException("Conflicting quest dungeon info declarations");
-        bool collectionDifficulty=kind==LocalQuestKind.Seeking&&grade is "epic" or "side" or "mission" or "achievement";
+        bool collectionDifficulty=kind==LocalQuestKind.Seeking&&grade is "epic" or "side" or "mission" or "achievement" or "daily mission";
         if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!collectionDifficulty&&row[1]!=-1))
             throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
@@ -234,6 +237,8 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             throw new InvalidDataException("Conflicting or malformed quest parent declarations");
         int job=jobs.Length==0?-1:jobs[0],grow=Scalar("grow type",-1),awakening=Scalar("grow number",-1),parent=parents.Length==0?0:parents[0][0];
         if(grow is <-1 or >5 || awakening is <-1 or >5 || parent is <0 or >=30000)throw new InvalidDataException("Quest branch or parent is invalid");
+        if(dailyCollection&&(parent!=0||!children.IsEmpty||Tag("reward type")!="item"))
+            throw new InvalidDataException("Daily collection requires a standalone item-reward owner");
         var targets=StoryContinuationTargets(id,text);var nonTargets=Targets(text,"non target character");
         string reward=Tag("reward type"),rewardText=LocalGameplayResourceText.Section(text,"reward int data");var rewards=ImmutableArray<LocalQuestItemRequirement>.Empty;
         var rewardRows=ImmutableArray<LocalQuestRewardRow>.Empty;LocalQuestAwakening? award=null;
