@@ -264,9 +264,9 @@ public static class LocalQuestsRules
         // Mainline collection progress is the authoritative inventory, not a
         // synthetic kill counter. Every hand-in material must have a frozen
         // drop source in this dungeon; NPC hand-ins retain their town contract.
-        if(q.Kind==LocalQuestKind.Seeking&&q.Grade=="epic"&&q.Parent==0&&q.AwakeningAward is null
+        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side")&&q.AwakeningAward is null
             &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
-            &&(q.DestinationDungeons.IsEmpty||q.DestinationDungeons.Contains(checked((int)collection.Id)))
+            &&LocalQuestDrops.BelongsToDungeon(q,collection.Id,collection.Difficulty)
             &&q.Materials.All(material=>q.DropRules.Any(row=>row.Template==material.Template
                 &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)

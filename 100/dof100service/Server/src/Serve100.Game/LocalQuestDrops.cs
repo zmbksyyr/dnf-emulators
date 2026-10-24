@@ -20,8 +20,14 @@ public static class LocalQuestDrops
         difficulty is >=0 and <=4 && row.Code==code&&row.EnemyKind==kind&&(row.Dungeon==-1||row.Dungeon==dungeon)
         &&(row.Difficulty is -1 or 0)&&(row.Difficulty==-1||row.Difficulty==difficulty);
     public static bool Qualifies(LocalCharacter character,LocalQuestDefinition quest,ILocalQuestCatalog quests)=>
-        quest.UnsupportedReason is null&&quest.Kind==LocalQuestKind.Seeking&&quest.Grade=="epic"&&!quest.DropRules.IsDefaultOrEmpty
+        quest.UnsupportedReason is null&&quest.Kind==LocalQuestKind.Seeking&&(quest.Grade is "epic" or "side")&&!quest.DropRules.IsDefaultOrEmpty
         &&LocalQuestsRules.IsCurrentDungeonCandidate(character,quest,quests);
+    public static bool BelongsToDungeon(LocalQuestDefinition quest,uint dungeon,int difficulty)
+        =>quest.DestinationDungeons.IsEmpty
+            ?quest.DropRules.Any(row=>row.Dungeon==dungeon&&(row.Difficulty==-1||row.Difficulty==difficulty))
+            :quest.DestinationDungeons.Contains(checked((int)dungeon))
+                &&quest.DropRules.All(row=>row.Dungeon==-1||row.Dungeon==dungeon)
+                &&quest.DropRules.All(row=>row.Difficulty==-1||row.Difficulty==difficulty);
     public static bool HasSource(LocalCharacter character,ILocalQuestCatalog quests,uint dungeon,uint code,byte kind,int difficulty)=>
         character.Gameplay.Quests.Active.Keys.Select(quests.Get).Any(q=>q is not null&&Qualifies(character,q,quests)
             &&q.DropRules.Any(row=>Matches(row,dungeon,code,kind,difficulty)));

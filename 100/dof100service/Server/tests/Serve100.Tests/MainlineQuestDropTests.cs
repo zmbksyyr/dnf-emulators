@@ -15,6 +15,7 @@ internal static class MainlineQuestDropTests
 {
     private const uint Item=10164820,Code=900;
     private static readonly ushort[] Supported=[3229,3233,3284,3291,3293,3297,3453,3459,3481,3489,3524,3545,3594,3597,3632,3635,3661,3668,3669,3710,3735,3747,6925];
+    private static readonly ushort[] SideSupported=[12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,7342];
     private static LocalItemTemplate Template(uint id=Item,uint stack=100)=>new(id,LocalItemKind.Stackable,177,232,ushort.MaxValue,stack,0,1,ushort.MaxValue,new('C',64));
     private static string Text(byte kind=1,byte rate=100,uint count=2,int cap=2)=>LocalGameplayRulesTests.MeetNpc.Replace("normal","epic")
         .Replace("meet npc","seeking").Replace("100\n[/int data]",$"{Item} 2\n[/int data]")
@@ -34,6 +35,7 @@ internal static class MainlineQuestDropTests
         yield return("Mainline quest drops Host projects committed absolute inventory and idempotent replay",Projection);
         yield return("Mainline quest drops full quest bag rejects death atomically and retry retains original trials",()=>FullBag());
         yield return("Mainline dungeon collection claim debits materials atomically and rejects wrong sources missing items and stale runs",DungeonClaim);
+        yield return("PVF ordinary side collection quests retain their monster item sources",SideGrammar);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -123,6 +125,22 @@ internal static class MainlineQuestDropTests
         Check.True(quests.Get(3291)!.DropRules.Select(r=>r.Rate).ToHashSet().SetEquals(new byte[]{70,80,100}));
         Check.True(quests.Get(3481)!.DropRules.Any(r=>r.Count==2));
         Check.True(quests.Get(3747)!.DropRules.Any(r=>r.Rate==50));
+        foreach(ushort id in SideSupported)
+        {
+            var q=quests.Get(id)!;Check.True(q is {UnsupportedReason:null,Kind:LocalQuestKind.Seeking,Grade:"side"},$"ordinary side drop quest{id}");
+            Check.True(!q.DropRules.IsDefaultOrEmpty);
+            foreach(var row in q.DropRules)
+            {
+                var item=items.Get(row.Template)!;
+                Check.True(item is {Kind:LocalItemKind.Stackable,FirstBagSlot:177,LastBagSlot:232,ResourceExpiration:null}&&LocalItemRules.ValidTemplate(item));
+            }
+        }
+    }
+    private static Task SideGrammar()
+    {
+        var text=Text().Replace("`[epic]`","`[side]`",StringComparison.Ordinal);
+        var q=LocalQuestCatalog.Parse(12184,text);Check.Equal(LocalQuestKind.Seeking,q.Kind);Check.Equal("side",q.Grade);
+        Check.Equal(1,q.DropRules.Length);return Task.CompletedTask;
     }
     private static Task Grammar()
     {
