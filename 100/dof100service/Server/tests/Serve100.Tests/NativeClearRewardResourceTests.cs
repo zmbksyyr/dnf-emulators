@@ -47,6 +47,30 @@ internal static class NativeClearRewardResourceTests
         45 9595 0 10093974 10000 3
         [/dungeon type]
         [/dungeon_index specific reward rate]
+        [dungeon index privilege service reward rate]
+        [dungeon type]
+        100000159 0 10313060 10000 3
+        [/dungeon type]
+        [/dungeon index privilege service reward rate]
+        [special dungeon clear reward]
+        [dungeon type]
+        71
+        [mail message]
+        `game_server_msg_580` `game_server_msg_581`
+        [dungeon index]
+        291100320
+        [clear reward]
+        10305821 1000000 2 10305820 100000 1
+        [/clear reward]
+        [special clear reward]
+        10305618 600 1
+        [/special clear reward]
+        [special clear reward item list]
+        20000 1 101030803 100 101000783 100
+        [/special clear reward item list]
+        [/dungeon index]
+        [/dungeon type]
+        [/special dungeon clear reward]
         """;
 
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -75,6 +99,17 @@ internal static class NativeClearRewardResourceTests
         Check.Equal(1,source.Native.DungeonIndexRewardRates.Length);
         Check.Equal((uint)9595,source.Native.DungeonIndexRewardRates[0].DungeonIndex);
         Check.Equal((uint)10093974,source.Native.DungeonIndexRewardRates[0].Items[0].Item);
+        Check.Equal(1,source.Native.PrivilegeServiceRewardRates.Length);
+        Check.Equal((uint)100000159,source.Native.PrivilegeServiceRewardRates[0].DungeonIndex);
+        Check.Equal((uint)10313060,source.Native.PrivilegeServiceRewardRates[0].Item.Item);
+        Check.Equal(1,source.Native.SpecialDungeonClearRewards.Length);
+        var special=source.Native.SpecialDungeonClearRewards[0];
+        Check.Equal((uint)71,special.DungeonType);
+        Check.Equal("game_server_msg_581",special.MailMessages[1]);
+        Check.Equal((uint)291100320,special.Entries[0].DungeonIndex);
+        Check.Equal((uint)10305821,special.Entries[0].ClearRewards[0].Item);
+        Check.Equal((uint)20000,special.Entries[0].ItemList.Maximum);
+        Check.Equal((uint)101000783,special.Entries[0].ItemList.Items[1].Item);
         return Task.CompletedTask;
     }
     private static Task Reject()
@@ -92,6 +127,9 @@ internal static class NativeClearRewardResourceTests
         Check.Equal(8,source.Native.RarityThresholds.Length);Check.True(source.Native.PartyBonuses.Length>=1);
         Check.True(source.Native.SpecificGoldcardGroups.Length>=2);
         Check.True(source.Native.DungeonIndexRewardRates.Length>0);
+        Check.True(source.Native.PrivilegeServiceRewardRates.Length>0);
+        Check.True(source.Native.SpecialDungeonClearRewards.Length>0);
+        Check.True(source.Native.SpecialDungeonClearRewards.All(row=>row.Entries.All(entry=>entry.ItemList.Items.Length>0)));
         return Task.CompletedTask;
     }
 }

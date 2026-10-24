@@ -33,12 +33,30 @@ public sealed class LocalDungeonClearRewardSource
         ImmutableArray<RewardItem> Items);
     public sealed record DungeonIndexRewardRate(uint DungeonType,uint DungeonIndex,uint Variant,
         ImmutableArray<RewardItem> Items);
+    // These two sections are native resource records, not server-side grant
+    // instructions.  Keep their owner/index shape intact so a future native
+    // trigger can select them without treating legacy mail rewards as current
+    // farming rewards.
+    public sealed record PrivilegeServiceRewardRate(uint DungeonIndex,uint Variant,
+        RewardItem Item);
+    public sealed record SpecialClearRewardItemList(uint Maximum,uint DrawCount,
+        ImmutableArray<(uint Item,uint Weight)> Items);
+    public sealed record SpecialDungeonClearEntry(uint DungeonIndex,
+        ImmutableArray<RewardItem> ClearRewards,ImmutableArray<RewardItem> SpecialRewards,
+        SpecialClearRewardItemList ItemList);
+    public sealed record SpecialDungeonClearReward(uint DungeonType,
+        ImmutableArray<string> MailMessages,ImmutableArray<SpecialDungeonClearEntry> Entries)
+    {
+        public ImmutableArray<uint> DungeonIndexes=>Entries.Select(entry=>entry.DungeonIndex).ToImmutableArray();
+    }
     public sealed record Snapshot(string Hash,ImmutableArray<ProbabilityProfile> Profiles,
         ImmutableArray<uint> DropKindProbabilities,ImmutableArray<uint> DropItemTypeProbabilities,
         ImmutableArray<decimal> DifficultyDropBonuses,ImmutableArray<uint> RarityThresholds,
         ImmutableArray<PartyBonus> PartyBonuses,ImmutableArray<decimal> GoldDropBonuses,
         ImmutableArray<MapCountRate> MapCountRates,ImmutableArray<SpecificGoldcardGroup> SpecificGoldcardGroups,
-        ImmutableArray<DungeonIndexRewardRate> DungeonIndexRewardRates);
+        ImmutableArray<DungeonIndexRewardRate> DungeonIndexRewardRates,
+        ImmutableArray<PrivilegeServiceRewardRate> PrivilegeServiceRewardRates,
+        ImmutableArray<SpecialDungeonClearReward> SpecialDungeonClearRewards);
 
     private readonly Snapshot _snapshot;
     private LocalDungeonClearRewardSource(Snapshot snapshot)=>_snapshot=snapshot;
@@ -78,9 +96,11 @@ public sealed class LocalDungeonClearRewardSource
         }
         var specific=ParseSpecificGoldcardGroups(OptionalSection(text,"specific goldcard group"));
         var indexed=ParseDungeonIndexRewardRates(OptionalSection(text,"dungeon_index specific reward rate"));
+        var privilege=ParsePrivilegeServiceRewardRates(OptionalSection(text,"dungeon index privilege service reward rate"));
+        var special=ParseSpecialDungeonClearRewards(OptionalSection(text,"special dungeon clear reward"));
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed));
+        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed,privilege,special));
     }
 
     private static ImmutableArray<ProbabilityProfile> ParseProfiles(string body,int rangeCount)
@@ -167,6 +187,94 @@ public sealed class LocalDungeonClearRewardSource
             }
         }
         return result.ToImmutable();
+    }
+
+    private static ImmutableArray<PrivilegeServiceRewardRate> ParsePrivilegeServiceRewardRates(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<PrivilegeServiceRewardRate>();
+        var seen=new HashSet<(uint DungeonIndex,uint Variant)>();
+        foreach(string block in LocalGameplayResourceText.Blocks(body,"dungeon type"))
+        {
+            var values=LocalGameplayResourceText.Integers(block).ToArray();
+            if(values.Length!=5||values[0]<=0||values[1]<0||values[2]<=0||values[3]<=0||values[4]<=0)
+                throw new InvalidDataException("PVF clear-reward privilege-service row is malformed");
+            var key=(checked((uint)values[0]),checked((uint)values[1]));
+            if(!seen.Add(key))throw new InvalidDataException("PVF clear-reward privilege-service row is repeated");
+            result.Add(new(key.Item1,key.Item2,new(checked((uint)values[2]),checked((uint)values[3]),checked((uint)values[4]))));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<SpecialDungeonClearReward> ParseSpecialDungeonClearRewards(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<SpecialDungeonClearReward>();
+        var seen=new HashSet<uint>();
+        foreach(string block in LocalGameplayResourceText.Blocks(body,"dungeon type"))
+        {
+            var typeValues=LocalGameplayResourceText.Integers(block.Split('[',2)[0]);
+            if(typeValues.Length!=1||typeValues[0]<=0)
+                throw new InvalidDataException("PVF clear-reward special dungeon type is malformed");
+            uint dungeonType=checked((uint)typeValues[0]);
+            if(!seen.Add(dungeonType))throw new InvalidDataException("PVF clear-reward special dungeon type is repeated");
+            string mail=LocalGameplayResourceText.Section(block,"mail message");
+            var mailTokens=Regex.Matches(mail,@"`(?<value>[^`]*)`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))
+                .Select(match=>match.Groups["value"].Value).ToImmutableArray();
+            if(mailTokens.Length==0||mailTokens.Any(value=>value.Length==0))
+                throw new InvalidDataException("PVF clear-reward special mail message is malformed");
+            var entries=ImmutableArray.CreateBuilder<SpecialDungeonClearEntry>();
+            var seenIndexes=new HashSet<uint>();
+            foreach(string indexBlock in LocalGameplayResourceText.Blocks(block,"dungeon index"))
+            {
+                var indexes=Unsigned(Tokens(indexBlock.Split('[',2)[0]),"dungeon index",1);
+                uint dungeonIndex=indexes[0];
+                if(!seenIndexes.Add(dungeonIndex))throw new InvalidDataException("PVF clear-reward dungeon index is repeated");
+                var clear=RewardItems(SectionTokens(indexBlock,"clear reward"),"clear reward");
+                var special=RewardItems(SectionTokens(indexBlock,"special clear reward"),"special clear reward");
+                var list=SpecialItemList(SectionTokens(indexBlock,"special clear reward item list"));
+                entries.Add(new(dungeonIndex,clear,special,list));
+            }
+            if(entries.Count==0)throw new InvalidDataException("PVF clear-reward special dungeon has no index");
+            result.Add(new(dungeonType,mailTokens,entries.ToImmutable()));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<RewardItem> RewardItems(string[] values,string tag)
+    {
+        if(values.Length==0||values.Length%3!=0)
+            throw new InvalidDataException("PVF clear-reward "+tag+" row is incomplete");
+        var result=ImmutableArray.CreateBuilder<RewardItem>(values.Length/3);
+        for(int at=0;at<values.Length;at+=3)
+        {
+            if(!uint.TryParse(values[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint item)
+                ||!uint.TryParse(values[at+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint weight)
+                ||!uint.TryParse(values[at+2],NumberStyles.None,CultureInfo.InvariantCulture,out uint quantity)
+                ||item==0||weight==0||quantity==0)
+                throw new InvalidDataException("PVF clear-reward "+tag+" item is invalid");
+            result.Add(new(item,weight,quantity));
+        }
+        return result.ToImmutable();
+    }
+
+    private static SpecialClearRewardItemList SpecialItemList(string[] values)
+    {
+        if(values.Length<4||(values.Length-2)%2!=0
+            ||!uint.TryParse(values[0],NumberStyles.None,CultureInfo.InvariantCulture,out uint maximum)
+            ||!uint.TryParse(values[1],NumberStyles.None,CultureInfo.InvariantCulture,out uint drawCount)
+            ||maximum==0||drawCount==0)
+            throw new InvalidDataException("PVF clear-reward special item list is incomplete");
+        var items=ImmutableArray.CreateBuilder<(uint Item,uint Weight)>((values.Length-2)/2);
+        for(int at=2;at<values.Length;at+=2)
+        {
+            if(!uint.TryParse(values[at],NumberStyles.None,CultureInfo.InvariantCulture,out uint item)
+                ||!uint.TryParse(values[at+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint weight)
+                ||item==0||weight==0)
+                throw new InvalidDataException("PVF clear-reward special item list entry is invalid");
+            items.Add((item,weight));
+        }
+        return new(maximum,drawCount,items.ToImmutable());
     }
 
     private static string Section(string text,string tag)=>LocalGameplayResourceText.Section(text,tag);
