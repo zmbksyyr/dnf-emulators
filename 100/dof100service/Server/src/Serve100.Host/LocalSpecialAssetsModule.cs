@@ -39,14 +39,15 @@ public static class LocalSpecialAssetsModule
             AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[],
             AvatarLifetimeSeconds=AvatarLifetime(row,now)};
     }
-    public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
+    public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false,ILocalPetNameCatalog? names=null)
     {
         var p=row.Pet??throw new InvalidDataException("Creature lacks its complete typed detail");
         int remaining=row.Attributes.ExpiresAt is {} expiry
             ?checked((int)Math.Clamp(expiry-DateTimeOffset.UtcNow.ToUnixTimeSeconds(),0,int.MaxValue)):-1;
         // TownDisplay in the legacy snapshot has no request owner and defaults false for every account.
         // Project the equipped, unexpired creature; never turn that dormant field into a universal hide switch.
-        return new(row.Template.TemplateId,p.NativeSerial,p.Name,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,
+        string nickname=names?.DefaultName(row.Template.TemplateId,row.Template.ResourceHash) is {} defaultName && p.Name==defaultName?"":p.Name;
+        return new(row.Template.TemplateId,p.NativeSerial,nickname,p.Level,p.Exp,p.Satiety,p.ModeFlag,p.Evolution,p.EvolutionProgress,p.TailFlag,
             display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
@@ -66,12 +67,12 @@ public static class LocalSpecialAssetsModule
     public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
         c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),
         assets.Items.Where(r=>r.Location==7&&r.Template.PetConsumable).Select(LocalAssetsModule.ItemView).ToArray());
-    public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c,LocalAssetsSnapshot assets)
+    public static (ushort Opcode,byte[] Body)[] BuildProjection(LocalCharacter c,LocalAssetsSnapshot assets,ILocalPetNameCatalog? names=null)
     {
         var state=c.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);var rows=state.Items;
         return [(13,LocalSpecialAssetsPackets.AvatarBag(rows.Where(r=>r.Location==1).Select(ItemView).ToArray(),state.AvatarExpansion)),
             (13,PetBagPacket(c,assets)),
-            (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay)).ToArray())),
+            (105,LocalSpecialAssetsPackets.Creatures(rows.Where(r=>r.Pet is not null).Select(r=>CreatureView(r,state.TownDisplay,names)).ToArray())),
             (14,LocalSpecialAssetsPackets.ArtifactWorn(rows.Where(r=>r.Location==3 && r.Artifact is not null).Select(ItemView).ToArray())),
             (14,LocalSpecialAssetsPackets.PetWorn(rows.SingleOrDefault(r=>r.Location==3 && r.Slot==26 && r.Pet is not null) is {} pet?ItemView(pet):null,
                 rows.SingleOrDefault(r=>r.Location==3 && r.Slot==33 && r.Pet is not null) is {} skin?ItemView(skin):null,c.Gameplay.PetSkinUnlocked)),
@@ -86,7 +87,7 @@ public static class LocalSpecialAssetsModule
                 || account is not {Phase:LocalEntryPhase.TownLoading,Selected:{} character} || before.OwnerGuid!=account.OwnerGuid || before.Epoch!=account.Epoch || prior.Id!=character.Id)return result;
             var read=await context.Session.SubmitAsync(new LocalSpecialAssetsReadCommand(),token);
             if(read.Outcome is not LocalSpecialAssetsOutcome {Result:LocalSpecialAssetsStatus.Projected,Assets:{} assets})throw new ProtocolException("Special town projection lost its account lease");
-            foreach(var body in BuildProjection(character,assets))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
+            foreach(var body in BuildProjection(character,assets,context.PetNames))await Notice(context,packet.Sequence,body.Opcode,body.Body,token);
             await LocalCommerceModule.ProjectMailboxAsync(context,packet.Sequence,account,token,reset:true);
             return result;
         }
@@ -107,7 +108,7 @@ public static class LocalSpecialAssetsModule
             {await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,19,packet.Sequence,LocalAssetsPackets.MoveRejected(dto.SourceList,dto.DestinationList)),token);return new("LocalSpecialAssets"+result.Result,result.Reason);}
             if(result.Result is not (LocalSpecialAssetsStatus.Moved or LocalSpecialAssetsStatus.Replayed) || result.Move is not {} move || result.Assets is not {} assets)
                 throw new ProtocolException("Special move omitted its committed complete projection");
-            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets);
+            var c=result.Account.Selected!;var view=LocalEntryModule.View(c);var special=BuildProjection(c,assets,context.PetNames);
             var notices=new List<(ushort Opcode,byte[] Body)>{(13,LocalAssetsModule.BagPacket(assets)),(2,LocalActorProjection.Mode1(context,view,true))};
             if(move.SourceList==7 || move.DestinationList==7 || move.SourceList==3 && move.SourceSlot is 26 or 33)
             {notices.Add(special[1]);notices.Add(special[3]);notices.Add(special[4]);notices.Add(special[2]);notices.Add((2,LocalActorProjection.Mode0(context,view)));}
