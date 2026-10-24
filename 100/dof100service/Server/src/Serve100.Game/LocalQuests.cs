@@ -13,6 +13,7 @@ public sealed record LocalQuestDungeonEvent(string Key,int Dungeon,LocalQuestDun
 public sealed record LocalQuestTarget(int Job,int Grow,int Awakening)
 {public bool Matches(LocalCharacter c)=> (Job<0||Job==c.Job)&&(Grow<0||Grow==(c.Gameplay.Progression.GrowType&15))&&(Awakening<0||Awakening==(c.Gameplay.Progression.GrowType>>4));}
 public sealed record LocalQuestItemRequirement(uint Template,uint Count);
+public sealed record LocalQuestDungeonRequirement(int Dungeon,int MinimumDifficulty);
 public sealed record LocalQuestRewardRow(LocalQuestItemRequirement Item,int Job=-1,int Grow=-1);
 public sealed record LocalQuestAwakening(int Job,int Grow,byte Stage=1);
 public sealed record LocalQuestNpcRangeTarget(uint NpcId,ushort Town,ushort Area,ushort X,ushort Y,string ResourceHash)
@@ -39,6 +40,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public ImmutableArray<ushort> CascadeClear {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
+    public ImmutableArray<LocalQuestDungeonRequirement> DestinationRequirements {get;init;}=[];
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
     public LocalQuestTownCinematicTarget? TownCinematicTarget {get;init;}
     public LocalQuestDungeonCinematicTarget? DungeonCinematicTarget {get;init;}
@@ -265,12 +267,12 @@ public static class LocalQuestsRules
         // Mainline collection progress is the authoritative inventory, not a
         // synthetic kill counter. Every hand-in material must have a frozen
         // drop source in this dungeon; NPC hand-ins retain their town contract.
-        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side" or "mission")&&q.AwakeningAward is null
+        if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side" or "mission" or "achievement")&&q.AwakeningAward is null
             &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
             &&LocalQuestDrops.BelongsToDungeon(q,collection.Id,collection.Difficulty)
             &&q.Materials.All(material=>q.AcceptItems.Any(item=>item.Template==material.Template&&item.Count>=material.Count)
                 ||q.DropRules.Any(row=>row.Template==material.Template
-                    &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
+                    &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&LocalQuestDrops.MeetsDifficulty(row.Difficulty,collection.Difficulty))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)

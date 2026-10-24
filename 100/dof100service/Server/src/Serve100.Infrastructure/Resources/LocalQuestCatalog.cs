@@ -201,9 +201,11 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         var dungeonInfo=dungeonBlocks.Length==0?ImmutableArray<int>.Empty:dungeonBlocks[0];
         if(dungeonBlocks.Any(block=>!block.SequenceEqual(dungeonInfo)))
             throw new InvalidDataException("Conflicting quest dungeon info declarations");
-        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1]!=-1))
+        bool collectionDifficulty=kind==LocalQuestKind.Seeking&&grade is "epic" or "side" or "mission" or "achievement";
+        if(dungeonInfo.Length%2!=0||dungeonInfo.Chunk(2).Any(row=>row[0]<=0||row[1] is < -1 or >4||!collectionDifficulty&&row[1]!=-1))
             throw new InvalidDataException("Quest dungeon info requires positive dungeon/ordinary difficulty pairs");
         var destinationDungeons=dungeonInfo.Where((_,index)=>index%2==0).Distinct().ToImmutableArray();
+        var destinationRequirements=dungeonInfo.Chunk(2).Select(row=>new LocalQuestDungeonRequirement(row[0],row[1])).Distinct().ToImmutableArray();
         if(kind==LocalQuestKind.Cinematic&&grade=="sub"&&(!destinationDungeons.SequenceEqual(new[]{163})||cinematicTarget is not null))
             throw new InvalidDataException("Mainline cinematic child differs from its frozen dungeon destination");
         if(cinematicTarget is not null&&!destinationDungeons.IsEmpty)
@@ -271,10 +273,13 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
                 // with one manual consumed in the same quest-claim transaction.
                 tpAward=2;materials=[new(LocalQuestDuelTraining.Manual,1)];
             }
+            else if(reward.Length==0&&grade=="achievement"&&kind==LocalQuestKind.Seeking&&chain==2
+                &&LocalGameplayResourceText.Integers(rewardText).SequenceEqual(new[]{0,0}))
+            { /* Fifteen legacy awakening collections omit the type for an explicit empty item award. */ }
             else if(reward.Length>0||rewardText.Length>0)throw new InvalidDataException("Unknown quest reward type is unsupported");
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
-            {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
+            {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,DestinationRequirements=destinationRequirements,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
                 AcceptItems=ParseAcceptanceItems(text,kind,materials),CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
     }
     private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,

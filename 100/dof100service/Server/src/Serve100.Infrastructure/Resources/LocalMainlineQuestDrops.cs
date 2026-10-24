@@ -21,7 +21,7 @@ internal static class LocalMainlineQuestDrops
         foreach(string tag in new[]{"monster reward item","enemy reward item"})
         {
             var blocks=LocalGameplayResourceText.Blocks(text,tag);if(blocks.Length==0)continue;
-            if(!Supported.Contains(id)||grade is not ("epic" or "side" or "mission")||kind!=LocalQuestKind.Seeking)
+            if(!Supported.Contains(id)&&grade!="achievement"||grade is not ("epic" or "side" or "mission" or "achievement")||kind!=LocalQuestKind.Seeking)
                 throw new InvalidDataException("Quest drop owner is outside the verified mainline collection scope");
             if(blocks.Length!=1||Regex.Matches(text,@"(?im)^\[/"+Regex.Escape(tag)+@"\]\s*$").Count!=1)throw new InvalidDataException("Duplicate quest drop declaration");
             var values=LocalGameplayResourceText.Integers(blocks[0]);int width=tag=="monster reward item"?7:8;
@@ -33,7 +33,7 @@ internal static class LocalMainlineQuestDrops
                 if(raw[0]<=0||enemy is not (1 or 2 or 3)||raw[offset] is 0 or <-1
                     ||raw[offset]==-1&&destinationDungeons.IsEmpty
                     ||raw[offset]>0&&!destinationDungeons.IsEmpty&&!destinationDungeons.Contains(raw[offset])
-                    ||raw[offset+1] is not (-1 or 0)
+                    ||raw[offset+1] is < -1 or >4
                     ||raw[offset+2]<=0||raw[offset+3] is <1 or >100||raw[offset+4] is <0 or >100||raw[offset+5]<-1
                     ||!materials.Any(m=>m.Template==raw[offset+2]))
                     throw new InvalidDataException("Quest drop row has an unsupported source, probability, cap or collection item");
