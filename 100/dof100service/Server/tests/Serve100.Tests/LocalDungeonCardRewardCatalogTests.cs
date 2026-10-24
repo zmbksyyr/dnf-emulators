@@ -13,6 +13,25 @@ internal static class LocalDungeonCardRewardCatalogTests
         [dungeon difficulty gold drop bonusrate]
         1.02 1.3 1.4 1.6 2
         """;
+    private const string NativeClear="""
+        [drop prob count]
+        1
+        [drop prob]
+        `default` 1 200 10000 0
+        [/drop prob]
+        [drop kind prob]
+        10000 0
+        [drop item type prob]
+        0 9500 0 500
+        [dungeon difficulty gold drop bonusrate]
+        1.02 1.3 1.4 1.6 2
+        [basis of rarity dicision]
+        800000 999900 999900 1000000 1000001 1000002 1000003 1000004
+        [item drop ref table]
+        1 7 3
+        [reward item rate per map max count]
+        1 10000
+        """;
     private const string CommonHash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     private const string ClearHash="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
     // Independent precomputed SHA256 vectors bind the complete resource identities,
@@ -27,6 +46,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold independent gold rounding and SHA variance vectors remain stable on retry",StablePlan);
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
+        yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
     }
     private static LocalDungeonCardRewardCatalog Catalog(string common=Common,string clear=Clear)
         =>LocalDungeonCardRewardCatalog.Parse(common,clear,CommonHash,ClearHash);
@@ -91,6 +111,17 @@ internal static class LocalDungeonCardRewardCatalogTests
         foreach(string bad in new[]{"",CommonHash[..63],new string('G',64)})
             Check.Throws<InvalidDataException>(()=>LocalDungeonCardRewardCatalog.Parse(Common,Clear,bad,ClearHash));
         Check.Equal((uint)35,catalog.Plan(Run(1),10).Gold);
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeSelectors()
+    {
+        var catalog=LocalDungeonCardRewardCatalog.ParseNative(Common,NativeClear,CommonHash,ClearHash);
+        Check.True(catalog.DropKindProbabilities.SequenceEqual(new uint[]{10000,0}));
+        Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
+        var changed=LocalDungeonCardRewardCatalog.ParseNative(Common,
+            NativeClear.Replace("0 9500 0 500","0 9000 0 1000",StringComparison.Ordinal),CommonHash,ClearHash);
+        Check.True(catalog.Hash!=changed.Hash);
         return Task.CompletedTask;
     }
 

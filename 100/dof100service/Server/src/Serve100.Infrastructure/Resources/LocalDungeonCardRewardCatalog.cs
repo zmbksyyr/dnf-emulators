@@ -26,6 +26,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private sealed record Window(byte Down,byte Up);
     private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
     {
+        // Keep these native selectors in the immutable identity even though
+        // their runtime consumer is not yet proven.
+        public ImmutableArray<uint> DropKindProbabilities {get;init;}=[];
+        public ImmutableArray<uint> DropItemTypeProbabilities {get;init;}=[];
         public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
         public string GuideHash {get;init;}="";
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
@@ -41,6 +45,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private LocalDungeonCardRewardCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Dungeon card rewards must be prepared before listening");
     public string Hash=>Current.Hash;
+    public ImmutableArray<uint> DropKindProbabilities=>Current.DropKindProbabilities;
+    public ImmutableArray<uint> DropItemTypeProbabilities=>Current.DropItemTypeProbabilities;
 
     public int Prepare()
     {
@@ -62,6 +68,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     // Hash arguments identify the original resource bytes, not a hash of decoded text.
     public static LocalDungeonCardRewardCatalog Parse(string common,string clear,string commonHash,string clearHash)
         =>new(Create(common,clear,commonHash,clearHash,[],false));
+
+    internal static LocalDungeonCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash)
+        =>new(Create(common,clear,commonHash,clearHash,[],true));
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
         ImmutableArray<LocalDungeonDropCandidate> equipment,bool native)
@@ -96,6 +105,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         for(int index=0;index<multipliers.Length;index++)
             identity.Append("D|").Append(index.ToString(CultureInfo.InvariantCulture)).Append('|')
                 .Append(multipliers[index].ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
+        var kind=native&&clear.Contains("[drop kind prob]",StringComparison.Ordinal)
+            ?ParseUnsigned(clear,"drop kind prob",2):[];
+        var itemType=native&&clear.Contains("[drop item type prob]",StringComparison.Ordinal)
+            ?ParseUnsigned(clear,"drop item type prob",4):[];
+        foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
         var rarity=native&&clear.Contains("[basis of rarity dicision]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"basis of rarity dicision",8):[];
@@ -113,7 +128,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
-        return new(levels.ToImmutable(),multipliers[0],hash){DifficultyRates=multipliers.ToImmutableArray(),
+        return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
+            DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),
             GuideHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalGuideGold/v1\nresource-enabled-difficulty;"+Rules+"\n"+hash))),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,Equipment=equipment};
     }
