@@ -6,7 +6,7 @@ public static class LocalAuraSkinPackets
     public static (ushort Source,ushort Target) Read(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);ushort source=r.U16(),target=r.U16();r.End();
-        if(source is not (>=3 and <=8 or >=65 and <=344)||target is not (11 or 33))
+        if((source is not (>=3 and <=8 or >=65 and <=344)&&!(source==ushort.MaxValue&&target==33))||target is not (11 or 33))
             throw new ProtocolException("Skin-slot request exceeds native inventory bounds");
         return(source,target);
     }

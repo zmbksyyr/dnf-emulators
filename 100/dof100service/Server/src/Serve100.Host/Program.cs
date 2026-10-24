@@ -318,7 +318,7 @@ public static class Program
         routes=LocalQualityBoxModule.Routes(routes);
         routes=LocalAvatarAbilityChangeModule.Routes(routes);
         routes=LocalEquipmentDurabilityModule.Routes(routes);
-        routes=routes.Concat(LocalAuraSkinModule.Routes(services.GetRequiredService<LocalAuraSkinCatalog>().Prepare));
+        routes=routes.Concat(LocalAuraSkinModule.Routes(services.GetRequiredService<LocalAuraSkinCatalog>().Prepare,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet));
         routes=LocalAvatarConversionModule.Routes(routes,services.GetRequiredService<LocalAvatarConversionCatalog>().Prepare);
         routes=routes.Concat(LocalAvatarCompoundModule.Routes(services.GetRequiredService<LocalAvatarCompoundCatalog>().Prepare,services.GetRequiredService<LocalAvatarCompoundCatalog>().PrepareMemory));
         routes=routes.Concat(LocalAbsoluteAvatarModule.Routes(services.GetRequiredService<LocalAbsoluteAvatarCatalog>().Prepare));
@@ -342,6 +342,7 @@ public static class Program
         routes=LocalAutomaticRepairModule.Routes(routes);
         routes=LocalCharacterServiceModule.Routes(LocalHpMpModule.Routes(routes.Concat(LocalSevenBuffModule.Routes())));
         routes=LocalCrystalContractModule.Routes(routes);
+        routes=LocalAuraSkinModule.PetUseRoutes(routes,services.GetRequiredService<LocalAuraSkinCatalog>().PreparePet);
         return LocalInventoryAcquisitionModule.Routes(LocalPetCareModule.Routes(LocalCommerceModule.WithCatalog(LocalFateBoxModule.Routes(LocalFateModule.Routes(routes,services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<LocalCommerceCatalog>().BattlePassSchedule),
             services.GetRequiredService<ILocalFateCatalog>(),services.GetRequiredService<ILocalFateRewardBoxCatalog>()),services.GetRequiredService<ILocalCommerceCatalog>()),services.GetRequiredService<LocalCommerceCatalog>().PetCare));
     }

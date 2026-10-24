@@ -4,8 +4,13 @@ namespace Serve100.Game;
 public sealed partial record LocalGameplayProfile
 {
     public bool AuraSkinUnlocked {get;init;}
+    public bool PetSkinUnlocked {get;init;}
 }
-public interface ILocalAuraSkinCatalog {LocalItemTemplate? Source {get;}}
+public interface ILocalAuraSkinCatalog
+{
+    LocalItemTemplate? Source {get;}
+    LocalItemTemplate? PetSource(uint id)=>null;
+}
 public sealed record LocalAuraSkinCommand(ushort Sequence,ushort Source,ushort Target):SessionCommand;
 public sealed record LocalAuraSkinPlan(LocalAuraSkinCommand Request,long UsedAt,LocalCharacter Character,LocalAssetsSnapshot Assets,ILocalAuraSkinCatalog Catalog);
 public enum LocalAuraSkinStatus {Used,Rejected,LeaseLost,PersistenceFailure}
@@ -17,23 +22,26 @@ public sealed record LocalAuraSkinOutcome(LocalAuraSkinStatus Result,LocalAccoun
 public static class LocalAuraSkinRules
 {
     public const uint Ticket=490700411;
+    public static bool IsPetTicket(uint id)=>id is 490020769 or 490022060 or 490703887;
     public static LocalAuraSkinPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalAuraSkinCommand request,ILocalAuraSkinCatalog catalog,long now)
     {
         LocalAssetsRules.Validate(before,account);
         var character=account.Selected!;
         if(account.Phase!=LocalEntryPhase.TownReady||!character.Gameplay.Initialized||character.Gameplay.Progression.Hp==0||now<=0
-            ||request.Target!=11||character.Gameplay.AuraSkinUnlocked)
-            throw new InvalidDataException("Aura skin requires a living ready town character and a closed slot11");
-        var template=catalog.Source??throw new InvalidDataException("Aura skin ticket resource is unavailable");
+            ||request.Target is not (11 or 33)||(request.Target==11?character.Gameplay.AuraSkinUnlocked:character.Gameplay.PetSkinUnlocked))
+            throw new InvalidDataException("Skin unlock requires a living ready town character and a closed target slot");
         var source=LocalItemRules.All(before).SingleOrDefault(x=>x.Location==0&&x.Slot==request.Source)
-            ??throw new InvalidDataException("Aura skin ticket is absent");
-        if(template.TemplateId!=Ticket||template.Kind!=LocalItemKind.Stackable||template.FirstBagSlot!=121||template.LastBagSlot!=176
+            ??throw new InvalidDataException("Skin unlock ticket is absent");
+        var template=(request.Target==11?catalog.Source:catalog.PetSource(source.Template.TemplateId))
+            ??throw new InvalidDataException("Skin unlock ticket resource is unavailable");
+        if((request.Target==11?template.TemplateId!=Ticket||template.FirstBagSlot!=121||template.LastBagSlot!=176:!IsPetTicket(template.TemplateId))
+            ||template.Kind!=LocalItemKind.Stackable
             ||!LocalItemRules.SameBoxSourceTemplate(source.Template,template)||!LocalItemQuickSlots.OpenInventory(source,before)
             ||source.InstanceId==Guid.Empty||source.Count<1||source.Attributes.Locked||!LocalItemRules.OrdinaryNew(source)||!source.Detail.IsEmpty
             ||source.Attributes.ExpiresAt is {} end&&end<=now||template.ResourceExpiration is {} deadline&&deadline<=now
             ||character.Level<template.MinimumLevel||character.Job>15||(template.UsableJobs&(1<<character.Job))==0)
             throw new InvalidDataException("Aura skin ticket identity, resource or qualification changed");
-        var changed=character with {Gameplay=character.Gameplay with {AuraSkinUnlocked=true}};
+        var changed=character with {Gameplay=request.Target==11?character.Gameplay with {AuraSkinUnlocked=true}:character.Gameplay with {PetSkinUnlocked=true}};
         var next=LocalAssetMutations.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:changed);
         return new(request,now,changed,next,catalog);
     }

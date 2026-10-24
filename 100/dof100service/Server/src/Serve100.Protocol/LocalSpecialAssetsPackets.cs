@@ -75,16 +75,20 @@ public static class LocalSpecialAssetsPackets
     }
     // NOTI14 034185BF requires the existing object created by Mode1/3 before refreshing slot26.
     // NOTI105 updates serial details but cannot populate the worn inventory endpoint.
-    public static byte[] PetWorn(LocalSpecialItemView? pet)
+    public static byte[] PetWorn(LocalSpecialItemView? pet,LocalSpecialItemView? skin=null,bool includeSkin=false)
     {
         if(pet is not null && (pet.Slot!=26 || pet.Pet is null || pet.Avatar is not null))
             throw new ProtocolException("Worn creature must own slot26 and its serial detail");
-        return new PacketWriter(122).U8(3).U16(1).Raw(pet is null?Empty(26):Core(pet)).Bytes();
+        if(skin is not null && (skin.Slot!=33 || skin.Pet is null || skin.Avatar is not null))
+            throw new ProtocolException("Pet skin must own slot33 and its serial detail");
+        includeSkin|=skin is not null;
+        var writer=new PacketWriter(241).U8(3).U16(includeSkin?(ushort)2:(ushort)1).Raw(pet is null?Empty(26):Core(pet));
+        if(includeSkin)writer.Raw(skin is null?Empty(33):Core(skin));return writer.Bytes();
     }
     // Pinned100 33F6E90 consumes the independent serial and all pet fields. The serial is not a Guid hash or quality seed.
     public static byte[] Creatures(IReadOnlyList<LocalCreatureView> pets)
     {
-        if(pets.Count>161 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
+        if(pets.Count>162 || pets.Any(p=>p.NativeSerial==0 || p.Level is <1 or >100 || p.Satiety>100 || p.ModeFlag>1 || p.TailFlag>1)
             || pets.Select(p=>p.NativeSerial).Distinct().Count()!=pets.Count)throw new ProtocolException("Creature serial/detail fields are invalid");
         var w=new PacketWriter(10000).U8((byte)pets.Count);foreach(var p in pets.OrderBy(p=>p.NativeSerial))
         {

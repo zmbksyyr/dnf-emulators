@@ -7,8 +7,8 @@ public static class LocalSpecialMoveRules
     public static bool IsSpecialRoute(LocalAssetMove move)=>move.SourceList==1 || move.DestinationList==1
         || move.SourceList==7 && move.SourceSlot<LocalItemRules.FirstPetConsumableSlot
         || move.DestinationList==7 && move.DestinationSlot<LocalItemRules.FirstPetConsumableSlot
-        || move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29
-        || move.DestinationList is 3 or 17 && move.DestinationSlot is <=11 or >=26 and <=29;
+        || move.SourceList is 3 or 17 && move.SourceSlot is <=11 or >=26 and <=29 or 33
+        || move.DestinationList is 3 or 17 && move.DestinationSlot is <=11 or >=26 and <=29 or 33;
     public static (LocalGameplayProfile Next,LocalAssetMoveResult Result) Plan(LocalAccountSnapshot account,LocalGameplayProfile profile,LocalAssetMove request,bool allowPremium=true)
     {
         LocalSpecialAssetsRules.Validate(profile.SpecialAssets);
@@ -16,7 +16,7 @@ public static class LocalSpecialMoveRules
             throw new InvalidDataException("Unsupported special move count, actor or state");
         LocalSpecialItemKind kind;
         if(request.SourceList==1 || request.DestinationList==1)kind=LocalSpecialItemKind.Avatar;
-        else if(request.SourceList==3 && request.SourceSlot==26 || request.DestinationList==3 && request.DestinationSlot==26
+        else if(request.SourceList==3 && request.SourceSlot is 26 or 33 || request.DestinationList==3 && request.DestinationSlot is 26 or 33
             || request.SourceList==7 && request.DestinationList==7 && request.SourceSlot<=159 && request.DestinationSlot<=159)
             kind=LocalSpecialItemKind.Pet;
         else kind=LocalSpecialItemKind.PetArtifact;
@@ -24,7 +24,9 @@ public static class LocalSpecialMoveRules
         byte destinationList=request.DestinationList==17 && kind==LocalSpecialItemKind.Avatar?(byte)3:request.DestinationList;
         bool bagOnly=sourceList==bag.List && destinationList==bag.List;
         bool sourceWorn=sourceList==3 && destinationList==bag.List,destinationWorn=sourceList==bag.List && destinationList==3;
-        if(!bagOnly && !sourceWorn && !destinationWorn)throw new InvalidDataException("Special ownership route is unsupported");
+        bool petWorn=kind==LocalSpecialItemKind.Pet && sourceList==3 && destinationList==3
+            && request.SourceSlot is 26 or 33 && request.DestinationSlot is 26 or 33 && request.SourceSlot!=request.DestinationSlot;
+        if(!bagOnly && !sourceWorn && !destinationWorn && !petWorn)throw new InvalidDataException("Special ownership route is unsupported");
         ushort sourceSlot=request.SourceSlot,destinationSlot=request.DestinationSlot;
         var rows=profile.SpecialAssets.Items.ToList();
         if(bagOnly)
@@ -32,10 +34,10 @@ public static class LocalSpecialMoveRules
             if(sourceSlot<bag.First || sourceSlot>bag.Last || destinationSlot<bag.First || destinationSlot>bag.Last || sourceSlot==destinationSlot)
                 throw new InvalidDataException("Special bag endpoints are invalid");
         }
-        else
+        else if(!petWorn)
         {
             ushort worn=sourceWorn?sourceSlot:destinationSlot;
-            if(!(kind==LocalSpecialItemKind.Avatar?worn<=11:kind==LocalSpecialItemKind.Pet?worn==26:worn is >=27 and <=29))
+            if(!(kind==LocalSpecialItemKind.Avatar?worn<=11:kind==LocalSpecialItemKind.Pet?worn is 26 or 33:worn is >=27 and <=29))
                 throw new InvalidDataException("Special worn endpoint is invalid");
             ushort bagSlot=sourceWorn?destinationSlot:sourceSlot;
             if(bagSlot==ushort.MaxValue)
@@ -60,7 +62,8 @@ public static class LocalSpecialMoveRules
             if(row.Attributes.Locked || row.Attributes.ExpiresAt is {} expiry && expiry<=now)
                 throw new InvalidDataException("Special source is locked or expired");
             if(list==3&&slot==11&&row.Template.Kind==LocalSpecialItemKind.Avatar&&!profile.AuraSkinUnlocked)throw new InvalidDataException("Aura skin slot is not unlocked");
-            if(list==3 && (row.Template.WornSlot!=slot || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
+            if(list==3&&slot==33&&!profile.PetSkinUnlocked)throw new InvalidDataException("Pet skin slot is not unlocked");
+            if(list==3 && (!(row.Template.WornSlot==slot || row.Template.Kind==LocalSpecialItemKind.Pet && slot==33) || !LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,row.Template.Kind==LocalSpecialItemKind.Avatar,DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0))throw new InvalidDataException("Special instance does not fit the current wearer or endpoint");
         }
         if(source is not null){Check(source,destinationList,destinationSlot);rows[rows.IndexOf(source)]=source with {Location=destinationList,Slot=destinationSlot};}

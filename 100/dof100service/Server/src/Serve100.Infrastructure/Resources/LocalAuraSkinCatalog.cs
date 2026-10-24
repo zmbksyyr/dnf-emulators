@@ -5,13 +5,34 @@ public sealed class LocalAuraSkinCatalog(PvfResourceProvider provider):ILocalAur
 {
     private readonly CommerceResourceTexts _resources=new(provider);
     private LocalItemTemplate? _source;
+    private readonly object _gate=new();
+    private System.Collections.Immutable.ImmutableDictionary<uint,LocalItemTemplate> _pets=System.Collections.Immutable.ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     public LocalItemTemplate? Source=>Volatile.Read(ref _source);
+    public LocalItemTemplate? PetSource(uint id)=>Volatile.Read(ref _pets).GetValueOrDefault(id);
     public void Prepare()
     {
+        lock(_gate)
+        {
         if(Source is not null)return;
         string path=_resources.Resolve("stackable",LocalAuraSkinRules.Ticket);
         var source=Parse(_resources.Text(path),_resources.Hash(path));
         Interlocked.CompareExchange(ref _source,source,null);
+        }
+    }
+    public void PreparePet(uint id)
+    {
+        lock(_gate)
+        {
+        if(_pets.ContainsKey(id))return;
+        if(!LocalAuraSkinRules.IsPetTicket(id))throw new InvalidDataException("Not a supported pet skin unlock ticket");
+            string petPath=_resources.Resolve("stackable",id),text=_resources.Text(petPath);
+            var script=new GiftResourceScript(text);
+            if(script.Section("stackable type")!="`[etc]` 1"||script.Section("action type")!="`[open creature skin slot]`"
+                ||script.Section("use action packet")!="0")
+                throw new InvalidDataException("Pet skin ticket requires its complete native unlock action");
+        var template=LocalPvfGiftItemTemplates.Parse(id,false,text,_resources.Hash(petPath));
+        Volatile.Write(ref _pets,_pets.Add(id,template));
+        }
     }
     public static LocalItemTemplate Parse(string text,string hash)
     {
