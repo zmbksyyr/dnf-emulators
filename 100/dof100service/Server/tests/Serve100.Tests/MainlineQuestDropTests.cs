@@ -47,9 +47,12 @@ internal static partial class MainlineQuestDropTests
         yield return("Daily collection periods preserve unfinished progress and never reopen on a backward clock",DailyPeriods);
         yield return("Daily collection death and claims persist once per day across rollback reopen and next-day acceptance",DailyClaims);
         yield return("Quest rune reward acquisition preserves intact cores and rejects altered use or ownership metadata",DailyRuneRewards);
+        yield return("Collection selectable rewards preserve original wire row indexes and branch qualification",SelectionRows);
+        yield return("Collection selectable reward claims debit once and preserve choice across rollback reopen and replay",SelectionClaims);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("Actual6405 collection sources and fixed selectable talisman rewards prepare intact",ActualSelectionQuest);
         yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
         yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
         yield return("Actual six mining collection quests accept both PVF alternative dungeons without mixing source rows",ActualAlternativeDungeons);
@@ -259,7 +262,7 @@ internal static partial class MainlineQuestDropTests
             using(effect.Prepared!){Check.True(effect.Prepared!.Commit() is null);var result=(LocalDungeonCombatOutcome)effect.Prepared.Success.Outcome!;
                 Account=result.Account;Assets=result.Assets!;Run=result.Run;return result;}
         }
-        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false,bool mission=false,bool awakening=false,bool daily=false)
+        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false,bool mission=false,bool awakening=false,bool daily=false,bool selection=false)
         {
             var f=new Fixture{Repeated=repeated,File=Path.Combine(Program.Work,"MAINLINE-DROP-"+Guid.NewGuid().ToString("N")+".db")};
             f.Store=new(f.File);await f.Store.InitializeLocalEntryAsync(default);
@@ -270,12 +273,13 @@ internal static partial class MainlineQuestDropTests
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=f.Account.Characters.Single()},false,default)){w.Commit();f.Account=w.Proposed;}
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady},false,default)){w.Commit();f.Account=w.Proposed;}
             string text=Text(kind,rate,cap:cap);
+            if(selection)text=SelectionText();
             if(mission)text=text.Replace("`[epic]`","`[mission]`",StringComparison.Ordinal);
             if(daily)text=text.Replace("`[epic]`","`[daily mission]`",StringComparison.Ordinal)+"[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
             if(awakening)text=text.Replace("`[epic]`","`[achievement]`",StringComparison.Ordinal)
                 .Replace("900 14 -1","900 14 2",StringComparison.Ordinal)+"[dungeon info]\n14 2\n[/dungeon info]\n";
             if(alternativeDungeon)text=text.Replace("[/monster reward item]",$"901 15 -1 {Item} 2 100 2\n[/monster reward item]\n[dungeon info]\n14 -1 15 -1\n[/dungeon info]",StringComparison.Ordinal);
-            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(daily?(ushort)4099:awakening?(ushort)158:mission?(ushort)7921:repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(selection?(ushort)6405:daily?(ushort)4099:awakening?(ushort)158:mission?(ushort)7921:repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
             var hunt=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt enemy").Replace("100\n[/int data]","14 -1 900 3 1\n[/int data]"));
             f.Quests=new(repeated?[f.Quest,hunt]:[f.Quest]){Award=0};var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,f.Quest,f.Quests);
             if(repeated)accepted=LocalQuestsRules.Accept(accepted,f.Assets,hunt,f.Quests);

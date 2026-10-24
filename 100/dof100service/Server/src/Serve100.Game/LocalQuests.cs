@@ -39,6 +39,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public ImmutableArray<LocalSkillQuestEffect> SkillEffects {get;init;}=[];
     public ImmutableArray<ushort> CascadeClear {get;init;}=[];
     public ImmutableArray<LocalQuestRewardRow> RewardRows {get;init;}=[];
+    public ImmutableArray<LocalQuestRewardRow> SelectionRewardRows {get;init;}=[];
     public ImmutableArray<int> DestinationDungeons {get;init;}=[];
     public ImmutableArray<LocalQuestDungeonRequirement> DestinationRequirements {get;init;}=[];
     public LocalQuestNpcRangeTarget? NpcRangeTarget {get;init;}
@@ -693,11 +694,30 @@ public static class LocalQuestsRules
         }
         return c;
     }
-    public static ImmutableArray<LocalQuestItemRequirement> Rewards(LocalCharacter c,LocalQuestDefinition q)
+    public static ImmutableArray<LocalQuestItemRequirement> Rewards(LocalCharacter c,LocalQuestDefinition q,ushort selection=ushort.MaxValue)
     {
         byte packed=c.Gameplay.Progression.GrowType;int grow=packed&15;
         if(c.Job>15||packed>0x3f||grow>5)throw new InvalidDataException("Quest reward character branch is invalid");
-        return q.RewardRows.IsEmpty?q.Rewards:q.RewardRows.Where(r=>r.Job==-1||r.Job==c.Job&&(r.Grow==-1||r.Grow==grow)).Select(r=>r.Item).ToImmutableArray();
+        bool Matches(LocalQuestRewardRow r)=>r.Job==-1||r.Job==c.Job&&(r.Grow==-1||r.Grow==grow);
+        var rewards=q.RewardRows.IsEmpty?q.Rewards:q.RewardRows.Where(Matches).Select(r=>r.Item).ToImmutableArray();
+        if(q.SelectionRewardRows.IsEmpty)
+        {
+            if(selection!=ushort.MaxValue)throw new InvalidDataException("Quest has no selectable reward");
+            return rewards;
+        }
+        if(q.Id!=6405||q.Kind!=LocalQuestKind.Seeking||q.Grade!="side"||q.Parent!=0||!q.Children.IsEmpty
+            ||q.AdvancementChain!=0||q.AwakeningAward is not null||!q.CascadeClear.IsEmpty)
+            throw new InvalidDataException("Selectable quest reward has no supported owner");
+        if(selection==ushort.MaxValue)
+        {
+            if(q.SelectionRewardRows.Any(Matches))throw new InvalidDataException("Quest requires a reward selection");
+            return rewards;
+        }
+        // Native C34 carries the original resource-row index. Do not compact
+        // the list by job/grow before interpreting the index sent by the UI.
+        if(selection>=q.SelectionRewardRows.Length||!Matches(q.SelectionRewardRows[selection]))
+            throw new InvalidDataException("Selected quest reward does not match this character");
+        return rewards.Add(q.SelectionRewardRows[selection].Item);
     }
     public static ImmutableArray<LocalAssetDebit> Materials(LocalAssetsSnapshot assets,LocalQuestDefinition q)
     {
@@ -828,7 +848,9 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         claimed:selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
                 if(q.Kind==LocalQuestKind.UseItemAndMeetNpc)
                     LocalCommunicatorRules.RequireUsed(selected,before,q,selected.Gameplay.Quests.Cleared.GetValueOrDefault(id)!=0);
-                if(complete.Selection!=ushort.MaxValue || complete.Multiplier!=1 || complete.Tail!=ushort.MaxValue)throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
+                if(complete.Multiplier!=1||complete.Tail!=ushort.MaxValue
+                    ||complete.Selection!=ushort.MaxValue&&q.SelectionRewardRows.IsEmpty)
+                    throw new InvalidDataException("Selection or multiplied quest rewards are unsupported");
                 string key=LocalDailyQuestRules.CompletionKey(selected.Gameplay,q);string input=JsonSerializer.Serialize(complete);
                 if(before.Receipts.TryGetValue(key,out var prior))
                 {
@@ -894,7 +916,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                         &&LocalQuestsRules.AcceptanceIssue(character,claimed,quests) is {} advancementIssue)
                         throw new InvalidDataException(advancementIssue);
                     var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();
-                    foreach(var reward in LocalQuestsRules.Rewards(character,claimed))
+                    foreach(var reward in LocalQuestsRules.Rewards(character,claimed,claimed.Id==complete.Id?complete.Selection:ushort.MaxValue))
                     {
                         var template=items(reward.Template)??throw new InvalidDataException(LocalQuestsRules.UnsupportedRewardReason);
                         byte[] hash=SHA256.HashData(Encoding.UTF8.GetBytes("quest:"+claimed.Id+":"+claimed.Hash+":"+reward.Template));
