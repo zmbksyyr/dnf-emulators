@@ -80,5 +80,6 @@ internal static partial class CommerceIntegrationTests
         await Expected(socket,0,13,sequence);await Expected(socket,0,14,sequence);await Expected(socket,0,53,sequence);
         // The existing synthetic fixture retains its personal cargo container.
         Check.Equal((byte)2,(await Expected(socket,0,13,sequence)).Body[0]);
+        Check.Bytes([38,0,0],(await Expected(socket,0,13,sequence)).Body);
     }
 }

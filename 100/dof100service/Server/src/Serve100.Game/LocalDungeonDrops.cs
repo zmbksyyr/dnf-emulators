@@ -208,7 +208,7 @@ public static class LocalDungeonDropRules
         }
         if(receipt.Grants.IsEmpty || receipt.Grants[0] is not {} granted || granted.Slot!=result.DestinationSlot
             ||receipt.Grants.Any(row=>row.InstanceId==Guid.Empty||row.TemplateId!=drop.Reward.Template.TemplateId
-                ||row.Location!=0||row.Granted==0||!LocalSharedMaterialRules.GrantSlot(drop.Reward.Template,row.Slot))
+                ||row.Granted==0||!LocalMedalInventory.GrantDestination(drop.Reward.Template,row.Location,row.Slot))
             ||receipt.Grants.Select(row=>row.InstanceId).Distinct().Count()!=receipt.Grants.Length
             ||receipt.Grants.Select(row=>row.Slot).Distinct().Count()!=receipt.Grants.Length
             ||receipt.Grants.Aggregate(0UL,(sum,row)=>sum+row.Granted)!=drop.Reward.ItemCount)

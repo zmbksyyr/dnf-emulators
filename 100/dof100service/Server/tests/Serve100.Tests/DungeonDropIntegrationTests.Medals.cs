@@ -28,17 +28,63 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(socket,43,ItemPickup,22);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,22)).Body);
         await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
         Check.True((await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.IsEmpty);SealFailure(f,false);
-        byte[] core=Core(9,100380021,reward.QualitySeed,0);
-        await PickOrdinaryGroundItem(socket,id,24,core,false);var item=f.Assets.Items.Single();var uid=item.InstanceId;
+        byte[] core=Core(0,100380021,reward.QualitySeed,0);
+        await PickMedal(socket,id,24,core,false);var item=f.Assets.Items.Single();var uid=item.InstanceId;
         Check.True(uid!=Guid.Empty);Check.Equal((ushort)0,item.Attributes.Durability);Check.Equal(MedalDropTests.Template,item.Template);
         Check.True(item.Detail.IsEmpty);revision=f.Character.Revision;
-        await PickOrdinaryGroundItem(socket,id,26,core,true);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+        Check.Equal((byte)38,item.Location);Check.Equal((ushort)0,item.Slot);
+        await PickMedal(socket,id,26,core,true);Check.Equal(revision,f.Character.Revision);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
         var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);Check.Equal(2,durable.Receipts.Count);
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,40);
+        using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);var packets=await SelectTown(f,reconnect,id,40);
         var restored=f.Assets.Items.Single();Check.Equal(uid,restored.InstanceId);Check.Equal(MedalDropTests.Template,restored.Template);
         Check.Equal(item.Attributes,restored.Attributes);Check.Bytes(item.Raw119.ToArray(),restored.Raw119.ToArray());
         Check.Equal(2,f.Assets.Receipts.Count);
+        var nativeBag=packets.Single(p=>p.Opcode==13&&p.Body[0]==38).Body;
+        Check.Bytes(new byte[]{38,1,0},nativeBag[..3]);Check.Bytes(core,nativeBag[3..]);
+        Check.Equal((byte)38,restored.Location);Check.Equal((ushort)0,restored.Slot);
+        // Native CMD19 moves the complete instance between list38 and worn32.
+        // Include the empty-source reverse form used by the inventory UI.
+        await MoveMedal(false,44);await MoveMedal(true,45);
+        var returned=(await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.Single();
+        Check.True(LocalItemRules.Same(restored,returned));Check.Equal(uid,returned.InstanceId);
+        async Task MoveMedal(bool unequip,ushort sequence)
+        {
+            byte[] body=new byte[28];body[0]=38;body[11]=3;
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(unequip?14:3),100380021);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(7),1);
+            BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(12),32);
+            BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(22),uint.MaxValue);
+            await LocalEntryTests.Send(reconnect,19,body,sequence);
+            Check.Bytes([1,38,0,0,1,0,0,0,3,32,0],(await LocalEntryTests.ReadExpected(reconnect,1,19,sequence)).Body);
+            Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(reconnect,0,13,sequence)).Body[0]);
+            var inventory=(await LocalEntryTests.ReadExpected(reconnect,0,13,sequence)).Body;
+            if(unequip){Check.Bytes([38,1,0],inventory[..3]);Check.Bytes(core,inventory[3..]);}
+            else Check.Bytes([38,0,0],inventory);
+            var worn=(await LocalEntryTests.ReadExpected(reconnect,0,14,sequence)).Body;
+            Check.Equal(3+14*119,worn.Length);Check.Equal(unequip?uint.MaxValue:100380021U,
+                BinaryPrimitives.ReadUInt32LittleEndian(worn.AsSpan(3+13*119+2)));
+            await LocalEntryTests.ReadExpected(reconnect,0,2,sequence);
+            Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+        }
+    }
+    private static async Task PickMedal(Socket socket,ushort id,ushort seq,byte[] core,bool replay)
+    {
+        await LocalEntryTests.Send(socket,43,ItemPickup,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
+        if(!replay)
+        {
+            var expected=new byte[19];ItemPickup.AsSpan(0,4).CopyTo(expected);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(4),id);
+            BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(14),id);
+            Check.Bytes(expected,(await LocalEntryTests.ReadExpected(socket,0,39,seq)).Body);
+        }
+        Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body);
+        foreach(ushort op in new ushort[]{14,13})
+        {
+            var body=(await LocalEntryTests.ReadExpected(socket,0,op,seq)).Body;
+            Check.Equal(122,body.Length);Check.Bytes([38,1,0],body[..3]);Check.Bytes(core,body[3..]);
+        }
+        var ordinary=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;
+        Check.Equal(243,ordinary.Length);Check.Bytes([0,0,0,2,0],ordinary[..5]);
     }
     private static async Task PickOrdinaryGroundItem(Socket socket,ushort id,ushort seq,byte[] core,bool replay)
     {

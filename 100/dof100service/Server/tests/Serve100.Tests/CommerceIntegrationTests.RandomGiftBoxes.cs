@@ -16,6 +16,7 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift random SQLite materials rollback replay without redraw and relative expiry retained on reconnect",RandomGiftStorage);
         yield return("Gift ordinary relative lifetime freezes typed expiry and core56 within absolute deletion",RandomGiftRelative);
         yield return("Gift random real TCP6B160 ACK before13 and source request-shape rejection",RandomGiftTcp);
+        yield return("Gift medal real TCP projects native38 and replays one complete committed instance",MedalGiftTcp);
         foreach(var test in RandomGiftCapacityCases())yield return test;
     }
     private static LocalGiftBoxDefinition RandomGift(params LocalGiftBoxRandomPool[] pools)=>new(GiftTemplate(GiftBoxId),-1,[])
@@ -189,5 +190,35 @@ internal static partial class CommerceIntegrationTests
         AssertBag((await Expected(socket,0,13,993)).Body,500,0);await CashCartBarrier(socket,994);
         var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);Check.Equal(3u,saved.Items.Single().Count);
         Check.Equal(GiftMaterialId,saved.Items.Single().Template.TemplateId);Check.Equal((ushort)121,saved.Items.Single().Slot);Check.Equal(43L,saved.Cera);
+    }
+    private static async Task MedalGiftTcp()
+    {
+        string folder=Path.Combine(Program.Work,"medal-gift-tcp");Directory.CreateDirectory(folder);
+        await Seed(Path.Combine(folder,"commerce.db"));var medal=MedalDropTests.Template;
+        var definition=RandomGift(new LocalGiftBoxRandomPool(1,[new(1,new(medal.TemplateId,1,medal))]));
+        await using var fixture=await Fixture.Create(folder,commerce:new GiftCatalog(definition),items:new GiftTemplates());
+        using var socket=await fixture.Open();await Enter(socket);
+        await Send(socket,64,CommerceTests.CashCartBody(900001),990);
+        await Expected(socket,1,64,990);await Expected(socket,0,53,990);await Expected(socket,0,13,990);
+        LocalItemAsset? first=null;long revision=0;
+        for(int replay=0;replay<2;replay++)
+        {
+            await Send(socket,160,Convert.FromHexString("410001000000"),991);
+            byte[] ack=(await Expected(socket,1,160,991)).Body;
+            Check.Equal(28,ack.Length);Check.Bytes(Convert.FromHexString("010061AE0A00410001000000000000000100"),ack[..18]);
+            Check.Equal(medal.TemplateId,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(18)));
+            AssertBag((await Expected(socket,0,13,991)).Body,500,0);
+            byte[] inventory=(await Expected(socket,0,13,991)).Body;
+            Check.Equal(122,inventory.Length);Check.Bytes([38,1,0],inventory[..3]);
+            var saved=await fixture.Store.ReadAssetsAsync(fixture.Account,default);var item=saved.Items.Single();
+            Check.Equal((byte)38,item.Location);Check.Equal((ushort)0,item.Slot);Check.Equal(medal,item.Template);
+            Check.Equal(item.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(ack.AsSpan(22)));
+            var expected=new byte[119];BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(2),medal.TemplateId);
+            BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(6),item.Attributes.QualitySeed);
+            Check.Bytes(expected,inventory[3..]);
+            if(first is null){first=item;revision=saved.Revision;}
+            else {Check.True(LocalItemRules.Same(first,item));Check.Equal(revision,saved.Revision);}
+        }
+        await CashCartBarrier(socket,992);
     }
 }

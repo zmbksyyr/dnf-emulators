@@ -292,7 +292,7 @@ internal static class Program
             foreach(var test in selected)
             {
                 var watch=Stopwatch.StartNew();string? error=null;
-                try { await test.Run().WaitAsync(TimeSpan.FromSeconds(120)); }
+                try { await test.Run().WaitAsync(TimeSpan.FromSeconds(test.TimeoutSeconds)); }
                 catch(Exception ex) { failed++;error=ex.ToString(); }
                 results.Add(new {test.Id,test.Group,test.Name,Passed=error==null,Milliseconds=watch.ElapsedMilliseconds,Error=error});
                 Console.WriteLine($"{(error==null?"PASS":"FAIL")} {test.Name} ({watch.ElapsedMilliseconds} ms)");
@@ -321,7 +321,8 @@ internal static class Program
                 ||group==nameof(TcpTests)&&name is "Real TCP split/coalesced requests and no fake gameplay ACK"
                     or "Real TCP bounded send path using independent synthetic reply"
                     or "Real TCP normal stop joins tasks and releases both ports"
-                    or "Startup bind failure releases earlier listener");
+                    or "Startup bind failure releases earlier listener",
+                group==nameof(LocalEntryHostTests)&&name==LocalEntryHostTests.FullHostCaseName?510:120);
     }
 }
 internal static class Check

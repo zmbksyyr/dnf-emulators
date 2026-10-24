@@ -11,7 +11,7 @@ internal static class OculusGuideBindingTests
     {
         yield return("Oculus four guide characters bind account-wide across relog deletion and weekly reset while normal single stays unbound",AccountLimit);
         yield return("Oculus first guide binding and entry roll back together on account SQL failure then retry exactly once",Rollback);
-        yield return("Oculus legacy branch schema14 and schema23 merge into canonical schema24 atomically and retain deleted-character bindings",LegacyBranchMigration);
+        yield return("Oculus legacy branch schema14 and schema23 merge into current schema atomically and retain deleted-character bindings",LegacyBranchMigration);
         yield return("Oculus mainline v22 and v23 migration preserves treasure gauge and revisions while backfilling guide admissions without rewarding",Migration);
     }
     private static async Task<LocalAssetsSnapshot> Cold(OculusPartyTests.Fixture f)
@@ -92,7 +92,7 @@ internal static class OculusGuideBindingTests
             {
                 await db.OpenAsync();using var tx=db.BeginTransaction();
                 foreach(var step in steps.Take(legacyVersion-1))await step.Apply(db,tx,default);
-                await steps[^1].Apply(db,tx,default);
+                await steps.Single(step=>step.Version==24).Apply(db,tx,default);
                 using var command=db.CreateCommand();command.Transaction=tx;command.CommandText="""
                     CREATE TABLE next_schema_metadata(baseline TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));
                     CREATE TABLE next_schema_modules(module TEXT PRIMARY KEY,version INTEGER NOT NULL CHECK(version>=1));
@@ -125,7 +125,7 @@ internal static class OculusGuideBindingTests
             using(var db=new SqliteConnection("Data Source="+file+";Foreign Keys=True;Pooling=False"))
             {
                 await db.OpenAsync();using var read=db.CreateCommand();read.CommandText="SELECT version FROM next_schema_modules WHERE module='local-entry'";
-                Check.Equal(24L,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
+                Check.Equal((long)SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count,(long)read.ExecuteScalar()!);read.CommandText="SELECT oculus_guide_bindings_json FROM local_entry_accounts";
                 Check.Equal(bindings,(string)read.ExecuteScalar()!);
             }
             string migrated=LegacyImage(file);await new SqliteStateStore(file).InitializeLocalEntryAsync(default);Check.Equal(migrated,LegacyImage(file));
@@ -153,6 +153,26 @@ internal static class OculusGuideBindingTests
             await using var f=await OculusPartyTests.Fixture.Create(admission:true);await f.EnterOwner();await Arm(f);
             Check.Equal(LocalDungeonStatus.EntryStarted,(await Enter(f)).Result);var saved=await Cold(f);long revision=f.Account.Selected!.Revision;
             await Release(f);
+            // The fixture uses today's schema. Recreate the historical item
+            // table as well; changing only the version marker is not a v22/23 database.
+            using(var reference=new SqliteConnection("Data Source=:memory:"))
+            using(var db=new SqliteConnection("Data Source="+f.Database+";Foreign Keys=True;Pooling=False"))
+            {
+                await reference.OpenAsync();await db.OpenAsync();
+                using(var tx=reference.BeginTransaction())
+                {
+                    foreach(var step in SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Take(version))await step.Apply(reference,tx,default);
+                    tx.Commit();
+                }
+                using var read=reference.CreateCommand();read.CommandText="SELECT sql FROM sqlite_schema WHERE type='table' AND name='local_item_assets'";
+                string ddl=(string)read.ExecuteScalar()!;
+                var indexes=new List<string>();read.CommandText="SELECT sql FROM sqlite_schema WHERE type='index' AND tbl_name='local_item_assets' AND sql IS NOT NULL";
+                using(var index=read.ExecuteReader())while(index.Read())indexes.Add(index.GetString(0));
+                using var write=db.CreateCommand();using var transaction=db.BeginTransaction();write.Transaction=transaction;
+                write.CommandText="ALTER TABLE local_item_assets RENAME TO fixture_current_items;"+ddl+
+                    ";INSERT INTO local_item_assets SELECT * FROM fixture_current_items;DROP TABLE fixture_current_items;"+string.Join(';',indexes)+";";
+                write.ExecuteNonQuery();transaction.Commit();
+            }
             uint gauge=version==23?137U:0;
             Sql(f.Database,"ALTER TABLE local_entry_accounts DROP COLUMN oculus_guide_bindings_json; "+
                 (version==22?"ALTER TABLE local_entry_accounts DROP COLUMN treasure_gauge;":"UPDATE local_entry_accounts SET treasure_gauge=137;")+

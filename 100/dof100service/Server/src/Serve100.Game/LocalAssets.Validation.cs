@@ -56,6 +56,9 @@ public static partial class LocalAssetsRules
         var transferred=ValidateMailTransfers(previous.Gameplay.Mailbox,character.Gameplay.Mailbox,before,next);
         var original=oldItems.Concat(oldReserved).ToDictionary(x=>x.InstanceId);
         var inventory=LocalItemRules.All(next);var reserved=character.Gameplay.ReservedAssets();
+        foreach(var row in inventory.Where(row=>row.Location==0&&LocalMedalInventory.IsMedal(row.Template)))
+            if(!oldItems.Any(old=>LocalItemRules.Same(old,row)))
+                throw new InvalidDataException("A medal grant or move must use its native inventory38");
         var previouslyWornWeapons=oldItems.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon)
             .Select(row=>row.InstanceId).ToHashSet();
         foreach(var row in inventory.Where(row=>row.Location==3&&row.Template.Kind==LocalItemKind.Weapon

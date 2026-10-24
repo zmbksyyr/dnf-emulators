@@ -52,6 +52,12 @@ public static class LocalDungeonDropsModule
             if(outcome.Result==LocalDungeonPickupStatus.Accepted)
                 packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,outcome.Granted?.Slot??0)));
             packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.Template is null?checked((uint)assets.Gold):null,updates)));
+            if(drop.Reward.Template is {} template&&LocalMedalInventory.IsMedal(template))
+            {
+                packets.Add((0,14,LocalMedalPackets.Inventory(assets.Items.Where(row=>row.Location==LocalMedalInventory.Location
+                    &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
+                packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
+            }
             packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

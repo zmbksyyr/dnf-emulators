@@ -32,7 +32,7 @@ internal static class EquipmentAssetsTests
         =>new(sequence,row.Location,row.Slot,row.Template.TemplateId,0,list,slot,target?.Template.TemplateId??0,0,uint.MaxValue,0,0);
     private static LocalItemAsset Item(LocalItemTemplate t,ushort slot,byte list=0)=>new(Guid.NewGuid(),t,1,list,slot,new(123,45),ImmutableArray.CreateRange(new byte[119]),[]);
     private static LocalAssetMove Reverse(LocalItemAsset worn,ushort bagSlot=10,ushort sequence=31)
-        =>new(sequence,0,bagSlot,0,1,3,worn.Slot,worn.Template.TemplateId,0,uint.MaxValue,0,0);
+        =>new(sequence,worn.Slot==32?(byte)38:(byte)0,bagSlot,0,1,3,worn.Slot,worn.Template.TemplateId,0,uint.MaxValue,0,0);
     private static LocalAccountSnapshot Account()
     {var c=new LocalCharacter(1,0,"ARMOR",0,3,1,0,new(ImmutableDictionary<string,long>.Empty),38,0,450,234,5,0,new string('A',64));return new("local",Guid.NewGuid(),1,LocalEntryPhase.TownReady,[c],c);}
     private static Task Rules()
@@ -40,10 +40,11 @@ internal static class EquipmentAssetsTests
         var account=Account();var before=new LocalAssetsSnapshot(account.OwnerGuid,1,1,0,[]);
         foreach(ushort slot in LocalItemRules.OrdinaryWearSlots.Where(slot=>slot!=12))
         {
-            var a=Item(Template(slot),9);var b=Item(Template(slot,501),slot,3);
+            byte list=slot==32?(byte)38:(byte)0;ushort bagSlot=slot==32?(ushort)0:(ushort)9;
+            var a=Item(Template(slot),bagSlot,list);var b=Item(Template(slot,501),slot,3);
             var assets=before with {Items=[a,b]};var next=LocalAssetsRules.Plan(account,assets,Move(a,3,slot,b)).Next;
             Check.True(LocalItemRules.Same(a with {Location=3,Slot=slot},next.Items.Single(x=>x.InstanceId==a.InstanceId)));
-            Check.True(LocalItemRules.Same(b with {Location=0,Slot=9},next.Items.Single(x=>x.InstanceId==b.InstanceId)));
+            Check.True(LocalItemRules.Same(b with {Location=list,Slot=bagSlot},next.Items.Single(x=>x.InstanceId==b.InstanceId)));
             var actual=LocalAssetsRules.ProposedGameplayAccount(account,assets,account.Selected!,next);LocalAssetsRules.Validate(next,actual);
             Check.Equal(slot,actual.Selected!.Worn.Single().Slot);
         }
@@ -71,8 +72,9 @@ internal static class EquipmentAssetsTests
             var character=emptyAccount.Selected! with {Weapon=before.Equipped,Worn=before.Worn};
             var account=emptyAccount with {Selected=character,Characters=[character]};
             var move=Reverse(worn);var plan=LocalAssetsRules.Plan(account,before,move);
-            Check.Equal(new LocalAssetMoveResult(0,10,1,3,slot),plan.Result);
-            Check.True(LocalItemRules.Same(worn with {Location=0,Slot=10},LocalItemRules.All(plan.Next).Single(row=>row.InstanceId==worn.InstanceId)));
+            byte list=slot==32?(byte)38:(byte)0;ushort first=slot==32?(ushort)0:(ushort)9;
+            Check.Equal(new LocalAssetMoveResult(list,10,1,3,slot),plan.Result);
+            Check.True(LocalItemRules.Same(worn with {Location=list,Slot=10},LocalItemRules.All(plan.Next).Single(row=>row.InstanceId==worn.InstanceId)));
             Check.Equal(before.Revision+1,plan.Next.Revision);Check.Equal(before.AccountRevision,plan.Next.AccountRevision);
             Check.Equal(0,plan.Next.Worn.Length);Check.True(LocalItemRules.Same(worn,LocalItemRules.All(before).Single(row=>row.InstanceId==worn.InstanceId)));
             Check.True(LocalItemRules.SameQuantities(before,plan.Next));Check.Equal(before.Gold,plan.Next.Gold);Check.Equal(before.Coin,plan.Next.Coin);
@@ -80,8 +82,8 @@ internal static class EquipmentAssetsTests
             var nextAccount=LocalAssetsRules.ProposedGameplayAccount(account,before,character,plan.Next);LocalAssetsRules.Validate(plan.Next,nextAccount);
             Check.Equal(0,nextAccount.Selected!.Worn.Length);
             Check.Equal(0U,LocalAssetsRules.Plan(account,before,move with {Count=0}).Result.Count);
-            var direct=LocalAssetsRules.Plan(account,before,Move(worn,0,ushort.MaxValue) with {Count=1});
-            Check.True(LocalItemRules.Same(worn with {Location=0,Slot=9},LocalItemRules.All(direct.Next).Single(row=>row.InstanceId==worn.InstanceId)));
+            var direct=LocalAssetsRules.Plan(account,before,Move(worn,list,ushort.MaxValue) with {Count=1});
+            Check.True(LocalItemRules.Same(worn with {Location=list,Slot=first},LocalItemRules.All(direct.Next).Single(row=>row.InstanceId==worn.InstanceId)));
             foreach(var invalid in new[]{move with {SourceTemplate=24002},move with {SourceTemplate=uint.MaxValue},
                 move with {DestinationTemplate=24003},move with {DestinationTemplate=uint.MaxValue},move with {DestinationStack=2},
                 move with {Count=2},move with {SourceSlot=65},move with {SourceSlot=ushort.MaxValue},move with {ActorIndex=0},
@@ -313,6 +315,7 @@ internal static class EquipmentAssetsTests
         async Task Enter(Socket s,ushort index)
         {await LocalEntryTests.List(s);await LocalEntryTests.Send(s,4,[(byte)index,0],10);await Until(s,0,1378);await LocalEntryTests.Send(s,143,Convert.FromHexString("002400000001"),11);await Until(s,0,13);
             await LocalEntryTests.ReadExpected(s,0,14,11);await LocalEntryTests.ReadExpected(s,0,53,11);await LocalEntryTests.ReadExpected(s,0,13,11);
+            Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(s,0,13,11)).Body);
             await LocalEntryTests.Send(s,120,[],12);await LocalEntryTests.ReadExpected(s,1,120,12);await LocalEntryTests.ReadExpected(s,0,2,12);}
         async Task CheckMove(Socket s,ushort sequence,uint template,byte[]? expectedAck=null)
         {var ack=await LocalEntryTests.ReadExpected(s,1,19,sequence);if(expectedAck is not null)Check.Bytes(expectedAck,ack.Body);

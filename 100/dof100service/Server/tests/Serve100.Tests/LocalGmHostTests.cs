@@ -141,7 +141,8 @@ internal static partial class LocalGmHostTests
         Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(worn.Body.AsSpan(1)));Check.Equal(3+14*119,worn.Body.Length);
         var wallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Equal(13,wallet.Body.Length);
         var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);
-        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(cargo.Body.AsSpan(3)));await NoReply(socket);
+        Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(cargo.Body.AsSpan(3)));
+        Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,sequence)).Body);await NoReply(socket);
     }
     private static async Task Items()
     {

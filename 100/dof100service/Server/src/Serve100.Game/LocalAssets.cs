@@ -122,7 +122,7 @@ public static partial class LocalAssetsRules
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
         =>CanMove(account,run,recovery)
-            || ((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+            || ((move.SourceList is 0 or 38 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList is 0 or 38))
                 && run is {InCinematicLayer:false}
                 && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)

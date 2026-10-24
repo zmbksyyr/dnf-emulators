@@ -69,7 +69,8 @@ public static class LocalItemRules
 {
     public const byte PetConsumableLocation=7;
     public const ushort FirstPetConsumableSlot=216,LastPetConsumableSlot=271;
-    public static byte BagLocation(LocalItemTemplate template)=>template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static byte BagLocation(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.Location:template.PetConsumable?PetConsumableLocation:(byte)0;
+    public static ushort BagFirstSlot(LocalItemTemplate template)=>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.FirstSlot:template.FirstBagSlot;
     public const byte CommonInventoryLocation=45;
     public const ushort CommonInventorySlotCount=50;
     public const uint CommonInventoryMaximumCount=int.MaxValue;
@@ -77,7 +78,7 @@ public static class LocalItemRules
     public static uint StackCapacity(LocalItemTemplate template)=>template.AccountCommonInventory
         ?Math.Min(template.StackLimit,CommonInventoryMaximumCount):template.StackLimit;
     public static ushort BagLastSlot(LocalItemTemplate template,LocalAssetsSnapshot assets)
-        =>template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
+        =>LocalMedalInventory.IsMedal(template)?LocalMedalInventory.LastSlot:template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
     public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
@@ -118,6 +119,7 @@ public static class LocalItemRules
         2=>item.Slot<assets.PersonalCargoCapacity,
         12=>item.Slot<assets.AccountCargoCapacity,
         3=>WearSlot(item),
+        LocalMedalInventory.Location=>LocalMedalInventory.IsMedal(item.Template)&&LocalMedalInventory.Slot(item.Slot),
         _=>false
     };
     // Old stackable JSON predates weapon-only qualification metadata. Match
@@ -256,7 +258,7 @@ public static class LocalAssetMutations
             }
         if(left>0)
         {
-            int slot=Enumerable.Range(shared?sharedSlot:source.Template.FirstBagSlot,shared?1:LocalItemRules.BagLastSlot(source.Template,before)-source.Template.FirstBagSlot+1)
+            int slot=Enumerable.Range(shared?sharedSlot:LocalItemRules.BagFirstSlot(source.Template),shared?1:LocalItemRules.BagLastSlot(source.Template,before)-LocalItemRules.BagFirstSlot(source.Template)+1)
                 .FirstOrDefault(n=>rows.All(a=>a.Location!=destination || a.Slot!=n),-1);
             if(slot<0)throw new InvalidDataException(DestinationFullReason);
             rows.Add(source with {Location=destination,Slot=checked((ushort)slot),Count=left});
@@ -289,7 +291,7 @@ public static class LocalAssetMutations
         {
             var raw=grant.Raw119.IsDefault?ImmutableArray.CreateRange(new byte[119]):grant.Raw119;
             byte destination=grant.Template.AccountCommonInventory?LocalItemRules.CommonInventoryLocation:LocalItemRules.BagLocation(grant.Template);
-            ushort first=grant.Template.AccountCommonInventory?(ushort)0:grant.Template.FirstBagSlot;
+            ushort first=grant.Template.AccountCommonInventory?(ushort)0:LocalItemRules.BagFirstSlot(grant.Template);
             ushort last=grant.Template.AccountCommonInventory?(ushort)(LocalItemRules.CommonInventorySlotCount-1):LocalItemRules.BagLastSlot(grant.Template,before);
             uint capacity=LocalItemRules.StackCapacity(grant.Template);
             var sample=new LocalItemAsset(grant.PreserveIdentity,grant.Template,1,destination,first,grant.Attributes,raw,grant.Detail.IsDefault?[]:grant.Detail);

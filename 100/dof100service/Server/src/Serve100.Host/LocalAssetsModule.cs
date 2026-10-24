@@ -67,6 +67,8 @@ public static class LocalAssetsModule
             await Notice(context,packet.Sequence,13,BagPacket(assets),token);
             if(move.SourceList==7||move.DestinationList==7)
                 await Notice(context,packet.Sequence,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets),token);
+            if(move.SourceList==LocalMedalInventory.Location||move.DestinationList==LocalMedalInventory.Location)
+                await Notice(context,packet.Sequence,13,MedalPacket(assets),token);
             foreach(byte list in new[]{move.SourceList,move.DestinationList}.Distinct().Where(list=>list is 2 or 12))
                 await Notice(context,packet.Sequence,13,CargoPacket(assets,list),token);
             await Notice(context,packet.Sequence,14,WornPacket(assets),token);
@@ -90,6 +92,8 @@ public static class LocalAssetsModule
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
         list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray());
     public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
+    public static byte[] MedalPacket(LocalAssetsSnapshot assets)=>LocalMedalPackets.Inventory(
+        assets.Items.Where(row=>row.Location==LocalMedalInventory.Location).Select(ItemView).ToArray());
     public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
         LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
@@ -115,6 +119,9 @@ public static class LocalAssetsModule
         // Fate bootstrap explicitly clears45 even when empty; actual shared
         // rows remain part of every complete gameplay asset synchronization.
         if(assets.Items.Any(row=>row.Location==LocalItemRules.CommonInventoryLocation))packets.Add((13,CommonInventoryPacket(assets)));
+        // Clear even an empty container on selection/recovery so a previous
+        // character's medals cannot remain visible in the native inventory.
+        packets.Add((13,MedalPacket(assets)));
         return packets.ToArray();
     }
     public static async ValueTask ProjectGameplayAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,

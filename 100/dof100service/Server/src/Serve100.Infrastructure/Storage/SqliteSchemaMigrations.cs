@@ -165,7 +165,8 @@ internal static partial class SqliteSchemaMigrations
              Sql(23,"保存账号圣者遗物箱宝物能量","""
                 ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
                 """),
-             new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync)])
+             new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
+             new(25, "恢复原生勋章容器并保留旧实例", UpgradeMedalInventoryAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

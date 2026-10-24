@@ -1044,6 +1044,7 @@ internal static partial class LocalDungeonSettlementTests
             var bag=(await LocalEntryTests.ReadExpected(client,0,13,sequence)).Body;
             Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(11)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(130)));
             foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
+            Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(client,0,13,sequence)).Body);
             var restoredPlayer=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(client,0,2,sequence)).Body,1);
             Check.Equal(beforeAccount.Selected.Id,restoredPlayer.Id);Check.Equal(120UL,restoredPlayer.Experience);
             // Recovery restores mailbox pages without a second unread alarm; that is
