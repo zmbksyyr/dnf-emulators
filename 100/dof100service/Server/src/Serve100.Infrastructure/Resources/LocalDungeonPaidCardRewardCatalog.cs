@@ -22,6 +22,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
         +"item-type-weighted/v1;one-based;type2-conventional;other-types-unavailable;weight-sum;"
+        +"difficulty-item-bonus/v1;add-after-creation;clamp10000;pvf-five-slots;"
         +"sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
     private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
@@ -39,6 +40,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     {
         public ImmutableArray<uint> ItemTypes {get;init;}=[];
         public ulong ItemTypeWeight {get;init;}
+        public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
     }
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Paid card rewards must be prepared before listening");
     public LocalDungeonPaidCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
@@ -103,13 +105,19 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
             ||run.RewardLevel is <1 or >100||run.Definition is not {} definition
+            ||definition.Difficulty>=snapshot.DifficultyItemBonuses.Length
             ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||!prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
         var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>new(Policy,snapshot.Hash,0,0,[],reason);
         if(profile.SpecialGroup!=0)return Unavailable("paid-card-special-group-unconfirmed");
         var random=new StableDraw(run,weightedKills,snapshot.Hash);
-        if(random.Next(100000000)>=checked((ulong)profile.Probability*snapshot.CreateRateParts))
+        // Explicit reconstructed-reference inference, not a recovered N9 roll.
+        // Keep the existing draw domain and counter sequence; add the PVF
+        // difficulty points after creation scaling and saturate at certainty.
+        decimal bonus=Math.Min(10000m,snapshot.DifficultyItemBonuses[definition.Difficulty]);
+        decimal threshold=Math.Min(100000000m,(decimal)profile.Probability*snapshot.CreateRateParts+bonus*10000m);
+        if(random.Next(100000000)>=threshold)
             return Unavailable("paid-card-not-created");
         if(snapshot.ItemTypeWeight==0)return Unavailable("paid-card-empty-item-type-domain");
         ulong typePick=random.Next(snapshot.ItemTypeWeight);int itemType=0;
@@ -178,6 +186,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             throw new InvalidDataException("Paid card item types require four unsigned weights");
         var itemTypes=typeTokens.Select(value=>uint.Parse(value,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
         ulong itemTypeWeight=0;foreach(uint weight in itemTypes)itemTypeWeight=checked(itemTypeWeight+weight);
+        var itemBonuses=LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear);
         var special=ImmutableDictionary.CreateBuilder<string,string>(StringComparer.Ordinal);
         foreach(string tag in SpecialTags)special.Add(tag,LocalGameplayResourceText.Section(clear,tag));
         ValidateSpecialGroups(special["specific goldcard group"]);
@@ -221,6 +230,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
         {
             definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
+            definition.Difficulty,definition.SelectableDifficulties,definition.ChallengeStage,definition.ChallengeStages,
             StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
             QuestConnections=definition.QuestConnections.Order().ToArray(),
             Rooms=LocalDungeonNavigation.OrderedRooms(definition).Select(room=>new
@@ -231,7 +241,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
             definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
-            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight};
+            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses};
     }
 
     private static ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> ProbabilityProfiles(string clear)

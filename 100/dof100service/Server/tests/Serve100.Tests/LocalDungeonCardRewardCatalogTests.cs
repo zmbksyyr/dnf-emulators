@@ -27,6 +27,8 @@ internal static class LocalDungeonCardRewardCatalogTests
         10000 0
         [drop item type prob]
         0 9500 0 500
+        [dungeon difficulty drop bonusrate]
+        0 0 0 0 0
         [dungeon difficulty gold drop bonusrate]
         1.02 1.3 1.4 1.6 2
         [basis of rarity dicision]
@@ -51,6 +53,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
+        yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
         yield return("Free card item-type weights route one draw without transferring empty category weight",ItemTypeSelection);
         yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
@@ -158,6 +161,49 @@ internal static class LocalDungeonCardRewardCatalogTests
         =>LocalDungeonDropCatalog.ParseEquipment(id,Equipment,CommonHash);
     private static LocalDungeonCardRewardCatalog EquipmentCatalog(params LocalDungeonDropCandidate[] rows)
         =>LocalDungeonCardRewardCatalog.ParseNative(Common,EquipmentClear,CommonHash,ClearHash,rows.ToImmutableArray());
+    private static Task DifficultyBonus()
+    {
+        const string tag="[dungeon difficulty drop bonusrate]\n";
+        var original=Run();var definition=original.Definition! with
+        {SelectableDifficulties=[0,1,2,3,4],Rooms=[original.Definition!.Start,new(1,0,101,[])]};
+        var run=original with {Definition=definition,Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        string source=EquipmentClear.Replace(tag+"0 0 0 0 0",tag+"0 600 1000 1400 1200",StringComparison.Ordinal)
+            .Replace("[reward item rate per map max count]\n1 10000","[reward item rate per map max count]\n2 4000",StringComparison.Ordinal);
+        LocalDungeonCardRewardCatalog With(string text)=>LocalDungeonCardRewardCatalog.ParseNative(Common,text,CommonHash,ClearHash,[EquipmentRow()]);
+        var catalog=With(source);
+        // Base10000 * configured room rate .4 * exploration 1/2 = 2000.
+        // Difficulty is additive AFTER exploration, not another multiplier.
+        decimal[] thresholds=[2000,2600,3000,3400,3200];
+        for(byte difficulty=0;difficulty<5;difficulty++)
+        {
+            int granted=0,empty=0;
+            for(uint seed=0;seed<256;seed++)
+            {
+                var selected=run with {Seed=seed,Definition=definition with {Difficulty=difficulty}};
+                var plan=catalog.Plan(selected,12);
+                using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+                {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
+                    writer.Write(Convert.FromHexString(plan.ResourceHash));writer.Write(0U);}
+                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+                bool expected=position<thresholds[difficulty];
+                Check.True(expected==!plan.Items.IsDefaultOrEmpty,"Free card must use its PVF difficulty slot after exploration");
+                if(expected)granted++;else empty++;
+                if(seed==0)Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(selected,12)));
+            }
+            Check.True(granted>0&&empty>0);
+        }
+        var zero=source.Replace("`default` 1 200 10000 0","`default` 1 200 0 0",StringComparison.Ordinal);
+        var guaranteed=With(zero.Replace("0 600 1000 1400 1200","0 10000 1000 1400 1200",StringComparison.Ordinal));
+        Check.Equal(10U,guaranteed.Plan(run with {Definition=definition with {Difficulty=1}},12).Items.Single().Template.TemplateId);
+        var capped=With(source.Replace("0 600 1000 1400 1200","0 79228162514264337593543950335 1000 1400 1200",StringComparison.Ordinal));
+        Check.Equal(10U,capped.Plan(run with {Definition=definition with {Difficulty=1}},12).Items.Single().Template.TemplateId);
+        Check.True(catalog.Hash!=With(source.Replace("0 600 1000 1400 1200","0 601 1000 1400 1200",StringComparison.Ordinal)).Hash);
+        foreach(string bad in new[]{"0 1 2 3","0 1 2 3 4 5","0 -1 2 3 4","0 NaN 2 3 4"})
+            Check.Throws<InvalidDataException>(()=>With(source.Replace("0 600 1000 1400 1200",bad,StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>With(source.Replace(tag+"0 600 1000 1400 1200\n","",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>catalog.Plan(run with {Definition=definition with {Difficulty=5}},12));
+        return Task.CompletedTask;
+    }
     private static Task ItemTypeSelection()
     {
         var run=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
@@ -323,15 +369,23 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.True(nativePlan.Gold is >=13 and <=16);
         Check.True(nativePlan.Items.IsDefaultOrEmpty||nativePlan.Items.All(item=>item.Template is not null));
         Check.True(native.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
+        Check.True(LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024))
+            .SequenceEqual(new decimal[]{0,600,1000,1400,1200}));
         int ordinaryGrants=0,otherTypeDraws=0;
-        for(uint seed=0;seed<512;seed++)
+        for(byte difficulty=0;difficulty<5;difficulty++)
+        for(uint seed=0;seed<128;seed++)
         {
             var selected=Run(5,seed) with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+            selected=selected with {Definition=selected.Definition! with {Difficulty=difficulty,SelectableDifficulties=[0,1,2,3,4]}};
             var reward=native.Plan(selected,12);
             using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
             {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
                 writer.Write(Convert.FromHexString(reward.ResourceHash));writer.Write(5U);}
             ulong category=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+            byte[] chanceBytes=bytes.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(chanceBytes.AsSpan(chanceBytes.Length-4),0);
+            ulong chancePosition=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(chanceBytes))%10000;
+            uint[] chanceThresholds=[2000,2600,3000,3400,3200];
+            if(chancePosition>=chanceThresholds[difficulty])Check.True(reward.Items.IsDefaultOrEmpty,"Actual PVF free-card difficulty threshold must gate equipment");
             if(category>=9500){otherTypeDraws++;Check.True(reward.Items.IsDefaultOrEmpty);}
             else if(!reward.Items.IsDefaultOrEmpty)ordinaryGrants++;
             LocalDungeonSettlementRules.ValidateFreePlan(reward);

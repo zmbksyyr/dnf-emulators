@@ -103,7 +103,7 @@ public sealed class LocalDungeonClearRewardSource
         var profiles=ParseProfiles(Section(text,"drop prob"),rangeCount);
         var kind=Unsigned(SectionTokens(text,"drop kind prob"),"drop kind prob",64);
         var itemType=Unsigned(SectionTokens(text,"drop item type prob"),"drop item type prob",64);
-        var difficulty=Decimals(SectionTokens(text,"dungeon difficulty drop bonusrate"),"dungeon difficulty drop bonusrate",5);
+        var difficulty=ParseDifficultyDropBonuses(text);
         var rarity=Unsigned(SectionTokens(text,"basis of rarity dicision"),"basis of rarity dicision",8);
         if(rarity.Any(value=>value>1000004)||(!allowZeroTail&&!rarity.SequenceEqual(rarity.Order()))
             ||allowZeroTail&&!OrderedWithZeroTail(rarity))
@@ -434,6 +434,9 @@ public sealed class LocalDungeonClearRewardSource
             throw new InvalidDataException("PVF clear-reward "+tag+" is invalid");
         return values.Select(value=>uint.Parse(value,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
     }
+    internal static ImmutableArray<decimal> ParseDifficultyDropBonuses(string text)
+        =>Decimals(SectionTokens(text,"dungeon difficulty drop bonusrate"),"dungeon difficulty drop bonusrate",5);
+
     private static ImmutableArray<decimal> Decimals(string[] values,string tag,int expected)
     {
         if(values.Length!=expected||values.Any(value=>!decimal.TryParse(value,NumberStyles.Float,CultureInfo.InvariantCulture,out decimal number)||number<0))

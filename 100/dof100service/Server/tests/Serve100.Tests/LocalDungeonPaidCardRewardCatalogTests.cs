@@ -22,6 +22,8 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         [/drop prob]
         [drop item type prob]
         0 10000 0 0
+        [dungeon difficulty drop bonusrate]
+        0 0 0 0 0
         [basis of rarity dicision]
         1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004
         [gold card create rate]
@@ -78,6 +80,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
         yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
+        yield return("Paid card five PVF difficulty bonuses add after creation scaling without changing profiles or charging misses",DifficultyBonus);
         yield return("Paid card item-type weights preserve unsupported categories without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
@@ -93,6 +96,45 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     private static LocalDungeonDropCandidate Candidate(uint id=10,string script=Equipment)=>LocalDungeonDropCatalog.ParseEquipment(id,script,CommonHash);
     private static LocalDungeonPaidCardRewardCatalog Catalog(LocalDungeonDefinition definition,IEnumerable<LocalDungeonDropCandidate> candidates,
         string common="",string clear="")=>LocalDungeonPaidCardRewardCatalog.Parse(common.Length==0?Common:common,clear.Length==0?Clear:clear,CommonHash,ClearHash,candidates,[definition]);
+    private static Task DifficultyBonus()
+    {
+        const string tag="[dungeon difficulty drop bonusrate]\n";
+        var definition=Definition() with {SelectableDifficulties=[0,1,2,3,4]};
+        string source=Clear.Replace(tag+"0 0 0 0 0",tag+"0 600 1000 1400 1200",StringComparison.Ordinal)
+            .Replace("`default` 1 200 10000 0","`default` 1 200 8000 0",StringComparison.Ordinal)
+            .Replace("[gold card create rate]\n1","[gold card create rate]\n0.25",StringComparison.Ordinal);
+        LocalDungeonPaidCardRewardCatalog With(string text)=>Catalog(definition,[Candidate()],clear:text);
+        var catalog=With(source);
+        // 8000 * .25 = 2000, then add the selected PVF difficulty slot.
+        ulong[] thresholds=[20000000,26000000,30000000,34000000,32000000];
+        for(byte difficulty=0;difficulty<5;difficulty++)
+        {
+            int granted=0,empty=0;
+            for(uint seed=0;seed<256;seed++)
+            {
+                var run=Run(definition with {Difficulty=difficulty},seed:seed);
+                var plan=catalog.Plan(run,12);
+                bool expected=ReferenceDraw(run,12,catalog.Hash,0,100000000)<thresholds[difficulty];
+                Check.True(expected==(plan.UnavailableReason is null),"Paid card must add its PVF difficulty slot after creation scaling");
+                if(expected){granted++;Check.Equal(10U,plan.Items.Single().Template.TemplateId);Check.Equal(2620U,plan.Cost);}
+                else{empty++;Check.Equal("paid-card-not-created",plan.UnavailableReason!);Check.Equal(0U,plan.Cost);Check.True(plan.Items.IsDefaultOrEmpty);}
+                LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+                if(seed==0)Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
+            }
+            Check.True(granted>0&&empty>0);
+        }
+        var zero=source.Replace("`default` 1 200 8000 0","`default` 1 200 0 0",StringComparison.Ordinal);
+        var guaranteed=With(zero.Replace("0 600 1000 1400 1200","0 10000 1000 1400 1200",StringComparison.Ordinal));
+        Check.True(guaranteed.Plan(Run(definition with {Difficulty=1}),12).UnavailableReason is null);
+        var capped=With(source.Replace("0 600 1000 1400 1200","0 79228162514264337593543950335 1000 1400 1200",StringComparison.Ordinal));
+        Check.True(capped.Plan(Run(definition with {Difficulty=1}),12).UnavailableReason is null);
+        Check.True(catalog.Hash!=With(source.Replace("0 600 1000 1400 1200","0 601 1000 1400 1200",StringComparison.Ordinal)).Hash);
+        foreach(string bad in new[]{"0 1 2 3","0 1 2 3 4 5","0 -1 2 3 4","0 NaN 2 3 4"})
+            Check.Throws<InvalidDataException>(()=>With(source.Replace("0 600 1000 1400 1200",bad,StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>With(source.Replace(tag+"0 600 1000 1400 1200\n","",StringComparison.Ordinal)));
+        Check.Throws<InvalidDataException>(()=>catalog.Plan(Run(definition with {Difficulty=5}),12));
+        return Task.CompletedTask;
+    }
     private static Task Malformed()
     {
         var definition=Definition();var candidate=Candidate();

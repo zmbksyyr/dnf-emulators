@@ -35,6 +35,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public ImmutableArray<uint> DropKindProbabilities {get;init;}=[];
         public ImmutableArray<uint> DropItemTypeProbabilities {get;init;}=[];
         public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
+        public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
         public string GuideHash {get;init;}="";
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
         public ImmutableArray<uint> Rarity {get;init;}=[];
@@ -126,6 +127,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         if(native)identity.Append("free-item-type-weighted/v1;one-based;type2-conventional;other-types-empty-no-reroll;weight-sum;draw-domain5\n");
+        var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
+        if(native)identity.Append("free-difficulty-item-bonus/v1;add-after-exploration;clamp10000;pvf-five-slots\n");
+        foreach(decimal bonus in itemBonuses)
+            identity.Append("DI|").Append(bonus.ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
         var rarity=native&&clear.Contains("[basis of rarity dicision]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"basis of rarity dicision",8):[];
@@ -153,7 +158,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             identity.Append("acquisition|").Append(row.Id).Append('|').Append(row.Template?.InitialSealed==true).Append('|').Append(row.RequiresMagicSeal).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
         return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
-            DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),
+            DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,
             Equipment=equipment,GoldCardBlankItems=blankItems.Select(row=>new BlankItem(row.Weight,row.Item,row.Quantity,null)).ToImmutableArray()};
@@ -291,11 +296,16 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     {
         selectedEquipment=false;
         if(snapshot.Probabilities.IsEmpty||snapshot.Windows.IsEmpty)return default;
-        var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum)?.Probability??0;
-        if(probability==0)return default;
+        var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
+        if(probability is null)return default;
         int roomCount=LocalDungeonNavigation.OrderedRooms(run.Definition!).Length;
         uint mapRate=snapshot.MapRates.TryGetValue(checked((byte)Math.Min(byte.MaxValue,roomCount)),out uint rate)?rate:10000;
-        decimal chance=probability*mapRate/10000m*(roomCount==0?0:(decimal)run.Visited.Count/roomCount);
+        // Reconstructed-reference inference: difficulty adds probability points
+        // after exploration scaling. Clamp the bonus first to avoid overflow
+        // for valid large PVF decimals; no N9 random-function proof is claimed.
+        decimal exploration=roomCount==0?0:Math.Min(1m,(decimal)run.Visited.Count/roomCount);
+        decimal bonus=Math.Min(10000m,snapshot.DifficultyItemBonuses[run.Definition!.Difficulty]);
+        decimal chance=Math.Min(10000m,probability.Probability*mapRate/10000m*exploration+bonus);
         if(chance<=0)return default;
         ulong sample=Sample(run,weightedKills,hash,0);
         if(sample%10000>=chance)return default;
