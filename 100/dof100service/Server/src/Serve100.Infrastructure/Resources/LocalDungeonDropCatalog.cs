@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v10;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v11;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -416,6 +416,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         string random=Section("random option");
         if(random.Length>0 && random!="0"&&(!equipment||random!="1"))
             throw new InvalidDataException("Ground template requires unimplemented random-option detail");
+        bool evolution=equipment&&StaticEvolutionRecipe(script,tags);
         var closes=tags.Where(tag=>tag.Name.StartsWith('/')).Select(tag=>tag.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var scopes=new Stack<string>();
         foreach(var tag in tags)
@@ -440,13 +441,49 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             bool qualification=equipment&&scopes.Count==0&&tag.Name=="required job skill"
                 &&(tag.Start==0||script[tag.Start-1]=='\n')
                 &&script[tag.Start..tag.End]=="[required job skill]";
-            if(!effect&&!condition&&!qualification&&Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
+            bool recipe=evolution&&(tag.Name=="emancipate"&&scopes.Count==0
+                ||tag.Name=="emancipate type"&&scopes.SequenceEqual(["/emancipate"]));
+            if(!effect&&!condition&&!qualification&&!recipe&&Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))
                 throw new InvalidDataException("Ground template requires unimplemented permission or instance detail");
             string close="/"+tag.Name;
             if(closes.Contains(close))scopes.Push(close);
         }
         if(scopes.Count!=0)throw new InvalidDataException("Ground template contains an incomplete scope");
         return (attach is "sealing" or "sealing trade",random=="1");
+    }
+
+    private static bool StaticEvolutionRecipe(string script,List<(string Name,int Start,int End)> tags)
+    {
+        // Native052D5D60 stores this recipe on the shared equipment resource:
+        // input/output pair vectors and a type selector, not instance detail.
+        // Acquisition preserves the source equipment; it never spends input,
+        // creates output or implements the separate evolution operation.
+        var starts=Enumerable.Range(0,tags.Count).Where(i=>tags[i].Name=="emancipate").ToArray();
+        var ends=Enumerable.Range(0,tags.Count).Where(i=>tags[i].Name=="/emancipate").ToArray();
+        if(starts.Length==0&&ends.Length==0)return false;
+        if(starts.Length!=1||ends.Length!=1||ends[0]<=starts[0])
+            throw new InvalidDataException("Equipment evolution recipe must be one closed declaration");
+        int begin=starts[0],end=ends[0];
+        string Value(int index)=>script[tags[index].End..(index+1<tags.Count?tags[index+1].Start:script.Length)].Trim();
+        var fields=tags.Skip(begin+1).Take(end-begin-1).Select(t=>t.Name).ToArray();
+        bool pairs=fields.SequenceEqual(["input","/input","output","/output","emancipate type"]);
+        if(!pairs&&!fields.SequenceEqual(["emancipate type"])||Value(begin).Length!=0||Value(end).Length!=0)
+            throw new InvalidDataException("Equipment evolution recipe has unsupported fields");
+        string type=Value(end-1);
+        if(!Regex.IsMatch(type,@"^\d+$")||!int.TryParse(type,out _))
+            throw new InvalidDataException("Equipment evolution type is not a native nonnegative I32");
+        if(pairs)
+        {
+            foreach(int index in new[]{begin+1,begin+3})
+            {
+                string value=Value(index);
+                var numbers=value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+                if(numbers.Length is 0 or >512||numbers.Length%2!=0||!Regex.IsMatch(value,@"^\d+(?:\s+\d+)*$")
+                    ||numbers.Any(n=>!int.TryParse(n,out int integer)||integer<=0)||Value(index+1).Length!=0)
+                    throw new InvalidDataException("Equipment evolution pairs are incomplete or invalid");
+            }
+        }
+        return true;
     }
 
     private static Snapshot Create(string common,string ground,IEnumerable<LocalDungeonDropCandidate> candidates,

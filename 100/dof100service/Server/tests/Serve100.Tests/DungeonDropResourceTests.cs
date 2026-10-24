@@ -104,6 +104,7 @@ internal static class DungeonDropResourceTests
     {
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
+        yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
@@ -325,6 +326,33 @@ internal static class DungeonDropResourceTests
             var row=Candidate(script:Equipment+"\n"+invalid);
             Check.True(row.Template is null);Check.Equal(1U,row.CreationWeight);
         }
+        return Task.CompletedTask;
+    }
+    private static Task EquipmentEvolutionRecipe()
+    {
+        const string recipe="[emancipate]\n[input]\n11 10 12 30\n[/input]\n[output]\n13 1\n[/output]\n[emancipate type]\n9\n[/emancipate]\n";
+        foreach(string block in new[]{recipe,"[emancipate]\n[emancipate type]\n21\n[/emancipate]\n"})
+        {
+            var row=Candidate(script:Equipment+"\n"+block);
+            Check.Equal(Candidate().Template,row.Template);Check.Equal(10U,row.Template!.TemplateId);
+            Check.Equal(1U,row.CreationWeight);Check.True(!row.RequiresMagicSeal);
+            var sealedRow=Candidate(script:Equipment.Replace("`[free]`","`[sealing]`")+"\n"+block);
+            Check.True(sealedRow.Template is {InitialSealed:true,RelativeLifetimeSeconds:0});
+        }
+        foreach(string invalid in new[]{recipe+recipe,recipe.Replace("[/emancipate]",""),
+            recipe.Replace("11 10 12 30","11 10 12"),recipe.Replace("13 1","13 0"),
+            recipe.Replace("13 1","-1 1"),recipe.Replace("13 1","2147483648 1"),
+            recipe.Replace("[emancipate type]\n9","[emancipate type]\n-1"),
+            recipe.Replace("[emancipate type]\n9","[emancipate type]\n`9`"),
+            recipe.Replace("[/input]","[/output]"),recipe.Replace("[output]","[unknown output]"),
+            recipe.Replace("[emancipate]\n","[emancipate]\n1\n"),
+            recipe.Replace("[emancipate type]","[usable period]"),
+            "[then]\n"+recipe+"[/then]\n",recipe+"[emancipate type]\n9\n"})
+        {
+            var row=Candidate(script:Equipment+"\n"+invalid);
+            Check.True(row.Template is null);Check.Equal(1U,row.CreationWeight);
+        }
+        Check.True(StackCandidate(script:Stackable+"\n"+recipe).Template is null);
         return Task.CompletedTask;
     }
     private static Task StableSamples()

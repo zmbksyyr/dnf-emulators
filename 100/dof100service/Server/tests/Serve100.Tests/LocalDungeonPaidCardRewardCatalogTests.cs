@@ -172,7 +172,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     {
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
         Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
-        Check.Equal(6704,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(1310,catalog.UnsupportedCount);
+        Check.Equal(7714,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(300,catalog.UnsupportedCount);
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
         // The two native job-qualified lightswords in each level/rarity window

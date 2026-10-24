@@ -232,7 +232,10 @@ internal static class LocalDungeonCardRewardCatalogTests
         var items=new LocalPvfItemTemplates(provider);
         var native=new LocalDungeonCardRewardCatalog(provider,items);
         Check.Equal(200,native.Prepare());
-        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(1310,native.UnsupportedEquipmentCount);
+        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(300,native.UnsupportedEquipmentCount);
+        Check.True(items.Get(100050231) is {TemplateId:100050231,RelativeLifetimeSeconds:0});
+        Check.True(items.GetMagicSeal(100050231) is not null);
+        Check.True(items.Get(100050697) is {TemplateId:100050697,RelativeLifetimeSeconds:0});
         Check.True(items.Get(24139) is {Kind:LocalItemKind.Equipment,RelativeLifetimeSeconds:0});
         Check.True(items.Get(104010527) is {Kind:LocalItemKind.Weapon});
         foreach(uint id in new uint[]{28200,101040033})
