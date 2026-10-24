@@ -152,6 +152,9 @@ internal static class AwakeningMaterialResourceTests
         Check.Equal(160,parsed.Rows.Count(row=>row.Item==3052));
         Check.True(parsed.Rows.All(row=>row.RawValue==1000));
         Check.Equal(200,parsed.AllRows.Length);
+        var worldIds=parsed.AllRows.SelectMany(row=>row.Columns.Skip(2).Where((_,index)=>(index&1)==0)).Where(id=>id>0).Distinct().ToArray();
+        items.Prepare(worldIds);
+        Check.Equal(25,worldIds.Count(id=>items.Get(id) is {} template&&LocalAwakeningMaterialDropRules.IsMaterialTemplate(template)));
         var independent=LocalAwakeningMaterialDropCatalog.ParseIndependent(provider.ReadText("etc/independent_drop.etc",1024*1024));
         Check.Equal(2000,independent.RecordCount);Check.Equal(9,independent.ReplacementCount);Check.Equal(24,independent.Seals.Length);
         Check.Equal(12,independent.Seals.Select(row=>row.Monster).Distinct().Count());

@@ -442,7 +442,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 {
                     awakeningMaterials.Prepare(preparedDungeons.PreparedDefinitions(),oculus?.Modes);
                     log.LogInformation("LocalAwakeningMaterialDropsReady Policy={Policy} Hash={Hash} Items={Items} Source=etc/worlddrop.etc+etc/independent_drop.etc ClientUI=NOT_OBSERVED",
-                        LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash,LocalAwakeningMaterialDropCatalog.PrepareIds.Length);
+                        LocalAwakeningMaterialDropRules.Policy,awakeningMaterials.Hash,awakeningMaterials.PreparedItemCount);
                 }
                 if(oculusEquipment is not null)
                     log.LogInformation("LocalOculusBossEquipmentReady Candidates={Candidates} Policy={Policy} EpicRate={EpicRate}/{Denominator} MythicRate={MythicRate}/{Denominator} Source=PVF-Wisdom-pools-with-explicit-fallback-rates ClientUI=NOT_OBSERVED",

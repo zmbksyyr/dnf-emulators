@@ -34,6 +34,8 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     private LocalAwakeningMaterialDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     private Snapshot Current=>_snapshot??throw new InvalidOperationException("Awakening material drops must be prepared before listening");
     public string Hash=>Current.Hash;
+    /// <summary>Number of valid stackable templates admitted from worlddrop.etc.</summary>
+    public int PreparedItemCount=>Current.Templates.Count;
 
     public void Prepare(IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus=null)
     {
