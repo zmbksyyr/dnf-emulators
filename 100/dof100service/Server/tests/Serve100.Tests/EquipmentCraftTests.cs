@@ -91,6 +91,10 @@ internal static class EquipmentCraftTests
         Check.Equal(Card,targetEnchant.Attributes.Enchantment);Check.Equal((byte)0,targetEnchant.Attributes.EnchantUpgradeCount);
         Check.Equal(before.Gold,enchanted.Assets.Gold);Check.Equal(2U,Item(enchanted.Assets,Bead).Count);
         Check.True(LocalItemRules.Same(Item(before,Material),Item(enchanted.Assets,Material)));
+        var socketed=Replace(before,Weapon,row=>row with {Raw119=row.Raw119.SetItem(60,(byte)2).SetItem(61,(byte)7).SetItem(62,(byte)9)});
+        var socketPlan=LocalEquipmentCraftRules.Plan(f.Account,socketed,Command(socketed,LocalEquipmentCraftMethod.Enchant),catalog,templates,0);
+        Check.True(socketPlan.Result.Succeeded);var socketTarget=Item(socketPlan.Assets,Weapon);
+        Check.Equal((byte)2,socketTarget.Raw119[60]);Check.Equal((byte)7,socketTarget.Raw119[61]);Check.Equal((byte)9,socketTarget.Raw119[62]);
         var level3=Replace(before,Weapon,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=3}));
         var downgradeCatalog=new Catalog{Cost=catalog.Cost with {FailureWeight=100000,PenaltyType=2,PenaltyLoss=2}};
         var failed=LocalEquipmentCraftRules.Plan(f.Account,level3,Command(level3,LocalEquipmentCraftMethod.Reinforce),downgradeCatalog,templates,0);
