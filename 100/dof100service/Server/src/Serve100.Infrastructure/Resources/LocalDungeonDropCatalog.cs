@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v11;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v12;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -438,9 +438,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // The ordinary template parser validates the entire closed native
             // job/I32 vector and persists its equip restriction. Never accept
             // an inline or padded alias that that parser would not recognize.
-            bool qualification=equipment&&scopes.Count==0&&tag.Name=="required job skill"
+            bool qualification=equipment&&scopes.Count==0&&(tag.Name is "required job skill" or "required skill")
                 &&(tag.Start==0||script[tag.Start-1]=='\n')
-                &&script[tag.Start..tag.End]=="[required job skill]";
+                &&script[tag.Start..tag.End]=="["+tag.Name+"]";
             bool recipe=evolution&&(tag.Name=="emancipate"&&scopes.Count==0
                 ||tag.Name=="emancipate type"&&scopes.SequenceEqual(["/emancipate"]));
             if(!effect&&!condition&&!qualification&&!recipe&&Regex.IsMatch(tag.Name,@"(?i)^(required(?:\s|$)|permission(?:\s|$)|authority(?:\s|$)|binding(?:\s|$)|account(?:\s|$)|character(?:\s|$)|expiration|expiry|usable period|emancipate|equipment duration$|socket|magic option|unseal)"))

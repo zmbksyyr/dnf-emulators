@@ -310,8 +310,9 @@ internal static class DungeonDropResourceTests
     private static Task EquipmentEffectScopes()
     {
         const string then="[then]\n[target]\n`myself` -1\n[equipment duration]\n5000\n[attack speed]\n`+` 10\n[/then]\n";
+        const string avatar="[if]\n[avatar count in my pocket]\n`>` 7\n[avatar count in my pocket]\n`<` 20\n[/if]\n";
         foreach(string effect in new[]{then,"[multiple then]\n"+then+then+"[/multiple then]\n",
-            "[if]\n[character]\n`swordman` -1 -1\n[/if]\n"+then})
+            "[if]\n[character]\n`swordman` -1 -1\n[/if]\n"+then,avatar+then})
         {
             var row=Candidate(script:Equipment+"\n"+effect);
             Check.True(row.Template is not null);
@@ -321,11 +322,14 @@ internal static class DungeonDropResourceTests
         foreach(string invalid in new[]{"[equipment duration]\n5000",then.Replace("[/then]",""),
             then.Replace("[/then]","[/if]"),"[other]\n"+then+"[/other]",
             "[character]\n`swordman` -1 -1","[if]\n[usable period]\n1\n[/if]",
-            then.Replace("[equipment duration]","[expiration date]"),then+"[usable period]\n1"})
+            then.Replace("[equipment duration]","[expiration date]"),then+"[usable period]\n1",
+            "[avatar count in my pocket]\n`>` 7",avatar.Replace("[/if]",""),avatar.Replace("[if]","[other]").Replace("[/if]","[/other]"),
+            avatar.Replace("`>` 7","`>` -1"),avatar.Replace("`>` 7","`>` 2147483648"),avatar.Replace("avatar count in my pocket","avatar gift type")})
         {
             var row=Candidate(script:Equipment+"\n"+invalid);
             Check.True(row.Template is null);Check.Equal(1U,row.CreationWeight);
         }
+        Check.True(StackCandidate(script:Stackable+"\n"+avatar).Template is null);
         return Task.CompletedTask;
     }
     private static Task EquipmentEvolutionRecipe()

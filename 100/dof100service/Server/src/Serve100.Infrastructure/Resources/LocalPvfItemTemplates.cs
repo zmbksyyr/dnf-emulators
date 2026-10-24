@@ -12,9 +12,11 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
 {
     // Preparation visits many item definitions. Keep these new grammar checks out of
     // Regex's small shared cache so they do not evict the ordinary item parser's patterns.
-    private static readonly Regex QualificationField=new(@"(?im)^\[/?required job skill\]");
+    private static readonly Regex QualificationField=new(@"(?im)^\[/?required(?: job)? skill\]");
     private static readonly Regex QualificationStart=new(@"(?im)^\[required job skill\][ \t]*$");
     private static readonly Regex QualificationEnd=new(@"(?im)^\[/required job skill\][ \t]*$");
+    private static readonly Regex LegacyQualificationField=new(@"(?im)^\[/?required skill\]");
+    private static readonly Regex LegacyQualificationStart=new(@"(?im)^\[required skill\][ \t]*$");
     internal static bool HasQualificationField(string definition)=>QualificationField.IsMatch(definition);
     private readonly CommerceResourceTexts _resources;
     private readonly LocalPvfMagicSealCatalog _magicSeal;
@@ -117,9 +119,15 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         bool emblem=emblemTarget is not null;
         bool questWeapon=LocalPvfQuestRewardWeapons.Validate(id,equipment,definition);
         bool monsterCard=!equipment&&MonsterCard(definition);
+        var avatarConditions=equipment&&definition.Contains("[avatar count in my pocket]",StringComparison.Ordinal)
+            ?FieldsInScope(definition,"avatar count in my pocket",["/if"])
+                .Where(field=>Regex.IsMatch(field.Value,@"^`(?:<|>|<=|>=)`\s+[0-9]+$")
+                    &&int.TryParse(field.Value[(field.Value.LastIndexOf('`')+1)..].Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                .Select(field=>field.Start).ToHashSet():[];
         foreach(Match tag in Regex.Matches(definition,@"(?im)^\[([^/\]\r\n]+)\][ \t]*$"))
             if(!(emblem && tag.Groups[1].Value.Equals("avatar emblem target type",StringComparison.OrdinalIgnoreCase))
-                && !(questWeapon && tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase))
+                && !avatarConditions.Contains(tag.Index)
+                && !tag.Groups[1].Value.Equals("required skill",StringComparison.OrdinalIgnoreCase)
                 && !tag.Groups[1].Value.Equals("required job skill",StringComparison.OrdinalIgnoreCase)
                 && Regex.IsMatch(tag.Groups[1].Value,@"(?i)expiration|expiry|usable period|avatar|creature|artifact|package|contract|required skill|required job skill"))
                 throw new InvalidDataException("Item requires unsupported expiry, special detail or permission rules");
@@ -212,7 +220,7 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             first=(ushort)start;last=(ushort)end;
             kind=LocalItemKind.Stackable;limit=Integer(CommerceResourceTexts.Section(definition,"stack limit"),1,uint.MaxValue,fallback:uint.MaxValue);
         }
-        var qualification=ParseQualification(definition,kind,tokens);
+        var qualification=ParseQualification(definition,kind,jobs,tokens,questWeapon);
         var template=new LocalItemTemplate(id,kind,first,last,worn,limit,durability,(byte)minimum,jobs,hash)
             {WornSlotIsNative=kind==LocalItemKind.Equipment,WeaponQualification=qualification,MonsterCard=monsterCard};
         if(monsterCard||oculusCard||!equipment && CommerceResourceTexts.Section(definition,"stackable type").Trim()=="`[enchant waste]` 0")
@@ -256,11 +264,19 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
             throw new InvalidDataException("Oculus card differs from its verified personal-bag and first-trade acquisition shape");
         return true;
     }
-    private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,IReadOnlyList<LocalItemRequirementToken>? tokens)
+    private static LocalWeaponQualification ParseQualification(string definition,LocalItemKind kind,ushort jobs,
+        IReadOnlyList<LocalItemRequirementToken>? tokens,bool pinnedQuest)
     {
         const string open="[required job skill]",close="[/required job skill]";
         int starts=QualificationStart.Matches(definition).Count;
         int ends=QualificationEnd.Matches(definition).Count;
+        if(LegacyQualificationField.IsMatch(definition)
+            ||tokens?.Any(t=>t.Type==3&&t.Text is "[required skill]" or "[/required skill]")==true)
+        {
+            if(starts!=0||ends!=0||tokens?.Any(t=>t.Type==3&&t.Text is open or close)==true)
+                throw new InvalidDataException("Weapon cannot combine scalar and per-job skill qualifications");
+            return ParseLegacyQualification(definition,kind,jobs,tokens,pinnedQuest);
+        }
         if(starts==0 && ends==0)
         {
             if(HasQualificationField(definition) || tokens?.Any(t=>t.Type==3 && t.Text is open or close)==true)
@@ -290,6 +306,60 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         if(Regex.Replace(actual.Trim(),@"\s+"," ")!=expected)
             throw new InvalidDataException("Decoded weapon requirement differs from its complete native vector");
         return new(true,rows.OrderBy(x=>x.Job).ToImmutableArray());
+    }
+    private static LocalWeaponQualification ParseLegacyQualification(string definition,LocalItemKind kind,ushort jobs,
+        IReadOnlyList<LocalItemRequirementToken>? tokens,bool pinnedQuest)
+    {
+        // Native token0FF8 reads one I32 into equipment resource+748; the
+        // instance copies that static skill requirement from its template.
+        // Reuse the same typed equip checks as the per-job vector. These are
+        // the three scalar-skill weapon families present in the current PVF.
+        string value=CommerceResourceTexts.Section(definition,"required skill").Trim();
+        if(kind!=LocalItemKind.Weapon||LegacyQualificationStart.Matches(definition).Count!=1
+            ||LegacyQualificationField.Matches(definition).Count!=1
+            ||FieldsInScope(definition,"required skill",[]).Count!=1
+            ||!ushort.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)
+            ||jobs!=(skill switch {34=>(1<<1)|(1<<7),91=>(1<<3)|(1<<8)|(1<<10),83=>1<<6,_=>0}))
+            throw new InvalidDataException("Legacy weapon skill differs from its verified native job family");
+        if(tokens is null)
+        {
+            // Preserve the existing exact-resource quest reward contract. Its
+            // template/job/skill tuple was already validated before this call;
+            // generic drop and gift candidates always require native tokens.
+            if(!pinnedQuest)throw new InvalidDataException("Legacy weapon skill requires its native I32 token");
+        }
+        else
+        {
+            var starts=Enumerable.Range(0,tokens.Count).Where(i=>tokens[i].Type==3&&tokens[i].Text=="[required skill]").ToArray();
+            int at=starts.Length==1?starts[0]:-1;
+            if(at<0||at+1>=tokens.Count||tokens[at+1].Type!=0||tokens[at+1].Value!=skill
+                ||at+2<tokens.Count&&tokens[at+2].Type!=3
+                ||tokens.Any(t=>t.Type==3&&t.Text=="[/required skill]"))
+                throw new InvalidDataException("Legacy weapon skill text and native scalar do not agree");
+        }
+        return new(true,Enumerable.Range(0,16).Where(job=>(jobs&(1<<job))!=0)
+            .Select(job=>new LocalWeaponJobSkill((byte)job,skill)).ToImmutableArray());
+    }
+    private static IReadOnlyList<GiftResourceScript.Field> FieldsInScope(string definition,string name,string[] enclosing)
+    {
+        // Only an actual condition inside a closed [if] belongs to equipment
+        // effects; an avatar acquisition/detail field stays unsupported.
+        var fields=new GiftResourceScript(definition).Fields;
+        var closes=fields.Where(field=>field.Name.StartsWith('/')).Select(field=>field.Name).ToHashSet(StringComparer.Ordinal);
+        var scopes=new Stack<string>();var found=new List<GiftResourceScript.Field>();
+        foreach(var field in fields)
+        {
+            if(field.Name.StartsWith('/'))
+            {
+                if(scopes.Count==0||scopes.Pop()!=field.Name)throw new InvalidDataException("Item field has an unmatched scope");
+                continue;
+            }
+            if(field.Name==name&&scopes.SequenceEqual(enclosing))found.Add(field);
+            if(closes.Contains("/"+field.Name))scopes.Push("/"+field.Name);
+            else if(field.Name is "if" or "then" or "multiple then")throw new InvalidDataException("Item effect scope is incomplete");
+        }
+        if(scopes.Count!=0)throw new InvalidDataException("Item field has an incomplete scope");
+        return found;
     }
     private static readonly string[] JobLabels=["swordman","fighter","gunner","mage","priest","at gunner","thief","at fighter","at mage",
         "demonic swordman","creator mage","at swordman","knight","demonic lancer","at priest","gun blader"];
