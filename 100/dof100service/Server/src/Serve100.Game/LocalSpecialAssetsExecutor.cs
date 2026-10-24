@@ -13,7 +13,7 @@ public sealed record LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus Result,L
     public ImmutableArray<IModuleState> StateChanges=>!Apply || Assets is null?[]:Replay is null?[Account,Assets]:[Account,Assets,Replay];
 }
 /// <summary>The existing account owner commits complete special profile state with ordinary wallets and inventory.</summary>
-public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner) : ICommandExecutor
+public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner,ILocalAvatarCloneCatalog? clones=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -31,11 +31,15 @@ public sealed class LocalSpecialAssetsExecutor(ILocalAssetsStore store,ICommandE
             var request=((LocalSpecialAssetsMoveCommand)command).Move;
             if(context.Snapshot.Get<LocalSpecialMoveReplay>() is {} replay && replay.Request==request && replay.Revision==before.Revision && replay.AccountRevision==before.AccountRevision)
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Replayed,account,before,replay.Result,true,replay));
-            var plan=LocalSpecialMoveRules.Plan(account,account.Selected.Gameplay,request,
-                context.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town});
+            bool allowPremium=context.Snapshot.Get<LocalChannelState>() is null or {Kind:LocalChannelKind.Town};
+            var clonePlan=clones is null?null:LocalAvatarCloneMoveRules.Plan(account,request,clones,allowPremium);
+            var plan=clonePlan is null?LocalSpecialMoveRules.Plan(account,account.Selected.Gameplay,request,allowPremium)
+                :(Next:clonePlan.Character.Gameplay,Result:clonePlan.Result);
             if(LocalSpecialAssetsRules.SameState(account.Selected.Gameplay.SpecialAssets,plan.Next.SpecialAssets))
                 return new("LocalSpecialAssets",new LocalSpecialAssetsOutcome(LocalSpecialAssetsStatus.Moved,account,before,plan.Result));
-            var character=account.Selected with {Gameplay=plan.Next};var write=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
+            var character=account.Selected with {Gameplay=plan.Next};
+            var write=clonePlan is null?await store.PrepareGameplayChangeAsync(account,before,character,before,token)
+                :await store.PrepareAvatarCloneMoveAsync(account,before,clonePlan,token);
             try{return new("LocalSpecialAssets",Prepared:new Prepared(write,account,before,character,request,plan.Result));}catch{write.Dispose();throw;}
         }
         catch(LocalEntryLeaseException){return Failure(LocalSpecialAssetsStatus.LeaseLost);}
