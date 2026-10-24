@@ -37,6 +37,15 @@ internal static class NativeSecondaryDropSourceTests
         var hell=LocalDungeonSecondaryDropSource.Parse("etc/itemdropinfo_monster_hell.etc",Hell,new string('B',64));
         Check.Equal("dungeon difficulty drop prob",hell.ProbabilityTag);Check.Equal(1,hell.Profiles.Length);
         Check.Equal((decimal)1400,hell.Profiles[0].Values[^2]);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonSecondaryDropSource.Parse([]));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonSecondaryDropSource.Parse([
+            ("etc/itemdropinfo_monseter_extra.etc",Ordinary,new string('A',64)),
+            ("etc/itemdropinfo_monseter_extra.etc",Ordinary,new string('A',64))]));
+        var first=LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_monster_hell.etc",Hell,new string('B',64)),
+            ("etc/itemdropinfo_monseter_extra.etc",Ordinary,new string('A',64))]);
+        var second=LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_monseter_extra.etc",Ordinary,new string('A',64)),
+            ("etc/itemdropinfo_monster_hell.etc",Hell,new string('B',64))]);
+        Check.True(first.Sources.Select(row=>row.Hash).SequenceEqual(second.Sources.Select(row=>row.Hash)));
         return Task.CompletedTask;
     }
 

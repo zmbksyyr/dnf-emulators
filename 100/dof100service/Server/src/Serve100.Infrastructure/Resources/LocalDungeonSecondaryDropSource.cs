@@ -63,14 +63,14 @@ public sealed class LocalDungeonSecondaryDropSource
     public ImmutableArray<Snapshot> Sources=>_sources;
 
     public static LocalDungeonSecondaryDropSource Prepare(PvfResourceProvider resources)
+        =>Parse(Paths.Select(path=>(path,resources.ReadText(path,Budget),resources.Probe(path).Sha256)));
+
+    public static LocalDungeonSecondaryDropSource Parse(IEnumerable<(string Path,string Text,string SourceHash)> sources)
     {
-        var result=ImmutableArray.CreateBuilder<Snapshot>(Paths.Length);
-        foreach(string path in Paths)
-        {
-            string text=resources.ReadText(path,Budget);
-            result.Add(Parse(path,text,resources.Probe(path).Sha256));
-        }
-        return new(result.ToImmutable());
+        var result=sources.Take(Paths.Length+1).Select(source=>Parse(source.Path,source.Text,source.SourceHash)).ToImmutableArray();
+        if(result.IsEmpty||result.Length>Paths.Length||result.Select(source=>source.Kind).Distinct().Count()!=result.Length)
+            throw new InvalidDataException("PVF secondary source kinds are empty, repeated or exceed the registered set");
+        return new(result.OrderBy(source=>source.Kind).ToImmutableArray());
     }
 
     public static Snapshot Parse(string path,string text,string sourceHash)

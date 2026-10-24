@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v12;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v13;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -92,6 +92,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
+        internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
+        internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,bool Equipment),
+            ImmutableArray<LocalDungeonDropCandidate>> SecondaryPools {get;init;}=
+                ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,bool),ImmutableArray<LocalDungeonDropCandidate>>.Empty;
     }
     public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
     {_resources=resources;_items=items;}
@@ -110,6 +114,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
+    public int SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind kind,byte level)
+        =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level).Sum(row=>row.Value.Length);
     public bool NativeControlLoaded=>Current.Secondary?.Sources.Any(row=>row.Control is not null)==true;
     /// <summary>Whether the optional native monster-drop vectors were present in the frozen PVF.</summary>
     public bool NativeAuxiliarySectionsLoaded=>Current.Native?.Auxiliary.IsPresent==true;
@@ -240,11 +246,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
 
     public static LocalDungeonDropCatalog Parse(string common,string ground,
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
-        LocalFarmingBossDropCatalog? farmingBosses=null)
+        LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
         if(native)snapshot=WithNative(snapshot,ParseNative(ground,"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+        if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
         return new(WithFarming(snapshot,farmingBosses));
     }
 
@@ -260,9 +267,35 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {AreaMonsterCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
     private static Snapshot WithIndependentCards(Snapshot snapshot,LocalIndependentCardDropCatalog cards)=>snapshot with
         {IndependentCards=cards,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+cards.Hash)))};
-    private static Snapshot WithSecondary(Snapshot snapshot,LocalDungeonSecondaryDropSource secondary)=>snapshot with
-        {Secondary=secondary,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
-            string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
+    private static Snapshot WithSecondary(Snapshot snapshot,LocalDungeonSecondaryDropSource secondary)
+    {
+        // Each source's grade window selects from the complete PVF candidates,
+        // never from the primary table's already filtered level pools. Share
+        // identical windows across sources; the snapshot owns these immutable
+        // arrays and no death handler rescans or allocates a candidate list.
+        var groups=snapshot.AllCandidates.Where(row=>row.CreationWeight>0).GroupBy(row=>(row.Rarity,row.Equipment))
+            .ToDictionary(group=>group.Key,group=>group.ToImmutableArray());
+        var windows=new Dictionary<(int Minimum,int Maximum,int Rarity,bool Equipment),ImmutableArray<LocalDungeonDropCandidate>>();
+        var pools=ImmutableDictionary.CreateBuilder<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,bool),ImmutableArray<LocalDungeonDropCandidate>>();
+        foreach(var source in secondary.Sources.Where(source=>source.Kind is LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
+            or LocalDungeonSecondaryDropSource.SourceKind.MonsterHell or LocalDungeonSecondaryDropSource.SourceKind.Object))
+            foreach(var window in source.ItemDropWindows)
+                for(int rarity=0;rarity<8;rarity++)
+                    foreach(bool equipment in new[]{false,true})
+                    {
+                        var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:window.Level+window.Up,Rarity:rarity,Equipment:equipment);
+                        if(!windows.TryGetValue(key,out var pool))
+                        {
+                            pool=groups.TryGetValue((rarity,equipment),out var rows)
+                                ?rows.Where(row=>row.Grade>=key.Minimum&&row.Grade<=key.Maximum).ToImmutableArray():[];
+                            windows.Add(key,pool);
+                        }
+                        pools.Add((source.Kind,window.Level,rarity,equipment),pool);
+                    }
+        return snapshot with {Secondary=secondary,SecondaryPools=pools.ToImmutable(),
+            Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
+                string.Join('\n',secondary.Sources.Select(source=>source.Hash)))))};
+    }
 
     internal static LocalDungeonDropCandidate ReadEquipmentCandidate(PvfResourceProvider resources,uint id,string path,string script)
     {
@@ -571,7 +604,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // preserving the same identity and variant checks below.
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
             definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null),null)
-            {LegacyCompatibility=!nativeMode};
+            {LegacyCompatibility=!nativeMode,AllCandidates=rows};
     }
 
     private static NativeDropRules ParseNative(string text,string sourceHash)
@@ -770,22 +803,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     }
     private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,bool equipment)
-    {
-        // The secondary PVF tables carry their own item-drop reference rows.
-        // Do not silently reuse the primary monster table's grade window when
-        // a secondary source defines a different range. The candidate set is
-        // still the immutable PVF item index prepared for this server.
-        var candidates=snapshot.Pools.Values.SelectMany(pool=>pool)
-            .Where(row=>row.Equipment==equipment&&row.Rarity==rarity&&row.CreationWeight>0)
-            .DistinctBy(row=>row.Id);
-        if(source.ItemDropWindows.Length==0)
-            return candidates.Where(row=>row.MinimumLevel<=level+2).ToImmutableArray();
-        var window=source.ItemDropWindows.FirstOrDefault(row=>row.Level==level);
-        if(window is null)return [];
-        return candidates.Where(row=>row.MinimumLevel<=level+2
-            &&row.Grade>=Math.Max(1,level-window.Down)
-            &&row.Grade<=level+window.Up).ToImmutableArray();
-    }
+        =>snapshot.SecondaryPools.GetValueOrDefault((source.Kind,level,rarity,equipment),[]);
     private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level)
     {
         var control=Current.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
