@@ -163,13 +163,17 @@ internal static partial class DungeonDropIntegrationTests
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[dungeon difficulty drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",25))+"\n[monster type drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 0\n";
-        foreach(var (templateId,type) in new[]{(6001U,"`[throw]` 3"),(10090091U,"`[recipe]` 1")})
+        foreach(var (templateId,type,monsterLocal) in new[]{(6001U,"`[throw]` 3",false),(10090091U,"`[recipe]` 1",false),(6003U,"`[throw]` 1",true)})
         {
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             var row=LocalDungeonDropCatalog.ParseStackable(templateId,script,Hash);
             var definition=new DungeonCatalog().Get(2,3,1)!;
-            var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",ground,[row],[definition]);
+            var local=monsterLocal?LocalMonsterTemplateDropCatalog.Parse(
+                definition.Start.Monsters.Select(m=>(m.Code,$"[item]\n{templateId} 10000\n[/item]\n")),[row.Template!]):null;
+            var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",
+                monsterLocal?ground.Replace("1 5 0 10000 0 0 0","1 5 0 0 0 0 0",StringComparison.Ordinal):ground,
+                [row],[definition],monsterTemplates:local);
             await using var f=await Fixture.Create(definition:definition,dropCatalog:drops);using var socket=await f.Open();
             await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CONSUME",2);
             await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);

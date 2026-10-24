@@ -88,6 +88,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         public bool LegacyCompatibility {get;init;}
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
         internal LocalIndependentDropCatalog? IndependentDrops {get;init;}
+        internal LocalMonsterTemplateDropCatalog? MonsterTemplates {get;init;}
         internal LocalDungeonPvFRewardCatalog? PvfRewards {get;init;}
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
@@ -106,6 +107,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int UnsupportedCount=>Current.Unsupported;
     public int FarmingBossTemplateCount=>Current.FarmingBosses?.TemplateCount??0;
     public int IndependentDropRecordCount=>Current.IndependentDrops?.RecordCount??0;
+    public int MonsterTemplateDropCount=>Current.MonsterTemplates?.MonsterCount??0;
     public int IndependentDropSupportedRecordCount=>Current.IndependentDrops?.SupportedRecordCount??0;
     public int PvfRewardDungeonCount=>Current.PvfRewards?.DungeonCount??0;
     public int PvfRewardGroupCount=>Current.PvfRewards?.GroupCount??0;
@@ -244,6 +246,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 // Older synthetic fixtures predate the secondary resources.
             }
+            snapshot=WithMonsterTemplates(snapshot,LocalMonsterTemplateDropCatalog.Prepare(_resources,_items));
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -251,12 +254,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
 
     public static LocalDungeonDropCatalog Parse(string common,string ground,
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
-        LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null)
+        LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null,
+        LocalMonsterTemplateDropCatalog? monsterTemplates=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
         if(native)snapshot=WithNative(snapshot,ParseNative(ground,"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
+        if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
         return new(WithFarming(snapshot,farmingBosses));
     }
 
@@ -264,6 +269,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
     private static Snapshot WithIndependentDrops(Snapshot snapshot,LocalIndependentDropCatalog drops)=>snapshot with
         {IndependentDrops=drops,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+drops.Hash)))};
+    private static Snapshot WithMonsterTemplates(Snapshot snapshot,LocalMonsterTemplateDropCatalog drops)=>snapshot with
+        {MonsterTemplates=drops,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+drops.Hash)))};
     private static Snapshot WithNative(Snapshot snapshot,NativeDropRules native)=>snapshot with
         {Native=native,NativeOnly=true,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+native.Hash)))};
     private static Snapshot WithPvfRewards(Snapshot snapshot,LocalDungeonPvFRewardCatalog rewards)=>snapshot with
@@ -692,6 +699,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // ordinary hostile-monster channel.  Hell dungeons select the native
         // hell table instead of adding both grammars to one death.
         ordinary=ordinary.AddRange(RollSecondaryMonster(run,actor,monster));
+        if(Current.MonsterTemplates is {} templates)
+            ordinary=ordinary.AddRange(templates.Roll(run,actor,monster));
         // The formal listener combines the native monster channels with the
         // explicitly selected PVF independent-card source. The dedicated
         // farming-Boss pool is used only when the generic independent table
