@@ -24,11 +24,21 @@ public sealed class LocalDungeonClearRewardSource
     public sealed record ProbabilityProfile(string Name,ImmutableArray<ProbabilityRange> Ranges);
     public sealed record PartyBonus(int DungeonType,ImmutableArray<decimal> Multipliers);
     public sealed record MapCountRate(uint MaximumCount,uint Rate);
+    // These rows are part of the native clear-reward resource, but they are
+    // not interchangeable with the ordinary default card profile. Keep the
+    // complete tuple so a later owner can select them only after its native
+    // trigger and dungeon-type mapping are proven.
+    public sealed record RewardItem(uint Item,uint Weight,uint Quantity);
+    public sealed record SpecificGoldcardGroup(uint Group,ImmutableArray<uint> DungeonTypes,
+        ImmutableArray<RewardItem> Items);
+    public sealed record DungeonIndexRewardRate(uint DungeonType,uint DungeonIndex,uint Variant,
+        ImmutableArray<RewardItem> Items);
     public sealed record Snapshot(string Hash,ImmutableArray<ProbabilityProfile> Profiles,
         ImmutableArray<uint> DropKindProbabilities,ImmutableArray<uint> DropItemTypeProbabilities,
         ImmutableArray<decimal> DifficultyDropBonuses,ImmutableArray<uint> RarityThresholds,
         ImmutableArray<PartyBonus> PartyBonuses,ImmutableArray<decimal> GoldDropBonuses,
-        ImmutableArray<MapCountRate> MapCountRates);
+        ImmutableArray<MapCountRate> MapCountRates,ImmutableArray<SpecificGoldcardGroup> SpecificGoldcardGroups,
+        ImmutableArray<DungeonIndexRewardRate> DungeonIndexRewardRates);
 
     private readonly Snapshot _snapshot;
     private LocalDungeonClearRewardSource(Snapshot snapshot)=>_snapshot=snapshot;
@@ -66,9 +76,11 @@ public sealed class LocalDungeonClearRewardSource
             if(counts[at]==0||counts[at+1]==0)throw new InvalidDataException("PVF clear-reward map count row is not positive");
             map.Add(new(counts[at],counts[at+1]));
         }
+        var specific=ParseSpecificGoldcardGroups(OptionalSection(text,"specific goldcard group"));
+        var indexed=ParseDungeonIndexRewardRates(OptionalSection(text,"dungeon_index specific reward rate"));
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
-        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable()));
+        return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed));
     }
 
     private static ImmutableArray<ProbabilityProfile> ParseProfiles(string body,int rangeCount)
@@ -107,7 +119,60 @@ public sealed class LocalDungeonClearRewardSource
         return result.ToImmutable();
     }
 
+    private static ImmutableArray<SpecificGoldcardGroup> ParseSpecificGoldcardGroups(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<SpecificGoldcardGroup>();var seen=new HashSet<uint>();
+        foreach(string group in LocalGameplayResourceText.Blocks(body,"reward group"))
+        {
+            int first=group.IndexOf('[');
+            string header=(first<0?group:group[..first]).Trim();
+            string[] headerTokens=Tokens(header);
+            if(headerTokens.Length!=1||!uint.TryParse(headerTokens[0],NumberStyles.None,CultureInfo.InvariantCulture,out uint id)
+                ||id==0||!seen.Add(id))throw new InvalidDataException("PVF clear-reward goldcard group identity is invalid");
+            var types=Unsigned(SectionTokens(group,"reward dungeon type list"),"reward dungeon type list",256);
+            var values=Unsigned(SectionTokens(group,"reward item list"),"reward item list",768);
+            if(types.IsEmpty||values.IsEmpty||values.Length%3!=0)
+                throw new InvalidDataException("PVF clear-reward goldcard group is incomplete");
+            var items=ImmutableArray.CreateBuilder<RewardItem>(values.Length/3);
+            for(int at=0;at<values.Length;at+=3)
+            {
+                if(values[at]==0||values[at+1]==0||values[at+2]==0)
+                    throw new InvalidDataException("PVF clear-reward goldcard item is invalid");
+                items.Add(new(values[at],values[at+1],values[at+2]));
+            }
+            result.Add(new(id,types,items.ToImmutable()));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<DungeonIndexRewardRate> ParseDungeonIndexRewardRates(string body)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var result=ImmutableArray.CreateBuilder<DungeonIndexRewardRate>();
+        foreach(string block in LocalGameplayResourceText.Blocks(body,"dungeon type"))
+        {
+            var values=LocalGameplayResourceText.Integers(block).ToArray();
+            if(values.Length<6||(values.Length-1)%5!=0||values[0]<=0)
+                throw new InvalidDataException("PVF clear-reward dungeon-index row is malformed");
+            // The five-field tuples are (dungeon index, variant, item, weight,
+            // quantity). Keep one immutable record per tuple to avoid claiming
+            // that different indices share a selection pool.
+            for(int at=1;at<values.Length;at+=5)
+            {
+                if(values[at]<=0||values[at+1]<0||values[at+2]<=0||values[at+3]<=0||values[at+4]<=0)
+                    throw new InvalidDataException("PVF clear-reward dungeon-index item is invalid");
+                result.Add(new(checked((uint)values[0]),checked((uint)values[at]),checked((uint)values[at+1]),
+                    [new(checked((uint)values[at+2]),checked((uint)values[at+3]),checked((uint)values[at+4]))]));
+            }
+        }
+        return result.ToImmutable();
+    }
+
     private static string Section(string text,string tag)=>LocalGameplayResourceText.Section(text,tag);
+    private static string OptionalSection(string text,string tag)
+        =>Regex.IsMatch(text,"(?m)^\\["+Regex.Escape(tag)+"\\]",RegexOptions.CultureInvariant)
+            ?Section(text,tag):string.Empty;
     private static string[] SectionTokens(string text,string tag)=>Tokens(Section(text,tag));
     private static string[] Tokens(string value)=>value.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
     private static int PositiveInt(string[] values,string tag,int maximum)

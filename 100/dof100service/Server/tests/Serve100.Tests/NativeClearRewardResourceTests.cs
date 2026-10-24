@@ -31,6 +31,22 @@ internal static class NativeClearRewardResourceTests
         [reward item rate per map max count]
         1 2000 2 3000
         [/reward item rate per map max count]
+        [specific goldcard group]
+        [reward group]
+        100
+        [reward dungeon type list]
+        0 8
+        [/reward dungeon type list]
+        [reward item list]
+        10158700 500 2 10158964 5 1
+        [/reward item list]
+        [/reward group]
+        [/specific goldcard group]
+        [dungeon_index specific reward rate]
+        [dungeon type]
+        45 9595 0 10093974 10000 3
+        [/dungeon type]
+        [/dungeon_index specific reward rate]
         """;
 
     public static IEnumerable<(string,Func<Task>)> Cases()
@@ -53,6 +69,12 @@ internal static class NativeClearRewardResourceTests
         Check.Equal((decimal)1400,source.Native.DifficultyDropBonuses[3]);
         Check.Equal(2,source.Native.PartyBonuses.Length);Check.Equal(-1,source.Native.PartyBonuses[0].DungeonType);
         Check.Equal((uint)3000,source.Native.MapCountRates[1].Rate);Check.Equal(64,source.Hash.Length);
+        Check.Equal(1,source.Native.SpecificGoldcardGroups.Length);
+        Check.Equal((uint)100,source.Native.SpecificGoldcardGroups[0].Group);
+        Check.Equal((uint)10158964,source.Native.SpecificGoldcardGroups[0].Items[1].Item);
+        Check.Equal(1,source.Native.DungeonIndexRewardRates.Length);
+        Check.Equal((uint)9595,source.Native.DungeonIndexRewardRates[0].DungeonIndex);
+        Check.Equal((uint)10093974,source.Native.DungeonIndexRewardRates[0].Items[0].Item);
         return Task.CompletedTask;
     }
     private static Task Reject()
@@ -68,6 +90,8 @@ internal static class NativeClearRewardResourceTests
         Check.Equal("84F3144187DE2323CCD2CB64A5BA5FB8396E2645F7160B7AA9EE33804EFD169E",resources.Probe(LocalDungeonClearRewardSource.ResourcePath).Sha256);
         Check.True(source.Profiles.Any(row=>row.Name=="default"));Check.Equal(5,source.Native.DifficultyDropBonuses.Length);
         Check.Equal(8,source.Native.RarityThresholds.Length);Check.True(source.Native.PartyBonuses.Length>=1);
+        Check.True(source.Native.SpecificGoldcardGroups.Length>=2);
+        Check.True(source.Native.DungeonIndexRewardRates.Length>0);
         return Task.CompletedTask;
     }
 }
