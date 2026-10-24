@@ -57,6 +57,26 @@ internal static class LocalTelemetrySelfTests
             }
             Check(OwnedThreadInspection.HasActiveFrame(()=>259,()=>true),"live active consumer still defers installation");
             Check(!OwnedThreadInspection.HasActiveFrame(()=>259,()=>false),"live idle consumer allows installation");
+            int stackReads=0,patchWrites=0,deferrals=0;
+            bool CanInstall(long bottom,long top,long sp) => !OwnedThreadInspection.HasActiveFrame(()=>259,()=>{
+                int size=OwnedThreadInspection.StackByteCount(bottom,top,sp);
+                stackReads++;
+                Check(size==8,"recovered snapshot reads exactly the valid stack suffix");
+                return false;
+            },error=>{Check(error is OwnedStackSnapshotUnavailableException,"only classified stack snapshots defer");deferrals++;});
+            foreach(var bounds in new(long Bottom,long Top,long Sp)[]{
+                (0x1000,0x2000,0xFFF),(0x1000,0x2000,0x2001),
+                (0,0,0),(0x2000,0x1000,0x1800),(-2,-1,-1),(1,(long)int.MaxValue+2,1)})
+                Check(!CanInstall(bounds.Bottom,bounds.Top,bounds.Sp),"out-of-range or incomplete live snapshot defers without a patch");
+            Check(stackReads==0&&deferrals==6,"unavailable stack does not read invalid remote addresses");
+            if(CanInstall(0x1000,0x2000,0x2001))patchWrites++;
+            if(CanInstall(0x1000,0x2000,0x1FF8))patchWrites++;
+            Check(patchWrites==1&&stackReads==1,"fresh valid idle snapshot alone authorizes installation");
+            Check(OwnedThreadInspection.StackByteCount(0x1000,0x2000,0x2000)==0,"valid empty suffix retains instruction-address inspection");
+            reads=0;
+            Check(!OwnedThreadInspection.HasActiveFrame(()=>++reads==1?259u:0u,()=>{
+                OwnedThreadInspection.StackByteCount(0x1000,0x2000,0x2001);return true;
+            }),"confirmed thread exit during incomplete stack read has no active frame");
             var originals = LocalTelemetrySuppression.Sites.ToDictionary(s => s.Rva, s => Convert.FromHexString(s.Original));
             LocalTelemetrySuppression.Validate(rva => originals[rva]);
             Check(true, "three original sites accepted");
