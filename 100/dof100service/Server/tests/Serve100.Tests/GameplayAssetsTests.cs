@@ -12,6 +12,8 @@ internal static partial class GameplayAssetsTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Gameplay unknown root JSON survives bag cargo save rollback and cold reconnect",GameplayUnknownRoot);
+        yield return("Gameplay unknown root JSON never restores removed known dictionary entries or omitted nullable state",GameplayKnownReplacement);
         yield return("Gameplay receipt JSON memo preserves legacy Unicode rollback and rejects changed durable content",ReceiptJsonIntegrity);
         yield return("Gameplay receipt JSON memo remains lossless beyond its byte budget",ReceiptJsonBudget);
         yield return("Gameplay receipt JSON append boundaries preserve durable history and detect same-length edits",ReceiptJsonAppendBoundaries);
