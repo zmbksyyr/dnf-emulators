@@ -116,7 +116,7 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
             && Data("level").SequenceEqual(new[]{100,10000}) && Scalar("synchronization account quest",0)==1
             && Data("pre required quest").SequenceEqual(id==8884?Array.Empty<int>():new[]{8884})
             && Tag("reward type")=="item" && Data("reward int data").SequenceEqual(new[]{0,100});
-        foreach(string name in new[]{"depend give item","reward selection int data","clear reward item","account collision quest","event quest","is account quest","expertjob level"})
+        foreach(string name in new[]{"reward selection int data","clear reward item","account collision quest","event quest","is account quest","expertjob level"})
             if(LocalGameplayResourceText.Section(text,name).Length>0)throw new InvalidDataException("Quest owner/reward is unsupported: "+name);
         // Native [account quest] is a presence flag and is commonly empty.
         if(LocalGameplayResourceText.Blocks(text,"account quest").Length>0 || Scalar("event",0)!=0 && !fateIntroduction
@@ -272,7 +272,24 @@ public sealed partial class LocalQuestCatalog(PvfResourceProvider resources,int 
         }
         return new(id,kind,subtype,data,Hash(text),(byte)low,(byte)high,job,grow,awakening,grade,(ushort)parent,required,answers.ToImmutable(),collisions,targets,nonTargets,children,materials,rewards,award)
             {FateIntroduction=fateIntroduction,GoldAward=goldAward,TpAward=tpAward,QuestionChoices=questionChoices,CanAbandon=Scalar("cant giveup",0)==0,RewardRows=rewardRows,DestinationDungeons=destinationDungeons,AdvancementChain=chain,TownCinematicTarget=cinematicTarget,DropRules=LocalMainlineQuestDrops.Parse(id,grade,kind,materials,destinationDungeons,text),
-                CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+                AcceptItems=ParseAcceptanceItems(text,kind,materials),CascadeClear=Data("casecade clear").Select(IdValue).Distinct().ToImmutableArray(),SkillEffects=SkillEffects(text)};
+    }
+    private static ImmutableArray<LocalQuestItemRequirement> ParseAcceptanceItems(string text,LocalQuestKind kind,
+        ImmutableArray<LocalQuestItemRequirement> materials)
+    {
+        var blocks=LocalGameplayResourceText.Blocks(text,"depend give item");
+        if(blocks.Length==0)return [];
+        if(blocks.Length!=1||Regex.Matches(text,@"(?im)^\[/depend give item\]\s*$").Count!=1)
+            throw new InvalidDataException("Duplicate or incomplete acceptance-item declaration");
+        var values=LocalGameplayResourceText.Integers(blocks[0]);
+        if(values.IsEmpty)return [];
+        if(kind!=LocalQuestKind.Seeking||values.Length%2!=0||values.Length>62
+            ||values.Chunk(2).Any(row=>row[0]<=0||row[1]<=0||!materials.Any(m=>m.Template==row[0]&&m.Count>=row[1])))
+            throw new InvalidDataException("Acceptance items require positive collection material pairs");
+        var rows=values.Chunk(2).Select(row=>new LocalQuestItemRequirement((uint)row[0],(uint)row[1])).ToImmutableArray();
+        if(rows.Select(row=>row.Template).Distinct().Count()!=rows.Length)
+            throw new InvalidDataException("Acceptance item templates must be unique");
+        return rows;
     }
     private static ImmutableArray<LocalSkillQuestEffect> SkillEffects(string text)
     {

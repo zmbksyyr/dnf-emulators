@@ -6,6 +6,7 @@ public sealed record LocalQuestTriggerDto(ushort Id,byte Trigger,byte Increment)
 { public bool HasExplicitTrigger {get;init;} }
 public sealed record LocalQuestCompleteDto(ushort Id,ushort Selection,ushort Multiplier,ushort Tail);
 public sealed record LocalActiveQuestWire(ushort Id,uint Remaining);
+public sealed record LocalQuestAcceptItemWire(ushort Slot,uint Template,uint Count);
 public static class LocalQuestsPackets
 {
     public static ushort ReadId(ReadOnlySpan<byte> body,ushort opcode)
@@ -30,7 +31,15 @@ public static class LocalQuestsPackets
         return new(BinaryPrimitives.ReadUInt16LittleEndian(body[2..]),BinaryPrimitives.ReadUInt16LittleEndian(body[4..]),
             BinaryPrimitives.ReadUInt16LittleEndian(body[6..]),BinaryPrimitives.ReadUInt16LittleEndian(body[8..]));
     }
-    public static byte[] Accepted(ushort id,uint remaining)=>new PacketWriter(8).U8(1).U16(id).U32(remaining).U8(0).Bytes();
+    public static byte[] Accepted(ushort id,uint remaining,IReadOnlyList<LocalQuestAcceptItemWire>? items=null)
+    {
+        items??=[];
+        if(items.Count>56||items.Any(i=>i.Slot is <177 or >232||i.Template==0||i.Count==0)
+            ||items.Select(i=>i.Slot).Distinct().Count()!=items.Count)throw new ProtocolException("Invalid quest acceptance item rows");
+        var writer=new PacketWriter(8+items.Count*10).U8(1).U16(id).U32(remaining).U8((byte)items.Count);
+        foreach(var item in items)writer.U16(item.Slot).U32(item.Template).U32(item.Count);
+        return writer.Bytes();
+    }
     public static byte[] Abandoned(ushort id)=>new PacketWriter(3).U8(1).U16(id).Bytes();
     public static byte[] Triggered(ushort id,uint remaining)=>new PacketWriter(7).U8(1).U16(id).U32(remaining).Bytes();
     public static byte[] Completed(ushort id,uint experience)=>new PacketWriter(11).U8(1).U16(id).U8(0).U32(experience).U8(0).U8(0).U8(0).Bytes();

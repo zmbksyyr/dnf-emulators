@@ -33,6 +33,7 @@ public sealed record LocalQuestDefinition(ushort Id,LocalQuestKind Kind,int Subt
     public LocalQuestChildRangeBinding? ChildRangeBinding {get;init;}
     public bool CanAbandon {get;init;}=true;
     public ImmutableArray<LocalQuestDropRule> DropRules {get;init;}=[];
+    public ImmutableArray<LocalQuestItemRequirement> AcceptItems {get;init;}=[];
     public int AdvancementChain {get;init;}
     public ImmutableArray<LocalSkillQuestEffect> SkillEffects {get;init;}=[];
     public ImmutableArray<ushort> CascadeClear {get;init;}=[];
@@ -267,8 +268,9 @@ public static class LocalQuestsRules
         if(q.Kind==LocalQuestKind.Seeking&&(q.Grade is "epic" or "side")&&q.AwakeningAward is null
             &&!q.Materials.IsEmpty&&!q.DropRules.IsDefaultOrEmpty&&run.Definition is {} collection
             &&LocalQuestDrops.BelongsToDungeon(q,collection.Id,collection.Difficulty)
-            &&q.Materials.All(material=>q.DropRules.Any(row=>row.Template==material.Template
-                &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
+            &&q.Materials.All(material=>q.AcceptItems.Any(item=>item.Template==material.Template&&item.Count>=material.Count)
+                ||q.DropRules.Any(row=>row.Template==material.Template
+                    &&(row.Dungeon==-1||row.Dungeon==collection.Id)&&(row.Difficulty==-1||row.Difficulty==collection.Difficulty))))return;
         if(!(IsDungeonObjective(q)||q.Kind==LocalQuestKind.QuestClear)||!q.Materials.IsEmpty||run.Definition is not {} definition)
             throw new InvalidDataException("Only server-owned dungeon objectives without hand-in materials can be claimed in a dungeon");
         if(q.AwakeningAward is {} awakening&&(q.Kind!=LocalQuestKind.ClearMap||awakening.Stage is not (1 or 2)
@@ -797,6 +799,7 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                 if(inDungeon&&!mainlineAcceptance&&(q.DungeonCinematicTarget is null||q.Parent!=0)&&!(q.Kind==LocalQuestKind.QuestClear&&selected.Gameplay.Quests.Active.ContainsKey(id)))
                     LocalQuestsRules.RequireDungeonChildAcceptance(selected,before,q,quests,run!,account);
                 character=LocalQuestsRules.Accept(selected,before,q,quests,towns,advanceTownRange:!inDungeon);
+                if(!ReferenceEquals(character,selected))next=LocalQuestAcceptanceItems.Plan(account,before,character,q,items);
                 if(inDungeon&&!mainlineAcceptance&&q.DungeonCinematicTarget is null&&!ReferenceEquals(character,selected))character=LocalQuestsRules.ApplyClearedRoomToNewChild(account,character,before,q,quests,run!);
                 status=LocalGameplayStatus.Accepted;
             }

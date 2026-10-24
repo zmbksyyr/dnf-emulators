@@ -15,7 +15,7 @@ internal static class MainlineQuestDropTests
 {
     private const uint Item=10164820,Code=900;
     private static readonly ushort[] Supported=[3229,3233,3284,3291,3293,3297,3453,3459,3481,3489,3524,3545,3594,3597,3632,3635,3661,3668,3669,3710,3735,3747,6925];
-    private static readonly ushort[] SideSupported=[12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,6053,6056,6059,7342];
+    private static readonly ushort[] SideSupported=[12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,5654,6053,6056,6059,7342];
     private static LocalItemTemplate Template(uint id=Item,uint stack=100)=>new(id,LocalItemKind.Stackable,177,232,ushort.MaxValue,stack,0,1,ushort.MaxValue,new('C',64));
     private static string Text(byte kind=1,byte rate=100,uint count=2,int cap=2)=>LocalGameplayRulesTests.MeetNpc.Replace("normal","epic")
         .Replace("meet npc","seeking").Replace("100\n[/int data]",$"{Item} 2\n[/int data]")
@@ -44,6 +44,34 @@ internal static class MainlineQuestDropTests
         yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
         yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
         yield return("Actual six mining collection quests accept both PVF alternative dungeons without mixing source rows",ActualAlternativeDungeons);
+        yield return("Actual5654 acceptance chalice and six blood sources retain their declared dungeon and completion materials",ActualAcceptanceCollection);
+    }
+    private static Task ActualAcceptanceCollection()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var index=provider.ReadIndex("quest",1024*1024).Entries;
+        var q=LocalQuestCatalog.Parse(5654,provider.ReadText(index[5654],1024*1024));
+        Check.True(q.UnsupportedReason is null);Check.Equal("side",q.Grade);
+        Check.Equal(new LocalQuestItemRequirement(4365,1),q.AcceptItems.Single());
+        Check.True(q.Materials.SequenceEqual(new LocalQuestItemRequirement[]{new(4365,1),new(4366,4)}));
+        Check.True(q.DestinationDungeons.SequenceEqual(new[]{11006}));
+        Check.Equal(6,q.DropRules.Length);
+        Check.True(q.DropRules.Select(r=>r.Code).ToHashSet().SetEquals(new uint[]{56004,56421,56420,56126,56423,56007}));
+        Check.True(q.DropRules.All(r=>r.EnemyKind==1&&r.Dungeon==-1&&r.Difficulty==-1&&r.Template==4366&&r.Count==1&&r.Rate==100&&r.MaximumHeld==4));
+        var itemIndex=provider.ReadIndex("stackable",1024*1024).Entries;
+        foreach(uint id in new uint[]{4365,4366})
+        {
+            var template=LocalPvfItemTemplates.Parse(id,false,provider.ReadText(itemIndex[id],1024*1024),new('C',64));
+            Check.True(template is {FirstBagSlot:177,LastBagSlot:232,Kind:LocalItemKind.Stackable,ResourceExpiration:null});
+        }
+        // Only the objective/drop eligibility is under test. This synthetic
+        // destination does not claim that the old map has a playable entry.
+        var run=LocalDungeonState.Empty with {Definition=new(11006,1,0,0,0,new(0,0,1,[]))};
+        LocalQuestsRules.RequireDungeonObjective(q,run);
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(q with {AcceptItems=[]},run));
+        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(q,run with {Definition=run.Definition! with {Id=14}}));
+        return Task.CompletedTask;
     }
     private static Task ActualAlternativeDungeons()
     {
@@ -258,6 +286,11 @@ internal static class MainlineQuestDropTests
         foreach(var source in new (uint Code,byte Kind)[]{(Code,2),(Code,3),(Code+1,1)})
             Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run,f.Key,source.Code,source.Kind,f.Quests,_=>Template()).Receipt is null);
         Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run with {Definition=f.Run.Definition! with {Id=15}},f.Key,Code,1,f.Quests,_=>Template()).Receipt is null);
+        var wildcard=f.Quest with {DestinationDungeons=[14],DropRules=f.Quest.DropRules.Select(r=>r with {Dungeon=-1}).ToImmutableArray()};
+        var wildcardCatalog=new LocalGameplayRulesTests.QuestCatalog(wildcard);
+        Check.True(LocalQuestDrops.HasSource(f.Account.Selected!,wildcardCatalog,14,Code,1,0));
+        Check.True(!LocalQuestDrops.HasSource(f.Account.Selected!,wildcardCatalog,15,Code,1,0));
+        Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run with {Definition=f.Run.Definition! with {Id=15}},f.Key,Code,1,wildcardCatalog,_=>Template()).Receipt is null);
         foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryRewards=false}})
         {
             var restricted=f.Run with {Definition=definition};

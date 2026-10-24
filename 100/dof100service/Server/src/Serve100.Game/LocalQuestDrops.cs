@@ -34,6 +34,7 @@ public static class LocalQuestDrops
                     &&(row.Difficulty==-1||row.Difficulty==difficulty));
     public static bool HasSource(LocalCharacter character,ILocalQuestCatalog quests,uint dungeon,uint code,byte kind,int difficulty)=>
         character.Gameplay.Quests.Active.Keys.Select(quests.Get).Any(q=>q is not null&&Qualifies(character,q,quests)
+            &&BelongsToDungeon(q,dungeon,difficulty)
             &&q.DropRules.Any(row=>Matches(row,dungeon,code,kind,difficulty)));
     public static LocalQuestDropPlan Plan(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
         string eventKey,uint code,byte kind,ILocalQuestCatalog quests,Func<uint,LocalItemTemplate?>? items,bool repeatedPassive=false)
@@ -46,7 +47,8 @@ public static class LocalQuestDrops
         var grants=ImmutableArray.CreateBuilder<LocalAssetGrant>();var rolls=ImmutableArray.CreateBuilder<LocalQuestDropRoll>();int trials=0;
         foreach(ushort id in account.Selected!.Gameplay.Quests.Active.Keys.Order())
         {
-            if(quests.Get(id) is not {} quest||!Qualifies(account.Selected,quest,quests)||repeatedPassive&&id is not (3545 or 3735))continue;
+            if(quests.Get(id) is not {} quest||!Qualifies(account.Selected,quest,quests)
+                ||!BelongsToDungeon(quest,run.Definition.Id,run.Definition.Difficulty)||repeatedPassive&&id is not (3545 or 3735))continue;
             for(int ordinal=0;ordinal<quest.DropRules.Length;ordinal++)
             {
                 var row=quest.DropRules[ordinal];if(!Matches(row,run.Definition.Id,code,kind,run.Definition.Difficulty))continue;
