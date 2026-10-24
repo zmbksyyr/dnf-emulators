@@ -85,6 +85,11 @@ public static class LocalDungeonCombatModule
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
                     if(outcome.Oculus is {Phase:LocalOculusPhase.Running,Coins:not null} party)
                         bodies.Add((1771,LocalOculusModule.RunningState(party)));
+                    // Wisdom disables the result board, but native NOTI31 still
+                    // advances the cleared scene. Only the new clear COMMIT
+                    // projects this transition; a death replay cannot reopen it.
+                    if(outcome.DungeonClearCommitted&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                        bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
                 if(outcome.QuestItemsChanged)
                 {

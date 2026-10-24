@@ -61,7 +61,9 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         {
             if(_snapshot is {} ready)return ready.Candidates;
             if(_resources is null||_items is null)throw new InvalidOperationException("Synthetic paid card snapshot is already prepared");
-            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards));
+            // Wisdom's same-maze pillar variants have no result board/card
+            // owner. They must not enter the ordinary paid-card identity map.
+            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards&&definition.Id!=LocalWisdomRules.Dungeon));
             string common=_resources.ReadText(CommonPath,Budget),clear=_resources.ReadText(ClearPath,Budget);
             string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
             var index=_resources.ReadCommerceIndex("equipment").Entries;

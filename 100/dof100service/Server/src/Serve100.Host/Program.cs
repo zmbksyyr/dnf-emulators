@@ -138,7 +138,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalFateRewardBoxCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateRewardBoxCatalog>(sp=>sp.GetRequiredService<LocalFateRewardBoxCatalog>());
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>new LocalFateTownRoutes(sp.GetRequiredService<LocalTownRoutes>(),sp.GetRequiredService<ILocalFateCatalog>()));
-                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>()));
+                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>(),
+                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null));
                 builder.Services.AddSingleton(sp=>new LocalOculusCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -148,7 +149,7 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ExperienceMultiplier));
                     builder.Services.AddSingleton<ILocalDungeonExperienceCatalog>(sp=>sp.GetRequiredService<LocalDungeonExperienceCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),
-                        sp.GetRequiredService<LocalPvfItemTemplates>()));
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<ILocalWisdomEquipmentCatalog>()));
                     builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
                     builder.Services.AddSingleton<ILocalDungeonObjectDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
                     builder.Services.AddSingleton<ILocalDungeonCompletionRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
@@ -162,6 +163,9 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalOculusBossEquipmentCatalog(
                         sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalOculusBossEquipmentCatalog>(sp=>sp.GetRequiredService<LocalOculusBossEquipmentCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalWisdomEquipmentCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<LocalOculusBossEquipmentCatalog>()));
+                    builder.Services.AddSingleton<ILocalWisdomEquipmentCatalog>(sp=>sp.GetRequiredService<LocalWisdomEquipmentCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),
                         sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalDungeonCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonCardRewardCatalog>());
@@ -223,7 +227,8 @@ public static class Program
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalOculusRewardCatalog>() : null,
                 gameplay.LocalAccountEnabled && sp.GetRequiredService<LocalGmPolicy>().CanUse(LocalAccountSnapshot.LocalAccount),
                 gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfRandomBoxCatalog>() : null,
-                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>() : null));
+                gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfAncientHeroLuckyBoxCatalog>() : null,
+                gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -399,7 +404,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalFateCatalog? fate=null,LocalFateExchangeCatalog? fateExchange=null,LocalFateRewardBoxCatalog? fateRewardBoxes=null,
     LocalArcadeCatalog? arcade=null,LocalEquipmentCraftCatalog? equipmentCraft=null,LocalGhentSpecialRewardCatalog? ghentSpecial=null,
     LocalOculusCatalog? oculus=null,LocalOculusRewardCatalog? oculusRewards=null,bool localGmCommands=false,
-    LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null) : IHostedService
+    LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,
+    LocalWisdomEquipmentCatalog? wisdomEquipment=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -425,6 +431,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 if(oculusRewards is not null)
                     log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
             }
+            if(wisdomEquipment is not null)log.LogInformation("LocalWisdomEquipmentPrepared Templates={Templates} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
+                wisdomEquipment.Prepare(),LocalWisdomRules.Policy);
             int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
                 ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
             if(dungeons is LocalDungeonCatalog coverage)

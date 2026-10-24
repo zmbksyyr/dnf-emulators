@@ -133,7 +133,8 @@ public static class LocalDungeonSettlementModule
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
-                if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true)
+                if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true
+                        ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
                     &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
                 {
                     await Reply(72,[0,4,0,0]);
@@ -147,6 +148,8 @@ public static class LocalDungeonSettlementModule
                 var profile=character.Gameplay.Progression;
                 switch(outcome.Result)
                 {
+                    case LocalDungeonSettlementStatus.NoResult:
+                        break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
                         // A late replay must not reset an already revealed card window.

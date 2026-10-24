@@ -9,7 +9,8 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Gran selector permissions remain ordinary worldmap rows. A supported
 /// quest maze requires an accepted server-qualified quest in the same dungeon.</summary>
-public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null) : ILocalDungeonCatalog
+public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null,
+    ILocalWisdomEquipmentCatalog? wisdomEquipment=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
     private readonly object _gate=new();
@@ -21,6 +22,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public LocalMainlineDungeonCatalog? Mainline {get;init;}
         public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
         public ImmutableArray<FarmingBranch> Farming {get;init;}=[];
+        public ImmutableArray<LocalDungeonDefinition> Wisdom {get;init;}=[];
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -30,7 +32,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
-            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).ToImmutableArray();
+            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Wisdom).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
     public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
@@ -50,6 +52,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         ids.AddRange(snapshot.Advancement.Where(row=>row.Gate==gate&&QualifiedAdvancement(row,character)).Select(row=>row.Dungeon.Id));
         ids.AddRange(snapshot.Mainline?.Available(gate,character)??[]);
         ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
+        if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -60,6 +63,14 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
+        if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
+        {
+            if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
+            var reward=wisdomEquipment.Plan(seed);LocalWisdomRules.Validate(reward);
+            var variants=Current().Wisdom.Where(row=>row.Rooms.SelectMany(room=>room.Monsters)
+                .Any(monster=>monster.HellPhase==3&&monster.Code==(reward.Pool==3?109010633U:109010632U))).ToArray();
+            return variants[seed%(uint)variants.Length] with {Difficulty=difficulty,WisdomReward=reward};
+        }
         var farmingRows=Current().Farming.Where(row=>row.Gate==gate&&row.Dungeon.Id==id).ToArray();
         if(farmingRows.Length!=0)
         {
@@ -169,7 +180,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .Select(row=>new AdvancementBranch(row.Gate,row.Quest,row.Dungeon with {Tournament=row.Tournament})));
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
                 .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds)
-                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
+                .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124,LocalWisdomRules.Dungeon}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
             var farming=ImmutableArray<FarmingBranch>.Empty;
@@ -191,7 +202,12 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             mainline=mainline?.BindCinematics(cinematics);
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming};return _snapshot;
+            var wisdom=wisdomEquipment is null?ImmutableArray<LocalDungeonDefinition>.Empty:
+                BuildWisdom(resources.ReadText(worlds.Entries[LocalWisdomRules.Gate],Budget),resources.ReadText(dungeons.Entries[LocalWisdomRules.Dungeon],Budget),
+                    resources.ReadText("etc/hellparty.etc",Budget),
+                    map=>resources.ReadDungeonMapText(maps.Entries[map],Budget),code=>monsters.Entries.ContainsKey(code),wisdomEquipment.Hash,
+                    resources.ReadText("etc/freepassitem.etc",Budget));
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming,Wisdom=wisdom};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)

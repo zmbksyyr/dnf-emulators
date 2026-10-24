@@ -8,6 +8,8 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? ExpiresAt {get;init;}
     // Zero retains the original one-item receipt grammar. Explicit counts are
     // validated against the item template so PVF-native stack quantities are
     // preserved without a server-owned quantity range.
@@ -72,6 +74,9 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.ExpiresAt is {} expiry&&(expiry is <=0 or >int.MaxValue
+            ||reward.Template is not {TemplateId:490020105,PvfGiftItem:true,WeeklyDeletionDay:4,Kind:LocalItemKind.Stackable}))
+            throw new InvalidDataException("Ground expiration lacks the prepared Wisdom weekly material source");
         if(reward.PvfDungeonReward)
         {
             if(reward.Gold!=0||reward.QualitySeed!=0||reward.Durability!=0||reward.Mythology is not null
@@ -115,7 +120,7 @@ public static class LocalDungeonDropRules
             throw new InvalidDataException("Ground item requires a complete supported ordinary reward");
     }
     public static ImmutableArray<LocalDungeonGroundDrop> Freeze(LocalDungeonState run,LocalDungeonRoom room,
-        ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards)
+        ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards,DateTimeOffset? now=null)
     {
         if(rewards.IsDefault || rewards.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
             throw new InvalidDataException("Ground reward owner or capacity is invalid");
@@ -124,6 +129,8 @@ public static class LocalDungeonDropRules
         string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
         return rewards.Select((reward,index)=>
         {
+            if(run.Definition?.Id==LocalWisdomRules.Dungeon&&reward.Template is {TemplateId:490020105,WeeklyDeletionDay:4} template)
+                reward=reward with {ExpiresAt=reward.ExpiresAt??LocalGiftBoxRules.Grant(template,reward.ItemCount,now??DateTimeOffset.UtcNow).Attributes.ExpiresAt};
             ValidateReward(reward);
             return new LocalDungeonGroundDrop(ObjectKey(actor,index),room.X,room.Y,actor,ownerActorKey,deathKey,reward)
                 {SceneSlot=checked((ushort)(run.NextGroundSlot+index))};
@@ -144,6 +151,8 @@ public static class LocalDungeonDropRules
                 || drop.SceneSlot is 0 or ushort.MaxValue || !slots.Add(drop.SceneSlot))
                 throw new InvalidDataException("Committed ground object differs from its generated death qualification");
             ValidateReward(drop.Reward);
+            if(drop.Reward.ExpiresAt is not null&&run.Definition?.Id!=LocalWisdomRules.Dungeon)
+                throw new InvalidDataException("Weekly ground material is outside its prepared Wisdom owner");
         }
     }
     public static bool BodyMatches(LocalDungeonPickupCommand command)=>!command.CompleteBody.IsDefault
@@ -231,11 +240,17 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
             var raw=LocalMythologyRules.Raw(drop.Reward.Mythology);
+            if(drop.Reward.ExpiresAt is {} expiry)
+            {
+                if(expiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())return Reject("The frozen ground item has expired");
+                raw=raw.IsDefault?new byte[119].ToImmutableArray():raw;
+                var core=raw.ToArray();BinaryPrimitives.WriteInt32LittleEndian(core.AsSpan(56),checked((int)expiry));raw=core.ToImmutableArray();
+            }
             if(drop.Reward.Template?.InitialSealed==true)
                 raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(13,1);
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
                 ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,
-                    Binding:template.InitialSealed?(byte)1:(byte)0){Mythology=drop.Reward.Mythology},
+                    Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology},
                     raw)]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;

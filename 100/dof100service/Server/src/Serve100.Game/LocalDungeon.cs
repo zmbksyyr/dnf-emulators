@@ -17,6 +17,8 @@ public sealed record LocalDungeonMonster(uint Code, byte Level, byte Type,bool B
     public uint? NativeSpawnIndex {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Dummy {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort HellPhase {get;init;}
 }
 public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte ScriptIndex)
 {
@@ -47,6 +49,10 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     // requested difficulty or from a server-owned dungeon id list.
     public bool HellDungeon { get; init; }
     public bool TowerOfGrief { get; init; }
+    public uint ResourceVariant {get;init;}
+    public uint EntryTicketCount {get;init;}
+    public LocalWisdomReward? WisdomReward {get;init;}
+    public ImmutableArray<LocalWisdomPass> WisdomPasses {get;init;}=[];
     // Local reward-owner scope for completion, card and quest reward pools,
     // independent of the PVF monster ground-drop qualification below.
     public bool UsesOrdinaryRewards { get; init; }=true;
@@ -70,7 +76,8 @@ public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte Maz
     public bool MatchesPreparedVariant(LocalDungeonDefinition candidate)=>candidate==this
         ||SelectableDifficulties.Contains(candidate.Difficulty)
             &&(ChallengeStages.IsEmpty?candidate.ChallengeStage==ChallengeStage:ChallengeStages.Contains(candidate.ChallengeStage))
-            &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage})==this;
+            &&(candidate with {Difficulty=Difficulty,ChallengeStage=ChallengeStage,
+                WisdomReward=Id==LocalWisdomRules.Dungeon?WisdomReward:candidate.WisdomReward})==this;
 }
 public interface ILocalDungeonCatalog
 {
@@ -205,6 +212,8 @@ public static class LocalDungeonNavigation
                 ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
+                ||r.Monsters.Any(m=>m.HellPhase!=0&&(definition.Id!=LocalWisdomRules.Dungeon||m.HellPhase is not (1 or 2 or 3 or 8)
+                    ||m.AiScriptIndex is not null||m.NativeSpawnIndex is not null))
                 ||r.Companions.Any(c=>c.Code==0||c.Level==0||c.Type!=5||c.ScriptIndex>=64)
                 ||r.Monsters.Any(m=>m.AiScriptIndex is {} index&&(index>=64||m.Code==0||m.Level==0||m.Type is not (0 or 3)||!m.BlocksRoom))
                 ||r.Monsters.Any(m=>m.NativeSpawnIndex is {} source&&(source<10000||source>=20000||m.AiScriptIndex is not null
@@ -301,10 +310,18 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         reason:$"Challenge requires fame {LocalFarmingDungeonRules.ChallengeFameRequirement}",
                         rejection:LocalDungeonRejection.ChallengeFameUnavailable);
                 if(loading)
-                    return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon&&run.Definition.Difficulty==enter.Difficulty
-                        &&run.Definition.ChallengeStage==enter.ChallengeStage
-                        ? Result(LocalDungeonStatus.EntryReplay,run)
-                        : Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
+                {
+                    if(run.Phase!=LocalDungeonPhase.Loading||run.Definition?.Id!=enter.Dungeon||run.Definition.Difficulty!=enter.Difficulty
+                        ||run.Definition.ChallengeStage!=enter.ChallengeStage)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
+                    if(enter.Dungeon==LocalWisdomRules.Dungeon&&assetsStore is not null)
+                    {
+                        try{LocalWisdomRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
+                        catch(Exception error) when(error is InvalidDataException or JsonException)
+                        {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    return Result(LocalDungeonStatus.EntryReplay,run);
+                }
                 if(towns.DungeonGate(character.Town,character.Area)!=run.Gate
                     ||!catalog.AvailableForCharacter(run.Gate,character).Contains(enter.Dungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The current entrance or quest qualification changed after selection");
@@ -325,6 +342,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
+                if(definition.Id==LocalWisdomRules.Dungeon&&assetsStore is null)
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Wisdom requires the durable ticket and fatigue transaction");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
                 if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
@@ -366,8 +385,23 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
-                    var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,assets,token);
-                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,assets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,run,allocation.Next));}catch{write.Dispose();throw;}
+                    LocalAssetsSnapshot nextAssets=assets;
+                    if(definition.Id==LocalWisdomRules.Dungeon)
+                    {
+                        try
+                        {
+                            LocalWisdomRules.Validate(definition.WisdomReward??throw new InvalidDataException("Wisdom outcome is absent"));
+                            var debits=LocalWisdomRules.EntryDebits(assets,definition.EntryTicketCount,definition.WisdomPasses);
+                            string input=JsonSerializer.Serialize(new LocalWisdomEntryInput(LocalWisdomRules.Policy,account.OwnerGuid,account.Epoch,character.Id,
+                                started.RunId,definition.Id,definition.ResourceHash,definition.ResourceVariant,definition.Difficulty,definition.EntryTicketCount,
+                                started.Seed,definition.WisdomReward,debits));
+                            nextAssets=LocalAssetMutations.PlanChange(account,assets,debits,[],new(),
+                                new($"wisdom-entry:{started.RunId:N}",input,"admitted"),next);
+                        }
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,nextAssets,token);
+                    try{LocalPreparedGameplayProof.Validate(write,account,assets,next,nextAssets);return new("LocalDungeon",Prepared:new EntryPrepared(write,started,LocalDungeonStatus.EntryStarted,account,assets,run,allocation.Next));}catch{write.Dispose();throw;}
                 }
                 return Result(LocalDungeonStatus.EntryStarted,started,true,actorSpace:allocation.Next);
             case LocalDungeonMoveCommand move:

@@ -64,7 +64,7 @@ internal static class LocalDungeonFlow
                 if(outcome.Oculus is {Layout:not null} roomParty)
                     await Notice(1770,LocalOculusModule.Rooms(roomParty,outcome.Run));
                 await Notice(29,LocalDungeonPackets.Start(new(dungeon.Id,dungeon.MazeIndex,dungeon.BossX,dungeon.BossY,next.X,next.Y,next.MapId,outcome.Run.Seed,
-                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
+                    next.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.SceneActorBase(outcome.Run),outcome.Run.CreateCurrentRoom)
                     {Companions=next.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),TransitionMode=outcome.Run.TransitionMode}));
                 await Notice(36,LocalEntryPackets.Fatigue(actor));break;
             case LocalDungeonStatus.RoomReplay:await Reply(45,LocalEntryPackets.Ack());break;
@@ -110,14 +110,16 @@ internal static class LocalDungeonFlow
         var actor=LocalEntryModule.View(selected);var definition=outcome.Run.Definition!;
         var room=outcome.Run.Room??definition.Start;
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
-            room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
+            room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
-                Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage};
+                Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
+                Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
         if(outcome.Oculus is null)await Notice(9,LocalEntryPackets.ActorDisplayRemove(actor,context.NativePartyNotices));
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
+        if(definition.Id==LocalWisdomRules.Dungeon&&outcome.Assets is {} assets)await Notice(13,LocalAssetsModule.BagPacket(assets));
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
         await Notice(2,LocalEntryPackets.Mode0(actor));
         await Notice(2,LocalEntryPackets.Mode1(actor));

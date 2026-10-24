@@ -92,6 +92,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         var snapshot=Current;
         if(run.RunId==Guid.Empty||run.Definition is not {} definition
             ||!(snapshot.Definitions.Contains(definition)
+                ||definition.Id==LocalWisdomRules.Dungeon&&snapshot.Definitions.Any(row=>row.MatchesPreparedVariant(definition))
                 ||definition.ChallengeStages.Contains(definition.ChallengeStage)&&snapshot.Definitions.Contains(definition with {ChallengeStage=0})
                 ||definition.Difficulty!=0&&definition.SelectableDifficulties.Contains(definition.Difficulty)
                 &&snapshot.Definitions.Contains(definition with {Difficulty=0})))

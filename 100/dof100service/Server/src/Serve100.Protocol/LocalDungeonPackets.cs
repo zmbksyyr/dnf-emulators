@@ -6,6 +6,7 @@ public sealed record LocalDungeonWireMonster(uint Code,byte Level,byte Type)
 {
     public byte? AiScriptIndex {get;init;}
     public uint? NativeSpawnIndex {get;init;}
+    public ushort HellPhase {get;init;}
 }
 public sealed record LocalDungeonWireCompanion(uint Code,byte Level,byte Type,byte ScriptIndex);
 public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte BossY,byte X,byte Y,uint Map,uint Seed,
@@ -15,6 +16,8 @@ public sealed record LocalDungeonWireRun(uint Dungeon,byte Maze,byte BossX,byte 
     public byte Difficulty { get; init; }
     public ushort ChallengeStage {get;init;}
     public byte TransitionMode { get; init; }
+    public bool Wisdom {get;init;}
+    public byte HellType {get;init;}
 }
 public sealed record LocalDungeonDeathEntry(ushort Field0,ushort Field2,ulong Field4,ushort Field12);
 /// <summary>The native client's death report. ReportedOwnerKey and the statistics
@@ -42,6 +45,8 @@ public static class LocalDungeonPackets
         && request.Flag==0 && request.NativeExtension is null or 0;
     public static bool SupportedOptions(EnterDungeonRequest request)
     {
+        if(request.Dungeon==100000151&&request.Difficulty<=1&&request.Field5==0&&request.Field7==0&&request.Field8 is 0 or 1)
+            return NormalOptions(request with {Difficulty=0,Field8=0});
         if(request.Difficulty>4||request.Field5>5)return false;
         // The native challenge selector keeps the ordinary option fields but
         // sets Field7=6. It is a mode marker, not an unsupported extension;
@@ -95,7 +100,7 @@ public static class LocalDungeonPackets
         return w.Bytes();
     }
     public static byte[] Info(LocalDungeonWireRun run)=>new PacketWriter(36).U32(run.Dungeon).U8(run.Difficulty).U16(run.ChallengeStage)
-        .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(255).U8(255).U8(0).U8(0).U16(0).U16(12)
+        .U8(run.Maze).U8(run.BossX).U8(run.BossY).U8(run.Wisdom?run.BossX:(byte)255).U8(run.Wisdom?run.BossY:(byte)255).U8(run.Wisdom?run.HellType:(byte)0).U8(0).U16(0).U16(12)
         .Raw(new byte[2]).U32(uint.MaxValue).Raw(new byte[6]).U8(0).U8(0).Raw(new byte[4]).Bytes();
     public static byte[] Start(LocalDungeonWireRun run)
     {
@@ -105,7 +110,9 @@ public static class LocalDungeonPackets
         if(!run.CreateRoom)return new PacketWriter(16).U8(run.X).U8(run.Y).U8(run.TransitionMode).U32(run.Seed)
             .U8(2).U8(0).U32(1).U8(0).U8(0).U8(255).Bytes();
         foreach(var monster in run.Monsters)
-            if((monster.AiScriptIndex is {} index
+            if(monster.HellPhase!=0&&(run.Dungeon!=100000151||monster.HellPhase is not (1 or 2 or 3 or 8)
+                    ||monster.AiScriptIndex is not null||monster.NativeSpawnIndex is not null)
+                ||(monster.AiScriptIndex is {} index
                 ?index>=64||monster.Code==0||monster.Level==0||monster.Type is not (0 or 3)
                 :monster.Type>3)||monster.NativeSpawnIndex is {} source&&(source<10000||source>=20000||monster.Code==0||monster.Level==0)
                 ||monster.AiScriptIndex is not null&&monster.NativeSpawnIndex is not null)
@@ -126,7 +133,8 @@ public static class LocalDungeonPackets
             if(m.AiScriptIndex is >=64)throw new ProtocolException("Hostile APC script index exceeds its native bound");
             // Native33E3355 reads an additional U8. The matched SceneCompat
             // AbsentFlag255 stub supplies255 without consuming wire bytes.
-            w.U16(0).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level).U8(m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(0).U32(0).U8(0);
+            w.U16(m.HellPhase).U32(m.AiScriptIndex is {} script?(uint)script:m.NativeSpawnIndex??(uint)i).U16(checked((ushort)(run.ActorBase+i))).U32(m.Code).U8(m.Level)
+                .U8(m.HellPhase!=0?(byte)0:m.AiScriptIndex is null?m.Type:m.Type==3?(byte)8:(byte)5).U8(0).U8(m.HellPhase!=0?(byte)1:(byte)0).U32(m.HellPhase!=0?100U:0U).U8(0);
         }
         for(int i=0;run.CreateRoom&&i<run.Companions.Count;i++)
         {

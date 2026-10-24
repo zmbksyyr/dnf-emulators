@@ -136,6 +136,15 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
         }
+        if(run.Definition?.Id==LocalWisdomRules.Dungeon&&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
+        {
+            if(wisdomDeath.RelatedActor!=0&&wisdomDeath.RelatedActor!=account.Selected!.Id)
+                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+            assets=await store.ReadAssetsAsync(account,token);
+            try{LocalWisdomRules.RequireClear(account,assets,run);}
+            catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed Wisdom clear");
+        }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
             return Result(LocalRevivalStatus.Ignored);
