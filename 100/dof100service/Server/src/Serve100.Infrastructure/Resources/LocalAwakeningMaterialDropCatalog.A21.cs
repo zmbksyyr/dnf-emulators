@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
@@ -111,6 +112,10 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
 
     internal static ImmutableArray<uint> Sample(LocalAwakeningMaterialResource world,LocalAwakeningIndependentResource independent,
         uint monster,byte level,byte difficulty,uint seed)
+        =>Sample(world,independent,null,monster,level,difficulty,seed);
+
+    internal static ImmutableArray<uint> Sample(LocalAwakeningMaterialResource world,LocalAwakeningIndependentResource independent,
+        IReadOnlyDictionary<uint,LocalItemTemplate>? templates,uint monster,byte level,byte difficulty,uint seed)
     {
         var random=new LocalAwakeningLcg(seed);var result=ImmutableArray.CreateBuilder<uint>(3);
         foreach(var entry in independent.Seals)
@@ -121,6 +126,8 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             // every admitted seal entry has all five counts pinned to one.
             if(probability>0&&probability>random.Next(1000000))result.Add(entry.Item);
         }
+        // A21's level stream is defined for 1..199; the PVF row 200 is kept
+        // as a resource sentinel and is not an eligible monster level.
         if(level is <1 or >199)return result.ToImmutable();
         var row=world.AllRows[level-1];int total=0;
         for(int i=2;i<row.Columns.Length;i+=2)if(row.Columns[i]>0)total=checked(total+(int)row.Columns[i+1]);
@@ -131,8 +138,13 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
             if(row.Columns[i]==0||row.Columns[i+1]==0)continue;
             cumulative=checked(cumulative+(int)row.Columns[i+1]);
             if(draw>=cumulative)continue;
-            if(row.Columns[i] is 3051 or 3052)result.Add(row.Columns[i]);
-            break; // Non-seal outcomes are discarded, never rerolled.
+            uint item=row.Columns[i];
+            // A missing template is an unsupported PVF outcome. Preserve the
+            // native single draw and discard it; never reroll to bias the
+            // world-drop table. The legacy overload keeps its old seal-only
+            // behavior for synthetic receipt tests.
+            if(templates is null ? item is 3051 or 3052 : templates.ContainsKey(item))result.Add(item);
+            break;
         }
         return result.ToImmutable();
     }

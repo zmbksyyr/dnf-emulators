@@ -17,7 +17,7 @@ namespace Serve100.Infrastructure.Resources;
 /// source. The pool header selects the number of weighted draws, and each
 /// six-field row stores quantity before weight. The final Boss owner draws from
 /// the filtered PVF pool without replacement; unsupported rows retain their
-/// weight and produce no ground object when selected. Existing ordinary, card,
+/// weight and produce no object when selected. Existing ordinary, card,
 /// awakening and Oculus reward owners remain intact.
 /// </summary>
 public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionRewardCatalog
@@ -48,7 +48,7 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     public int CompletionGroupCount=>_groups.Values.Sum(group=>group.Branches.Sum(branch=>branch.CompletionPool?.Candidates.Count(IsCompletionCandidate)??0));
 
     private static bool IsCompletionCandidate(Candidate candidate)
-        =>candidate.Template is {Kind:LocalItemKind.Stackable} template
+        =>candidate.Template is {} template
             &&LocalItemRules.ValidTemplate(template)
             &&candidate.Row.Quantity>0&&candidate.Row.Quantity<=template.StackLimit;
 
@@ -423,8 +423,8 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
     /// count and each selected row keeps its PVF quantity; the server does not
     /// invent a 23..28 range or a second probability denominator. A stable
     /// draw makes the result replayable before the free-card claim commits the
-    /// grant. Unsupported equipment/package rows retain their native weight
-    /// but are not emitted by this stackable settlement owner.
+    /// grant. Unsupported templates retain their native weight but are not
+    /// emitted by this settlement owner.
     /// </summary>
     public LocalDungeonCompletionRewardPlan? Plan(LocalDungeonState run,uint rewardWeight)
     {
@@ -452,10 +452,13 @@ public sealed class LocalDungeonPvFRewardCatalog : ILocalDungeonCompletionReward
                 value-=candidate.Row.Weight;
             }
             if(selected is null)throw new InvalidDataException("PVF completion weights are inconsistent");
-            if(selected.Template is not {Kind:LocalItemKind.Stackable} template
+            if(selected.Template is not {} template
                 ||!LocalItemRules.ValidTemplate(template)||selected.Row.Quantity>template.StackLimit)
                 continue;
-            var grant=LocalGiftBoxRules.Grant(template,selected.Row.Quantity,DateTimeOffset.UnixEpoch);
+            uint? qualitySeed=template.Kind==LocalItemKind.Stackable
+                ?null
+                :checked(1u+draw.Next(999_999_998));
+            var grant=LocalGiftBoxRules.Grant(template,selected.Row.Quantity,DateTimeOffset.UnixEpoch,qualitySeed);
             items.Add(new(template,selected.Row.Quantity,grant.Attributes,grant.Raw119,ImmutableArray<byte>.Empty));
         }
         if(items.Count==0)return null;

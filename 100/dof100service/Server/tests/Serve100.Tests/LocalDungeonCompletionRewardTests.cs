@@ -8,12 +8,15 @@ internal static class LocalDungeonCompletionRewardTests
     private const uint Item=LocalDungeonCompletionRewardRules.TimeGuideStone;
     private static readonly LocalItemTemplate Template=new(Item,LocalItemKind.Stackable,121,176,ushort.MaxValue,28,0,1,ushort.MaxValue,
         new string('A',64));
+    private static readonly LocalItemTemplate Equipment=new(408030089,LocalItemKind.Equipment,121,176,21,1,45,1,ushort.MaxValue,
+        new string('D',64)){WornSlotIsNative=true,WeaponQualification=LocalWeaponQualification.None};
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Dungeon completion accepts PVF quantities without a fixed total or stack split",NativeQuantity);
         yield return("Dungeon completion actual grants accept the frozen PVF item quantities and reject an altered total",GrantIdentity);
         yield return("Dungeon completion validates every supported PVF item instead of assuming time-guide stone",MixedItems);
+        yield return("Dungeon completion accepts a native one-item equipment row",EquipmentItem);
     }
 
     private static LocalDungeonCompletionRewardPlan Plan(uint total)
@@ -63,6 +66,19 @@ internal static class LocalDungeonCompletionRewardTests
         LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,actual);
         Check.Throws<InvalidDataException>(()=>LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,
             actual.SetItem(1,actual[1] with {Granted=3})));
+        return Task.CompletedTask;
+    }
+
+    private static Task EquipmentItem()
+    {
+        var raw=new byte[119].ToImmutableArray();
+        var plan=new LocalDungeonCompletionRewardPlan(LocalDungeonCompletionRewardRules.Policy,new string('E',64),100000002,0,1,1,
+            [new(Equipment,1,new(123456,45),raw,[])]);
+        LocalDungeonCompletionRewardRules.Validate(plan);
+        var actual=ImmutableArray.Create(new LocalAssetGrantResult(Guid.NewGuid(),Equipment.TemplateId,0,121,1));
+        LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,actual);
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCompletionRewardRules.ValidateCombinedGrants(null,plan,
+            actual.SetItem(0,actual[0] with {Slot=3})));
         return Task.CompletedTask;
     }
 }

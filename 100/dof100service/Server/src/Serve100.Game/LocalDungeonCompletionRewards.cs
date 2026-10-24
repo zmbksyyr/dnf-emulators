@@ -29,6 +29,16 @@ public static class LocalDungeonCompletionRewardRules
     public const string Policy="PVF-native-completion/v1;source-item-quantity;source-weight;no-fixed-total";
     public const string CompletionVersion="pvf-native-completion/v1";
 
+    // Stackables may use their native quick/shared slot. Equipment and
+    // weapons are ordinary one-item inventory grants and must remain in the
+    // template's PVF bag range. Keep the receipt validator aligned with
+    // LocalAssetMutations.PlanChange for every supported PVF row.
+    internal static bool GrantSlot(LocalItemTemplate template,byte location,ushort slot)
+        =>location==LocalItemRules.BagLocation(template)
+            &&(template.Kind==LocalItemKind.Stackable
+                ?LocalSharedMaterialRules.GrantSlot(template,slot)
+                :slot>=template.FirstBagSlot&&slot<=template.LastBagSlot);
+
     public static void Validate(LocalDungeonCompletionRewardPlan plan)
     {
         if(plan is null||plan.Policy!=Policy||plan.ResourceHash is not {Length:64}
@@ -68,9 +78,9 @@ public static class LocalDungeonCompletionRewardRules
             .ToDictionary(group=>group.Key,group=>group.Sum(item=>(long)item.Count));
         var templates=plan.Items.GroupBy(item=>item.Template.TemplateId)
             .ToDictionary(group=>group.Key,group=>group.First().Template);
-        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0||grant.Granted==0
+        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Granted==0
                 ||!expected.ContainsKey(grant.TemplateId)||grant.Granted>templates[grant.TemplateId].StackLimit
-                ||!LocalSharedMaterialRules.GrantSlot(templates[grant.TemplateId],grant.Slot))
+                ||!GrantSlot(templates[grant.TemplateId],grant.Location,grant.Slot))
             ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
             ||grants.GroupBy(grant=>grant.TemplateId).Count()!=expected.Count
             ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(grant=>(long)grant.Granted)!=expected[group.Key]))
@@ -107,8 +117,8 @@ public static class LocalDungeonCompletionRewardRules
             if(!grants.IsEmpty)throw new InvalidDataException("Legacy gold-only card acquired unexpected items");
             return;
         }
-        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0||grant.Granted==0||!expected.ContainsKey(grant.TemplateId)
-                ||!LocalSharedMaterialRules.GrantSlot(templates[grant.TemplateId],grant.Slot))
+        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Granted==0||!expected.ContainsKey(grant.TemplateId)
+                ||!GrantSlot(templates[grant.TemplateId],grant.Location,grant.Slot))
             ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
             ||grants.GroupBy(grant=>grant.TemplateId).Count()!=expected.Count
             ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(grant=>(long)grant.Granted)!=expected[group.Key]))
