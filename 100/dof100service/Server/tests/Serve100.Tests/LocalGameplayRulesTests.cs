@@ -268,7 +268,13 @@ internal static partial class LocalGameplayRulesTests
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(101,Reward(invalid)));
         string table="[difficulty]\n`10` 100\n[/difficulty]\n[exp reward table]\n100 -1\n200 -1\n[/exp reward table]\n";
         foreach(string name in new[]{"green","grey","epic green","epic grey"})table+="["+name+" level penalty]\n10 20 50\n";
-        Check.Equal(110U,LocalQuestExperienceTable.Parse(table).Calculate(new(1,"10",false,false,false),1));
+        var experienceTable=LocalQuestExperienceTable.Parse(table);
+        Check.Equal(220U,experienceTable.Calculate(new(1,"10",false,false,false),1));
+        Check.Equal(110U,experienceTable.Calculate(new(1,"10",false,false,false),11));
+        Check.Equal(220U,experienceTable.Calculate(new(12,"10",false,true,false),1));
+        Check.Equal(0U,experienceTable.Calculate(new(2,"10",false,false,true),2));
+        Check.Throws<InvalidDataException>(()=>experienceTable.Calculate(new(2,"10",false,false,false),2));
+        Check.Throws<InvalidDataException>(()=>experienceTable.Calculate(new(0,"10",false,false,false),1));
         // Ordinary recovery now also admits native subtype1, absent optional
         // group labels, instantaneous recovery and positive fractional amounts.
         foreach(string potion in new[]{SyntheticPotion,SyntheticPotion.Replace("hp recovery","mp recovery"),
