@@ -72,6 +72,7 @@ internal static class NativeClearRewardResourceTests
         [/dungeon type]
         [/special dungeon clear reward]
         [gold card blank item]
+        25 111 2 75 222 1
         [/gold card blank item]
         [pcroom card blank item]
         50 7454 1
@@ -150,11 +151,19 @@ internal static class NativeClearRewardResourceTests
         Check.Equal((uint)10310936,source.Native.SpecialClearRewardItemGroups[0].Items[0].Item);
         Check.Equal("card 1",source.Native.CardSlotRewardTables[0].Rewards[0].Slot);
         Check.Equal((uint)490014289,source.Native.CardSlotRewardTables[0].Rewards[0].Item);
+        Check.Equal(2,source.Native.GoldCardBlankItems.Length);
+        Check.Equal((uint)25,source.Native.GoldCardBlankItems[0].Weight);
+        Check.Equal((uint)111,source.Native.GoldCardBlankItems[0].Item);
+        Check.Equal((uint)2,source.Native.GoldCardBlankItems[0].Quantity);
+        Check.Equal(1,source.Native.PcroomCardBlankItems.Length);
+        Check.Equal((uint)7454,source.Native.PcroomCardBlankItems[0].Item);
         return Task.CompletedTask;
     }
     private static Task Reject()
     {
         Check.Throws<InvalidDataException>(()=>LocalDungeonClearRewardSource.Parse(Source.Replace("3 5 9000 100","4 5 9000 100",StringComparison.Ordinal),new string('A',64)));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearRewardSource.Parse(Source.Replace("25 111 2 75 222 1","25 111 2 75 222",StringComparison.Ordinal),new string('A',64)));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonClearRewardSource.Parse(Source.Replace("25 111 2 75 222 1","25 0 2",StringComparison.Ordinal),new string('A',64)));
         return Task.CompletedTask;
     }
     private static Task Actual()
@@ -180,6 +189,8 @@ internal static class NativeClearRewardResourceTests
         Check.True(source.Native.CardSlotRewardTables.Length>0);
         Check.True(source.Native.CardSlotRewardTables.SelectMany(row=>row.Rewards)
             .Any(row=>row.Item==10313060&&row.Weight==10000));
+        Check.True(source.Native.GoldCardBlankItems.IsEmpty);
+        Check.True(source.Native.PcroomCardBlankItems.Any(row=>row.Weight==50&&row.Item==7454&&row.Quantity==1));
         return Task.CompletedTask;
     }
 }

@@ -55,6 +55,11 @@ public sealed class LocalDungeonClearRewardSource
     public sealed record SpecialClearRewardItem(uint Item,uint Variant,uint Weight,uint Quantity);
     public sealed record CardSlotReward(string Slot,uint Item,uint Weight,uint Quantity);
     public sealed record CardSlotRewardTable(string Name,ImmutableArray<CardSlotReward> Rewards);
+    // The blank-card sections use a compact native triple (weight, item,
+    // quantity).  Preserve the source order and scale; these rows are not
+    // ordinary card-slot rewards and are intentionally not rolled here until
+    // the native card-type trigger is identified.
+    public sealed record BlankCardItem(uint Weight,uint Item,uint Quantity);
     // These declarations are part of the same native clear-reward resource,
     // but their owner and packet trigger are not proven by the current server
     // protocol.  Keep the exact section body in the immutable snapshot instead
@@ -74,6 +79,8 @@ public sealed class LocalDungeonClearRewardSource
         public ImmutableArray<ClearRewardGoldRate> ClearRewardGoldRates {get;init;}=[];
         public ImmutableArray<SpecialClearRewardItemGroup> SpecialClearRewardItemGroups {get;init;}=[];
         public ImmutableArray<CardSlotRewardTable> CardSlotRewardTables {get;init;}=[];
+        public ImmutableArray<BlankCardItem> GoldCardBlankItems {get;init;}=[];
+        public ImmutableArray<BlankCardItem> PcroomCardBlankItems {get;init;}=[];
     }
 
     private readonly Snapshot _snapshot;
@@ -120,6 +127,8 @@ public sealed class LocalDungeonClearRewardSource
         var clearGold=ParseClearRewardGoldRates(OptionalSection(text,"clear reward gold"));
         var specialItems=ParseSpecialClearRewardItemGroups(OptionalSection(text,"special clear reward item"));
         var cardSlots=ParseCardSlotRewardTables(OptionalSection(text,"cardslot specific reward table"));
+        var goldCardBlank=ParseBlankCardItems(OptionalSection(text,"gold card blank item"),"gold card blank item");
+        var pcroomCardBlank=ParseBlankCardItems(OptionalSection(text,"pcroom card blank item"),"pcroom card blank item");
         string identity=ResourcePath+"|"+sourceHash.ToUpperInvariant()+"\n"+text;
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return new(new(hash,profiles,kind,itemType,difficulty,rarity,party,gold,map.ToImmutable(),specific,indexed,privilege,special)
@@ -127,7 +136,9 @@ public sealed class LocalDungeonClearRewardSource
             AdditionalNativeSections=additional,
             ClearRewardGoldRates=clearGold,
             SpecialClearRewardItemGroups=specialItems,
-            CardSlotRewardTables=cardSlots
+            CardSlotRewardTables=cardSlots,
+            GoldCardBlankItems=goldCardBlank,
+            PcroomCardBlankItems=pcroomCardBlank
         });
     }
 
@@ -342,6 +353,22 @@ public sealed class LocalDungeonClearRewardSource
             if(rewards.Count==0||!string.IsNullOrWhiteSpace(rows[consumed..]))
                 throw new InvalidDataException("PVF cardslot reward table is incomplete");
             result.Add(new(header.Groups["name"].Value,rewards.ToImmutable()));
+        }
+        return result.ToImmutable();
+    }
+
+    private static ImmutableArray<BlankCardItem> ParseBlankCardItems(string body,string tag)
+    {
+        if(string.IsNullOrWhiteSpace(body))return [];
+        var values=Unsigned(Tokens(body),tag,768);
+        if(values.Length==0||values.Length%3!=0)
+            throw new InvalidDataException("PVF clear-reward "+tag+" rows are incomplete");
+        var result=ImmutableArray.CreateBuilder<BlankCardItem>(values.Length/3);
+        for(int at=0;at<values.Length;at+=3)
+        {
+            if(values[at]==0||values[at+1]==0||values[at+2]==0)
+                throw new InvalidDataException("PVF clear-reward "+tag+" row is invalid");
+            result.Add(new(values[at],values[at+1],values[at+2]));
         }
         return result.ToImmutable();
     }
