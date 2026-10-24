@@ -65,12 +65,18 @@ internal static class FarmingBossDropTests
         var candidate=new LocalDungeonDropCandidate(First.TemplateId,105,100,0,1,First.ResourceHash,First);
         var ordinary=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition]);
         var catalog=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],bosses);
+        // Same PVF row, but the generic reader cannot acquire its templates.
+        // It still owns the outcome; the complete compatibility pool may not
+        // silently take over and turn the unavailable selection into a drop.
+        var unavailable=LocalIndependentDropCatalog.Parse(Source.Replace("300 300 300 600 300","1000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal),[]);
+        var owned=LocalDungeonDropCatalog.Parse(common,ground,[candidate with {Template=null}],[definition],bosses,independentDrops:unavailable);
         Check.True(catalog.Hash!=ordinary.Hash);Check.Equal(2,catalog.FarmingBossTemplateCount);
         bool stacked=false;
         for(uint seed=0;seed<32;seed++)
         {
             var run=Run(definition) with {Seed=seed};var rewards=catalog.Roll(run,402,definition.Start.Monsters[0]);
             Check.True(rewards.Any(reward=>reward.Template is not null));Check.True(rewards.Length is 1 or 2);
+            Check.True(owned.Roll(run,402,definition.Start.Monsters[0]).All(reward=>reward.Template is null));
             Check.True(rewards.SequenceEqual(catalog.Roll(run,402,definition.Start.Monsters[0])));
             if(rewards.Any(reward=>reward.Gold>0)&&rewards.Any(reward=>reward.Template is not null))stacked=true;
         }

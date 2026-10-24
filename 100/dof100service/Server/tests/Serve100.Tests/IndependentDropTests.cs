@@ -1,4 +1,7 @@
 using System.Collections.Immutable;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using Serve100.Game;
 using Serve100.Infrastructure.Resources;
 
@@ -34,6 +37,9 @@ internal static class IndependentDropTests
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
         yield return("Independent drops ignore disabled PVF flag0 placeholder rows",DisabledRowsAreIgnored);
+        yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
+        yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
+        yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
     }
 
     private static Task DenominatorsAndReplacement()
@@ -82,5 +88,76 @@ internal static class IndependentDropTests
         Check.Equal(1,catalog.SupportedRecordCount);
         Check.Equal(1,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
         return Task.CompletedTask;
+    }
+
+    private static string Wrap(string rows)=>"[independent drop]\n"+rows+"[/independent drop]";
+    private static string InlineRow(string pool)=>"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 1\n[list]\n"+pool+"\n[/list]\n";
+    private static Task UnavailableWeights()
+    {
+        // One available interval, one unavailable interval, then a second
+        // available interval. Missing assets cannot collapse either boundary.
+        var catalog=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1 999 8 100140511 1")),[Inline,Replacement]);
+        var run=Run(Definition(900));int produced=0,empty=0;
+        for(uint seed=0;seed<512;seed++)
+        {
+            var current=run with {Seed=seed};
+            ulong choice=Choice(current,catalog.Hash,1,10);
+            uint expected=choice==0?Inline.TemplateId:choice==9?Replacement.TemplateId:0;
+            var rewards=catalog.Roll(current,402,current.Room!.Monsters[0]);
+            Check.Equal(expected==0?0:1,rewards.Length);
+            if(expected==0)empty++;
+            else {produced++;Check.Equal(expected,rewards.Single().Template!.TemplateId);LocalDungeonDropRules.ValidateReward(rewards.Single());}
+            Check.True(rewards.SequenceEqual(catalog.Roll(current,402,current.Room.Monsters[0])));
+        }
+        Check.True(produced>0&&empty>0);
+        var absent=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("999 1")),[]);
+        Check.Equal(1,absent.SupportedRecordCount);Check.True(absent.HasSupportedEntries(700));
+        Check.True(absent.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
+        Check.Throws<InvalidDataException>(()=>LocalIndependentDropCatalog.Parse(Wrap(InlineRow("999 1")),[Inline]));
+        Check.Throws<InvalidDataException>(()=>LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")),[Inline with {ResourceHash="invalid"}]));
+        return Task.CompletedTask;
+    }
+    private static Task UnavailableReplacement()
+    {
+        string source=Wrap(InlineRow("100140512 1")
+            +"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 5\n[list]\n999 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n998 1\n[/replace list]\n");
+        var catalog=LocalIndependentDropCatalog.Parse(source,[Inline]);
+        Check.Equal(2,catalog.SupportedRecordCount);
+        foreach(var (id,difficulty,expected) in new (uint,byte,int)[]{(901,4,0),(901,0,1),(900,4,1)})
+        {
+            var run=Run(Definition(id) with {Difficulty=difficulty});
+            Check.Equal(expected,catalog.Roll(run,402,run.Room!.Monsters[0]).Length);
+        }
+        return Task.CompletedTask;
+    }
+    private static Task UnavailableExternalList()
+    {
+        const string direct="0 700 100140510 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n";
+        var catalog=LocalIndependentDropCatalog.Parse(Wrap(direct+"[list]\n999 1\n[/list]\n"+direct),[External]);
+        var run=Run(Definition(900));var rewards=catalog.Roll(run,402,run.Room!.Monsters[0]);
+        Check.Equal(2,catalog.SupportedRecordCount);Check.Equal(1,rewards.Length);
+        Check.Equal(External.TemplateId,rewards.Single().Template!.TemplateId);
+        return Task.CompletedTask;
+    }
+    private static ulong Choice(LocalDungeonState run,string hash,uint counter,ulong bound)
+    {
+        // Independently encode the documented stable sample identity; this
+        // oracle never consults the production pool or candidate filtering.
+        using var stream=new MemoryStream();using(var writer=new BinaryWriter(stream,Encoding.UTF8,true))
+        {
+            writer.Write(run.Seed);writer.Write(run.RunId.ToByteArray());writer.Write((ushort)402);
+            var monster=run.Room!.Monsters[0];writer.Write(monster.Code);writer.Write(monster.Level);writer.Write(monster.Type);
+            writer.Write(Convert.FromHexString(hash));
+        }
+        byte[] input=new byte[36];SHA256.HashData(stream.ToArray()).CopyTo(input,0);
+        // All preceding draws in this fixed vector have no rejection.
+        for(uint previous=0;previous<counter;previous++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(32),previous);
+            Check.True(BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input))>=unchecked(0UL-1_000_000UL)%1_000_000UL);
+        }
+        BinaryPrimitives.WriteUInt32LittleEndian(input.AsSpan(32),counter);
+        ulong sample=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(input));
+        Check.True(sample>=unchecked(0UL-bound)%bound);return sample%bound;
     }
 }

@@ -255,13 +255,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public static LocalDungeonDropCatalog Parse(string common,string ground,
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
         LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null,
-        LocalMonsterTemplateDropCatalog? monsterTemplates=null)
+        LocalMonsterTemplateDropCatalog? monsterTemplates=null,LocalIndependentDropCatalog? independentDrops=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
         if(native)snapshot=WithNative(snapshot,ParseNative(ground,"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
         if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
+        if(independentDrops is not null)snapshot=WithIndependentDrops(snapshot,independentDrops);
         return new(WithFarming(snapshot,farmingBosses));
     }
 

@@ -23,7 +23,7 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1/v1";
+    public const string Policy="PVFIndependentDrops/flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights/v2";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(uint Monster,uint DirectItem,
@@ -40,8 +40,9 @@ public sealed class LocalIndependentDropCatalog
     public int TemplateCount=>_templates.Count;
     public int SupportedRecordCount=>_entries.Values.Sum(rows=>rows.Length);
     /// <summary>
-    /// Returns whether the frozen PVF snapshot contains at least one supported
-    /// independent row for this monster.  Boss-specific equipment rows use the
+    /// Returns whether the frozen PVF snapshot contains at least one row with
+    /// supported grammar and scale, even if its item templates are unavailable.
+    /// Boss-specific equipment rows use the
     /// same source table; the caller uses this bit to avoid running a second
     /// compatibility pool for a row that is already represented here.
     /// </summary>
@@ -64,7 +65,7 @@ public sealed class LocalIndependentDropCatalog
         items.Prepare(ids);
         var templates=ids.Where(id=>items.Get(id) is not null)
             .ToImmutableDictionary(id=>id,id=>items.Get(id)!);
-        return Create(resource,templates,strict:false);
+        return Create(resource,templates);
     }
 
     public static LocalIndependentDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates)
@@ -74,29 +75,24 @@ public sealed class LocalIndependentDropCatalog
         var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item))
             .Concat(resource.Entries.Where(entry=>entry.Flag==2&&entry.Main.IsEmpty).Select(entry=>entry.DirectItem))
             .Where(id=>id>0).Distinct().ToHashSet();
-        if(ids.Count!=catalog.Count||ids.Any(id=>!catalog.ContainsKey(id)))
-            throw new InvalidDataException("Independent-drop templates do not cover the complete selected source");
-        return Create(resource,catalog,strict:true);
+        if(catalog.Keys.Any(id=>!ids.Contains(id)))
+            throw new InvalidDataException("Independent-drop template is outside the selected source");
+        return Create(resource,catalog);
     }
 
     private static LocalIndependentDropCatalog Create(Resource resource,
-        ImmutableDictionary<uint,LocalItemTemplate> templates,bool strict)
+        ImmutableDictionary<uint,LocalItemTemplate> templates)
     {
         if(templates.Any(pair=>!LocalItemRules.ValidTemplate(pair.Value)))
             throw new InvalidDataException("Independent-drop template is invalid");
-        var supported=resource.Entries.Select(entry=>entry with
-        {
-            Main=entry.Main.Where(row=>templates.ContainsKey(row.Item)).ToImmutableArray(),
-            Replacement=entry.Replacement.Where(row=>templates.ContainsKey(row.Item)).ToImmutableArray()
-        }).Where(entry=>entry.Flag==2&&entry.Main.IsEmpty
-            ?templates.ContainsKey(entry.DirectItem)
-            :!entry.Main.IsEmpty||!entry.Replacement.IsEmpty).ToArray();
-        if(strict && supported.Length!=resource.Entries.Length)
-            throw new InvalidDataException("Independent-drop source contains unsupported item templates");
-        var byMonster=supported.GroupBy(entry=>entry.Monster)
+        // Template availability must not change the PVF lottery. Keep every
+        // weight and row, including an entirely unavailable replacement pool:
+        // Roll returns no item for such a selection instead of renormalizing,
+        // falling through to DirectItem, or re-enabling another Boss pool.
+        var byMonster=resource.Entries.GroupBy(entry=>entry.Monster)
             .ToImmutableDictionary(group=>group.Key,group=>group.ToImmutableArray());
         string identity=Policy+"\n"+resource.Hash+"\n"
-            +JsonSerializer.Serialize(supported.OrderBy(entry=>entry.Monster).ThenBy(entry=>entry.Flag))+"\n"
+            +JsonSerializer.Serialize(resource.Entries.OrderBy(entry=>entry.Monster).ThenBy(entry=>entry.Flag))+"\n"
             +JsonSerializer.Serialize(templates.OrderBy(pair=>pair.Key));
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),resource,
             byMonster,templates);
