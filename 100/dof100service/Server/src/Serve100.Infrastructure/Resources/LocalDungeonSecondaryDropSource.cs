@@ -25,6 +25,7 @@ public sealed class LocalDungeonSecondaryDropSource
 
     public sealed record Profile(string Name,ImmutableArray<decimal> Values);
     public sealed record ProbabilityRow(byte MinimumLevel,byte MaximumLevel,ImmutableArray<uint> Values);
+    public sealed record ItemDropWindow(byte Level,byte Down,byte Up);
     public sealed record ControlSnapshot(ImmutableArray<uint> GoldPartyKeys,ImmutableArray<decimal> GoldPartyRates,
         ImmutableArray<uint> GoldLevelRates,ImmutableArray<uint> EquipmentPartyKeys,ImmutableArray<decimal> EquipmentPartyRates,
         ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
@@ -41,6 +42,7 @@ public sealed class LocalDungeonSecondaryDropSource
         public ImmutableArray<decimal> PartyBonus {get;init;}=[];
         public ImmutableArray<decimal> MonsterBonus {get;init;}=[];
         public ImmutableArray<uint> ItemDropRefTable {get;init;}=[];
+        public ImmutableArray<ItemDropWindow> ItemDropWindows {get;init;}=[];
         public ControlSnapshot? Control {get;init;}
         public LocalDungeonClearRewardSource? TowerClearReward {get;init;}
     }
@@ -93,6 +95,7 @@ public sealed class LocalDungeonSecondaryDropSource
                 MonsterBonus=OptionalDecimals(text,"monster type drop bonusrate",20),
                 ItemDropRefTable=OptionalUnsigned(text,"item drop ref table")
             };
+            snapshot=snapshot with {ItemDropWindows=ParseItemDropWindows(snapshot.ItemDropRefTable)};
         }
         catch(InvalidDataException error){throw new InvalidDataException(path+": "+error.Message,error);}
         if(path.EndsWith("itemdropinfo_togclearreward.etc",StringComparison.OrdinalIgnoreCase))
@@ -163,6 +166,23 @@ public sealed class LocalDungeonSecondaryDropSource
         if(probabilityTag=="dungeon difficulty drop prob"&&values.Length==declared*8+1&&values[0]==declared)
             return values[1..];
         return values;
+    }
+    private static ImmutableArray<ItemDropWindow> ParseItemDropWindows(ImmutableArray<uint> values)
+    {
+        if(values.IsEmpty)return [];
+        if(values.Length%3!=0||values.Length/3>255)
+            throw new InvalidDataException("PVF secondary item drop ref table is incomplete");
+        var rows=ImmutableArray.CreateBuilder<ItemDropWindow>(values.Length/3);
+        int expected=1;
+        for(int at=0;at<values.Length;at+=3)
+        {
+            uint level=values[at],down=values[at+1],up=values[at+2];
+            if(level!=expected||level>byte.MaxValue||down>byte.MaxValue||up>byte.MaxValue)
+                throw new InvalidDataException("PVF secondary item drop ref table is not contiguous");
+            rows.Add(new((byte)level,(byte)down,(byte)up));
+            expected=checked((int)level+1);
+        }
+        return rows.ToImmutable();
     }
     private static ImmutableArray<decimal> OptionalDecimals(string text,string tag,int expected)
     {

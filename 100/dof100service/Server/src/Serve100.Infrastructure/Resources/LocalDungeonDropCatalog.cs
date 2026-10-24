@@ -595,7 +595,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(source.RarityThresholds.Length<8*(profile+1))return [];
         uint roll=checked((uint)draw.Next(1_000_000));int rarity=profile*8;
         while(rarity<profile*8+8&&roll>=source.RarityThresholds[rarity])rarity++;
-        if(rarity>=profile*8+8||!snapshot.Pools.TryGetValue((monster.Level,rarity-profile*8,equipment),out var pool)||pool.IsEmpty)return [];
+        if(rarity>=profile*8+8)return [];
+        var pool=SecondaryPool(snapshot,source,monster.Level,rarity-profile*8,equipment);
+        if(pool.IsEmpty)return [];
         ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.CreationWeight);
         ulong value=draw.Next(total);LocalDungeonDropCandidate? selected=null;
         foreach(var candidate in pool)
@@ -607,6 +609,24 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         return equipment
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
             :[new(0,template){StackCount=1}];
+    }
+    private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
+        LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,bool equipment)
+    {
+        // The secondary PVF tables carry their own item-drop reference rows.
+        // Do not silently reuse the primary monster table's grade window when
+        // a secondary source defines a different range. The candidate set is
+        // still the immutable PVF item index prepared for this server.
+        var candidates=snapshot.Pools.Values.SelectMany(pool=>pool)
+            .Where(row=>row.Equipment==equipment&&row.Rarity==rarity&&row.CreationWeight>0)
+            .DistinctBy(row=>row.Id);
+        if(source.ItemDropWindows.Length==0)
+            return candidates.Where(row=>row.MinimumLevel<=level+2).ToImmutableArray();
+        var window=source.ItemDropWindows.FirstOrDefault(row=>row.Level==level);
+        if(window is null)return [];
+        return candidates.Where(row=>row.MinimumLevel<=level+2
+            &&row.Grade>=Math.Max(1,level-window.Down)
+            &&row.Grade<=level+window.Up).ToImmutableArray();
     }
     private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level)
     {
