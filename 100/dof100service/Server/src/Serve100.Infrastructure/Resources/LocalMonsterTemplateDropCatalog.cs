@@ -15,7 +15,7 @@ public sealed class LocalMonsterTemplateDropCatalog
     // RVA 056F5ADD/056F5A65/056F558E/056F59AC. Per-row /10000 sampling,
     // quantity one and adding the matching rank pool are inferred from PVF,
     // not a recovered original server random function.
-    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime/v2";
+    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime;resource-action-sources/v3";
     public const uint Denominator=10_000;
     private sealed record Row(uint Item,uint Probability);
     private sealed record MonsterPools(ImmutableArray<Row> Ordinary,ImmutableArray<Row> Champion,

@@ -173,6 +173,7 @@ internal static class Program
                 .Concat(Group(nameof(IndependentDropTests),IndependentDropTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(IndependentDropTests),IndependentDropTests.FullCases()):[])
                 .Concat(Group(nameof(MonsterTemplateDropTests),MonsterTemplateDropTests.Cases()))
+                .Concat(Group(nameof(MonsterSourceAcquisitionTests),MonsterSourceAcquisitionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(MonsterTemplateDropTests),MonsterTemplateDropTests.FullCases()):[])
                 .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.FullCases()):[])

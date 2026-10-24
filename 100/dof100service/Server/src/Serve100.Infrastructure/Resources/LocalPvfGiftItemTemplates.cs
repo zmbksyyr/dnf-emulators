@@ -17,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool monsterSource=!equipment&&monsterTemplateSource&&LocalPvfMonsterSourceAcquisition.Matches(script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
@@ -24,7 +25,7 @@ public static class LocalPvfGiftItemTemplates
         bool passReward=!equipment&&battlePassSource&&LocalPvfBattlePassRewardAcquisition.Matches(script);
         bool reinforcementTicket=!equipment&&script.Section("stackable type")=="`[etc]` 1"
             &&(script.Fields.Any(f=>f.Name=="equipment reinforcement ticket")||script.Fields.Any(f=>f.Name=="equipment amplify reinforcement ticket"));
-        if(reinforcementTicket)
+        if(reinforcementTicket&&!monsterSource)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
             if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+100\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
@@ -56,7 +57,7 @@ public static class LocalPvfGiftItemTemplates
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
         // These intact ordinary reward sources occur in the Battle Pass reward table.
-        bool lotterySource=!equipment&&battlePassSource&&stackableType=="`[upgradable legacy]` 1";
+        bool lotterySource=!equipment&&(battlePassSource||monsterSource)&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
         // Matched action29/275 sources use039E9EC0 -> ordinary03B038E0 independently of Battle Pass; use has its own owner.
         bool keyedRandomBox=!equipment&&stackableType=="`[random upgradable legacy]` 1"&&script.Section("action type")=="`[randombox]` 1";
@@ -82,6 +83,7 @@ public static class LocalPvfGiftItemTemplates
                 && field.Name!="expiration date" && field.Name is not ("avatar" or "creature" or "special avatar"
                     or "avatar package preview info" or "avatar booster preview" or "trade limit max" or "daily delete item" or "weekly delete item" or "fatiguetime monthly delete")
                 && !(emblem && field.Name=="avatar emblem target type")
+                && !(monsterSource&&field.Name=="maintain socket stat")
                 && !(avatarSource && field.Name is "avatar gift type" or "avatar select ability change" or "use only with period avatar")
                 && !((feed||creatureConsumable) && field.Name=="creature minimum level")
                 && !(field.Name=="trade limit" && accountAfterFirstTrade))
@@ -138,7 +140,7 @@ public static class LocalPvfGiftItemTemplates
                 _=>false
             });
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterSource
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")

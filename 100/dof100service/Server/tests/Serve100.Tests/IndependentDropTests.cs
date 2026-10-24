@@ -197,7 +197,7 @@ internal static class IndependentDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(682,catalog.SupportedRecordCount);
-        Check.True(catalog.TemplateCount>=2906);
+        Check.True(catalog.TemplateCount>=2926);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {
@@ -228,6 +228,18 @@ internal static class IndependentDropTests
             LocalDungeonDropRules.ValidateDrops(run,run.Room,402,1,frozen);
         }
         Check.Equal(50,relative);Check.Equal(4,weekly);Check.Equal(11,absolute);
+        var actionIds=Enumerable.Range(7851,11).Select(x=>(uint)x)
+            .Concat(new uint[]{2680999,2749000,2749688,10004029,10315591,10315592,10315593,10315594,490016967}).ToArray();
+        Check.Equal(20,actionIds.Length);
+        foreach(uint id in actionIds)
+        {
+            var item=items.Get(id);Check.True(item is {PvfGiftItem:true,Kind:LocalItemKind.Stackable,FirstBagSlot:65});
+            if(id is >=7851 and <=7861)Check.Equal(1000U,item!.StackLimit);
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item!]);
+            var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.Equal(id,reward.Template!.TemplateId);Check.Equal(1U,reward.ItemCount);Check.Equal(0U,reward.QualitySeed);
+            LocalDungeonDropRules.ValidateReward(reward);
+        }
         Console.WriteLine($"Independent PVF: records={catalog.RecordCount}, retained={catalog.SupportedRecordCount}, templates={catalog.TemplateCount}, hash={catalog.Hash}");
         return Task.CompletedTask;
     }

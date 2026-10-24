@@ -163,12 +163,15 @@ internal static partial class DungeonDropIntegrationTests
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[dungeon difficulty drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",25))+"\n[monster type drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 0\n";
-        foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),(6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3)})
+        foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
+            (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
+            (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6)})
         {
             int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";
+            if(sourceKind>=4)script+=MonsterSourceAcquisitionTests.SourceFields(sourceKind-4);
             var row=LocalDungeonDropCatalog.ParseStackable(templateId,script,Hash);
             if(sourceKind>=2)row=row with {Template=LocalPvfGiftItemTemplates.Parse(templateId,false,script,Hash,monsterTemplateSource:true)};
             var definition=new DungeonCatalog().Get(2,3,1)!;
@@ -196,6 +199,7 @@ internal static partial class DungeonDropIntegrationTests
             ushort firstSlot=row.Template!.FirstBagSlot;
             var picked=await PickupSeal(socket,ItemPickup,24,id,firstSlot,templateId,1,expiry:expiry);var item=f.Assets.Items.Single();
             Guid uid=item.InstanceId;Check.True(uid!=Guid.Empty);Check.Equal(row.Template,item.Template);Check.Equal(119,item.Raw119.Length);
+            Check.Equal((byte)0,item.Attributes.Reinforcement);Check.Equal(0U,item.Attributes.Enchantment);Check.True(item.Detail.IsDefaultOrEmpty);
             revision=f.Character.Revision;
             var replay=await PickupSeal(socket,ItemPickup,26,id,firstSlot,templateId,1,replay:true,expiry:expiry);
             Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);

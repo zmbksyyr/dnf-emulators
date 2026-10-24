@@ -230,7 +230,11 @@ internal static class BattlePassTests
         foreach(uint id in new uint[]{490709500,490709516})
         {
             string path=index.Entries[id],text=resources.ReadText(path,1024*1024),hash=resources.Probe(path).Sha256;
-            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,hash));
+            // Fixed ordinary reinforcement sources already share the generic
+            // acquisition contract; the rune-box action still needs its owner.
+            if(id==490709500)
+                Check.Equal(catalog.BattlePassRewardTemplates.Single(t=>t.TemplateId==id),LocalPvfGiftItemTemplates.Parse(id,false,text,hash));
+            else Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text,hash));
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,text+"\n[unknown instance attribute]\n1\n",hash,battlePassSource:true));
         }
         return Task.CompletedTask;
