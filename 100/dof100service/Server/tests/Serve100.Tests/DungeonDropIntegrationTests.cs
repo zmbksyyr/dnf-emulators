@@ -167,7 +167,8 @@ internal static partial class DungeonDropIntegrationTests
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 0\n";
         foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
             (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
-            (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6)})
+            (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),
+            (6009U,"`[only effect]` 0",7)})
         {
             int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"

@@ -6,6 +6,8 @@ namespace Serve100.Infrastructure.Resources;
 // These are intact source items, not the equipment or lottery results of using
 // them. AF044 kind11 uses039E8575 ->03B038E0; kind13 uses039E814C ->
 // 04093680 ->03B038E0. Resource1738 is the crafting keep-socket flag.
+// Kind12 (only effect) uses040A3710 ->03B038E0. Its extra fields9E0..9EF
+// are assigned from the use call at040A3A3F, not from inventory item detail.
 internal static class LocalPvfMonsterSourceAcquisition
 {
     private static readonly HashSet<string> Common=new(StringComparer.Ordinal)
@@ -22,13 +24,15 @@ internal static class LocalPvfMonsterSourceAcquisition
         bool ticket=type=="`[etc]` 1"&&script.Fields.Any(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket");
         bool recipe=type=="`[etc]` 1"&&script.Fields.Any(f=>f.Name=="emancipate ticket");
         bool lottery=type=="`[upgradable legacy]` 1";
-        if(!ticket&&!recipe&&!lottery)return false;
-        if((ticket?1:0)+(recipe?1:0)+(lottery?1:0)!=1)
+        bool effect=type=="`[only effect]` 0";
+        if(!ticket&&!recipe&&!lottery&&!effect)return false;
+        if((ticket?1:0)+(recipe?1:0)+(lottery?1:0)+(effect?1:0)!=1)
             throw new InvalidDataException("Monster source combines incompatible use families");
         var allowed=new HashSet<string>(Common,StringComparer.Ordinal);
         allowed.UnionWith(ticket?["equipment reinforcement ticket","equipment amplify reinforcement ticket","check usable itemlevel"]
             :recipe?["emancipate ticket","emancipate group","/emancipate group","input item","/input item","output item","/output item",
                 "string data","/string data","need material","/need material","success rate","maintain ability","maintain socket stat"]
+            :effect?["cool time","string data","/string data","shared effect"]
             :["int data","/int data","need material","/need material"]);
         if(script.Fields.Any(f=>!allowed.Contains(f.Name))||script.Fields.GroupBy(f=>f.Name).Any(g=>g.Count()>1&&!(recipe&&GroupFields.Contains(g.Key))))
             throw new InvalidDataException("Monster source has unknown or duplicated acquisition metadata");
@@ -66,6 +70,13 @@ internal static class LocalPvfMonsterSourceAcquisition
             }
             if(count==0||GroupFields.Any(name=>fields.Count(f=>f.Name==name)!=count))throw new InvalidDataException("Recipe group contains orphan fields");
         }
+        else if(effect)
+        {
+            string strings=Block(script,"string data",true);var cooldown=Numbers(script.Section("cool time"));
+            if(!Regex.IsMatch(strings,@"^`[^`]+`\s+`[^`]+`$",RegexOptions.CultureInvariant)
+                ||cooldown.Length!=1||script.Section("shared effect") is not ("0" or "1"))
+                throw new InvalidDataException("Visual-effect source requires its complete fixed resource metadata");
+        }
         else
         {
             var rows=Numbers(Block(script,"int data",true));
@@ -73,7 +84,7 @@ internal static class LocalPvfMonsterSourceAcquisition
                 ||!Enumerable.Range(0,rows.Length/3).Any(n=>rows[n*3+1]>0))
                 throw new InvalidDataException("Lottery source requires complete item weight quantity rows");
         }
-        if(!ticket)
+        if(!ticket&&!effect)
         {
             string value=Block(script,"need material");
             if(value.Length!=0){var materials=Numbers(value);if(materials.Length%2!=0||materials.Any(n=>n==0))throw new InvalidDataException("Source material requirement is malformed");}

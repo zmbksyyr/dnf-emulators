@@ -232,7 +232,7 @@ internal static class IndependentDropTests
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(685,catalog.SupportedRecordCount);
         foreach(uint monster in new uint[]{120141,120121,120122})Check.True(catalog.HasSupportedEntries(monster));
-        Check.True(catalog.TemplateCount>=2965);
+        Check.True(catalog.TemplateCount>=2994);
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {
@@ -274,6 +274,16 @@ internal static class IndependentDropTests
             var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.Equal(id,reward.Template!.TemplateId);Check.Equal(1U,reward.ItemCount);Check.Equal(0U,reward.QualitySeed);
             LocalDungeonDropRules.ValidateReward(reward);
+        }
+        foreach(uint id in new uint[]{7577,10000113,10000114})
+        {
+            var item=items.Get(id);Check.True(item is {PvfGiftItem:true,Kind:LocalItemKind.Stackable,FirstBagSlot:65,LastBagSlot:120});
+            var selected=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{id} 1")),[item!]);
+            var reward=selected.Roll(run,402,run.Room!.Monsters[0]).Single();
+            Check.Equal(id,reward.Template!.TemplateId);Check.Equal(1U,reward.ItemCount);Check.Equal(0U,reward.QualitySeed);
+            LocalDungeonDropRules.ValidateReward(reward);
+            var grant=LocalGiftBoxRules.Grant(item!,1,now);
+            Check.True(grant.Detail.IsDefaultOrEmpty&&grant.Raw119.All(b=>b==0));
         }
         foreach(uint id in Enumerable.Range(100380021,30).Select(x=>(uint)x))
         {

@@ -13,20 +13,21 @@ internal static class MonsterSourceAcquisitionTests
             +"[output item]\n100090576 1\n[/output item]\n[/emancipate group]\n"
             +"[success rate]\n1000\n[maintain ability]\n`grade enchant`\n[maintain socket stat]\n",
         2=>"[int data]\n450126 4500 1 450001 10000 2\n[/int data]\n[need material]\n2680998 1\n[/need material]\n",
+        3=>"[cool time]\n1000\n[string data]\n`Common/CommonEffect/Animation/Pink_Petal.ani` `5BRIDE_PETAL`\n[/string data]\n[shared effect]\n1\n",
         _=>throw new ArgumentOutOfRangeException(nameof(family))
     };
     private static string Definition(int family)=>"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n"
         +"[attach type]\n`[trade]`\n[stack limit]\n1000\n[stackable type]\n"
-        +(family==2?"`[upgradable legacy]` 1\n":"`[etc]` 1\n")+SourceFields(family);
+        +(family switch {2=>"`[upgradable legacy]` 1\n",3=>"`[only effect]` 0\n",_=>"`[etc]` 1\n"})+SourceFields(family);
     private static LocalItemTemplate Parse(string source)=>LocalPvfGiftItemTemplates.Parse(6001,false,source,new('A',64),monsterTemplateSource:true);
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Monster action-source acquisition keeps tickets recipes and pots intact without executing use effects",Intact);
+        yield return("Monster action-source acquisition keeps tickets recipes pots and visual-effect sources intact without executing use effects",Intact);
         yield return("Monster action-source rejects malformed special metadata and incomplete resource groups",Refusals);
     }
     private static Task Intact()
     {
-        for(int family=0;family<3;family++)
+        for(int family=0;family<4;family++)
         {
             string definition=Definition(family);var item=Parse(definition);
             Check.True(LocalItemRules.ValidTemplate(item)&&item.PvfGiftItem);Check.Equal((ushort)65,item.FirstBagSlot);
@@ -46,7 +47,7 @@ internal static class MonsterSourceAcquisitionTests
     }
     private static Task Refusals()
     {
-        string ticket=Definition(0),recipe=Definition(1),pot=Definition(2);
+        string ticket=Definition(0),recipe=Definition(1),pot=Definition(2),effect=Definition(3);
         foreach(string changed in new[]{
             ticket.Replace("3 100 `fixed` -1","32 100 `fixed` -1",StringComparison.Ordinal),
             ticket.Replace("3 100 `fixed` -1","3 101 `fixed` -1",StringComparison.Ordinal),
@@ -62,7 +63,15 @@ internal static class MonsterSourceAcquisitionTests
             pot.Replace("450001 10000 2","450001 10000",StringComparison.Ordinal),
             pot.Replace("450001 10000 2","450001 10000 0",StringComparison.Ordinal),
             pot.Replace("[/int data]\n","",StringComparison.Ordinal),
-            pot+"[stack in account common item inventory]\n"})
+            pot+"[stack in account common item inventory]\n",
+            effect.Replace("[/string data]\n","",StringComparison.Ordinal),
+            effect.Replace("`5BRIDE_PETAL`","``",StringComparison.Ordinal),
+            effect.Replace("`5BRIDE_PETAL`","`5BRIDE_PETAL` `extra`",StringComparison.Ordinal),
+            effect.Replace("[cool time]\n1000","[cool time]\n-1",StringComparison.Ordinal),
+            effect.Replace("[cool time]\n1000","[cool time]\n2147483648",StringComparison.Ordinal),
+            effect.Replace("[shared effect]\n1","[shared effect]\n2",StringComparison.Ordinal),
+            effect+SourceFields(3),effect+"[action type]\n`[randombox]` 1\n",
+            effect+"[random option]\n1 2\n",effect+"[creature minimum level]\n1\n"})
             Check.Throws<InvalidDataException>(()=>Parse(changed));
         return Task.CompletedTask;
     }

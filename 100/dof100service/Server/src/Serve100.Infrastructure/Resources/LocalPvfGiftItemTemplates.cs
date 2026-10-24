@@ -160,6 +160,8 @@ public static class LocalPvfGiftItemTemplates
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                // Native kind12 shares the ordinary source core; rendering is a later use operation.
+                "only effect" when monsterSource=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
                 "legacy" when passReward=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
