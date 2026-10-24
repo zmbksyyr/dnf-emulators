@@ -150,10 +150,18 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // contexts, not a proven final-Boss settlement source. Keep its
             // parser available for the native-source audit, but do not attach
             // the previous misclassified ground-reward catalog in production.
-            // Read and validate the area grouping table for PVF provenance, but
-            // do not use its area-wide pool as a monster death reward. The
-            // active card source is independent_drop_card.etc below.
-            try{_ = LocalAreaMonsterCardGroupingCatalog.Prepare(_resources,_items);}
+            // Read and freeze the area grouping table for PVF provenance, but
+            // do not use its area-wide pool as a monster death reward.  Its
+            // item identities are still needed to classify the zero-probability
+            // area references in independent_drop_card.etc; otherwise those
+            // rows silently disappear from the prepared snapshot and cannot be
+            // audited for overlap.
+            LocalAreaMonsterCardGroupingCatalog? areaCards=null;
+            try
+            {
+                areaCards=LocalAreaMonsterCardGroupingCatalog.Prepare(_resources,_items);
+                snapshot=WithAreaMonsterCards(snapshot,areaCards);
+            }
             catch(FileNotFoundException)
             {
                 // Older synthetic fixtures predate the disabled area table.
@@ -178,8 +186,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             }
             // The monster-specific card table is the only card source enabled
             // here. The area grouping table remains audit-only so overlapping
-            // area pools cannot double-roll the same death.
-            try{snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items));}
+            // area pools cannot double-roll the same death; its item identities
+            // only suppress zero-probability independent placeholders.
+            try{snapshot=WithIndependentCards(snapshot,LocalIndependentCardDropCatalog.Prepare(_resources,_items,areaCards?.ItemIds));}
             catch(FileNotFoundException)
             {
                 // Synthetic resource fixtures can predate independent cards.
