@@ -567,8 +567,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         decimal goldMultiplier=Bonus(source.DifficultyBonus,5,0)*partyBonus*monsterBonus;
         if(IsHit(goldBasis,goldMultiplier))
         {
-            decimal amount=gold.Amount*(100-gold.Variance)/100m;
-            amount*=goldMultiplier;
+            // The secondary PVF tables select the same native gold source as
+            // the primary monster table.  Preserve its bounded variance draw
+            // instead of always taking the lower edge of the range.
+            int variance=gold.Variance==0?0:checked((int)draw.Next(checked((ulong)(gold.Variance*2+1))))-gold.Variance;
+            decimal amount=gold.Amount*(100+variance)/100m*goldMultiplier;
             uint value=checked((uint)Math.Max(1,decimal.Floor(amount)));
             rewards.Add(new(value));
         }
