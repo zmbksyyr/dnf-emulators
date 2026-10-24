@@ -106,6 +106,7 @@ internal static class DungeonDropResourceTests
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
+        yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
@@ -133,6 +134,12 @@ internal static class DungeonDropResourceTests
         Check.Equal(3059,catalog.SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind.Object,100));
         Check.True(catalog.NativeControlLoaded);
         Check.Equal(64,catalog.Hash.Length);
+        foreach(uint id in new uint[]{6001,6002,6003,10090091})
+        {
+            var consumable=items.Get(id);
+            Check.True(consumable is {Kind:LocalItemKind.Stackable,PvfGiftItem:true,FirstBagSlot:65,LastBagSlot:120},
+                "Prepared native recipe/throw sources must retain their acquisition owner");
+        }
         var levels=definitions.SelectMany(d=>LocalDungeonNavigation.OrderedRooms(d)).SelectMany(room=>room.Monsters)
             .Select(monster=>monster.Level).Distinct().Order();
         Check.True(catalog.PreparedLevels.SequenceEqual(levels));
@@ -250,6 +257,49 @@ internal static class DungeonDropResourceTests
         // A native stack is bounded by its PVF template, not by the former
         // Oculus-only 1..5/23..28 quantity check.
         LocalDungeonDropRules.ValidateReward(stacks[0] with {StackCount=29});
+        return Task.CompletedTask;
+    }
+    private static Task GroundConsumables()
+    {
+        var definition=Definition();var run=Run(definition);
+        string oneStackChannel=NativeGround.Replace("10000 10000 10000 10000 0","0 10000 0 0 0");
+        foreach(string type in new[]{"`[recipe]` 1","`[throw]` 1","`[throw]` 2","`[throw]` 3"})
+        {
+            string script=Stackable.Replace("`[material]` 0",type);
+            var row=StackCandidate(11,script);
+            Check.True(row.Template is not null,"A native ordinary consumable must not lose its selected drop");
+            Check.Equal((ushort)65,row.Template!.FirstBagSlot);Check.Equal((ushort)120,row.Template.LastBagSlot);
+            Check.Equal(DefinitionHash,row.Template.ResourceHash);Check.True(row.Template.PvfGiftItem);
+            Check.Equal(1U,row.CreationWeight);
+            var catalog=LocalDungeonDropCatalog.Parse(Common,oneStackChannel,[row],[definition]);
+            var reward=catalog.Roll(run,402,definition.Start.Monsters[0]).Single();
+            Check.Equal(row.Template,reward.Template);Check.Equal(1U,reward.StackCount);Check.True(reward.PvfDungeonReward);
+            LocalDungeonDropRules.ValidateReward(reward);
+            const string rarity="1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
+            string secondary="[drop prob count]\n1\n[drop prob]\n1 5 0 10000 0 0 0\n[basis of rarity dicision]\n"
+                +rarity+"\n"+rarity+"\n"+rarity+"\n"+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 0\n";
+            var secondarySource=LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_monseter_extra.etc",secondary,DefinitionHash)]);
+            var secondaryCatalog=LocalDungeonDropCatalog.Parse(Common,NativeGround.Replace("10000 10000 10000 10000 0","0 0 0 0 0"),
+                [row],[definition],secondary:secondarySource);
+            var secondaryReward=secondaryCatalog.Roll(run,402,definition.Start.Monsters[0]).Single();
+            Check.Equal(reward,secondaryReward);LocalDungeonDropRules.ValidateReward(secondaryReward);
+            foreach(string suffix in new[]{"[usable period]\n1\n","[daily delete item]\n1\n","[weekly delete item]\n4\n",
+                "[fatiguetime monthly delete]\n","[required permission]\n1\n"})
+            {
+                var unsupported=StackCandidate(12,script+suffix);
+                Check.True(unsupported.Template is null);Check.Equal(1U,unsupported.CreationWeight);
+            }
+            var weighted=LocalDungeonDropCatalog.Parse(Common,oneStackChannel,[row,row with {Id=12,CreationWeight=3,Template=null}],[definition]);
+            bool acquired=false,empty=false;
+            for(uint seed=0;seed<64;seed++)
+            {
+                var sample=weighted.Roll(run with {Seed=seed},402,definition.Start.Monsters[0]);
+                if(sample.IsEmpty)empty=true;else{acquired=true;Check.Equal(11U,sample.Single().Template!.TemplateId);}
+            }
+            Check.True(acquired&&empty,"Unsupported selected entries keep their source weight without rerolling");
+        }
+        foreach(string unsupported in new[]{"`[recipe]` 0","`[recipe]` 2","`[throw]` 0","`[throw]` 4","`[material]` 3"})
+            Check.True(StackCandidate(11,Stackable.Replace("`[material]` 0",unsupported)).Template is null);
         return Task.CompletedTask;
     }
     private static Task NativeMultipliers()

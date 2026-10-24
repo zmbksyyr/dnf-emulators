@@ -121,8 +121,9 @@ public static class LocalPvfGiftItemTemplates
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
-            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|4|6)$");
+            var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
+            bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
@@ -131,15 +132,16 @@ public static class LocalPvfGiftItemTemplates
                 && !(questTicket&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(passReward&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
-                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery)
+                && !(match.Groups[2].Value=="6" && match.Groups[1].Value=="booster selection")&&!recovery&&!throwable)
                 throw new InvalidDataException("Gift acquisition stackable subtype requires an unsupported item owner");
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
-                // Matching Client100 ordinary-item acquisition maps recipe to kind2,
-                // the same main-bag65..120 storage owner as waste. This grants the
-                // intact recipe; it does not execute its crafting/use effects.
+                // AF044 resource kinds4/5 (recipe/throw) share039E85EF ->04097CD0,
+                // which only calls ordinary03B038E0 and replaces the vtable.
+                // Acquire the intact source in65..120; do not run its use effect.
                 "recipe" when match.Groups[2].Value=="1"=>"waste",
+                "throw" when throwable=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",
                 "random upgradable legacy" when keyedRandomBox=>"waste",

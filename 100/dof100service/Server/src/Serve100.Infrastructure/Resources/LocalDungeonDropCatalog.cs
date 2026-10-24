@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v13;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v14;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -159,6 +159,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 if(candidates.Count>MaximumCandidates)
                     throw new InvalidDataException("PVF ordinary drop candidate count exceeds the bounded preparation capacity");
             }
+            // Native recipes/throws use the existing intact ordinary-source
+            // acquisition owner. Register the complete parsed template before
+            // PreparedCandidate resolves it; ordinary Parse alone omits them.
+            _items.RegisterGiftTemplates(candidates.Where(row=>!row.Equipment&&row.Template?.PvfGiftItem==true)
+                .Select(row=>row.Template!));
             // Small batches reuse the provider's bounded text cache between
             // centralized template preparation and metadata/hash verification.
             foreach(uint[] batch in candidates.Where(row=>row.Template is not null).Select(row=>row.Id).Distinct().Chunk(32))
@@ -356,9 +361,17 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             RequireOrdinaryDrop(script);
             string type=LocalGameplayResourceText.Section(script,"stackable type").Trim();
-            if(!Regex.IsMatch(type,@"^`\[(?:material|waste|recipe|throw)\]`(?:\s+(?:0|1|2|4|8|10))?$"))
+            if(!Regex.IsMatch(type,@"^`\[(?:material|waste|recipe|throw)\]`(?:\s+(?:0|1|2|3|4|8|10))?$"))
                 throw new InvalidDataException("Stackable drop type is not a native ordinary channel");
-            template=LocalPvfItemTemplates.Parse(id,false,script,definitionHash);
+            bool consumable=type=="`[recipe]` 1"||Regex.IsMatch(type,@"^`\[throw\]`\s+[123]$");
+            template=consumable?LocalPvfGiftItemTemplates.Parse(id,false,script,definitionHash)
+                :LocalPvfItemTemplates.Parse(id,false,script,definitionHash);
+            // Ground pickup currently creates a fresh ordinary core. Calendar,
+            // expiry and first-trade state need their own acquisition event.
+            if(consumable&&(template.ResourceExpiration is not null||template.RelativeLifetimeSeconds!=0
+                ||template.DailyDeletion||template.WeeklyDeletionDay is not null||template.FatigueTimeMonthlyDeletion
+                ||template.InitialSealed||template.AccountAfterFirstTrade||template.AccountCommonInventory))
+                throw new InvalidDataException("Ground consumable requires unsupported lifetime or ownership metadata");
         }
         catch(InvalidDataException){template=null;}
         return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template,false);
@@ -799,7 +812,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(selected?.Template is not {} template)return [];
         return equipment
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
-            :[new(0,template){StackCount=1}];
+            :[new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
     }
     private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,bool equipment)
@@ -887,7 +900,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 }
                 if(selected?.Template is not {} template)continue;
                 if(!equipment)
-                    rewards.Add(new(0,template){StackCount=1});
+                    rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
                 else
                     rewards.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
             }
