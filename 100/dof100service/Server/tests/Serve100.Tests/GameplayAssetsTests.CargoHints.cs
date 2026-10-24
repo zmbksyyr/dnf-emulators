@@ -10,6 +10,13 @@ internal static partial class GameplayAssetsTests
         var (store,path,account)=await New("cargo-hint");var before=await store.ReadAssetsAsync(account,default);
         var granted=await Write(store,account,before,LocalAssetsRules.PlanGrant(account,before,new LocalAssetGrant(Stack,20,new(0,0))));
         account=granted.Account;before=granted.Assets;var source=before.Items.Single();
+        // Native ordinary inventory slot2 is reserved but still reports template2
+        // when the cargo sender looks up the same numeric source-container slot.
+        var third=LocalAssetsRules.Plan(account,before,Move(source,2,2,3,destination:2));
+        Check.Equal((ushort)2,third.Result.DestinationSlot);
+        Check.Equal(3u,third.Next.Items.Single(x=>x.Location==2).Count);
+        Check.True(LocalItemRules.SameQuantities(before,third.Next));
+        await Throws<InvalidDataException>(()=>Task.Run(()=>LocalAssetsRules.Plan(account,before,Move(source,2,2,3,destination:999))));
         var split=LocalAssetsRules.Plan(account,before,Move(source,2,1,3,destination:1)).Next;
         using(var write=await store.PrepareAssetsAsync(account,before,split,default))
         {write.Commit();account=write.ProposedAccount;before=write.ProposedAssets;}

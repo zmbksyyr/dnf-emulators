@@ -34,6 +34,23 @@ internal static partial class AssetsTests
         Check.Bytes(weapon.Raw119.ToArray(),equipment.Weapons.Single().Raw119.ToArray());
         var empty=before with {Weapons=[],Items=[]};
         Check.True(ReferenceEquals(empty,LocalInventorySortRules.Plan(account,empty,new(1,0))));
+        var cargoLock=Stack(1,4,true) with {Location=2};var otherCargo=Stack(34,9) with {Location=2};
+        var sharedCargo=Stack(4,5) with {Location=12};
+        var personal=before with {Weapons=[weapon with {Location=2,Slot=100}],Items=[quick,locked,cargo,cargoLock,otherCargo,b,sharedCargo],AccountCargoCapacity=8};
+        var sorted=LocalInventorySortRules.Plan(account,personal,new(20,0){List=2});
+        foreach(var row in LocalItemRules.All(personal))
+        {
+            ushort destination=row.InstanceId==cargo.InstanceId?(ushort)0:row.InstanceId==otherCargo.InstanceId?(ushort)2:
+                row.InstanceId==weapon.Weapon.InstanceId?(ushort)3:row.Slot;
+            Check.True(LocalItemRules.Same(row with {Slot=destination},LocalItemRules.All(sorted).Single(x=>x.InstanceId==row.InstanceId)));
+        }
+        Check.Equal(personal.AccountRevision,sorted.AccountRevision);Check.Equal(personal.Gold,sorted.Gold);Check.Equal(personal.Cera,sorted.Cera);
+        var sortedAccount=LocalAssetsRules.ProposedGameplayAccount(account,personal,account.Selected!,sorted);
+        Check.True(ReferenceEquals(sorted,LocalInventorySortRules.Plan(sortedAccount,sorted,new(20,0){List=2})));
+        foreach(var request in new[]{new LocalInventorySortCommand(1,0){List=2},new(20,1){List=2},new(20,0){List=12}})
+            Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.Plan(account,personal,request));
+        Check.True(ReferenceEquals(empty,LocalInventorySortRules.Plan(account,empty,new(20,0){List=2})));
+        Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.Plan(account,empty with {PersonalCargoCapacity=0},new(20,0){List=2}));
         return Task.CompletedTask;
     }
 }
