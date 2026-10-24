@@ -9,7 +9,7 @@ using Serve100.Game;
 namespace Serve100.Infrastructure.Resources;
 
 /// <summary>PVF free-card settlement owner. Gold and the default clear-reward
-/// probability, rarity and grade-window fields are frozen from the clear-reward
+/// probability, item-type weights, rarity and grade-window fields are frozen from the clear-reward
 /// resource. The conventional equipment index is reused without adding rows.</summary>
 public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatalog
 {
@@ -30,8 +30,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private sealed record Window(byte Down,byte Up);
     private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
     {
-        // Keep these native selectors in the immutable identity even though
-        // their runtime consumer is not yet proven.
+        // Drop-kind semantics remain unproven. The item-type routing below is
+        // an explicit maximum-likelihood policy, not recovered N9 server code.
         public ImmutableArray<uint> DropKindProbabilities {get;init;}=[];
         public ImmutableArray<uint> DropItemTypeProbabilities {get;init;}=[];
         public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
@@ -121,10 +121,11 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
                 .Append(multipliers[index].ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
         var kind=native&&clear.Contains("[drop kind prob]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"drop kind prob",2):[];
-        var itemType=native&&clear.Contains("[drop item type prob]",StringComparison.Ordinal)
+        var itemType=native
             ?ParseUnsigned(clear,"drop item type prob",4):[];
         foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        if(native)identity.Append("free-item-type-weighted/v1;one-based;type2-conventional;other-types-empty-no-reroll;weight-sum;draw-domain5\n");
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
         var rarity=native&&clear.Contains("[basis of rarity dicision]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"basis of rarity dicision",8):[];
@@ -289,7 +290,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         uint weightedKills,string hash,out bool selectedEquipment)
     {
         selectedEquipment=false;
-        if(snapshot.Equipment.IsEmpty||snapshot.Probabilities.IsEmpty||snapshot.Windows.IsEmpty)return default;
+        if(snapshot.Probabilities.IsEmpty||snapshot.Windows.IsEmpty)return default;
         var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum)?.Probability??0;
         if(probability==0)return default;
         int roomCount=LocalDungeonNavigation.OrderedRooms(run.Definition!).Length;
@@ -298,6 +299,14 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(chance<=0)return default;
         ulong sample=Sample(run,weightedKills,hash,0);
         if(sample%10000>=chance)return default;
+        // Reconstructed reference routing: slot2 is ordinary equipment and
+        // slot4 is avatar. The matching PVF has no positive-creation avatars;
+        // no special-instance owner is claimed here. All four weights retain
+        // their original domain, so empty/unsupported types never become an
+        // equipment or blank-material reroll. This mapping is not N9 proof.
+        if(SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5))!=2)
+        {selectedEquipment=true;return default;}
+        if(snapshot.Equipment.IsEmpty)return default;
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
         if(rarity>=4)return default;
@@ -318,6 +327,18 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
         return [new(template,grant.Attributes,grant.Raw119,[])];
+    }
+    private static int SelectItemType(ImmutableArray<uint> weights,ulong sample)
+    {
+        ulong total=0;foreach(uint weight in weights)total=checked(total+weight);
+        if(total==0)return 0;
+        ulong pick=sample%total;
+        for(int index=0;index<weights.Length;index++)
+        {
+            if(pick<weights[index])return index+1;
+            pick-=weights[index];
+        }
+        throw new InvalidDataException("Free-card type draw left its frozen weighted domain");
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectBlankItem(Snapshot snapshot,LocalDungeonState run,
         uint weightedKills,string hash)

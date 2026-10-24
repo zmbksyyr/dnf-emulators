@@ -51,6 +51,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
+        yield return("Free card item-type weights route one draw without transferring empty category weight",ItemTypeSelection);
         yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
         yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
@@ -151,11 +152,55 @@ internal static class LocalDungeonCardRewardCatalogTests
         45
         """;
     private static string EquipmentClear=>NativeClear.Replace("800000 999900 999900 1000000","1000000 1000000 1000000 1000000",StringComparison.Ordinal)
+        .Replace("0 9500 0 500","0 10000 0 0",StringComparison.Ordinal)
         .Replace("1 7 3","1 7 3\n5 7 3",StringComparison.Ordinal);
     private static LocalDungeonDropCandidate EquipmentRow(uint id=10)
         =>LocalDungeonDropCatalog.ParseEquipment(id,Equipment,CommonHash);
     private static LocalDungeonCardRewardCatalog EquipmentCatalog(params LocalDungeonDropCandidate[] rows)
         =>LocalDungeonCardRewardCatalog.ParseNative(Common,EquipmentClear,CommonHash,ClearHash,rows.ToImmutableArray());
+    private static Task ItemTypeSelection()
+    {
+        var run=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var blank=new LocalItemTemplate(222,LocalItemKind.Stackable,9,64,ushort.MaxValue,100,0,1,ushort.MaxValue,CommonHash);
+        string WithWeights(string weights)=>EquipmentClear.Replace("0 10000 0 0",weights,StringComparison.Ordinal)
+            +"\n[gold card blank item]\n10000 222 3\n[/gold card blank item]";
+        LocalDungeonCardRewardCatalog With(string weights)=>LocalDungeonCardRewardCatalog.ParseNative(Common,WithWeights(weights),
+            CommonHash,ClearHash,[EquipmentRow()],new Dictionary<uint,LocalItemTemplate>{{222,blank}});
+        foreach(var (weights,ordinary) in new[]{("10000 0 0 0",false),("0 10000 0 0",true),
+            ("0 0 10000 0",false),("0 0 0 10000",false),("0 0 0 0",false)})
+        {
+            var plan=With(weights).Plan(run,12);
+            Check.True(ordinary==!plan.Items.IsDefaultOrEmpty,"An empty/unsupported type must not become equipment or a blank-card material");
+            if(ordinary)Check.Equal(10U,plan.Items.Single().Template.TemplateId);
+            Check.True(plan.Gold>0);LocalDungeonSettlementRules.ValidateFreePlan(plan);
+        }
+        foreach(var (weights,ordinaryWeight,total) in new[]{("0 7 0 3",7UL,10UL),
+            ("0 4294967295 0 4294967295",4294967295UL,8589934590UL)})
+        {
+            var catalog=With(weights);int equipment=0,empty=0;
+            var positions=new HashSet<ulong>();
+            for(uint seed=0;seed<256;seed++)
+            {
+                var selected=run with {Seed=seed};var plan=catalog.Plan(selected,12);
+                // Independent serialization of the declared type-draw domain.
+                using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+                {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
+                    writer.Write(Convert.FromHexString(plan.ResourceHash));writer.Write(5U);}
+                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%total;
+                positions.Add(position);
+                if(position<ordinaryWeight){equipment++;Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+                else{empty++;Check.True(plan.Items.IsDefaultOrEmpty);}
+                Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(selected,12)));
+            }
+            Check.True(equipment>0&&empty>0);
+            if(total==10)Check.True(positions.SetEquals(Enumerable.Range(0,10).Select(value=>(ulong)value)));
+        }
+        foreach(string malformed in new[]{"0 10000 0","0 10000 0 0 0","0 -1 0 0","0 4294967296 0 0"})
+            Check.Throws<InvalidDataException>(()=>With(malformed));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCardRewardCatalog.ParseNative(Common,
+            EquipmentClear.Replace("[drop item type prob]\n0 10000 0 0\n","",StringComparison.Ordinal),CommonHash,ClearHash,[EquipmentRow()]));
+        return Task.CompletedTask;
+    }
     private static Task UnsupportedEquipment()
     {
         var known=EquipmentRow();
@@ -277,6 +322,21 @@ internal static class LocalDungeonCardRewardCatalogTests
         var nativePlan=native.Plan(Run(1),10);
         Check.True(nativePlan.Gold is >=13 and <=16);
         Check.True(nativePlan.Items.IsDefaultOrEmpty||nativePlan.Items.All(item=>item.Template is not null));
+        Check.True(native.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
+        int ordinaryGrants=0,otherTypeDraws=0;
+        for(uint seed=0;seed<512;seed++)
+        {
+            var selected=Run(5,seed) with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+            var reward=native.Plan(selected,12);
+            using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+            {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
+                writer.Write(Convert.FromHexString(reward.ResourceHash));writer.Write(5U);}
+            ulong category=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+            if(category>=9500){otherTypeDraws++;Check.True(reward.Items.IsDefaultOrEmpty);}
+            else if(!reward.Items.IsDefaultOrEmpty)ordinaryGrants++;
+            LocalDungeonSettlementRules.ValidateFreePlan(reward);
+        }
+        Check.True(ordinaryGrants>0&&otherTypeDraws>0,"Actual PVF must exercise both ordinary-item grants and non-ordinary category weight");
         Check.Throws<InvalidDataException>(()=>catalog.Plan(Run(201),10));
     }
 }
