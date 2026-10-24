@@ -35,6 +35,7 @@ internal static class MainlineQuestDropTests
         yield return("Mainline quest drops Host projects committed absolute inventory and idempotent replay",Projection);
         yield return("Mainline quest drops full quest bag rejects death atomically and retry retains original trials",()=>FullBag());
         yield return("Mainline dungeon collection claim debits materials atomically and rejects wrong sources missing items and stale runs",DungeonClaim);
+        yield return("Multi-dungeon collection claim accepts its local source and preserves atomic debit rollback and replay",()=>DungeonClaim(true));
         yield return("PVF ordinary side collection quests retain their monster item sources",SideGrammar);
         yield return("Harlem collection quest item cores keep the native quest subtype and reject altered ownership",HarlemCollectionTemplate);
     }
@@ -42,6 +43,33 @@ internal static class MainlineQuestDropTests
     {
         yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
         yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
+        yield return("Actual six mining collection quests accept both PVF alternative dungeons without mixing source rows",ActualAlternativeDungeons);
+    }
+    private static Task ActualAlternativeDungeons()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var index=provider.ReadIndex("quest",1024*1024).Entries;
+        foreach(ushort id in new ushort[]{12184,12191,12192,12193,12194,12195})
+        {
+            var quest=LocalQuestCatalog.Parse(id,provider.ReadText(index[id],1024*1024));
+            Check.True(quest.DestinationDungeons.Order().SequenceEqual(new[]{100000176,100000177}));
+            foreach(uint dungeon in new uint[]{100000176,100000177})
+            {
+                var room=new LocalDungeonRoom(0,0,1,[]);
+                var run=LocalDungeonState.Empty with {Definition=new(dungeon,1,0,0,0,room)};
+                Check.True(quest.Materials.All(m=>quest.DropRules.Any(r=>r.Template==m.Template&&r.Dungeon==dungeon)));
+                LocalQuestsRules.RequireDungeonObjective(quest,run);
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=100000214}}));
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest with {DropRules=quest.DropRules.Where(r=>r.Dungeon!=dungeon).ToImmutableArray()},run));
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest with {Materials=quest.Materials.Add(new(999999,1))},run));
+                // A source in the other dungeon at difficulty0 cannot combine
+                // with a current-dungeon row that only allows difficulty1.
+                var crossed=quest with {DropRules=quest.DropRules.Select(r=>r with {Difficulty=r.Dungeon==dungeon?1:0}).ToImmutableArray()};
+                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(crossed,run));
+            }
+        }
+        return Task.CompletedTask;
     }
     private static Task ActualCollection(ushort id,uint count,uint dungeon)
     {
@@ -58,9 +86,10 @@ internal static class MainlineQuestDropTests
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=3}}));
         return Task.CompletedTask;
     }
-    private static async Task DungeonClaim()
+    private static Task DungeonClaim()=>DungeonClaim(false);
+    private static async Task DungeonClaim(bool alternativeDungeon)
     {
-        var f=await Fixture.Create();
+        var f=await Fixture.Create(alternativeDungeon:alternativeDungeon);
         LocalQuestsExecutor Executor(LocalQuestDefinition? q=null)=>new(f.Store,q is null?f.Quests:new LocalGameplayRulesTests.QuestCatalog(q),
             new LocalGameplayRulesTests.ProgressionCatalog(),id=>id==Item?Template():null,new FoundationExecutor());
         var request=new LocalQuestCompleteCommand(f.Quest.Id);
@@ -190,7 +219,7 @@ internal static class MainlineQuestDropTests
             using(effect.Prepared!){Check.True(effect.Prepared!.Commit() is null);var result=(LocalDungeonCombatOutcome)effect.Prepared.Success.Outcome!;
                 Account=result.Account;Assets=result.Assets!;Run=result.Run;return result;}
         }
-        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false)
+        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false)
         {
             var f=new Fixture{Repeated=repeated,File=Path.Combine(Program.Work,"MAINLINE-DROP-"+Guid.NewGuid().ToString("N")+".db")};
             f.Store=new(f.File);await f.Store.InitializeLocalEntryAsync(default);
@@ -200,7 +229,9 @@ internal static class MainlineQuestDropTests
             using(var w=await f.Store.PrepareCreateAsync(f.Account,"QUESTDROP",template,1,default)){w.Commit();f.Account=w.Proposed;}
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=f.Account.Characters.Single()},false,default)){w.Commit();f.Account=w.Proposed;}
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady},false,default)){w.Commit();f.Account=w.Proposed;}
-            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,Text(kind,rate,cap:cap));
+            string text=Text(kind,rate,cap:cap);
+            if(alternativeDungeon)text=text.Replace("[/monster reward item]",$"901 15 -1 {Item} 2 100 2\n[/monster reward item]\n[dungeon info]\n14 -1 15 -1\n[/dungeon info]",StringComparison.Ordinal);
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
             var hunt=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt enemy").Replace("100\n[/int data]","14 -1 900 3 1\n[/int data]"));
             f.Quests=new(repeated?[f.Quest,hunt]:[f.Quest]){Award=0};var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,f.Quest,f.Quests);
             if(repeated)accepted=LocalQuestsRules.Accept(accepted,f.Assets,hunt,f.Quests);

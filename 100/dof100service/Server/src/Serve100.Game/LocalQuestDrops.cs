@@ -26,8 +26,12 @@ public static class LocalQuestDrops
         =>quest.DestinationDungeons.IsEmpty
             ?quest.DropRules.Any(row=>row.Dungeon==dungeon&&(row.Difficulty==-1||row.Difficulty==difficulty))
             :quest.DestinationDungeons.Contains(checked((int)dungeon))
-                &&quest.DropRules.All(row=>row.Dungeon==-1||row.Dungeon==dungeon)
-                &&quest.DropRules.All(row=>row.Difficulty==-1||row.Difficulty==difficulty);
+                // Listed dungeons are alternative sources, not requirements
+                // that every reward row must refer to the current dungeon.
+                // Completion separately requires a matching source for each
+                // hand-in material; keep dungeon and difficulty on one row.
+                &&quest.DropRules.Any(row=>(row.Dungeon==-1||row.Dungeon==dungeon)
+                    &&(row.Difficulty==-1||row.Difficulty==difficulty));
     public static bool HasSource(LocalCharacter character,ILocalQuestCatalog quests,uint dungeon,uint code,byte kind,int difficulty)=>
         character.Gameplay.Quests.Active.Keys.Select(quests.Get).Any(q=>q is not null&&Qualifies(character,q,quests)
             &&q.DropRules.Any(row=>Matches(row,dungeon,code,kind,difficulty)));
