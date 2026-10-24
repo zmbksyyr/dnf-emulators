@@ -12,7 +12,7 @@ internal static class LocalMainlineQuestDrops
     // challenge and unresolved item owners remain rejected here.
     private static readonly ImmutableHashSet<ushort> Supported=[3229,3233,3284,3291,3293,3297,3453,3459,3481,3489,
         3524,3545,3594,3597,3632,3635,3661,3668,3669,3710,3735,3747,6925,
-        12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,7342];
+        12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,6053,6056,6059,7342];
     internal static ImmutableArray<LocalQuestDropRule> Parse(ushort id,string grade,LocalQuestKind kind,
         ImmutableArray<LocalQuestItemRequirement> materials,ImmutableArray<int> destinationDungeons,string text)
     {

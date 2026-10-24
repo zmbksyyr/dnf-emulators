@@ -97,6 +97,8 @@ public sealed class LocalPvfItemTemplates : ILocalItemTemplates, ILocalMagicSeal
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         definition=definition.Replace("\r","");
+        if(LocalQuestRewardItems.IsHarlemCollection(id))
+            return LocalQuestRewardItems.HarlemCollection(id,equipment,definition,hash);
         if(id==10162711)return LocalQuestRewardItems.AlicesSpice(equipment,definition,hash);
         if(!equipment&&(CommerceResourceTexts.Section(definition,"hp recovery").Length!=0
                 ||CommerceResourceTexts.Section(definition,"mp recovery").Length!=0
