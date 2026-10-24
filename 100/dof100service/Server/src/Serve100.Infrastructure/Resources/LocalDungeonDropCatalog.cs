@@ -556,7 +556,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // native difficulty column once, then use its first rarity profile.
             uint chance=row.Values[Math.Clamp(difficulty,0,row.Values.Length-1)];
             if(!IsHit(chance,1))return [];
-            return PickSecondaryItem(snapshot,source,run,draw,monster,0,equipment:true);
+            // Hell's single equipment channel is still an ordinary ground
+            // reward.  Route it through the same native control table as the
+            // main monster channel so a level-specific PVF control row cannot
+            // be skipped merely because the source came from the Hell table.
+            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,equipment:true),monster.Level);
         }
         if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
         uint goldBasis=row.Values[0];
@@ -579,7 +583,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,equipment);
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
-        return rewards.ToImmutable();
+        return ApplyControls(rewards.ToImmutable(),monster.Level);
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
