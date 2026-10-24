@@ -264,9 +264,7 @@ public static class LocalDungeonSettlementRules
                 || result.MonsterExperienceTotals.IsDefault
                 || !result.MonsterExperienceTotals.SequenceEqual(entry.MonsterExperienceTotals))
                 throw new InvalidDataException("Settlement result differs from its complete frozen entry and report");
-            if(result.FreeCardReward is {} reward && (reward.Gold==0 || string.IsNullOrWhiteSpace(reward.Policy)
-                || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64} || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c))))
-                throw new InvalidDataException("Frozen free-card reward is invalid");
+            if(result.FreeCardReward is {} reward)ValidateFreePlan(reward);
             if(result.PaidCardReward is {} paid)
             {
                 ValidatePaidPlan(paid);
@@ -307,7 +305,8 @@ public static class LocalDungeonSettlementRules
         LocalDungeonSpecialRewardPlan? special=null,LocalDungeonCompletionRewardPlan? completion=null)
     {
         var version=special is not null?LocalDungeonSpecialRewardRules.FreeVersion:
-            completion is not null?LocalDungeonCompletionRewardRules.CompletionVersion:"local100-free-gold-v1";
+            completion is not null?LocalDungeonCompletionRewardRules.CompletionVersion:
+                reward.Items.IsDefaultOrEmpty?"local100-free-gold-v1":"local100-free-card-v2";
         var input=new LocalDungeonFreeCardReceiptInput(version,run.Owner,run.Epoch,run.CharacterId,run.RunId,
             ResultKey(run),0,reward){SpecialReward=special,CompletionReward=completion};
         return new(FreeCardKey(run),JsonSerializer.Serialize(input),JsonSerializer.Serialize(new LocalDungeonFreeCardReceiptResult(reward.Gold)));
@@ -321,12 +320,59 @@ public static class LocalDungeonSettlementRules
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
             || previous.Input!=expected.Input || previous.Result!=expected.Result)
             throw new InvalidDataException("Free-card claim conflicts with its original committed reward");
-        LocalDungeonCompletionRewardRules.ValidateCombinedGrants(result.SpecialReward,result.CompletionReward,previous.Grants);
+        ValidateFreeGrants(reward,result.SpecialReward,result.CompletionReward,previous.Grants);
         if(result.SpecialReward is {Ordinal:>0} special
             &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(special)),out var counter)
                 ||!LocalItemRules.SameReceipt(previous with {Key=counter.Key},counter)))
             throw new InvalidDataException("Free-card special rewards lack their jointly committed daily ordinal");
         return true;
+    }
+    public static void ValidateFreePlan(LocalDungeonCardRewardPlan reward)
+    {
+        if(reward is null||reward.Gold==0||string.IsNullOrWhiteSpace(reward.Policy)||reward.Policy.Length>512
+            ||reward.ResourceHash is not {Length:64}||reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)))
+            throw new InvalidDataException("Frozen free-card reward is invalid");
+        if(reward.Items.IsDefaultOrEmpty)
+        {
+            if(reward.Policy=="PVFFreeCard/v2")
+                throw new InvalidDataException("Native free-card plan lost its equipment result");
+            return;
+        }
+        if(reward.Items.Length>126)throw new InvalidDataException("Free-card item count exceeds native capacity");
+        foreach(var item in reward.Items)
+        {
+            if(item is null||item.Template is null||item.StackCount is not null
+                ||!LocalItemRules.ValidTemplate(item.Template)||item.Template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)
+                ||item.Attributes.QualitySeed is 0 or >=999999999||item.Attributes.Durability>item.Template.MaximumDurability
+                ||item.Raw119.IsDefault||item.Raw119.Length!=119||item.Detail.IsDefault||!item.Detail.IsEmpty
+                ||!LocalItemRules.OrdinaryNew(new(Guid.Empty,item.Template,1,0,item.Template.FirstBagSlot,item.Attributes,item.Raw119,item.Detail)))
+                throw new InvalidDataException("Free-card item qualification is invalid");
+        }
+    }
+    private static void ValidateFreeGrants(LocalDungeonCardRewardPlan free,LocalDungeonSpecialRewardPlan? special,
+        LocalDungeonCompletionRewardPlan? completion,ImmutableArray<LocalAssetGrantResult> grants)
+    {
+        ValidateFreePlan(free);if(grants.IsDefault)throw new InvalidDataException("Free-card actual grants are absent");
+        var expected=new Dictionary<uint,long>();var templates=new Dictionary<uint,LocalItemTemplate>();
+        if(!free.Items.IsDefaultOrEmpty)
+            foreach(var item in free.Items)
+            {expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+1;templates[item.Template.TemplateId]=item.Template;}
+        if(special is not null)
+        {
+            LocalDungeonSpecialRewardRules.Validate(special);
+            foreach(var item in special.Items){expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
+        }
+        if(completion is not null)
+        {
+            LocalDungeonCompletionRewardRules.Validate(completion);
+            foreach(var item in completion.Items){expected[item.Template.TemplateId]=expected.GetValueOrDefault(item.Template.TemplateId)+item.Count;templates[item.Template.TemplateId]=item.Template;}
+        }
+        if(expected.Count==0){if(!grants.IsEmpty)throw new InvalidDataException("Free-card acquired an unexpected item");return;}
+        if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Granted==0||!expected.ContainsKey(grant.TemplateId)
+                ||!LocalDungeonCompletionRewardRules.GrantSlot(templates[grant.TemplateId],grant.Location,grant.Slot))
+            ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
+            ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(row=>(long)row.Granted)!=expected[group.Key]))
+            throw new InvalidDataException("Free-card actual grants differ from its frozen item plan");
     }
     public static uint PremiumDungeon(LocalDungeonPaidCardRewardPlan reward)=>reward.Policy switch
     {
@@ -780,7 +826,10 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             if(special.Ordinal==0?used<special.Limit:used!=special.Ordinal-1)
                 throw new InvalidDataException("Special-card daily qualification changed since the frozen clear");
         }
-        var grants=LocalDungeonSpecialRewardRules.Grants(result.SpecialReward)
+        LocalDungeonSettlementRules.ValidateFreePlan(reward);
+        var grants=reward.Items.IsDefaultOrEmpty?ImmutableArray<LocalAssetGrant>.Empty:reward.Items.Select(item=>
+            new LocalAssetGrant(item.Template,item.Count,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
+        grants=grants.AddRange(LocalDungeonSpecialRewardRules.Grants(result.SpecialReward))
             .AddRange(LocalDungeonCompletionRewardRules.Grants(result.CompletionReward));
         var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:reward.Gold),receipt);
         if(result.SpecialReward is {Ordinal:>0} grantedSpecial)

@@ -163,7 +163,11 @@ public static class LocalDungeonSettlementModule
                             .Concat(receipt.CompletionReward?.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
                                 ??Enumerable.Empty<LocalDungeonCardRewardView>())
                             .ToArray();
-                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,clearItems));
+                        var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
+                            ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
+                            :Enumerable.Empty<LocalDungeonCardRewardView>();
+                        await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
+                            freeItems.Concat(clearItems).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;

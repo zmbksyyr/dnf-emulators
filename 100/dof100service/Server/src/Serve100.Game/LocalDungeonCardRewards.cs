@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
-public sealed record LocalDungeonCardRewardPlan(string Policy,string ResourceHash,uint Gold);
+public sealed record LocalDungeonCardRewardPlan(string Policy,string ResourceHash,uint Gold,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<LocalDungeonPaidCardItemReward> Items=default);
 
 public interface ILocalDungeonCardRewardCatalog
 {

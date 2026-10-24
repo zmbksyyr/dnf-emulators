@@ -107,6 +107,14 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.Equal(200,catalog.Prepare());Check.Equal(ActualHash,catalog.Hash);
         var plan=catalog.Plan(Run(1),10);
         Check.True(plan.Gold is >=13 and <=16);Check.Equal(plan,catalog.Plan(Run(1),10));
+        // The production owner also freezes the conventional equipment pool
+        // and can carry a native free-card item without changing the legacy
+        // gold-only fixture above.
+        var native=new LocalDungeonCardRewardCatalog(provider,new LocalPvfItemTemplates(provider));
+        Check.Equal(200,native.Prepare());
+        var nativePlan=native.Plan(Run(1),10);
+        Check.True(nativePlan.Gold is >=13 and <=16);
+        Check.True(nativePlan.Items.IsDefaultOrEmpty||nativePlan.Items.All(item=>item.Template is not null));
         Check.Throws<InvalidDataException>(()=>catalog.Plan(Run(201),10));
     }
 }
