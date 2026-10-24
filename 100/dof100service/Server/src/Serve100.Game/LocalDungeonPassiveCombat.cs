@@ -192,7 +192,8 @@ internal static class LocalDungeonPassiveCombat
         {
             LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,nextAssets);
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
-                write.ProposedAccount,write.ProposedAssets,nextRun,actor,QuestChanged:!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay),Apply:true)
+                write.ProposedAccount,write.ProposedAssets,nextRun,actor,
+                QuestChanged:!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty,Apply:true)
                 {ProvenanceVersion=LocalDungeonCombatRules.PassiveSourceVersion(report.ActorKey),PassiveObjectCode=report.ActorKey,
                     QuestItemsChanged=!questDrop.Grants.IsEmpty,Drops=ground,DropRuleHash=dropHash});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,Reject("Passive commit rolled back")));
