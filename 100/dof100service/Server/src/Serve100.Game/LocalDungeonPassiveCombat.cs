@@ -19,9 +19,10 @@ public sealed record LocalDungeonPassiveDeathReceiptResult(uint Actor,uint Exper
 public static partial class LocalDungeonCombatRules
 {
     public const string PassiveVersion="TrustedLocalClientPassiveObjectDeath/v1";
+    public const string PassiveDropVersion="TrustedLocalClientPassiveObjectDropDeath/v2";
     public const string WidePassiveVersion="TrustedLocalClientQuest3205PassiveDeath/v2";
     public const string Quest3210PassiveVersion="TrustedLocalClientQuest3210PassiveDeath/v1";
-    public static string PassiveSourceVersion(uint code)=>code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
+    public static string PassiveSourceVersion(uint code,bool nativeObject=false)=>nativeObject&&code<ushort.MaxValue?PassiveDropVersion:code switch {80458=>WidePassiveVersion,80456=>Quest3210PassiveVersion,_=>PassiveVersion};
     public static ushort WidePassiveQuest(uint code,uint dungeon,uint map)=>(code,dungeon,map) switch
         {(80458,25,53493)=>3205,(80456,27,53508)=>3210,_=>0};
     public static bool SupportedWidePassive(LocalDungeonState run,LocalDungeonRoom room,uint code)
@@ -47,8 +48,8 @@ public static partial class LocalDungeonCombatRules
         return code<first||(ulong)code>=(ulong)first+(uint)(room.Monsters.Length+room.Companions.Length);
     }
     public static string PassiveInput(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
-        LocalDungeonDeathCommand report)=>JsonSerializer.Serialize(new LocalDungeonPassiveDeathReceiptInput(
-            Source,PassiveSourceVersion(report.ActorKey),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,
+        LocalDungeonDeathCommand report,bool nativeObject=false)=>JsonSerializer.Serialize(new LocalDungeonPassiveDeathReceiptInput(
+            Source,PassiveSourceVersion(report.ActorKey,nativeObject),account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,
             run.Definition!.Id,run.Definition.MazeIndex,room.X,room.Y,room.MapId,room.PassiveObjectCodes.IndexOf(report.ActorKey),
             report.ActorKey,run.Definition.ResourceHash,1,39,Convert.ToBase64String(report.CompleteBody.AsSpan())));
     public static LocalDungeonCombatOutcome? ReadCommittedPassiveDeath(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
@@ -70,7 +71,10 @@ public static partial class LocalDungeonCombatRules
             if(body.Length!=74)throw new InvalidDataException("Passive report is incomplete");
             var report=new LocalDungeonDeathCommand(BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan()),
                 BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan()[4..]),body);
-            if(report.ActorKey!=code||!PassiveBodyMatches(report)||PassiveInput(account,run,room,report)!=receipt.Input
+            bool nativeObject=input.Version==PassiveDropVersion;
+            if(nativeObject&&(code>=ushort.MaxValue||result.DropRuleHash.Length!=64))
+                throw new InvalidDataException("Native passive drop version lacks its frozen source");
+            if(report.ActorKey!=code||!PassiveBodyMatches(report)||PassiveInput(account,run,room,report,nativeObject)!=receipt.Input
                 ||result.Actor!=code||result.ExperienceAward!=0||!result.QuestChanged&&result.QuestDrop is null
                     &&result.Drops.IsEmpty&&result.DropRuleHash.Length==0
                 ||result.Drops.IsDefault||result.DropRuleHash.Length!=0&&(result.DropRuleHash.Length!=64||!result.DropRuleHash.All(Uri.IsHexDigit))
@@ -81,11 +85,11 @@ public static partial class LocalDungeonCombatRules
                 throw new InvalidDataException("Wide passive object cannot carry a U16 ground reward identity");
             if(!result.Drops.IsEmpty)
             {
-                LocalDungeonDropRules.ValidateDrops(run,room,checked((ushort)code),account.Selected!.Id,result.Drops);
+                LocalDungeonDropRules.ValidateDrops(run,room,checked((ushort)code),account.Selected!.Id,result.Drops,passive:nativeObject);
             }
             LocalQuestDrops.ValidateReceipt(result.QuestDrop,receipt,run,key,code,3);
             return new(LocalDungeonCombatStatus.Replay,account,assets,run,code<ushort.MaxValue?(ushort)code:(ushort)0)
-                {ProvenanceVersion=PassiveSourceVersion(code),PassiveObjectCode=code,QuestItemsChanged=!receipt.Grants.IsEmpty,
+                {ProvenanceVersion=input.Version,PassiveObjectCode=code,QuestItemsChanged=!receipt.Grants.IsEmpty,
                     Drops=result.Drops,DropRuleHash=result.DropRuleHash};
         }
         catch(Exception error) when(error is JsonException or FormatException or ArgumentException)
@@ -119,14 +123,15 @@ internal static class LocalDungeonPassiveCombat
             return Reject("Passive identity, attribution or frozen room provenance is invalid");
         assets=await store.ReadAssetsAsync(account,token);
         string key=LocalDungeonCombatRules.PassiveKey(run,room,report.ActorKey);
-        string input=LocalDungeonCombatRules.PassiveInput(account,run,room,report);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             try
             {
-                if(prior.Input!=input)return Reject("Passive report conflicts with its complete permanent input");
                 var replay=LocalDungeonCombatRules.ReadCommittedPassiveDeath(account,assets,run,room,report.ActorKey);
-                return replay is null?Reject("Committed passive event is absent"):new("LocalDungeonCombat",replay);
+                if(replay is null)return Reject("Committed passive event is absent");
+                string repeated=LocalDungeonCombatRules.PassiveInput(account,run,room,report,
+                    replay.ProvenanceVersion==LocalDungeonCombatRules.PassiveDropVersion);
+                return prior.Input!=repeated?Reject("Passive report conflicts with its complete permanent input"):new("LocalDungeonCombat",replay);
             }
             catch(InvalidDataException error){return Reject(error.Message);}
         }
@@ -134,6 +139,7 @@ internal static class LocalDungeonPassiveCombat
             return Reject("The passive event is already consumed or the run is complete");
         var character=account.Selected!;
         bool nativeObject=objectDrops?.SupportsObject(run,room,report.ActorKey)==true;
+        string input=LocalDungeonCombatRules.PassiveInput(account,run,room,report,nativeObject);
         ImmutableArray<LocalDungeonDropReward> objectRewards=nativeObject
             ?objectDrops!.RollObject(run,room,report.ActorKey):[];
         bool questQualifying=LocalQuestDrops.HasSource(character,quests,run.Definition.Id,report.ActorKey,3,run.Definition.Difficulty);
@@ -173,7 +179,7 @@ internal static class LocalDungeonPassiveCombat
                 :new([],null);
             bool changed=!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty;
             if(!objectRewards.IsEmpty)
-                ground=LocalDungeonDropRules.Freeze(run,room,checked((ushort)report.ActorKey),character.Id,objectRewards);
+                ground=LocalDungeonDropRules.Freeze(run,room,checked((ushort)report.ActorKey),character.Id,objectRewards,passive:true);
             if(!changed&&ground.IsEmpty&&questDrop.Receipt is null&&!nativeObject)return Reject("The passive event cannot advance an active objective");
             dropHash=nativeObject?objectDrops?.Hash??"":ground.IsEmpty?"":objectDrops?.Hash??"";
             if((nativeObject||!ground.IsEmpty)&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))return Reject("Native object reward lacks frozen rule provenance");
@@ -194,7 +200,7 @@ internal static class LocalDungeonPassiveCombat
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,
                 QuestChanged:!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty,Apply:true)
-                {ProvenanceVersion=LocalDungeonCombatRules.PassiveSourceVersion(report.ActorKey),PassiveObjectCode=report.ActorKey,
+                {ProvenanceVersion=LocalDungeonCombatRules.PassiveSourceVersion(report.ActorKey,nativeObject),PassiveObjectCode=report.ActorKey,
                     QuestItemsChanged=!questDrop.Grants.IsEmpty,Drops=ground,DropRuleHash=dropHash});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,Reject("Passive commit rolled back")));
         }

@@ -153,7 +153,7 @@ public static class LocalDungeonDropRules
         &&!template.CashPackageReward&&!template.FateCollection&&!template.PetConsumable;
 
     public static ImmutableArray<LocalDungeonGroundDrop> Freeze(LocalDungeonState run,LocalDungeonRoom room,
-        ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards,DateTimeOffset? now=null)
+        ushort actor,ushort ownerActorKey,ImmutableArray<LocalDungeonDropReward> rewards,DateTimeOffset? now=null,bool passive=false)
     {
         if(rewards.IsDefault || rewards.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
             throw new InvalidDataException("Ground reward owner or capacity is invalid");
@@ -174,7 +174,7 @@ public static class LocalDungeonDropRules
         }
         if(run.NextGroundSlot<1 || (long)run.NextGroundSlot+selected.Count>ushort.MaxValue)
             throw new InvalidDataException("This run has exhausted its ground scene slots");
-        string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        string deathKey=passive?LocalDungeonCombatRules.PassiveKey(run,room,actor):LocalDungeonCombatRules.DeathKey(run,room,actor);
         return selected.Select((reward,index)=>
         {
             ValidateReward(reward);
@@ -183,11 +183,11 @@ public static class LocalDungeonDropRules
         }).ToImmutableArray();
     }
     public static void ValidateDrops(LocalDungeonState run,LocalDungeonRoom room,ushort actor,ushort ownerActorKey,
-        ImmutableArray<LocalDungeonGroundDrop> drops)
+        ImmutableArray<LocalDungeonGroundDrop> drops,bool passive=false)
     {
         if(drops.IsDefault || drops.Length>MaximumDropsPerDeath || ownerActorKey is 0 or ushort.MaxValue)
             throw new InvalidDataException("Committed ground reward collection is unavailable");
-        string deathKey=LocalDungeonCombatRules.DeathKey(run,room,actor);
+        string deathKey=passive?LocalDungeonCombatRules.PassiveKey(run,room,actor):LocalDungeonCombatRules.DeathKey(run,room,actor);
         var slots=new HashSet<ushort>();
         for(int i=0;i<drops.Length;i++)
         {
@@ -201,16 +201,32 @@ public static class LocalDungeonDropRules
                 throw new InvalidDataException("Committed timed ground item lacks its frozen deadline");
         }
     }
+    internal sealed record GroundOrigin(ImmutableArray<LocalDungeonGroundDrop> Drops,string DropRuleHash,LocalRewardReceipt Receipt);
+    internal static GroundOrigin ReadCommittedGroundOrigin(LocalAccountSnapshot account,LocalAssetsSnapshot assets,
+        LocalDungeonState run,LocalDungeonRoom room,ushort actor)
+    {
+        if(!room.PassiveObjectCodes.IsDefault&&room.PassiveObjectCodes.Contains((uint)actor))
+        {
+            // The passive reader independently validates the complete source,
+            // unique frozen room identity, version and any quest grants. Old
+            // v1 drop keys were aliases; the actual authority is this receipt.
+            var passive=LocalDungeonCombatRules.ReadCommittedPassiveDeath(account,assets,run,room,actor)
+                ??throw new InvalidDataException("A committed passive ground source is missing");
+            return new(passive.Drops,passive.DropRuleHash,assets.Receipts[LocalDungeonCombatRules.PassiveKey(run,room,actor)]);
+        }
+        var monster=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
+        return new(monster.Drops,monster.DropRuleHash,assets.Receipts[LocalDungeonCombatRules.DeathKey(run,room,actor)]);
+    }
     public static bool BodyMatches(LocalDungeonPickupCommand command)=>!command.CompleteBody.IsDefault
         && command.CompleteBody.Length==20 && command.CompleteBody[4]==0
         && BinaryPrimitives.ReadUInt32LittleEndian(command.CompleteBody.AsSpan())==command.ObjectKey;
     public static string PickupKey(LocalDungeonState run,LocalDungeonRoom room,uint objectKey)
         =>$"dungeon-pickup:{run.RunId:N}:{run.Definition!.MazeIndex}:{room.X}:{room.Y}:{objectKey}";
     public static string PickupInput(LocalAccountSnapshot account,LocalDungeonState run,LocalDungeonRoom room,
-        LocalDungeonGroundDrop drop,LocalDungeonDeathReceiptResult death,LocalRewardReceipt deathReceipt,
+        LocalDungeonGroundDrop drop,string dropRuleHash,LocalRewardReceipt deathReceipt,
         LocalDungeonPickupCommand command)=>JsonSerializer.Serialize(new LocalDungeonPickupReceiptInput(PickupVersion,
             account.Account,account.OwnerGuid,account.Epoch,account.Selected!.Id,run.RunId,run.Definition!.Id,
-            run.Definition.MazeIndex,room.MapId,drop,death.DropRuleHash,deathReceipt.Input,deathReceipt.Result,
+            run.Definition.MazeIndex,room.MapId,drop,dropRuleHash,deathReceipt.Input,deathReceipt.Result,
             Convert.ToBase64String(command.CompleteBody.AsSpan())));
     internal static LocalAssetGrantResult? ReadPickupReceipt(LocalRewardReceipt receipt,string key,string input,
         LocalDungeonGroundDrop drop,long revision)
@@ -281,17 +297,15 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             assets=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();
             LocalAssetsRules.Validate(assets,account);
             ushort actor=checked((ushort)(pickup.ObjectKey>>16));
-            var death=LocalDungeonCombatRules.ReadCommittedDeath(account,assets,run,room,actor);
-            if(death.DropRuleHash is not {Length:64} || !death.DropRuleHash.All(Uri.IsHexDigit))
+            var source=LocalDungeonDropRules.ReadCommittedGroundOrigin(account,assets,run,room,actor);
+            if(source.DropRuleHash is not {Length:64} || !source.DropRuleHash.All(Uri.IsHexDigit))
                 return Reject("The ground reward lacks frozen rule provenance");
-            LocalDungeonDropRules.ValidateDrops(run,room,actor,character.Id,death.Drops);
-            var drop=death.Drops.SingleOrDefault(row=>row.ObjectKey==pickup.ObjectKey);
-            if(drop is null)return Reject("The object is not a reward of this room's committed monster death");
-            var deathReceipt=assets.Receipts[drop.DeathKey];
-            if(deathReceipt.Revision>assets.Revision || deathReceipt.Key!=drop.DeathKey || !deathReceipt.Grants.IsEmpty)
-                return Reject("The death reward qualification has an invalid committed revision or grant");
+            var drop=source.Drops.SingleOrDefault(row=>row.ObjectKey==pickup.ObjectKey);
+            if(drop is null)return Reject("The object is not a reward of this room's committed ground source");
+            // Both source readers validate their actual permanent receipt and
+            // quest-grant proof. Such prior grants do not consume ground loot.
             string key=LocalDungeonDropRules.PickupKey(run,room,pickup.ObjectKey);
-            string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,death,deathReceipt,pickup);
+            string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,source.DropRuleHash,source.Receipt,pickup);
             if(assets.Receipts.TryGetValue(key,out var prior))
             {
                 var granted=LocalDungeonDropRules.ReadPickupReceipt(prior,key,input,drop,assets.Revision);

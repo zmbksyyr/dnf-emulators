@@ -30,6 +30,9 @@ internal static partial class MainlineQuestDropTests
             byte source=kind;
             yield return($"Mainline quest drops kind{kind} commit item death and completion once with rollback and permanent replay",()=>Transaction(source));
         }
+        yield return("Monster quest material grant and ground equipment share death without blocking pickup",()=>QuestAndGroundPickup(1));
+        yield return("Passive quest material grant and ground equipment share death without blocking pickup",()=>QuestAndGroundPickup(3));
+        yield return("Legacy passive ground receipt keeps its frozen alias and quest grants while allowing one pickup",()=>QuestAndGroundPickup(3,true));
         yield return("Mainline quest drops repeated passive template v2 preserves hunt counts and once-per-room receipts",()=>Transaction(3,true));
         yield return("Mainline quest drops repeated passive full bag does not consume the room template opportunity",()=>FullBag(true));
         yield return("Mainline quest drops Host projects committed absolute inventory and idempotent replay",Projection);
