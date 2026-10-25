@@ -111,7 +111,7 @@ try {
     $taskManifest=@{Schema=1;Rid=$Rid;SelfContained=$true;SourceCommit=$taskCommit;SourceDigest=$taskIdentity.SourceDigest;BuildId=$taskIdentity.BuildId;
         SourceDirty=$taskIdentity.RepoDirty;TopLevelLicense='PENDING';ActualResourceStartup='NOT_RUN_BY_PUBLISH';ClientUI='NOT_OBSERVED';InitialAccount=$taskSeed;Files=$taskFiles}
     [IO.File]::WriteAllText((Join-Path $taskOutput 'release-manifest.json'),($taskManifest|ConvertTo-Json -Depth 8),[Text.UTF8Encoding]::new($false))
-    Compress-Archive -Path (Join-Path $taskOutput '*') -DestinationPath ($taskOutput+'.zip') -CompressionLevel Optimal
+    & (Join-Path $taskRoot 'Tool/Write-ReleaseArchive.ps1') -Directory $taskOutput -Destination ($taskOutput+'.zip')
     $taskHash=(Get-FileHash -LiteralPath ($taskOutput+'.zip') -Algorithm SHA256).Hash
     [IO.File]::WriteAllText(($taskOutput+'.zip.sha256'),$taskHash+'  '+[IO.Path]::GetFileName($taskOutput)+'.zip'+"`n",[Text.UTF8Encoding]::new($false))
     Write-Host "Release candidate: $taskOutput.zip";exit 0

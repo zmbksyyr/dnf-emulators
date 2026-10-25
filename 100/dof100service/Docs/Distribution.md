@@ -35,3 +35,8 @@ Git源码分发包含代码、文档、入口和三个配套资源，不包含Sc
 启动记录采用同目录临时文件和原子替换。读取程序未共享删除权限时，Windows错误32、33或1175可在2秒内重试；持续占用、只读或其他失败保留原记录并报告具体路径与错误码，不通过删掉原文件再写入来规避。Tool/Test-ReleaseJson.ps1在Windows PowerShell 5.1下验证真实读取占用解除、限时失败、原文保留及临时清理。
 
 退出监视从已核对身份并保留句柄的游戏进程读取退出码，随会话记录GameExit.ExitCode、Hex和ObservedUtc保存；退出码是诊断依据，不能单独证明退出原因。
+
+发布ZIP统一使用正斜杠作为目录分隔符。
+该规则与release-manifest.json中的Path一致。
+Windows PowerShell 5.1可运行Tool/Test-ReleaseArchive.ps1验证。
+验证覆盖中文路径、完整内容及已有归档保护。
