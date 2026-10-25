@@ -18,7 +18,7 @@ public sealed record LocalDungeonPaidCardPoolInfo(int Candidates,ulong CreationW
 public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRewardCatalog
 {
     public const string Policy="LocalNormalPaid/v1";
-    private const string Rules="normal-prepared-runs;default-profile;pvf-level-domain;dungeon-basis-level/v1;zero-basis-legacy-input;pvf-grade-window-inclusive;no-wear-level-filter;"
+    private const string Rules="normal-prepared-runs;default-profile;pvf-level-domain;dungeon-basis-level/v1;zero-basis-legacy-input;pvf-grade-window-upper-exclusive-max200-reference;no-wear-level-filter;"
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;paid-gold-zero-reference/v2;"
         +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
@@ -227,7 +227,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         {
             var window=windows[(byte)level];
             for(int r=0;r<8;r++)pools[((byte)level,r)]=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r
-                &&row.Grade>=Math.Max(1,level-window.Down)&&row.Grade<=level+window.Up).ToImmutableArray();
+                &&row.Grade>=Math.Max(1,level-window.Down)&&row.Grade<Math.Min(201,level+window.Up)).ToImmutableArray();
         }
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Append(string text)

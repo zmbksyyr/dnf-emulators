@@ -170,7 +170,7 @@ internal static partial class DungeonDropIntegrationTests
             +string.Join('\n',Enumerable.Repeat(rarity,4))+"\n[party member drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",20))+"\n[dungeon difficulty drop bonusrate]\n"
             +string.Join(' ',Enumerable.Repeat("1",25))+"\n[monster type drop bonusrate]\n"
-            +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 0\n";
+            +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 1\n";
         foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
             (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
             (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),

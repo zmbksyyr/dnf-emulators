@@ -12,8 +12,8 @@ internal static partial class DungeonDropResourceTests
         string extra="[drop prob count]\n1\n[drop prob]\n1 5 0 0 10000 0 0\n[basis of rarity dicision]\n"
             +string.Join('\n',Enumerable.Repeat(rarity,4))+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 4\n";
         string hell="[drop prob count]\n1\n[dungeon difficulty drop prob]\n1 5 10000 10000 10000 10000 10000\n"
-            +"[basis of rarity dicision]\n1 "+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 0\n";
-        var normalItem=Candidate(12,Equipment.Replace("[grade]\n5","[grade]\n9"));
+            +"[basis of rarity dicision]\n1 "+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 1\n";
+        var normalItem=Candidate(12,Equipment.Replace("[grade]\n5","[grade]\n8"));
         var hellItem=Candidate(13);
         var sources=LocalDungeonSecondaryDropSource.Parse([
             ("etc/itemdropinfo_monseter_extra.etc",extra,DefinitionHash),

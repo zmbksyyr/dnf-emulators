@@ -86,7 +86,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
         yield return("Paid card initial durability freezes the PVF creation result and leaves price and ownership intact",InitialDurability);
-        yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
+        yield return("Paid card PVF grade window includes the lower edge excludes the upper edge and preserves higher wear requirements",EquipmentWindow);
         yield return("Paid card dungeon basis selects native high-level price profile and equipment window",DungeonBasisLevel);
     }
     private static LocalDungeonDefinition Definition(string hash=CommonHash)
@@ -308,14 +308,14 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         LocalDungeonDropCandidate Row(int grade,int minimum=20)=>Candidate(10,
             Equipment.Replace("[grade]\n22","[grade]\n"+grade,StringComparison.Ordinal)
                 .Replace("[minimum level]\n20","[minimum level]\n"+minimum,StringComparison.Ordinal));
-        foreach(var row in new[]{Row(15),Row(25),Row(22,99)})
+        foreach(var row in new[]{Row(15),Row(24),Row(22,99)})
         {
             var plan=Catalog(definition,[row]).Plan(run,12);
             Check.True(plan.UnavailableReason is null);Check.Equal(1,plan.Items.Length);
             Check.Equal(row.MinimumLevel,plan.Items.Single().Template.MinimumLevel);
             LocalDungeonSettlementRules.ValidatePaidPlan(plan);
         }
-        foreach(var row in new[]{Row(14),Row(26),Row(22) with {CreationWeight=0}})
+        foreach(var row in new[]{Row(14),Row(25),Row(26),Row(22) with {CreationWeight=0}})
             NoCharge(Catalog(definition,[row]).Plan(run,12),"paid-card-empty-rarity-pool");
         return Task.CompletedTask;
     }
@@ -332,11 +332,11 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));Check.Equal(16180U,catalog.Price(135));Check.Equal(23980U,catalog.Price(200));
-        // The level22 PVF grade interval15..25 includes sixty-five upper-edge
-        // candidates per common rarity. Minimum wear level25 does not remove
-        // them from acquisition; all prepared instances retain that restriction.
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(195,96625,195,0),catalog.PoolInfo(22,0));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(195,94750,195,0),catalog.PoolInfo(22,1));
+        // The pinned reference builds grade[15,25): exclude grade25 by its
+        // source window, not by minimum wear level. Higher wear restrictions
+        // on an in-window grade remain valid acquisition metadata.
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,130,0),catalog.PoolInfo(22,0));
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,130,0),catalog.PoolInfo(22,1));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,136,0),catalog.PoolInfo(100,0));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,137,0),catalog.PoolInfo(100,1));
         for(int level=1;level<=200;level++){Check.Equal((uint)(120*level-20),catalog.Price((byte)level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo((byte)level,rarity);}

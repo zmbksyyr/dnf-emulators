@@ -198,7 +198,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(var row in blankItems)
             identity.Append("B|").Append(row.Weight).Append('|').Append(row.Item).Append('|').Append(row.Quantity).Append('\n');
         equipment=equipment.OrderBy(row=>row.Id).ToImmutableArray();
-        if(!equipment.IsEmpty)identity.Append("free-equipment-retain-unsupported-no-reroll/v2;pvf-grade-window-inclusive;no-wear-level-filter;no-window-fallback\n");
+        if(!equipment.IsEmpty)identity.Append("free-equipment-retain-unsupported-no-reroll/v3;pvf-grade-window-upper-exclusive-max200-reference;no-wear-level-filter;no-window-fallback\n");
         foreach(var row in equipment)
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash)
@@ -417,7 +417,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         // acquired item's minimum level remains its wear restriction, not a
         // second chance filter. Missing resource rows cannot invent a window.
         var pool=snapshot.Equipment.Where(row=>row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
-            &&row.Grade<=run.RewardLevel+window.Up).ToArray();
+            &&row.Grade<Math.Min(201,run.RewardLevel+window.Up)).ToArray();
         ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
         if(total==0)return default;
         ulong pick=Sample(run,weightedKills,hash,2)%total;LocalDungeonDropCandidate? chosen=null;

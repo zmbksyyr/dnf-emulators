@@ -16,7 +16,7 @@ internal static partial class DungeonDropResourceTests
             +"\n[dungeon difficulty drop bonusrate]\n"+string.Join(' ',Enumerable.Repeat("1",25))
             +"\n[party member drop bonusrate]\n"+string.Join(' ',Enumerable.Repeat("1",20))
             +"\n[monster type drop bonusrate]\n"+string.Join(' ',Enumerable.Repeat("1",20))
-            +"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 0\n";
+            +"\n[item drop ref table]\n1 0 0 2 0 0 3 0 1 4 0 0 5 0 1\n";
         var items=new[]{StackCandidate(31,Stackable.Replace("\r\n","\n").Replace("[grade]\n5","[grade]\n3")),StackCandidate(51)};
         foreach(string path in new[]{"primary","etc/itemdropinfo_monseter_extra.etc"})
         {

@@ -66,7 +66,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
         yield return("Free card initial durability freezes the PVF creation result without random reinforcement or red letters",InitialDurability);
-        yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
+        yield return("Free card PVF grade window includes the lower edge and excludes the upper edge without a wear-level gate or fallback",EquipmentWindow);
     }
     private static LocalDungeonCardRewardCatalog Catalog(string common=Common,string clear=Clear)
         =>LocalDungeonCardRewardCatalog.Parse(common,clear,CommonHash,ClearHash);
@@ -462,14 +462,16 @@ internal static partial class LocalDungeonCardRewardCatalogTests
             Equipment.Replace("[grade]\n5","[grade]\n"+grade,StringComparison.Ordinal)
                 .Replace("[minimum level]\n1","[minimum level]\n"+minimum,StringComparison.Ordinal),CommonHash);
         LocalDungeonCardRewardCatalog With(LocalDungeonDropCandidate row)=>LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[row]);
-        foreach(var row in new[]{Row(3),Row(8),Row(5,9)})
+        foreach(var row in new[]{Row(3),Row(7),Row(5,9)})
         {
             var plan=With(row).Plan(run,12);var item=plan.Items.Single();
             Check.Equal(10U,item.Template.TemplateId);Check.Equal(row.MinimumLevel,item.Template.MinimumLevel);
             LocalDungeonSettlementRules.ValidateFreePlan(plan);
         }
-        foreach(var row in new[]{Row(2),Row(9),Row(5) with {CreationWeight=0}})
+        foreach(var row in new[]{Row(2),Row(8),Row(9),Row(5) with {CreationWeight=0}})
             Check.True(With(row).Plan(run,12).Items.IsDefaultOrEmpty);
+        var zero=LocalDungeonCardRewardCatalog.ParseNative(Common,clear.Replace("5 2 3","5 0 0",StringComparison.Ordinal),CommonHash,ClearHash,[Row(5)]);
+        Check.True(zero.Plan(run,12).Items.IsDefaultOrEmpty);
         // Level200 has a gold row but no PVF equipment window. It must not
         // silently acquire the historic hard-coded down7/up3 window.
         var missing=With(Row(199)).Plan(run with {RewardLevel=200},12);

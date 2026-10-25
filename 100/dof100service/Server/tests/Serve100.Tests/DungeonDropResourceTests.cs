@@ -129,6 +129,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Native monster auxiliary vectors remain frozen and deterministic for non-Boss actors",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
         yield return ("Secondary ordinary monster and object pools use their own grade windows over the complete candidate source",SecondaryWindows);
+        yield return ("Native grade windows include the lower edge exclude the upper edge and retain maximum200",NativeGradeWindows);
         yield return ("Ordinary deaths retain extra drops when the dungeon supports hell and never double-roll special phases",HellCapabilityRouting);
         yield return ("LocalInherited ground SHA samples preserve gold equipment empty outcomes and exact replay",StableSamples);
         yield return ("Finite ground pool retains unsupported weights and excludes grade minimum and rarity without fallback",NoReroll);
@@ -213,9 +214,9 @@ internal static partial class DungeonDropResourceTests
             +rarity+"\n"+rarity+"\n"+rarity+"\n"+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 4\n";
         var room=Definition().Start with {PassiveObjectCodes=[13099]};
         var original=Definition() with {Start=room,Rooms=[room]};
-        // Primary window is grade5..8. Grade9 only belongs to the secondary
+        // Primary window is grade[5,8). Grade8 only belongs to the secondary
         // table; minimum wear level30 is unrelated to its native grade row.
-        var outside=Candidate(12,Equipment.Replace("[grade]\n5","[grade]\n9").Replace("[minimum level]\n1","[minimum level]\n30"));
+        var outside=Candidate(12,Equipment.Replace("[grade]\n5","[grade]\n8").Replace("[minimum level]\n1","[minimum level]\n30"));
         foreach(string path in new[]{"etc/itemdropinfo_monseter_extra.etc","etc/itemdropinfo_object.etc"})
         {
             bool isObject=path.Contains("object",StringComparison.Ordinal);
@@ -230,12 +231,12 @@ internal static partial class DungeonDropResourceTests
             var narrowCatalog=LocalDungeonDropCatalog.Parse(Common,primary,[outside],[definition],secondary:narrow);
             Check.True(catalog.Hash!=narrowCatalog.Hash);
             Check.True((isObject?narrowCatalog.RollObject(run,room,13099):narrowCatalog.Roll(run,402,room.Monsters[0])).IsEmpty);
-            // Unsupported rows retain their weight; both grade boundaries are
-            // inclusive, and neither out-of-window row can absorb a roll.
+            // Unsupported rows retain their weight inside the half-open interval;
+            // neither the below-lower nor exact-upper row can absorb a roll.
             var weighted=LocalDungeonDropCatalog.Parse(Common,primary,[outside,
                 outside with {Id=13,Template=null,CreationWeight=3},
                 outside with {Id=14,Template=null,Grade=4,CreationWeight=uint.MaxValue},
-                outside with {Id=15,Template=null,Grade=10,CreationWeight=uint.MaxValue}],
+                outside with {Id=15,Template=null,Grade=9,CreationWeight=uint.MaxValue}],
                 [definition],secondary:secondary);
             bool received=false,unsupported=false;
             for(uint seed=0;seed<64;seed++)
@@ -259,7 +260,7 @@ internal static partial class DungeonDropResourceTests
         string object22=source.Replace("1 5 0 0 10000 0 0","1 22 0 0 10000 0 0")
             .Replace("1 0 0 2 0 0 3 0 0 4 0 0 5 0 4",string.Join(' ',Enumerable.Range(1,22).Select(level=>$"{level} 0 4")));
         var objectSource=LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_object.etc",object22,DefinitionHash)]);
-        var reward22=Candidate(22,Equipment.Replace("[grade]\n5","[grade]\n26"));
+        var reward22=Candidate(22,Equipment.Replace("[grade]\n5","[grade]\n25"));
         var objectCatalog=LocalDungeonDropCatalog.Parse(Common+" 22 100 0",primary,[reward22],[original],secondary:objectSource);
         var objectRun=Run(original) with {RewardLevel=22};
         Check.Equal(22U,objectCatalog.RollObject(objectRun,room,13099).Single().Template!.TemplateId);
@@ -306,7 +307,7 @@ internal static partial class DungeonDropResourceTests
             LocalDungeonDropRules.ValidateReward(reward);
             const string rarity="1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
             string secondary="[drop prob count]\n1\n[drop prob]\n1 5 0 10000 0 0 0\n[basis of rarity dicision]\n"
-                +rarity+"\n"+rarity+"\n"+rarity+"\n"+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 0\n";
+                +rarity+"\n"+rarity+"\n"+rarity+"\n"+rarity+"\n[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 1\n";
             var secondarySource=LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_monseter_extra.etc",secondary,DefinitionHash)]);
             var secondaryCatalog=LocalDungeonDropCatalog.Parse(Common,NativeGround.Replace("10000 10000 10000 10000 0","0 0 0 0 0"),
                 [row],[definition],secondary:secondarySource);

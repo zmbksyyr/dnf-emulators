@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v26;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v27;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -325,11 +325,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 for(int rarity=0;rarity<8;rarity++)
                     for(int channel=1;channel<=4;channel++)
                     {
-                        var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:window.Level+window.Up,Rarity:rarity,Channel:channel);
+                        var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:Math.Min(201,window.Level+window.Up),Rarity:rarity,Channel:channel);
                         if(!windows.TryGetValue(key,out var pool))
                         {
                             pool=groups.TryGetValue((rarity,channel is 2 or 4),out var rows)
-                                ?rows.Where(row=>MatchesChannel(row,channel)&&row.Grade>=key.Minimum&&row.Grade<=key.Maximum).ToImmutableArray():[];
+                                ?rows.Where(row=>MatchesChannel(row,channel)&&row.Grade>=key.Minimum&&row.Grade<key.Maximum).ToImmutableArray():[];
                             windows.Add(key,pool);
                         }
                         pools.Add((source.Kind,window.Level,rarity,channel),pool);
@@ -660,7 +660,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 for(int channel=1;channel<=4;channel++)
                     pools[(level,r,channel)]=rows.Where(row=>MatchesChannel(row,channel)&&row.CreationWeight>0 && row.Rarity==r
                         && row.Grade>=Math.Max(1,level-window.Down)
-                        && (nativeMode?row.Grade<=level+window.Up:row.Grade<level+window.Up)
+                        && row.Grade<Math.Min(201,level+window.Up)
                         && (nativeMode||row.MinimumLevel<=level+2)
                         && (nativeMode||level>=21 || !Level21EquipmentIds.Contains(row.Id))
                         && (nativeMode||level>=22 || !Level22EquipmentIds.Contains(row.Id))
