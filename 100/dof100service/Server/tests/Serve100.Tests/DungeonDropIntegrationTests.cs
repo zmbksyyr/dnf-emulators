@@ -169,33 +169,41 @@ internal static partial class DungeonDropIntegrationTests
         foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
             (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
             (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),
-            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9)})
+            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9),
+            (10154434U,"`[material expert job]` 1",10),(10154436U,"`[material expert job]` 1",11)})
         {
             int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";
             if(sourceKind is >=4 and <=7)script+=MonsterSourceAcquisitionTests.SourceFields(sourceKind-4);
+            if(sourceKind>=10)script=script.Replace("[attach type]\n`[free]`\n","",StringComparison.Ordinal)
+                +"[item category]\n`monster card`\n[sub type]\n1\n";
             var row=LocalDungeonDropCatalog.ParseStackable(templateId,script,Hash);
-            if(sourceKind>=2)row=row with {Template=LocalPvfGiftItemTemplates.Parse(templateId,false,script,Hash,monsterTemplateSource:true)};
+            if(sourceKind>=10)row=row with {Template=LocalPvfItemTemplates.Parse(templateId,false,script,Hash)};
+            else if(sourceKind>=2)row=row with {Template=LocalPvfGiftItemTemplates.Parse(templateId,false,script,Hash,monsterTemplateSource:true)};
             var definition=new DungeonCatalog().Get(2,3,1)!;
             var local=sourceKind==1?LocalMonsterTemplateDropCatalog.Parse(
                 definition.Start.Monsters.Select(m=>(m.Code,$"[item]\n{templateId} 10000\n[/item]\n")),[row.Template!]):null;
             int independentFlag=sourceKind==8?0:sourceKind==9?1:2;
-            uint threshold=sourceKind>=8?1_000_000U:100_000_000U,quantity=sourceKind==9?3U:1U;
-            string counts=sourceKind==9?"7 14 21 28 3":"1 1 1 1 1";
-            var independent=sourceKind>=2?LocalIndependentDropCatalog.Parse("[independent drop]\n"
+            uint threshold=sourceKind>=8?1_000_000U:100_000_000U,quantity=sourceKind>=9?3U:1U;
+            string counts=sourceKind>=9?"7 14 21 28 3":"1 1 1 1 1";
+            var independent=sourceKind is >=2 and <=9?LocalIndependentDropCatalog.Parse("[independent drop]\n"
                 +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {(independentFlag==1?0:templateId)} {string.Join(' ',Enumerable.Repeat(threshold,5))} {counts} 0 0 -1 {independentFlag}\n"
                     +(independentFlag==1?$"[list]\n{templateId} 1\n[/list]\n":"")))
                 +"[/independent drop]",[row.Template!]):null;
+            var cards=sourceKind>=10?LocalIndependentCardDropCatalog.Parse("[independent drop]\n"
+                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {(sourceKind==11?0:templateId)} 1000000 1000000 1000000 1000000 1000000 {counts} 0 0 -1 {(sourceKind==11?4:3)}\n"
+                    +(sourceKind==11?$"[list]\n{templateId} 1\n[/list]\n":"")))
+                +"[/independent drop]",[row.Template!]):null;
             var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",
                 sourceKind!=0?ground.Replace("1 5 0 10000 0 0 0","1 5 0 0 0 0 0",StringComparison.Ordinal):ground,
-                [row],[definition],monsterTemplates:local,independentDrops:independent);
+                [row],[definition],monsterTemplates:local,independentDrops:independent,independentCards:cards);
             await using var f=await Fixture.Create(definition:definition,dropCatalog:drops);using var socket=await f.Open();
             await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CONSUME",2);
             await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
             AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,templateId,expiry,quantity);
-            var drop=f.Run.GroundDrops[0x01920001];Check.True(drop.Reward.PvfDungeonReward);
+            var drop=f.Run.GroundDrops[0x01920001];Check.Equal(row.Template!.PvfGiftItem,drop.Reward.PvfDungeonReward);
             var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[drop.DeathKey].Result)!;
             Check.Equal(drops.Hash,frozen.DropRuleHash);Check.Equal(row.Template,frozen.Drops.Single().Reward.Template);
             Check.Equal((long)expiry,frozen.Drops.Single().Reward.ExpiresAt??0);

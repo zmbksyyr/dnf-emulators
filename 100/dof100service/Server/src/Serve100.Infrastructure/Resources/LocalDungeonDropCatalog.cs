@@ -270,7 +270,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
         LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null,
         LocalMonsterTemplateDropCatalog? monsterTemplates=null,LocalIndependentDropCatalog? independentDrops=null,
-        LocalDungeonLuckParameters? luck=null)
+        LocalDungeonLuckParameters? luck=null,LocalIndependentCardDropCatalog? independentCards=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
@@ -278,6 +278,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
         if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
         if(independentDrops is not null)snapshot=WithIndependentDrops(snapshot,independentDrops);
+        if(independentCards is not null)snapshot=WithIndependentCards(snapshot,independentCards);
         if(luck is not null)snapshot=WithLuck(snapshot,luck);
         return new(WithFarming(snapshot,farmingBosses));
     }
