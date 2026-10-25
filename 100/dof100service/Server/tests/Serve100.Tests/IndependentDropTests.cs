@@ -36,7 +36,7 @@ internal static partial class IndependentDropTests
     {
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
-        yield return("Independent initial durability copies direct creations and rolls each list result without changing chance draws",InitialDurability);
+        yield return("Independent direct creations copy quality and durability while lists retain separate creations",InitialDurability);
         yield return("Independent drops retain zero-count direct rows without producing items",DisabledRowsAreIgnored);
         yield return("Independent direct drops sample solo attempts and cap without difficulty quantity substitution",DirectSoloSampling);
         yield return("Independent direct drops separate monster APC and existing seal ownership",DirectOwnership);
@@ -254,7 +254,10 @@ internal static partial class IndependentDropTests
                 int expected=flag==5&&difficulty!=4?0:Math.Min(3,Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,denominator)<chance));
                 Check.Equal(expected,result.Length);
                 Check.True(result.All(r=>r.Template!.TemplateId==(flag==2?External.TemplateId:Inline.TemplateId)));
-                Check.Equal(result.Length,result.Select(r=>r.QualitySeed).Distinct().Count());
+                // A direct flag2 record copies one complete creation; lists
+                // create each selected success independently.
+                int creations=flag==2&&expected>0?1:expected;
+                Check.Equal(creations,result.Select(r=>r.QualitySeed).Distinct().Count());
                 Check.True(result.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
             }
             foreach(string counts in new[]{"0 1 1 1 3","7 1 1 1 0","65536 1 1 1 3","7 1 1 1 65536"})

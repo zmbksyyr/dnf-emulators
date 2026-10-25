@@ -11,7 +11,8 @@ public sealed class LocalDungeonEquipmentGenerationParameters
 {
     public const string Policy="PVFOrdinaryEquipmentUpgrade/v4;initial-durability-reference;older-five-quality-seeds-and-main-monster-object-callers;first-weight-f32-gap-factor;inclusive-weighted-reference;no-extra-hell-or-card-upgrade";
     // Older generateEquipGrade returns representative opaque seeds, not
-    // quality percentages or rarity IDs. Their N9 visual bins are unproven.
+    // quality percentages or rarity IDs. Matching N9 classifier03AC4720 maps
+    // these seeds to bins0..4; server weighting and RNG remain reference-based.
     private static readonly ImmutableArray<uint> QualitySeeds=[0x5aa7,0xfa6,0x6a23,0x5df0,0x7270];
     public sealed record UpgradeWeight(byte Level,int Weight);
     public sealed record GapRate(int Gap,float Factor);

@@ -23,7 +23,7 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;monster-owner-only;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement/v9";
+    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;monster-owner-only;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement/v10";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(byte OwnerKind,uint Monster,uint DirectItem,
@@ -240,25 +240,26 @@ public sealed class LocalIndependentDropCatalog
                 if(random.Next(denominator)<probability)hits++;
             uint count=Math.Min(hits,cap);
             if(count==0)continue;
-            if(entry.Flag==0)
+            var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;
+            bool directRecord=entry.Flag==0||pool.IsEmpty&&entry.DirectItem!=0;
+            if(directRecord)
             {
                 if(!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
                 if(direct.Kind==LocalItemKind.Stackable)
                     result.Add(new(0,direct){StackCount=count,PvfDungeonReward=direct.PvfGiftItem});
                 else
                 {
-                    // Direct records create once before copying count results.
+                    // The reference creates a complete instance once before
+                    // copying count results, including its quality and durability.
+                    // Keep the current local quality domain; it is not a proven
+                    // N9 server seed distribution. Do not reroll each copy.
+                    uint quality=checked((uint)random.Next(999999998)+1);
                     ushort durability=Durability(direct);
-                    for(uint item=0;item<count;item++)
-                        result.Add(new(0,direct,checked((uint)random.Next(999999998)+1),durability));
+                    for(uint item=0;item<count;item++)result.Add(new(0,direct,quality,durability));
                 }
                 continue;
             }
-            var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;
-            bool directRecord=pool.IsEmpty&&entry.DirectItem!=0;
-            if(directRecord)pool=[new(entry.DirectItem,1)];
             if(pool.IsEmpty)continue;
-            ushort? directDurability=null;
             ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.Weight);
             var stackIndices=new Dictionary<uint,int>();
             for(uint item=0;item<count;item++)
@@ -280,12 +281,9 @@ public sealed class LocalIndependentDropCatalog
                 }
                 else
                 {
-                    // Inline lists create each selected success independently;
-                    // direct records retain the single creation result.
-                    ushort durability;
-                    if(directRecord){directDurability??=Durability(template);durability=directDurability.Value;}
-                    else durability=Durability(template);
-                    result.Add(new(0,template,checked((uint)random.Next(999999998)+1),durability));
+                    // Lists create each selected success independently.
+                    uint quality=checked((uint)random.Next(999999998)+1);
+                    result.Add(new(0,template,quality,Durability(template)));
                 }
             }
         }
