@@ -13,7 +13,108 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> CinematicFullCases()
-    {yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));}
+    {
+        yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
+        yield return("First-awakening actual PVF movie5108 room57791 and movie5112 transit53663 reach53545 without black screen",AwakeningEntryCinematic);
+    }
+    private static async Task AwakeningEntryCinematic()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var quest=quests.Get(3370)!;const byte grow=3;
+        var character=TownRouteCatalogTests.Character(100,quest.Required.SelectMany(g=>g).ToArray()) with {Job=0};
+        character=character with {Gameplay=character.Gameplay with {Initialized=true,
+            Progression=character.Gameplay.Progression with {GrowType=grow},
+            Quests=character.Gameplay.Quests with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(7,7123,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException("Berserker quest3370 maze was not selected");
+        var room=definition.Rooms.Single(r=>r.MapId==57791);
+        Check.Equal(8,room.Monsters.Length);Check.Equal(1,room.CinematicDestroys.Length);
+        Check.True(room.CinematicDestroys.Select(r=>r.Index).SequenceEqual(new byte[]{2}));
+        Check.True(room.CinematicDestroys.All(r=>r.Movie==5108&&r.TriggerIndex is null&&r.Hash.Length==64));
+        var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
+        var f=await Seed("awakening-movie5108",room,quests:fixtureQuests);
+        var selected=f.Account.Selected! with {Level=character.Level,Job=character.Job,
+            Gameplay=f.Account.Selected!.Gameplay with {Progression=f.Account.Selected.Gameplay.Progression with {GrowType=grow},Quests=character.Gameplay.Quests}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=definition,Room=room,Gate=7,RewardLevel=100,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        // Reproduce the observed ordering: script removes index2, then seven deaths arrive.
+        var report=CinematicReport(f,2);
+        Sql(f.Path,"CREATE TRIGGER awakening_movie_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'awakening movie rollback'); END");
+        CombatRejected(await Combat(f,report),"Failed cinematic write cannot remove the blocker");
+        Check.True(f.Run.DeadActors.IsEmpty);
+        Sql(f.Path,"DROP TRIGGER awakening_movie_fail");
+        var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(result.Result==LocalDungeonCombatStatus.Accepted,result.Reason??result.Status);Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        CombatRejected(await Combat(f,report with {CompleteBody=report.CompleteBody.SetItem(73,1)}),"Changed cinematic replay");
+        ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+        foreach(int index in new[]{0,1,3,4,5,6,7})
+        {
+            Check.True(!f.Run.ClearedRooms.Contains((room.X,room.Y)));
+            var death=index<2?Death((uint)(first+index),ushort.MaxValue):Death((uint)(first+index),f.Account.Selected!.Id);
+            var committed=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,death)).Outcome!;
+            Check.True(committed.Result==LocalDungeonCombatStatus.Accepted,committed.Reason??committed.Status);
+        }
+        Check.True(f.Run.ClearedRooms.Contains((room.X,room.Y)));Check.True(!f.Run.DungeonCleared);
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        Check.Equal(8,cold.Receipts.Count);
+        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,(ushort)(first+2)).ScriptedRemoval);
+        var navigation=new LocalDungeonExecutor(f.Store,new ExitTowns(),new ExitCatalog(definition),new FoundationExecutor(),f.Store,f.Quests,true);
+        async Task<LocalDungeonOutcome> Navigate(SessionCommand command)
+            =>(LocalDungeonOutcome)f.Apply(await navigation.ExecuteAsync(command,f.Context,default)).Outcome!;
+        async Task Move(byte x,byte y,bool layer,ushort sequence,LocalDungeonStatus expected)
+        {
+            var outcome=await Navigate(new LocalDungeonMoveCommand(x,y){Layer=layer,Sequence=sequence});
+            Check.True(outcome.Result==expected,outcome.Reason??outcome.Status);
+        }
+        await Move(3,0,false,100,LocalDungeonStatus.RoomStarted);
+        await Move(3,0,true,101,LocalDungeonStatus.Rejected); // Base not yet loaded.
+        await Navigate(new LocalDungeonLoadedCommand());
+        var source=f.Run.Room!;Check.Equal(57792U,source.MapId);
+        Check.True(source.CinematicLayer is {MapId:53663,Monsters.Length:0});
+        Check.True(source.ScriptTransfer is {X:3,Y:1,Map:53545});
+        Check.Equal(1,source.CinematicDestroys.Length);Check.Equal((byte)1,source.CinematicDestroys[0].Index);
+        await Move(3,0,true,102,LocalDungeonStatus.Rejected); // No scene deaths committed.
+        var hidden=CinematicReport(f,1);
+        var hiddenResult=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,hidden)).Outcome!;
+        Check.True(hiddenResult.Result==LocalDungeonCombatStatus.Accepted,hiddenResult.Reason??hiddenResult.Status);
+        first=LocalDungeonNavigation.ActorBase(f.Run);
+        await Kill(f,first);
+        await Move(3,0,true,103,LocalDungeonStatus.Rejected); // Visible scripted death still missing.
+        f.Apply(await Combat(f,Death((uint)(first+3),ushort.MaxValue)));
+        Check.True(!f.Run.ClearedRooms.Contains((3,0)));Check.True(!f.Run.DeadActors.Contains((ushort)(first+2)));
+        var beforeLayer=f.Run;var beforeAssets=f.Assets;
+        var staleCharacter=f.Account.Selected!;
+        f.Account=f.Account with {Selected=staleCharacter with {Gameplay=staleCharacter.Gameplay with {Quests=LocalQuestState.Empty}}};
+        await Move(3,0,true,104,LocalDungeonStatus.Rejected);
+        f.Account=f.Account with {Selected=staleCharacter};
+        await Move(3,0,true,105,LocalDungeonStatus.RoomStarted);
+        Check.True(f.Run.InCinematicLayer);Check.Equal((byte)1,f.Run.TransitionMode);Check.Equal(53663U,f.Run.Scene!.MapId);
+        Check.Equal(beforeAssets,f.Assets);Check.Equal(beforeLayer.DeadActors,f.Run.DeadActors);
+        await Move(3,1,false,106,LocalDungeonStatus.Rejected); // Transit not loaded.
+        await Navigate(new LocalDungeonLoadedCommand());
+        await Move(3,0,true,105,LocalDungeonStatus.Rejected); // Replay cannot toggle scenes.
+        await Move(3,0,true,107,LocalDungeonStatus.Rejected); // Transit has no return-to-base route.
+        await Move(2,0,false,108,LocalDungeonStatus.Rejected); // Exact script destination only.
+        var beforeExit=f.Run;var beforeExitAssets=f.Assets;
+        Sql(f.Path,"CREATE TRIGGER awakening_transit_fail BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'transit rollback'); END");
+        await Check.ThrowsAsync<LocalEntryPersistenceException>(()=>Move(3,1,false,109,LocalDungeonStatus.Rejected));
+        Check.Equal(beforeExit,f.Run);Check.Equal(beforeExitAssets,f.Assets);
+        Sql(f.Path,"DROP TRIGGER awakening_transit_fail");
+        await Move(3,1,false,110,LocalDungeonStatus.RoomStarted);
+        Check.True(!f.Run.InCinematicLayer);Check.Equal(53545U,f.Run.Scene!.MapId);Check.Equal((byte)0,f.Run.TransitionMode);
+        Check.Equal(beforeExit.RunId,f.Run.RunId);Check.Equal(beforeExit.ActorFirst,f.Run.ActorFirst);
+        Check.True(!f.Run.ClearedRooms.Contains((3,0)));Check.True(!f.Run.DeadActors.Contains((ushort)(first+2)));
+        await Navigate(new LocalDungeonLoadedCommand());
+        await Move(2,1,false,111,LocalDungeonStatus.RoomStarted);
+        Check.Equal(53546U,f.Run.Scene!.MapId); // The real boss remains to be defeated.
+    }
     private static LocalDungeonDeathCommand CinematicReport(Fixture f,int index)
     {
         var report=Death(checked((ushort)(LocalDungeonNavigation.ActorBase(f.Run)+index)),ushort.MaxValue);

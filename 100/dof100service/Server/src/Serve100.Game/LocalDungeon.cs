@@ -24,6 +24,7 @@ public sealed record LocalDungeonCompanion(uint Code,byte Level,byte Type,byte S
 }
 public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray<LocalDungeonMonster> Monsters, byte Gates=15)
 {
+    public LocalDungeonScriptTransfer? ScriptTransfer {get;init;}
     public ImmutableArray<LocalDungeonCinematicDestroyRule> CinematicDestroys {get;init;}=[];
     // A separately cached, noncombat cinematic scene at the same grid cell.
     public LocalDungeonRoom? CinematicLayer { get; init; }
@@ -367,18 +368,26 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(!run.InCinematicLayer&&LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,room)
                         &&!LocalDungeonScriptTerminal.AwakeningBattleEnded(run,room))
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Awakening layer requires the three preceding APC deaths");
+                    if(room.ScriptTransfer is not null)
+                    {
+                        if(run.InCinematicLayer)return Result(LocalDungeonStatus.Rejected,run,reason:"Script transit does not return to its source scene");
+                        if(assetsStore is null||quests is null)return Result(LocalDungeonStatus.Rejected,run,reason:"Script transit qualification is unavailable");
+                        try{LocalDungeonScriptTransfers.RequireEntry(account,await assetsStore.ReadAssetsAsync(account,token),run,room,quests);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
                     return Result(LocalDungeonStatus.RoomStarted,run with {InCinematicLayer=!run.InCinematicLayer,
                         TransitionMode=run.InCinematicLayer?(byte)2:(byte)1,LastLayerSequence=move.Sequence,Phase=LocalDungeonPhase.Loading},true);
                 }
-                if(run.InCinematicLayer)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
+                bool scriptExit=run.InCinematicLayer&&LocalDungeonScriptTransfers.IsExit(run,room,move.X,move.Y);
+                if(run.InCinematicLayer&&!scriptExit)return Result(LocalDungeonStatus.Rejected,run,reason:"The cinematic must return to its base scene");
                 if(move.X==room.X&&move.Y==room.Y)return run.Phase==LocalDungeonPhase.Loading?Result(LocalDungeonStatus.RoomReplay,run)
                     :Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary scene change at the current coordinates");
                 if(run.DungeonCleared)return Result(LocalDungeonStatus.Rejected,run,reason:"The completed run is awaiting settlement or return");
                 if(run.Phase!=LocalDungeonPhase.Ready)return Result(LocalDungeonStatus.Rejected,run,reason:"Room is still loading");
                 LocalDungeonRoom destination;
-                try{destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);}
+                try{destination=scriptExit?LocalDungeonScriptTransfers.Destination(run,room,move.X,move.Y):LocalDungeonNavigation.Destination(run,move.X,move.Y);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
-                var changed=run with {Room=destination,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty};
+                var changed=run with {Room=destination,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty};
                 if(assetsStore is not null&&run.Definition!.RoomFatigueCost!=0&&!run.Visited.Contains((destination.X,destination.Y)))
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
