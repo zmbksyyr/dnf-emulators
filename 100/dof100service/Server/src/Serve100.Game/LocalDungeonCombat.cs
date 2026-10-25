@@ -615,7 +615,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
             try{LocalAwakeningMaterialDropRules.ValidateSelection(seals);}
             catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
-            materialProof=new(LocalAwakeningMaterialDropRules.Policy,dropHash,materialDrops.Hash,rewards.Length,seals.Length);
+            materialProof=LocalAwakeningMaterialDropRules.CreateProof(dropHash,materialDrops.Hash,rewards.Length,seals);
             rewards=rewards.AddRange(seals);dropHash=LocalAwakeningMaterialDropRules.CombineHash(dropHash,materialDrops.Hash);
         }
         LocalOculusBossDropPlan? bossDrop=null;

@@ -151,10 +151,11 @@ public static class LocalPvfGiftItemTemplates
             string storageType=match.Groups[1].Value switch
             {
                 "material"=>"material","quest"=>"quest","material expert job"=>"material expert job","avatar emblem" when emblem=>"waste","feed" when feed=>"waste",
-                // AF044 resource kinds4/5 (recipe/throw) share039E85EF ->04097CD0,
+                // AF044 recipe/throw sources share039E85EF ->04097CD0;
+                // the parser stores the recipe class independently of its0/1 parameter,
                 // which only calls ordinary03B038E0 and replaces the vtable.
                 // Acquire the intact source in65..120; do not run its use effect.
-                "recipe" when match.Groups[2].Value=="1"=>"waste",
+                "recipe" when match.Groups[2].Value=="1"||monsterTemplateSource&&match.Groups[2].Value=="0"=>"waste",
                 "throw" when throwable=>"waste",
                 "creature" when creatureConsumable=>"waste",
                 "upgradable legacy" when lotterySource=>"waste",

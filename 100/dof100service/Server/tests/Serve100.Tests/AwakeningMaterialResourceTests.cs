@@ -11,6 +11,7 @@ internal static partial class AwakeningMaterialResourceTests
     {
         yield return("Awakening seals preserve exact world-drop keys without inventing a probability",Rows);
         yield return("World source retains variable terminated rows PVF weights empty entries and sparse levels",NativeWorldRows);
+        yield return("World complete sources preserve material recipe and emblem acquisition shape and reject unsupported assets",CompleteWorldSources);
         yield return("World source rejects malformed identities truncated pairs overflow and unsupported row capacity",NativeWorldMalformed);
         yield return("A21 seal channels preserve replayable actor qualification",Roll);
         yield return("A21 seal sampling preserves thresholds, competition and independent channels",Sampling);

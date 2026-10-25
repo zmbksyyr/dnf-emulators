@@ -71,8 +71,11 @@ internal static partial class DungeonDropIntegrationTests
             Check.Equal(LocalAwakeningMaterialDropRules.Policy,proof.Policy);Check.Equal(start,proof.FirstDrop);Check.Equal(3,proof.Count);
             Check.Equal(ordinary?f.Drops.Hash:"",proof.OrdinaryHash);Check.Equal(seals.Hash,proof.MaterialHash);
             Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).Drops.Length);
+            var historical=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with
+                {MaterialPolicy=proof with {Policy="AwakeningSeals/v3;user-authorized-A21-port;independent-plus-world",SelectionHash=null}})})};
+            Check.Equal(start+3,LocalDungeonCombatRules.ReadCommittedDeath(f.Account,historical,f.Run,f.Run.Room!,402).Drops.Length);
             foreach(var invalid in new[]{proof with {Policy="unknown"},proof with {FirstDrop=start+1},proof with {Count=2},
-                proof with {FirstDrop=start+1,Count=2},
+                proof with {FirstDrop=start+1,Count=2},proof with {SelectionHash=null},proof with {SelectionHash=new('0',64)},
                 proof with {MaterialHash=new('C',64)},proof with {OrdinaryHash="bad"}})
             {
                 var assets=f.Assets with {Receipts=f.Assets.Receipts.SetItem(key,receipt with {Result=JsonSerializer.Serialize(frozen with {MaterialPolicy=invalid})})};

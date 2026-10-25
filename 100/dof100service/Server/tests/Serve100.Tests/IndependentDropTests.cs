@@ -376,10 +376,12 @@ internal static partial class IndependentDropTests
         const uint id=6001;
         string source=Wrap(InlineRow($"{id} 1").Replace("1 1 1 1 1 0 0 -1 1","3 3 3 3 3 0 0 -1 1",StringComparison.Ordinal));
         var run=Run(Definition(900));
-        foreach(var (kind,subtype,slot) in new[]{("recipe",1,65),("waste",1,65),("waste",5,65),("material",3,121),("material expert job",1,233),("booster",0,65)})
+        foreach(var (kind,subtype,slot) in new[]{("recipe",0,65),("recipe",1,65),("waste",1,65),("waste",5,65),("material",3,121),("material expert job",1,233),("booster",0,65)})
         {
             string script=$"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stack limit]\n100\n[stackable type]\n`[{kind}]` {subtype}\n";
             var item=LocalPvfGiftItemTemplates.Parse(id,false,script,new('E',64),monsterTemplateSource:true);
+            if(kind=="recipe"&&subtype==0)
+                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,script,new('E',64)));
             var catalog=LocalIndependentDropCatalog.Parse(source,[item]);
             var reward=catalog.Roll(run,402,run.Room!.Monsters[0]).Single();
             Check.True(reward.PvfDungeonReward);Check.Equal(3U,reward.StackCount);Check.Equal(item,reward.Template);

@@ -101,6 +101,7 @@ internal static partial class MainlineDungeonResourceTests
         LocalDungeonCatalog catalog,LocalDungeonDropCatalog drops,LocalDungeonPaidCardRewardCatalog paid)
     {
         var materials=new LocalAwakeningMaterialDropCatalog(resources,items);materials.Prepare(catalog.PreparedDefinitions());
+        AwakeningMaterialResourceTests.ActualWorldSources(items,materials);
         var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,catalog.PreparedDefinitions());
         var character=GhentCharacter() with
         {

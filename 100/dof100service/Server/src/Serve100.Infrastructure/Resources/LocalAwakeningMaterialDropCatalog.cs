@@ -36,6 +36,7 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
     public string Hash=>Current.Hash;
     /// <summary>Number of valid stackable templates admitted from worlddrop.etc.</summary>
     public int PreparedItemCount=>Current.Templates.Count;
+    public bool HasPreparedItem(uint item)=>Current.Templates.ContainsKey(item);
 
     public void Prepare(IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus=null)
     {
@@ -46,12 +47,14 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
             var resource=Parse(_provider.ReadText("etc/worlddrop.etc",1024*1024));
             var independent=ParseIndependent(_provider.ReadText("etc/independent_drop.etc",1024*1024));
             var ids=WorldItemIds(resource);
-            _items.Prepare(ids);
-            var templates=ids.Select(id=>_items.Get(id))
-                .Where(template=>template is not null)
-                .Select(template=>template!)
-                .Where(LocalAwakeningMaterialDropRules.IsMaterialTemplate)
-                .ToArray();
+            var index=_provider.ReadCommerceIndex("stackable").Entries;
+            // Resource selection never grants activity ownership. Keep these
+            // original weights but do not prepare their templates in this owner.
+            var ordinary=ids.Where(id=>index.TryGetValue(id,out var path)
+                &&!path.Replace('\\','/').Split('/').Any(part=>part.Equals("event",StringComparison.OrdinalIgnoreCase)
+                    ||part.Equals("cash",StringComparison.OrdinalIgnoreCase)));
+            var templates=LocalMonsterDropItemTemplates.Prepare(_provider,_items,ordinary).Values
+                .Where(LocalAwakeningMaterialDropRules.IsMaterialTemplate).ToArray();
             _snapshot=Create(resource,independent,templates,definitions,oculus);
         }
     }
@@ -64,7 +67,8 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         IEnumerable<LocalDungeonDefinition> definitions,IEnumerable<LocalOculusModeDefinition>? oculus)
     {
         var items=templates.ToImmutableDictionary(item=>item.TemplateId);
-        if(PrepareIds.Any(id=>!items.TryGetValue(id,out var item)
+        if(items.Values.Any(item=>!LocalAwakeningMaterialDropRules.IsMaterialTemplate(item))
+            ||PrepareIds.Any(id=>!items.TryGetValue(id,out var item)
                 ||!LocalAwakeningMaterialDropRules.IsMaterialTemplate(item)
                 ||!LocalAwakeningMaterialDropRules.IsSealReward(new(0,item))))
             throw new InvalidDataException("Awakening seal templates are not exact supported material cores");
@@ -72,11 +76,9 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         if(sources.IsEmpty||inputs.Length>4096||sources.Any(d=>d.ResourceHash.Length!=64||!d.ResourceHash.All(Uri.IsHexDigit)))
             throw new InvalidDataException("Awakening material dungeon sources are missing or exceed capacity");
         string text=LocalAwakeningMaterialDropRules.Policy+"\nWorldSource/terminated-pairs-empty-weights/v2\n"+resource.Hash+"\n"+independent.Hash+"\n"
-            // Keep the historical hash identity limited to the two sealed
-            // awakening templates. The complete world-drop source hash above
-            // still fences PVF changes, while old seal receipts remain cold
-            // readable after adding the other valid world-drop templates.
-            +JsonSerializer.Serialize(PrepareIds.Select(id=>items[id]))+"\n"
+            // v4 binds every complete source template. Historical receipts
+            // keep their frozen hashes and are read through the v3 validator.
+            +JsonSerializer.Serialize(items.OrderBy(pair=>pair.Key))+"\n"
             +JsonSerializer.Serialize(sources.Select(d=>new {d.Id,d.MazeIndex,d.ResourceHash}).Distinct().OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ThenBy(d=>d.ResourceHash));
         var modes=(oculus??[]).Take(4).OrderBy(mode=>mode.Mode).ToImmutableArray();
         if(modes.Length>3||modes.Select(mode=>mode.Mode).Distinct().Count()!=modes.Length
@@ -125,7 +127,11 @@ public sealed partial class LocalAwakeningMaterialDropCatalog : ILocalAwakeningM
         Convert.FromHexString(snapshot.Hash).CopyTo(source[28..]);
         uint seed=BinaryPrimitives.ReadUInt32LittleEndian(SHA256.HashData(source));
         return Sample(snapshot.World,snapshot.Independent,snapshot.Templates,monster.Code,monster.Level,definition.Difficulty,seed)
-            .Select(id=>new LocalDungeonDropReward(0,snapshot.Templates[id])).ToImmutableArray();
+            .Select(id=>
+            {
+                var template=snapshot.Templates[id];
+                return new LocalDungeonDropReward(0,template){StackCount=template.PvfGiftItem?1u:0u,PvfDungeonReward=template.PvfGiftItem};
+            }).ToImmutableArray();
     }
 
     private static ImmutableArray<uint> WorldItemIds(LocalAwakeningMaterialResource resource)
