@@ -23,6 +23,7 @@ internal static class IndependentCardDropTests
         yield return("Independent cards select matching difficulty quantities and retain saturated probability thresholds",DifficultyColumns);
         yield return("Independent cards enforce lower upper and explicit difficulty constraints",Eligibility);
         yield return("Independent cards preserve duplicate records as separate repeatable draws",DuplicateRows);
+        yield return("Independent card direct and list drops preserve prepared native acquisition through ground freezing",AcquisitionPolicy);
     }
     private static Task DifficultyColumns()
     {
@@ -58,6 +59,28 @@ internal static class IndependentCardDropTests
         var catalog=LocalIndependentCardDropCatalog.Parse(Wrap(row+row),[Card]);var run=Run(100,2);
         var first=catalog.Roll(run,402,run.Room!.Monsters[0]);Check.Equal(2,first.Length);
         Check.True(first.All(r=>r.ItemCount==3));Check.True(first.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
+        return Task.CompletedTask;
+    }
+    private static Task AcquisitionPolicy()
+    {
+        foreach(int flag in new[]{3,4})
+        {
+            string source=Wrap(Row(flag,"1000000 1000000 1000000 1000000 1000000","2 2 2 2 2"));
+            var plain=LocalIndependentCardDropCatalog.Parse(source,[Card]);
+            var nativeCard=Card with {PvfGiftItem=true,FirstBagSlot=233,LastBagSlot=288};
+            var prepared=LocalIndependentCardDropCatalog.Parse(source,[nativeCard]);
+            Check.True(plain.Hash!=prepared.Hash,"Native acquisition metadata must bind the frozen rule identity");
+            foreach(var catalog in new[]{plain,prepared})
+            {
+                var run=Run(100,4);var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
+                var reward=result.Single();Check.Equal(2U,reward.ItemCount);
+                Check.Equal(catalog==prepared,reward.PvfDungeonReward);
+                Check.Equal(catalog==prepared?nativeCard:Card,reward.Template!);
+                var ground=LocalDungeonDropRules.Freeze(run,run.Room,402,1,result);
+                Check.Equal(1,ground.Length);Check.Equal(reward,ground[0].Reward);
+                Check.True(result.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
+            }
+        }
         return Task.CompletedTask;
     }
 }

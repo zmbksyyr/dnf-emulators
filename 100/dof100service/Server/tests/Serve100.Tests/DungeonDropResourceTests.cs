@@ -109,8 +109,10 @@ internal static partial class DungeonDropResourceTests
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
+        yield return ("Solo Boss gold uses PVF condition tiers inclusive pile ranges and per-pile volume after a gold hit",BossGoldReference);
+        yield return ("Boss gold vectors reject incomplete or unrepresentable sources before sampling",BossGoldInvalidSources);
         yield return ("PVF control composes equipment multipliers before capping and zero gold removes only gold",NativeControlBoundaries);
-        yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
+        yield return ("Native monster auxiliary vectors remain frozen and deterministic for non-Boss actors",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
         yield return ("Secondary ordinary monster and object pools use their own grade windows over the complete candidate source",SecondaryWindows);
         yield return ("Ordinary deaths retain extra drops when the dungeon supports hell and never double-roll special phases",HellCapabilityRouting);
@@ -394,7 +396,7 @@ internal static partial class DungeonDropResourceTests
         Check.True(catalog.Hash!=baseline.Hash,"Auxiliary PVF vectors must invalidate the frozen rule identity");
         var rewards=catalog.Roll(Run(definition),402,definition.Start.Monsters[0]);
         Check.True(rewards.SequenceEqual(catalog.Roll(Run(definition),402,definition.Start.Monsters[0])),
-            "Freezing auxiliary vectors must not add an unproven second random roll");
+            "Non-Boss auxiliary vectors must preserve deterministic replay");
         return Task.CompletedTask;
     }
     private static Task NativeEligibility()

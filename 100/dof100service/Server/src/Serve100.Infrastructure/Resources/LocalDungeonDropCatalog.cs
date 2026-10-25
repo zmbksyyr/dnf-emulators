@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v17;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v18;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -61,12 +61,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     }
     /// <summary>
     /// Parameters that accompany the ordinary monster channels in the native
-    /// PVF file.  Their ownership (first-boss qualification, condition rate,
-    /// gold quantity/volume and rarity-control offsets) is not yet proven by
-    /// a matching 100 server trace, so they are frozen into the resource
-    /// identity but deliberately not applied as a second random roll.
-    /// Keeping the raw signed vectors prevents the parser from silently
-    /// discarding fields while the protocol owner is being confirmed.
+    /// PVF file. Boss gold uses the older native reconstruction's condition,
+    /// quantity and volume algorithm for solo runs. First-boss qualification
+    /// and rarity-control offsets remain frozen without inferred application.
+    /// Neither the older algorithm nor our SHA stream proves the N9 sampler.
     /// </summary>
     private sealed record NativeDropAuxiliarySections(
         ImmutableArray<int> FirstBossNamedMobHunting,
@@ -661,6 +659,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             OptionalUnsigned(text,"gold quantity",64),
             OptionalUnsigned(text,"gold volume",64),
             OptionalSigned(text,"item drop rarity control",256));
+        ValidateBossGold(auxiliary);
         string identity=$"etc/itemdropinfo_monseter.etc|{sourceHash.ToUpperInvariant()}|{string.Join(' ',values)}|{string.Join(' ',difficulty)}|{string.Join(' ',party)}|{string.Join(' ',monster)}|{string.Join(' ',rarity)}|aux={string.Join(' ',auxiliary.FirstBossNamedMobHunting)};{string.Join(' ',auxiliary.ConditionRate)};{string.Join(' ',auxiliary.GoldQuantity)};{string.Join(' ',auxiliary.GoldVolume)};{string.Join(' ',auxiliary.RarityControl)}";
         return new(rows.ToImmutable(),difficulty,party,monster,rarity.Select(value=>(uint)value).ToImmutableArray(),auxiliary,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
     }
@@ -670,6 +669,15 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(values.Length>maximum||values.Any(value=>value<0))
             throw new InvalidDataException("PVF monster drop auxiliary section is invalid: "+tag);
         return values;
+    }
+    private static void ValidateBossGold(NativeDropAuxiliarySections auxiliary)
+    {
+        if(auxiliary.ConditionRate.IsEmpty&&auxiliary.GoldQuantity.IsEmpty&&auxiliary.GoldVolume.IsEmpty)return;
+        if(auxiliary.ConditionRate.Length!=8||auxiliary.GoldQuantity.Length!=4||auxiliary.GoldVolume.Length!=2
+            ||auxiliary.ConditionRate.Concat(auxiliary.GoldQuantity).Concat(auxiliary.GoldVolume).Any(value=>value>ushort.MaxValue)
+            ||auxiliary.GoldQuantity[0]>auxiliary.GoldQuantity[1]||auxiliary.GoldQuantity[2]>auxiliary.GoldQuantity[3]
+            ||auxiliary.GoldQuantity.Any(value=>value>LocalDungeonDropRules.MaximumDropsPerDeath))
+            throw new InvalidDataException("PVF Boss gold requires complete condition, quantity and volume rows within the ground-object budget");
     }
     private static ImmutableArray<int> OptionalSigned(string text,string tag,int maximum)
     {
@@ -851,6 +859,25 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         long basis=gold.Amount+(long)gold.Amount*percent/100;
         return checked((uint)Math.Max(1,decimal.Floor(basis*multiplier)));
     }
+    private static void AppendOrdinaryGold(ImmutableArray<LocalDungeonDropReward>.Builder rewards,
+        uint amount,LocalDungeonMonster monster,byte partyMembers,NativeDropAuxiliarySections auxiliary,StableDraw random)
+    {
+        if(amount==0)return;
+        // Taiwan1031 reconstruction: role3 alone calls _getBossGoldDrop.
+        // generateNumber's first argument is a stream index, not a lower bound;
+        // randInt(range) is inclusive. Preserve that boundary with Next(range+1).
+        // Multiplayer distribution is intentionally outside this solo repair.
+        if(monster.Type!=3||partyMembers!=1||auxiliary.ConditionRate.IsEmpty)
+        {rewards.Add(new(amount));return;}
+        int range=auxiliary.ConditionRate[0]+auxiliary.ConditionRate[1];
+        int tier=random.Next(checked((ulong)range+1))<(ulong)auxiliary.ConditionRate[1]?1:0;
+        int minimum=auxiliary.GoldQuantity[tier*2],maximum=auxiliary.GoldQuantity[tier*2+1];
+        int count=minimum+checked((int)random.Next(checked((ulong)(maximum-minimum)+1)));
+        // Select the base amount once. Every pile shares that amount and the
+        // chosen tier's percentage; do not reroll or split a fixed total.
+        uint value=checked((uint)Math.Max(1UL,(ulong)amount*(uint)auxiliary.GoldVolume[tier]/100));
+        for(int index=0;index<count;index++)rewards.Add(new(value));
+    }
     private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level)
     {
         var control=Current.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
@@ -903,7 +930,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind]))
             {
                 uint amount=RollGoldAmount(gold,native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
-                if(amount>0)rewards.Add(new(amount));
+                AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
             for(int channel=1;channel<=3;channel++)
             {
@@ -912,10 +939,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                     channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1);
                 if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
-                // The native server does not choose a random rarity profile:
-                // generic channel 1 uses profile 0, channel 2 profile 1 and
-                // channel 3 profile 2.  The fourth PVF profile is reserved
-                // for a separate reward path.
+                // Retain the current channel/profile mapping. The older
+                // reconstruction also loops over channel4; its N9 pool and
+                // ownership remain pending, rather than a proven reserved path.
                 int profile=channel-1,profileRarity=profile*8;
                 while(profileRarity<profile*8+8&&rarityRoll>=native.RarityThresholds[profileRarity])profileRarity++;
                 if(profileRarity>=profile*8+8)continue;

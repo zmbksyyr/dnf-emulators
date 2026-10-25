@@ -15,7 +15,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalIndependentCardDropCatalog
 {
     public const int ProbabilityDenominator=1_000_000;
-    public const string Policy="IndependentDropCard/all-records;flag3-direct;flag4-weighted-list;million-denominator;independent-level-bounds;quantity-per-difficulty;over-denominator-threshold-retained/v2";
+    public const string Policy="IndependentDropCard/all-records;flag3-direct;flag4-weighted-list;million-denominator;independent-level-bounds;quantity-per-difficulty;over-denominator-threshold-retained;complete-template-acquisition/v3";
     private sealed record Entry(uint Monster,uint Item,ImmutableArray<int> Probabilities,ImmutableArray<int> Quantities,
         int LevelMin,int LevelMax,int Difficulty,byte Flag,ImmutableArray<(uint Item,uint Weight)> List);
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,ImmutableArray<Entry>> Entries,
@@ -43,7 +43,8 @@ public sealed class LocalIndependentCardDropCatalog
             ||!LocalItemRules.ValidTemplate(pair.Value)))
             throw new InvalidDataException("Independent card table contains a non-native monster-card template");
         string identity=Policy+"\n"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))+"\n"
-            +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key));
+            +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key))+"\ntemplates:"
+            +System.Text.Json.JsonSerializer.Serialize(templates.OrderBy(pair=>pair.Key));
         var area=areaReferencedItems?.ToImmutableHashSet()??ImmutableHashSet<uint>.Empty;
         identity+="\narea:"+string.Join(',',area.Order());
         return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,templates,area));
@@ -59,7 +60,8 @@ public sealed class LocalIndependentCardDropCatalog
             ||template.Kind!=LocalItemKind.Stackable||!template.MonsterCard||!LocalItemRules.ValidTemplate(template)))
             throw new InvalidDataException("Synthetic independent card templates do not match the complete table");
         string identity=Policy+"\n"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))+"\n"
-            +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key));
+            +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key))+"\ntemplates:"
+            +System.Text.Json.JsonSerializer.Serialize(catalog.OrderBy(pair=>pair.Key));
         var area=areaReferencedItems?.ToImmutableHashSet()??ImmutableHashSet<uint>.Empty;
         identity+="\narea:"+string.Join(',',area.Order());
         return new(new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),parsed,catalog,area));
@@ -141,7 +143,11 @@ public sealed class LocalIndependentCardDropCatalog
                 if(item==0)throw new InvalidDataException("Independent card list selection produced no item");
             }
             if(!_snapshot.Templates.TryGetValue(item,out var template))throw new InvalidDataException("Independent card template is unavailable");
-            result.Add(new(0,template){StackCount=checked((uint)quantity)});
+            // Another prepared PVF reward source can already own this card's
+            // complete acquisition template. Preserve its policy marker just
+            // as independent_drop.etc does; do not strip its native core to
+            // force it through ordinary-stack validation.
+            result.Add(new(0,template){StackCount=checked((uint)quantity),PvfDungeonReward=template.PvfGiftItem});
         }
         return result.ToImmutable();
     }
