@@ -126,7 +126,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             ?ParseUnsigned(clear,"drop item type prob",4):[];
         foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
-        if(native)identity.Append("free-item-type-weighted/v1;one-based;type2-conventional;other-types-empty-no-reroll;weight-sum;draw-domain5\n");
+        if(native)identity.Append("free-item-type-fixed10000/v2;one-based;type2-conventional;other-types-empty-no-reroll;uncovered-type1;exclusive-upper-local;draw-domain5\n");
         var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
         if(native)identity.Append("free-difficulty-item-bonus/v1;add-after-exploration;clamp10000;pvf-five-slots\n");
         foreach(decimal bonus in itemBonuses)
@@ -311,9 +311,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(sample%10000>=chance)return default;
         // Reconstructed reference routing: slot2 is ordinary equipment and
         // slot4 is avatar. The matching PVF has no positive-creation avatars;
-        // no special-instance owner is claimed here. All four weights retain
-        // their original domain, so empty/unsupported types never become an
-        // equipment or blank-material reroll. This mapping is not N9 proof.
+        // no special-instance owner is claimed here. The reference accumulates
+        // these values in a fixed 10000 domain, not their sum. Uncovered values
+        // keep type1; neither they nor unsupported types become an equipment
+        // or blank-material reroll. This reconstruction is not N9 proof.
         if(SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5))!=2)
         {selectedEquipment=true;return default;}
         if(snapshot.Equipment.IsEmpty)return default;
@@ -340,15 +341,15 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     }
     private static int SelectItemType(ImmutableArray<uint> weights,ulong sample)
     {
-        ulong total=0;foreach(uint weight in weights)total=checked(total+weight);
-        if(total==0)return 0;
-        ulong pick=sample%total;
+        // Preserve the existing local [0,10000) random boundary. The older
+        // reference's inclusive RNG endpoint is not confirmed for N9.
+        ulong pick=sample%10_000;
         for(int index=0;index<weights.Length;index++)
         {
             if(pick<weights[index])return index+1;
             pick-=weights[index];
         }
-        throw new InvalidDataException("Free-card type draw left its frozen weighted domain");
+        return 1;
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectBlankItem(Snapshot snapshot,LocalDungeonState run,
         uint weightedKills,string hash)

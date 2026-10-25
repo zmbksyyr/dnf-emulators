@@ -21,7 +21,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     private const string Rules="normal-prepared-runs;default-profile;level1..100;pvf-grade-window-inclusive;no-wear-level-filter;"
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
-        +"item-type-weighted/v1;one-based;type2-conventional;other-types-unavailable;weight-sum;"
+        +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
         +"difficulty-item-bonus/v1;add-after-creation;clamp10000;pvf-five-slots;"
         +"sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
@@ -122,9 +122,13 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         if(random.Next(100000000)>=threshold)
             return Unavailable("paid-card-not-created");
         if(snapshot.ItemTypeWeight==0)return Unavailable("paid-card-empty-item-type-domain");
-        ulong typePick=random.Next(snapshot.ItemTypeWeight);int itemType=0;
-        foreach(uint weight in snapshot.ItemTypes)
-        {itemType++;if(typePick<weight)break;typePick-=weight;}
+        // The reference uses a fixed 10000 draw and defaults to type1 when
+        // no cumulative threshold matches. Do not normalize partial tables
+        // or transfer excess later-column weight into earlier categories.
+        // The existing local exclusive endpoint is retained, not N9-proven.
+        ulong typePick=random.Next(10_000);int itemType=1;
+        for(int index=0;index<snapshot.ItemTypes.Length;index++)
+        {uint weight=snapshot.ItemTypes[index];if(typePick<weight){itemType=index+1;break;}typePick-=weight;}
         // Same explicit inference as free cards: reconstructed reference slot2
         // selects conventional equipment, slot4 avatars. Matching PVF avatars
         // have no positive creation weights; unsupported categories must not

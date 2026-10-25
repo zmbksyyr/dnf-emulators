@@ -81,7 +81,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
         yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
         yield return("Paid card five PVF difficulty bonuses add after creation scaling without changing profiles or charging misses",DifficultyBonus);
-        yield return("Paid card item-type weights preserve unsupported categories without charge or reroll",ItemTypeSelection);
+        yield return("Paid card fixed-10000 categories retain uncovered and excess probability without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
         yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
@@ -185,20 +185,24 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             LocalDungeonSettlementRules.ValidatePaidPlan(plan);
         }
         NoCharge(With("0 0 0 0").Plan(Run(definition),12),"paid-card-empty-item-type-domain");
-        foreach(var (weights,ordinaryWeight,total) in new[]{("0 7 0 3",7UL,10UL),("0 4294967295 0 4294967295",4294967295UL,8589934590UL)})
+        // Expected intervals are independent of the production loop: type1
+        // owns any unfilled tail and later columns cannot expand the domain.
+        foreach(var (weights,first,last,fourthEnd) in new[]{("0 7000 0 3000",0UL,7000UL,10000UL),
+            ("0 2500 0 2500",0UL,2500UL,5000UL),("2000 7000 0 3000",2000UL,9000UL,10000UL),
+            ("0 15000 0 5000",0UL,10000UL,10000UL),("0 4294967295 0 4294967295",0UL,10000UL,10000UL)})
         {
-            var catalog=With(weights);int ordinary=0,unavailable=0;var positions=new HashSet<ulong>();
+            var catalog=With(weights);int ordinary=0,unavailable=0;
             for(uint seed=0;seed<256;seed++)
             {
                 var run=Run(definition,seed:seed);var plan=catalog.Plan(run,12);
-                ulong position=ReferenceDraw(run,12,catalog.Hash,1,total);positions.Add(position);
-                if(position<ordinaryWeight)
+                ulong position=ReferenceDraw(run,12,catalog.Hash,1,10000);
+                if(position>=first&&position<last)
                 {ordinary++;Check.True(plan.UnavailableReason is null);Check.Equal(catalog.Price(22),plan.Cost);Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
-                else{unavailable++;NoCharge(plan,"paid-card-unsupported-item-type:4");}
+                else{unavailable++;NoCharge(plan,"paid-card-unsupported-item-type:"+(position>=last&&position<fourthEnd?4:1));}
                 Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
             }
-            Check.True(ordinary>0&&unavailable>0);
-            if(total==10)Check.True(positions.SetEquals(Enumerable.Range(0,10).Select(value=>(ulong)value)));
+            Check.True(ordinary>0);
+            Check.True(last-first==10000?unavailable==0:unavailable>0);
         }
         foreach(string malformed in new[]{"0 10000 0","0 10000 0 0 0","0 -1 0 0","0 4294967296 0 0"})
             Check.Throws<InvalidDataException>(()=>With(malformed));

@@ -54,7 +54,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
-        yield return("Free card item-type weights route one draw without transferring empty category weight",ItemTypeSelection);
+        yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
         yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
         yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
@@ -220,11 +220,13 @@ internal static class LocalDungeonCardRewardCatalogTests
             if(ordinary)Check.Equal(10U,plan.Items.Single().Template.TemplateId);
             Check.True(plan.Gold>0);LocalDungeonSettlementRules.ValidateFreePlan(plan);
         }
-        foreach(var (weights,ordinaryWeight,total) in new[]{("0 7 0 3",7UL,10UL),
-            ("0 4294967295 0 4294967295",4294967295UL,8589934590UL)})
+        // Independent intervals: incomplete totals leave a type1 tail; sums
+        // above 10000 truncate later categories rather than renormalizing.
+        foreach(var (weights,first,last) in new[]{("0 7000 0 3000",0UL,7000UL),
+            ("0 2500 0 2500",0UL,2500UL),("2000 7000 0 3000",2000UL,9000UL),
+            ("0 15000 0 5000",0UL,10000UL),("0 4294967295 0 4294967295",0UL,10000UL)})
         {
             var catalog=With(weights);int equipment=0,empty=0;
-            var positions=new HashSet<ulong>();
             for(uint seed=0;seed<256;seed++)
             {
                 var selected=run with {Seed=seed};var plan=catalog.Plan(selected,12);
@@ -232,14 +234,13 @@ internal static class LocalDungeonCardRewardCatalogTests
                 using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
                 {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
                     writer.Write(Convert.FromHexString(plan.ResourceHash));writer.Write(5U);}
-                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%total;
-                positions.Add(position);
-                if(position<ordinaryWeight){equipment++;Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
+                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+                if(position>=first&&position<last){equipment++;Check.Equal(10U,plan.Items.Single().Template.TemplateId);}
                 else{empty++;Check.True(plan.Items.IsDefaultOrEmpty);}
                 Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(selected,12)));
             }
-            Check.True(equipment>0&&empty>0);
-            if(total==10)Check.True(positions.SetEquals(Enumerable.Range(0,10).Select(value=>(ulong)value)));
+            Check.True(equipment>0);
+            Check.True(last-first==10000?empty==0:empty>0);
         }
         foreach(string malformed in new[]{"0 10000 0","0 10000 0 0 0","0 -1 0 0","0 4294967296 0 0"})
             Check.Throws<InvalidDataException>(()=>With(malformed));
