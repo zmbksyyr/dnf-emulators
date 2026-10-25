@@ -1098,6 +1098,9 @@ internal static partial class LocalDungeonSettlementTests
     {
         public string Hash=>new('C',64);
         public List<(Guid Run,uint Weight)> Calls { get; }=[];
+        public byte? LastRankPoint {get;private set;}
+        public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)
+        {LastRankPoint=rankPoint;return Plan(run,weightedKills);}
         public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
         {
             Calls.Add((run.RunId,weightedKills));
@@ -1154,6 +1157,7 @@ internal static partial class LocalDungeonSettlementTests
 
         var catalog=new CardRewards();var f=await RewardFixture("free-frozen",catalog);
         Check.Equal(1,catalog.Calls.Count);Check.Equal((f.Run.RunId,5U),catalog.Calls[0]);Check.Equal(0L,f.Assets.Gold);
+        Check.Equal((byte)23,catalog.LastRankPoint!.Value);
         long resultRevision=f.Account.Selected!.Revision;string frozen=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result;
         Check.Equal(37U,JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(frozen)!.FreeCardReward!.Gold);
         var replay=await Execute(f,Play(),rewards:catalog);Check.Equal(LocalDungeonSettlementStatus.ResultReplay,replay.Result);

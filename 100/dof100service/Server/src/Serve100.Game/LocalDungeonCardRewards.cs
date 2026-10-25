@@ -11,6 +11,7 @@ public interface ILocalDungeonCardRewardCatalog
 {
     string Hash { get; }
     LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills);
+    LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)=>Plan(run,weightedKills);
 }
 
 public sealed record LocalDungeonPaidCardItemReward(LocalItemTemplate Template,LocalItemAttributes Attributes,

@@ -15,10 +15,11 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
 {
     public const string Policy="LocalInheritedGold/v1";
     public const string NativePolicy="PVFFreeCard/v2";
-    // Legacy gold-only snapshots retain their identity. Native card plans
-    // append their current routing policy below; old receipts are not rerolled.
-    private const string Rules="normal-only;base*0.175*weighted-kills/2*normal-rate;truncate-before-variance;truncate-after-variance;no-blank-bonus;sha256-run-seed-level-weight-rule;reject-zero-overflow";
+    // New plans bind the staged reference gold rule; persisted receipts keep
+    // their original result and are never recalculated by this catalog.
+    private const string Rules="solo-clear-gold-reference/v2;base=trunc(amount*175/1000);half=trunc(base*weighted-kills/2);group=trunc(float32(half)*weight);piece=trunc(float32(group)/2*weight);weight=solo-party*difficulty*(1+pvf-rank-bonus);variance-inclusive-integer-percent;no-blank-bonus;sha256-run-seed-level-weight-rule;reject-zero-overflow";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
+    private const string RankPath="etc/ranksysteminfo.etc",ParameterPath="etc/(r)serverparameter.etc";
     private const int Budget=1024*1024;
     private readonly PvfResourceProvider? _resources;
     private readonly object _gate=new();
@@ -34,12 +35,52 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public ImmutableArray<uint> DropItemTypeProbabilities {get;init;}=[];
         public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
         public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
+        public decimal SoloPartyRate {get;init;}=1;
+        public RankParameters? Rank {get;init;}
         public string GuideHash {get;init;}="";
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
         public ImmutableArray<uint> Rarity {get;init;}=[];
         public ImmutableDictionary<byte,Window> Windows {get;init;}=ImmutableDictionary<byte,Window>.Empty;
         public ImmutableDictionary<byte,uint> MapRates {get;init;}=ImmutableDictionary<byte,uint>.Empty;
         public ImmutableArray<LocalDungeonDropCandidate> Equipment {get;init;}=[];
+    }
+    internal sealed record RankParameters(string Hash,ImmutableArray<int> Grades,ImmutableArray<decimal> Bonuses)
+    {
+        internal static RankParameters Parse(string rank,string parameters,string rankHash,string parameterHash)
+        {
+            if(rank.Length>Budget||parameters.Length>Budget||!ValidHash(rankHash)||!ValidHash(parameterHash))
+                throw new InvalidDataException("Card rank parameters exceed bounds or lack source hashes");
+            string[] tokens=Tokens(LocalGameplayResourceText.Section(rank,"rank grade"));
+            if(tokens.Length is <5 or >10)throw new InvalidDataException("Card rank grade table is incomplete");
+            var grades=ImmutableArray.CreateBuilder<int>();int previous=256;
+            foreach(string token in tokens)
+            {
+                if(!int.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out int grade)||grade<0||grade>=previous)
+                    throw new InvalidDataException("Card rank grades require descending native byte values");
+                grades.Add(grade);previous=grade;
+            }
+            string[] values=Tokens(LocalGameplayResourceText.Section(parameters,"clear rank exp bonusrate"));
+            if(values.Length!=5)throw new InvalidDataException("Card rank requires five PVF bonus slots");
+            var bonuses=ImmutableArray.CreateBuilder<decimal>();
+            foreach(string value in values)
+            {
+                if(!decimal.TryParse(value,NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal bonus)||bonus<=-1)
+                    throw new InvalidDataException("Card rank bonus must retain a positive gold weight");
+                bonuses.Add(bonus);
+            }
+            string identity="ClearGoldRank/v1;declared-grades-only;five-bonus-slots-reversed\n"
+                +RankPath+"|"+rankHash.ToUpperInvariant()+"\n"+ParameterPath+"|"+parameterHash.ToUpperInvariant()+"\n"
+                +string.Join('|',grades)+"\n"+string.Join('|',bonuses.Select(v=>v.ToString("G29",CultureInfo.InvariantCulture)))+"\n";
+            return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),grades.ToImmutable(),bonuses.ToImmutable());
+        }
+        internal decimal Bonus(byte grade)
+        {
+            // C46 serializes a grade selected from the native rank vector.
+            // Unknown opaque/synthetic bytes cannot manufacture a bonus.
+            if(!Grades.Contains(grade))return 0;
+            for(int index=0;index<5;index++)if(grade>=Grades[index])return Bonuses[4-index];
+            return 0;
+        }
     }
     public LocalDungeonCardRewardCatalog(PvfResourceProvider resources)=>_resources=resources;
     public LocalDungeonCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
@@ -63,7 +104,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
             bool native=_items is not null;
             var equipment=_items is null?ImmutableArray<LocalDungeonDropCandidate>.Empty:PrepareEquipment(_resources,_items);
-            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native);
+            var rank=RankParameters.Parse(_resources.ReadText(RankPath,Budget),_resources.ReadText(ParameterPath,Budget),
+                _resources.Probe(RankPath).Sha256,_resources.Probe(ParameterPath).Sha256);
+            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank);
             Volatile.Write(ref _snapshot,snapshot);
             return snapshot.Levels.Count;
         }
@@ -74,11 +117,11 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         =>new(Create(common,clear,commonHash,clearHash,[],false));
 
     internal static LocalDungeonCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash,
-        ImmutableArray<LocalDungeonDropCandidate> equipment=default)
-        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true));
+        ImmutableArray<LocalDungeonDropCandidate> equipment=default,RankParameters? rank=null)
+        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true,rank));
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
-        ImmutableArray<LocalDungeonDropCandidate> equipment,bool native)
+        ImmutableArray<LocalDungeonDropCandidate> equipment,bool native,RankParameters? rank=null)
     {
         if(common.Length>Budget || clear.Length>Budget || !ValidHash(commonHash) || !ValidHash(clearHash))
             throw new InvalidDataException("Card reward resources exceed preparation bounds or lack byte identities");
@@ -100,6 +143,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         for(int index=0;index<rates.Length;index++)
             if(!decimal.TryParse(rates[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multipliers[index]) || multipliers[index]<=0)
                 throw new InvalidDataException("Card gold difficulty multiplier is invalid");
+        decimal soloPartyRate=ParseSoloPartyRate(clear);
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(Rules).Append('\n')
             .Append(CommonPath).Append('|').Append(commonHash.ToUpperInvariant()).Append('\n')
             .Append(ClearPath).Append('|').Append(clearHash.ToUpperInvariant()).Append('\n');
@@ -110,6 +154,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         for(int index=0;index<multipliers.Length;index++)
             identity.Append("D|").Append(index.ToString(CultureInfo.InvariantCulture)).Append('|')
                 .Append(multipliers[index].ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
+        identity.Append("S|").Append(soloPartyRate.ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
+        if(rank is not null)identity.Append("GR|").Append(rank.Hash).Append('\n');
         var kind=native&&clear.Contains("[drop kind prob]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"drop kind prob",2):[];
         var itemType=native
@@ -152,11 +198,13 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
-            Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,
+            Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,SoloPartyRate=soloPartyRate,Rank=rank,
             Equipment=equipment};
     }
 
-    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
+    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>Plan(run,weightedKills,0);
+
+    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)
     {
         var snapshot=Current;
         // The older clear caller uses the dungeon standard level for gold and
@@ -174,11 +222,19 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         string hash=guide?snapshot.GuideHash:snapshot.Hash;
         try
         {
-            decimal basis=decimal.Truncate(row.Amount*0.175m*weightedKills/2m*snapshot.DifficultyRates[run.Definition.Difficulty]);
-            if(basis<=0 || basis>uint.MaxValue)throw new InvalidDataException("Card gold basis is zero or exceeds native wallet width");
+            // Reconstructed reference order: truncate base and weighted half,
+            // apply the float weight, divide the solo share by2 and apply
+            // that weight again, then the integer random-percent term.
+            // Wide integer intermediates avoid importing old overflow bugs.
+            decimal rankBonus=snapshot.Rank?.Bonus(rankPoint)??0m;
+            float weight=((float)snapshot.SoloPartyRate*(float)snapshot.DifficultyRates[run.Definition.Difficulty])*(1f+(float)rankBonus);
+            ulong basis=(ulong)row.Amount*175/1000;
+            ulong half=basis*weightedKills/2;
+            uint group=GoldAmount((float)half*weight);
+            uint piece=GoldAmount(((float)group/2f)*weight);
             int variance=Variance(run,weightedKills,hash,row.Variance);
-            decimal gold=decimal.Truncate(basis*(100+variance)/100m);
-            if(gold<=0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
+            ulong gold=(ulong)piece*(uint)(100+variance)/100;
+            if(gold==0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
             // gold-card blank items belong to an event-gated paid-card
             // branch in the reference caller, not normal free-card misses.
             var items=SelectEquipment(snapshot,run,weightedKills,hash);
@@ -187,6 +243,31 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
     }
 
+    private static uint GoldAmount(float value)
+    {
+        if(!float.IsFinite(value)||value<1||(double)value>uint.MaxValue)
+            throw new InvalidDataException("Card gold stage is zero or exceeds native wallet width");
+        return checked((uint)value);
+    }
+    private static decimal ParseSoloPartyRate(string clear)
+    {
+        if(!clear.Contains("[party member drop bonusrate]",StringComparison.Ordinal))return 1;
+        string body=LocalGameplayResourceText.Section(clear,"party member drop bonusrate");
+        decimal? result=null;var seen=new HashSet<int>();
+        foreach(string block in LocalGameplayResourceText.Blocks(body,"dungeon type"))
+        {
+            string[] values=Tokens(block);
+            if(values.Length!=5||!int.TryParse(values[0],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int type)||!seen.Add(type))
+                throw new InvalidDataException("Card party rate row is malformed");
+            for(int index=1;index<5;index++)
+            {
+                if(!decimal.TryParse(values[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value)||value<=0)
+                    throw new InvalidDataException("Card party rate must be positive");
+                if(type==-1&&index==1)result=value;
+            }
+        }
+        return result??throw new InvalidDataException("Card default solo party rate is absent");
+    }
     private static int Variance(LocalDungeonState run,uint weightedKills,string hash,int maximum)
     {
         if(maximum==0)return 0;

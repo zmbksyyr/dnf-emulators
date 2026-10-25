@@ -466,6 +466,10 @@ Loading期间重复相同入图仅重发ACK，保留同一随机种子和房间�
 
 ## 免费翻牌金币
 
+普通免费金币现在按旧服参考的阶段顺序计算：先对PVF金币基数乘175／1000取整，再按已提交击杀权重除2取整，乘单人人数／难度／评价合成倍率并取整，再除2、乘一次相同倍率并取整，最后执行原有区间内整数百分比浮动。阶段中的倍率运算使用float32，数量乘法使用64位中间值并检查原生钱包宽度，避免套用旧32位溢出。默认单人人数倍率读取翻牌表的`dungeon type=-1`首列；本版所有人数分组的单人值均为1，其余分组及多人分配没有在本轮扩展。该算式来自固定旧服`generateSpecificItem`调用参考，按已授权的最大可能性策略接入，尚未取得100版原服金币抽样函数。
+
+评价档读取`etc/ranksysteminfo.etc`的`[rank grade]`，对应加成读取`etc/(r)serverparameter.etc`的五项`[clear rank exp bonusrate]`；当前99／90／80／60／50对应20%／15%／12%／10%／5%，较低档不加成。只接受表内档位产生评价加成，未知保留字节不获得额外倍率。单人C46中的评价档只在首次结算规划时传给目录，原文及结果随既有收据冻结；重发、冷恢复及换版不重新计算。新算法、默认单人倍率和两个参数源hash均纳入新计划hash，原收据仍按原数值领取。评价字段与本版读取数组的静态证据见[协议](../Protocols/Dungeon.md#证据边界)；时间加分的配套表当前全为0，未在本轮加入未证明的计时加成算法。
+
 普通免费／付费牌按已冻结副本的 `[basis level]` 选择金币行、生成概率档、装备等级窗口及付费价格，独立于角色等级和最低入场等级。付费目录准备PVF三张等级表共同声明的完整范围，至少覆盖1～100；本版实际为1～200，根特、记忆之地、无底坑道、痛苦地下室、暗黑神殿及其挑战变体的基准135因此读取135档，付费价格为16180，装备窗口为89～138。仅缺少该来源的旧构造定义以基准0继续使用原冻结输入；不会改写角色或副本会话等级。依据为旧服结算调用方以 `get_standard_level()` 写入生成上下文、再交给免费金币、装备和付费费用查询，沿用户授权的最大可能性策略接通，尚未取得N9原服服务端证明。新计划hash绑定等级选择规则和付费定义基准；历史冻结计划沿既有收据领取，不迁移、不补发、不重新抽取。
 
 [奖励目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonCardRewardCatalog.cs)及其付费变体现已注册到生产Host，结算沿已有69/70/71协议和永久收据事务。免费牌使用`itemdropinfo_common.etc`的`[gold drop ref table]`与`itemdropinfo_clearreward.etc`的难度字段，付费牌使用其创建率、稀有度、价格和装备权重；`[specific goldcard group]`、`[dungeon_index specific reward rate]`、`[dungeon index privilege service reward rate]`和`[special dungeon clear reward]`均已完整解析并纳入资源hash，但只有与当前运行时副本定义存在精确索引匹配的行才允许进入结算计划。当前已准备的日常副本没有匹配这些旧内容索引，因此这些专用行的运行时绑定数为0，不能把它们误套到根特、无底坑道、记忆之地等副本。`[gold card blank item]`只读冻结，不再作为普通免费牌未命中的补偿，也不为此预热活动物品模板。旧服调用方在付费牌为空且活动0x13开启时才读取该表，当前活动范围暂缓；配套PVF该段本身为空。`[pcroom card blank item]`仍只冻结，因当前服务端没有已证实的PC房间上下文。`[chronicle set reward rate]`、`[static table]`、`[clear reward gold]`、`[special clear reward item]`和`[cardslot specific reward table]`仍只作为冻结的原生记录，尚未绑定到发奖触发、邮件所有者或当前副本选择器。特殊group、清除奖励通知语义和原生抽样顺序没有100原服证据，继续按当前最大可能性本地策略处理，并保留PVF只读。

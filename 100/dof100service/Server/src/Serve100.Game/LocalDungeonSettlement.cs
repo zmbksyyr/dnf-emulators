@@ -684,7 +684,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     uint rewardWeight=replay?0:LocalDungeonSettlementRules.RewardWeight(account,assets,run);
                     result=replay ? LocalDungeonSettlementRules.ReadResult(assets,run,entry)
                         : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:
-                            run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:cardRewards?.Plan(run,rewardWeight),PaidCardReward:
+                            run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:cardRewards?.Plan(run,rewardWeight,play.RankPoint),PaidCardReward:
                             run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:paidCardRewards?.Plan(run,rewardWeight))
                         {SpecialReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:
                             specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),

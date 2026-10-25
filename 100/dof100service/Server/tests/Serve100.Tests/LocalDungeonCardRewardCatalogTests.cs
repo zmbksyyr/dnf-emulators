@@ -42,14 +42,17 @@ internal static class LocalDungeonCardRewardCatalogTests
     private const string ClearHash="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
     // Independent precomputed SHA256 vectors bind the complete resource identities,
     // every normalized table row, multiplier and declared policy, not just selected fields.
-    private const string ExpectedHash="9D7B9ECB161ECC20A7BC609C3A95E45206323AFB7A17E2622CB7878297C8C389";
-    private const string ActualHash="03B99F39A9753285207235DF37EB6B6BC06C7B7087673701694FDBD7BF75CA0F";
+    private const string ExpectedHash="FE3F1BB8B6D82C8CD08C1B58697AA9D16EB428967DCF248C83AA6734995B481E";
+    private const string ActualHash="0F21F1CE5C82D12D039D12C9D75092FF77F47DB1985D70D05F6FE084081E4276";
     private static readonly Guid RunId=Guid.Parse("12345678-1234-5678-90ab-1234567890ab");
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Card gold strict level rows and normal multiplier reject malformed resources",Malformed);
         yield return("Card gold independent gold rounding and SHA variance vectors remain stable on retry",StablePlan);
+        yield return("Card gold reference stages preserve base and half truncation before float weights",GoldStages);
+        yield return("Card gold reads PVF rank bonuses and the default solo rate without altering rank RNG",RankBonuses);
+        yield return("Card gold rank and solo sources reject malformed or incomplete rows",MalformedRankBonuses);
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
@@ -85,18 +88,78 @@ internal static class LocalDungeonCardRewardCatalogTests
     private static Task StablePlan()
     {
         var catalog=Catalog();Check.Equal(ExpectedHash,catalog.Hash);Check.Equal(3,catalog.Prepare());
-        // 40 * .175 * 10 / 2 * 1.02 = 35.7 -> 35, with zero variance.
-        Check.Equal((uint)35,catalog.Plan(Run(1),10).Gold);
-        Check.Equal((uint)71,catalog.Plan(Run(200),2).Gold);
-        // Level5 basis is 214; independent digest vectors select +1%, -5%, +8%.
-        Check.Equal((uint)216,catalog.Plan(Run(seed:0),12).Gold);
-        Check.Equal((uint)203,catalog.Plan(Run(seed:2),12).Gold);
-        Check.Equal((uint)231,catalog.Plan(Run(seed:15),12).Gold);
+        // floor(40*.175)=7; floor(7*10/2)*1.02 ->35; floor(35/2*1.02)=17.
+        Check.Equal((uint)17,catalog.Plan(Run(1),10).Gold);
+        Check.Equal((uint)36,catalog.Plan(Run(200),2).Gold);
+        // Level5 staged amount is109; independent digest vectors select -2%, -12%, -1%.
+        Check.Equal((uint)106,catalog.Plan(Run(seed:0),12).Gold);
+        Check.Equal((uint)95,catalog.Plan(Run(seed:2),12).Gold);
+        Check.Equal((uint)107,catalog.Plan(Run(seed:15),12).Gold);
         var run=Run();var plan=catalog.Plan(run,12);
         Check.Equal("LocalInheritedGold/v1",plan.Policy);Check.Equal(ExpectedHash,plan.ResourceHash);
         Check.Equal(plan,catalog.Plan(run,12));Check.Equal(plan,Catalog().Plan(run,12));
         var amounts=Enumerable.Range(0,64).Select(seed=>catalog.Plan(Run(seed:(uint)seed),12).Gold).ToArray();
-        Check.True(amounts.All(gold=>gold is >=186 and <=241));Check.True(amounts.Distinct().Count()>1);
+        Check.True(amounts.All(gold=>gold is >=94 and <=123));Check.True(amounts.Distinct().Count()>1);
+        return Task.CompletedTask;
+    }
+    private const string RankSource="[rank grade]\n99 90 80 60 50 30 20 10\n[/rank grade]";
+    private const string RankBonusSource="[clear rank exp bonusrate]\n0.05 0.1 0.12 0.15 0.2";
+    private static LocalDungeonCardRewardCatalog.RankParameters Rank(string rank=RankSource,string parameters=RankBonusSource)
+        =>LocalDungeonCardRewardCatalog.RankParameters.Parse(rank,parameters,CommonHash,ClearHash);
+    private static Task GoldStages()
+    {
+        var run=Run();
+        var baseFloor=Catalog(Common.Replace("5 200 13","5 205 0",StringComparison.Ordinal),Clear.Replace("1.02","1",StringComparison.Ordinal));
+        Check.Equal(87U,baseFloor.Plan(run,10).Gold);
+        var halfFloor=Catalog(Common.Replace("5 200 13","5 200 0",StringComparison.Ordinal),Clear.Replace("1.02","2",StringComparison.Ordinal));
+        Check.Equal(34U,halfFloor.Plan(run,1).Gold);
+        return Task.CompletedTask;
+    }
+    private static Task RankBonuses()
+    {
+        var rank=Rank();
+        var catalog=LocalDungeonCardRewardCatalog.ParseNative(Common.Replace("5 200 13","5 200 0",StringComparison.Ordinal),
+            NativeClear.Replace("1.02 1.3 1.4 1.6 2","1 1 1 1 1",StringComparison.Ordinal),CommonHash,ClearHash,rank:rank);
+        var run=Run();
+        foreach(var (grade,gold,bonus) in new (byte,uint,decimal)[]{(0,105,0),(10,105,0),(20,105,0),(30,105,0),
+            (50,115,.05m),(60,127,.1m),(80,131,.12m),(90,138,.15m),(99,151,.2m),(23,105,0),(75,105,0),(100,105,0),(128,105,0),(255,105,0)})
+        {
+            Check.Equal(bonus,rank.Bonus(grade));Check.Equal(gold,catalog.Plan(run,12,grade).Gold);
+            Check.Equal(JsonSerializer.Serialize(catalog.Plan(run,12,grade)),JsonSerializer.Serialize(catalog.Plan(run,12,grade)));
+        }
+        Check.Equal(catalog.Plan(run,12,0),catalog.Plan(run,12));
+        var equipment=LocalDungeonCardRewardCatalog.ParseNative(Common.Replace("5 200 13","5 200 0",StringComparison.Ordinal),
+            EquipmentClear.Replace("1.02 1.3 1.4 1.6 2","1 1 1 1 1",StringComparison.Ordinal),CommonHash,ClearHash,[EquipmentRow()],rank);
+        var visited=run with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var noBonus=equipment.Plan(visited,12,0);var bestRank=equipment.Plan(visited,12,99);
+        Check.Equal(10U,noBonus.Items.Single().Template.TemplateId);
+        Check.Equal(JsonSerializer.Serialize(noBonus.Items),JsonSerializer.Serialize(bestRank.Items));
+        Check.Equal(105U,noBonus.Gold);Check.Equal(151U,bestRank.Gold);
+        string party="\n[party member drop bonusrate]\n[dungeon type]\n-1 2 1.2 1.4 1.6\n[/dungeon type]\n[dungeon type]\n0 3 1.1 1.2 1.3\n[/dungeon type]\n[/party member drop bonusrate]";
+        var solo=LocalDungeonCardRewardCatalog.ParseNative(Common.Replace("5 200 13","5 200 0",StringComparison.Ordinal),
+            NativeClear.Replace("1.02 1.3 1.4 1.6 2","1 1 1 1 1",StringComparison.Ordinal)+party,CommonHash,ClearHash,rank:rank);
+        Check.Equal(420U,solo.Plan(run,12,0).Gold);
+        Check.True(solo.Hash!=catalog.Hash);
+        var changed=Rank(parameters:RankBonusSource.Replace("0.2","0.3",StringComparison.Ordinal));
+        Check.True(changed.Hash!=rank.Hash);Check.Equal(.3m,changed.Bonus(99));
+        var lowercase=LocalDungeonCardRewardCatalog.RankParameters.Parse(RankSource,RankBonusSource,CommonHash.ToLowerInvariant(),ClearHash.ToLowerInvariant());
+        Check.Equal(rank.Hash,lowercase.Hash);
+        return Task.CompletedTask;
+    }
+    private static Task MalformedRankBonuses()
+    {
+        foreach(string source in new[]{"",RankSource.Replace("99 90 80 60 50 30 20 10","99 90 80 60",StringComparison.Ordinal),
+            RankSource.Replace("90 80","90 90",StringComparison.Ordinal),RankSource.Replace("99 90","90 99",StringComparison.Ordinal),
+            RankSource.Replace("99 90","256 90",StringComparison.Ordinal),RankSource.Replace("20 10","20 -1",StringComparison.Ordinal),
+            RankSource.Replace("99 90 80 60 50 30 20 10","100 99 98 97 96 95 94 93 92 91 90",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>Rank(source));
+        foreach(string source in new[]{"",RankBonusSource.Replace("0.2","",StringComparison.Ordinal),RankBonusSource+" 0.4",
+            RankBonusSource.Replace("0.2","NaN",StringComparison.Ordinal),RankBonusSource.Replace("0.2","-1",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>Rank(parameters:source));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonCardRewardCatalog.RankParameters.Parse(RankSource,RankBonusSource,CommonHash[..63],ClearHash));
+        foreach(string party in new[]{"[dungeon type]\n-1 1 1 1\n[/dungeon type]", "[dungeon type]\n0 1 1 1 1\n[/dungeon type]",
+            "[dungeon type]\n-1 0 1 1 1\n[/dungeon type]", "[dungeon type]\n-1 1 1 1 1\n[/dungeon type]\n[dungeon type]\n-1 1 1 1 1\n[/dungeon type]"})
+            Check.Throws<InvalidDataException>(()=>Catalog(clear:Clear+"\n[party member drop bonusrate]\n"+party+"\n[/party member drop bonusrate]"));
         return Task.CompletedTask;
     }
     private static Task RejectedPlans()
@@ -122,7 +185,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.True(ExpectedHash!=Catalog(clear:Clear.Replace("1.02","1.03")).Hash);
         foreach(string bad in new[]{"",CommonHash[..63],new string('G',64)})
             Check.Throws<InvalidDataException>(()=>LocalDungeonCardRewardCatalog.Parse(Common,Clear,bad,ClearHash));
-        Check.Equal((uint)35,catalog.Plan(Run(1),10).Gold);
+        Check.Equal((uint)17,catalog.Plan(Run(1),10).Gold);
         return Task.CompletedTask;
     }
 
@@ -135,7 +198,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         var high=low with {RewardLevel=100};
         var plan=catalog.Plan(low,12);
         Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(high,12)));
-        Check.True(plan.Gold is >=186 and <=241);
+        Check.True(plan.Gold is >=94 and <=123);
         Check.Equal(10U,plan.Items.Single().Template.TemplateId);
         Check.Equal((byte)100,high.RewardLevel);
         Check.Throws<InvalidDataException>(()=>catalog.Plan(high with {Definition=definition with {BasisLevel=2}},12));
@@ -359,7 +422,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.Equal(200,catalog.Prepare());Check.Equal(ActualHash,catalog.Hash);
         Check.Equal(200,catalog.Prepare());Check.Equal(ActualHash,catalog.Hash);
         var plan=catalog.Plan(Run(1),10);
-        Check.True(plan.Gold is >=13 and <=16);Check.Equal(plan,catalog.Plan(Run(1),10));
+        Check.True(plan.Gold is >=4 and <=5);Check.Equal(plan,catalog.Plan(Run(1),10));
         // The production owner also freezes the conventional equipment pool
         // and can carry a native free-card item without changing the legacy
         // gold-only fixture above.
@@ -368,7 +431,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         Check.Equal(200,native.Prepare());
         var daily=Run(100) with {Definition=Run().Definition! with {BasisLevel=135}};
         var dailyPlan=native.Plan(daily,12);
-        Check.True(dailyPlan.Gold is >=2488 and <=2981,"Actual PVF135 gold row must replace the character100 row");
+        Check.True(dailyPlan.Gold is >=1265 and <=1516,"Actual PVF135 gold row must replace the character100 row");
         Check.Equal(JsonSerializer.Serialize(dailyPlan),JsonSerializer.Serialize(native.Plan(daily with {RewardLevel=1},12)));
         Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(0,native.UnsupportedEquipmentCount);
         Check.True(items.Get(106020091) is {Kind:LocalItemKind.Weapon,RelativeLifetimeSeconds:0});
@@ -388,7 +451,7 @@ internal static class LocalDungeonCardRewardCatalogTests
             provider.Probe("etc/itemdropinfo_clearreward.etc").Sha256);
         Check.True(native.Hash!=withoutEquipment.Hash,"Production preparation must bind the loaded equipment pool");
         var nativePlan=native.Plan(Run(1),10);
-        Check.True(nativePlan.Gold is >=13 and <=16);
+        Check.True(nativePlan.Gold is >=4 and <=5);
         Check.True(nativePlan.Items.IsDefaultOrEmpty||nativePlan.Items.All(item=>item.Template is not null));
         Check.True(native.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.True(LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024))
