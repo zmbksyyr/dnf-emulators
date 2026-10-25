@@ -14,6 +14,7 @@ internal static partial class QuestDungeonCompletionTests
         yield return("Mixed mainline town predecessor keeps real claim source and child-connected terminal can claim before parent",()=>MixedFlow(false,true,true));
         yield return("Mixed mainline dungeon movie predecessor and terminal parent claim preserve rollback and replay",()=>MixedFlow(true,false,false));
         yield return("Mixed mainline movie claimed after town reconnect remains a permanent predecessor in a new run",()=>MixedFlow(true,true,true));
+        yield return("Noire mainline medicine hand-in and child-connected parent claim preserve rollback and reconnect",NoireFlow);
     }
     private sealed class MixedCatalog(bool movie) : ILocalQuestCatalog
     {
@@ -104,7 +105,7 @@ internal static partial class QuestDungeonCompletionTests
     // Register in the already-open shared actual-resource fixture after Prepare.
     internal static void MixedActualResources(ILocalQuestCatalog quests,LocalDungeonCatalog dungeons)
     {
-        foreach(var ids in new (ushort Parent,ushort First,ushort Last,uint Map,uint Hint)[]{(3492,3510,3511,91577,3511),(3494,3817,3818,91599,3494)})
+        foreach(var ids in new (ushort Parent,ushort First,ushort Last,uint Map,uint Hint)[]{(3492,3510,3511,91577,3492),(3494,3817,3818,91599,3494),(3273,5149,5150,70154,3273)})
         {
             var parent=quests.Get(ids.Parent)!;var first=quests.Get(ids.First)!;var last=quests.Get(ids.Last)!;
             Check.True(parent.UnsupportedReason is null&&first.UnsupportedReason is null&&last.UnsupportedReason is null);
@@ -113,11 +114,12 @@ internal static partial class QuestDungeonCompletionTests
             var c=TownRouteCatalogTests.Character(60,flags);
             c=c with {Gameplay=c.Gameplay with {Initialized=true,Quests=c.Gameplay.Quests with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty
                 .Add(parent.Id,new(parent.Hash,[1],ImmutableHashSet<string>.Empty)).Add(last.Id,new(last.Hash,[1],ImmutableHashSet<string>.Empty))}}};
-            var definition=dungeons.GetForCharacter(24,163,c,ids.Hint,[(ushort)ids.Hint])
+            int gate=ids.Parent==3273?5:24;uint dungeon=ids.Parent==3273?239U:163U;
+            var definition=dungeons.GetForCharacter(gate,dungeon,c,ids.Hint,[parent.Id,last.Id])
                 ??throw new InvalidDataException($"Mixed mainline {ids.Parent} resource maze was not admitted");
-            Check.True(definition.QuestConnections.Contains((ushort)ids.Hint));
+            Check.True(definition.QuestConnections.Contains(parent.Id)||definition.QuestConnections.Contains(last.Id));
             Check.True(definition.Rooms.Any(room=>LocalDungeonCombatRules.RoomMaps(room).Contains(ids.Map)));
-            var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,24,[163],definition);
+            var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,gate,[dungeon],definition);
             LocalQuestsRules.RequireDungeonObjective(parent,run,quests);LocalQuestsRules.RequireDungeonObjective(last,run,quests);
             if(ids.Parent==3494)
             {Check.Equal(91597U,first.DungeonCinematicTarget!.Map);Check.True(definition.Rooms.Any(room=>room.MapId==91597));}

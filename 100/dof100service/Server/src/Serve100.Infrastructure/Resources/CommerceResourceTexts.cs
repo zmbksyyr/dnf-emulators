@@ -50,7 +50,12 @@ internal sealed class CommerceResourceTexts
     public static string Section(string text,string tag)
     {
         text=text.Replace("\r","");var matches=Regex.Matches(text,@"(?im)^\["+Regex.Escape(tag)+@"\][ \t]*\n",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
-        if(matches.Count==0)return "";if(matches.Count!=1)throw new InvalidDataException("Ambiguous commerce field: "+tag);
+        if(matches.Count==0)return "";
+        if(matches.Count!=1)
+        {
+            if(tag=="attach type")return new GiftResourceScript(text).Section(tag);
+            throw new InvalidDataException("Ambiguous commerce field: "+tag);
+        }
         int at=matches[0].Index+matches[0].Length;var end=Regex.Match(text[at..],@"(?m)^\[",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         return end.Success?text.Substring(at,end.Index):text[at..];
     }

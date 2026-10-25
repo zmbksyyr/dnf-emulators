@@ -41,6 +41,7 @@ internal static class Program
                 .Concat(Group(nameof(LocalCrystalContractTests),LocalCrystalContractTests.Cases()))
                 .Concat(Group(nameof(LocalCrystalContractHostTests),LocalCrystalContractHostTests.Cases()))
                 .Concat(Group(nameof(LocalPremiumTests),LocalPremiumTests.Cases()))
+                .Concat(Group(nameof(LocalCharacterSlotTests),LocalCharacterSlotTests.Cases()))
                 .Concat(Group(nameof(LocalSkillMasterTests),LocalSkillMasterTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LocalSkillMasterTests),LocalSkillMasterTests.FullCases()):[])
                 .Concat(Group(nameof(LocalCrystalPremiumTests),LocalCrystalPremiumTests.Cases()))
@@ -127,6 +128,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(CashNameTagTests),CashNameTagTests.FullCases()):[])
                 .Concat(Group(nameof(CashNameTagIntegrationTests),CashNameTagIntegrationTests.Cases()))
                 .Concat(Group(nameof(AvatarDyeTests),AvatarDyeTests.Cases()))
+                .Concat(Group(nameof(AvatarCloneMoveTests),AvatarCloneMoveTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(AvatarCloneMoveTests),AvatarCloneMoveTests.FullCases()):[])
                 .Concat(Group(nameof(AvatarDrillTests),AvatarDrillTests.Cases()))
                 .Concat(Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(AvatarDisassemblyTests),AvatarDisassemblyTests.FullCases()):[])
@@ -306,6 +309,7 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(LocalGmHostTests),LocalGmHostTests.FullCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAvatarCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullCashProductCases()):[]).ToArray();
+            tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAuraGiftCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
                 .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))

@@ -149,6 +149,7 @@ public static class LocalCommerceModule
                     for(int i=0;i<cash.Commodities.Length;i++)
                         await Ack(LocalCommercePackets.CashBought(cash.Commodities[i],(uint)i,(uint)(cash.Commodities.Length-1),cash.Lines[i].Ordinary?-1:0));
                     await Notice(53,LocalEntryPackets.AccountWallet(assets.Cera));await Bag();
+                    if(outcome.RefreshCharacterSlots)await Notice(66,LocalPremiumPackets.CharacterSlots(LocalCharacterSlots.Capacity(assets.Premium)));
                     if(outcome.RefreshPersonalCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,2));
                     if(outcome.RefreshAccountCargo)await Notice(13,LocalAssetsModule.CargoPacket(assets,12));
                     if(outcome.RefreshAvatarCapacity || cash.Lines.Any(row=>!row.Ordinary))await Notice(13,LocalSpecialAssetsPackets.AvatarBag(
@@ -170,7 +171,7 @@ public static class LocalCommerceModule
                     {
                         var special=outcome.Account.Selected!.Gameplay.SpecialAssets;
                         await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
-                        await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                        await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay,context.PetNames)).ToArray()));
                     }
                     if(assets.CashPurchases.Count!=0 || context.CharacterCashPurchaseLimits?.Count>0 || context.CashPurchasePolicies?.Count>0)
                         await Notice(851,CashLimitsPacket(assets,context.CashPurchaseLimits,
@@ -224,7 +225,7 @@ public static class LocalCommerceModule
                 if(outcome.GiftSpecialGrants.Any(row=>row.Template.Kind!=LocalSpecialItemKind.Avatar))
                 {
                     await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets));
-                    await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay)).ToArray()));
+                    await Notice(105,LocalSpecialAssetsPackets.Creatures(special.Items.Where(row=>row.Pet is not null).Select(row=>LocalSpecialAssetsModule.CreatureView(row,special.TownDisplay,context.PetNames)).ToArray()));
                 }
             }
             ValueTask Mail(bool opening=false)=>ProjectMailboxAsync(context,packet.Sequence,outcome.Account,token,opening);

@@ -151,6 +151,10 @@ internal static class PetRenameTests
         var acquisition=LocalPvfGiftItemTemplates.Parse(25,false,resources.Text(path),resources.Hash(path));
         Check.True(LocalItemRules.SameBoxSourceTemplate(acquisition,catalog.GetCard(25)!.Source));
         Check.Equal("波比",catalog.GetPet(63023)!.DefaultName);Check.Equal("黄金波比",catalog.GetPet(100330838)!.DefaultName);
+        var names=new LocalPetNameCatalog(provider);
+        Check.Equal("波比",names.DefaultName(63023,catalog.GetPet(63023)!.ResourceHash)!);
+        Check.Equal("黄金波比",names.DefaultName(100330838,catalog.GetPet(100330838)!.ResourceHash)!);
+        Check.True(names.DefaultName(63023,new string('0',64)) is null);
         Check.True(catalog.GetPet(63022) is null);return Task.CompletedTask;
     }
 }

@@ -61,11 +61,11 @@ public sealed partial class SqliteStateStore
         {
             db=await OpenLocal(token);transaction=db.BeginTransaction();var current=await ReadLocalSnapshot(db,transaction,token);Fence(current,expected);
             if(current.Phase!=LocalEntryPhase.CharacterList)throw new LocalEntryLeaseException();
-            if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)throw new LocalEntryCapacityException();
+            if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))throw new LocalEntryCapacityException();
             string key=LocalEntryRules.NameKey(name);
             if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==key))throw new LocalEntryNameTakenException();
             if(await NameUnavailable(db,transaction,name,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token))throw new LocalEntryNameTakenException();
-            int slot=Enumerable.Range(0,LocalEntryRules.MaximumCharacters).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
+            int slot=Enumerable.Range(0,LocalCharacterSlots.Capacity(current.Premium)).First(index=>current.Characters.All(c=>c.StorageSlot!=index));
             using var command=db.CreateCommand();command.Transaction=transaction;
             // Initial town policy deliberately skips the old tutorial. No old skills,
             // inventory, quest progress or later business implementation is copied.
