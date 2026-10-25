@@ -195,6 +195,12 @@ public sealed class LocalIndependentDropCatalog
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        =>Roll(run,actor,monster,null);
+
+    // The enclosing ground owner freezes generation parameters in its rule
+    // identity. Keep independent chance/list draws separate from creation.
+    internal ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,
+        LocalDungeonEquipmentGenerationParameters? generation)
     {
         if(!_entries.TryGetValue(monster.Code,out var entries))return [];
         var definition=run.Definition??throw new InvalidDataException("Independent-drop roll requires a dungeon definition");
@@ -209,6 +215,10 @@ public sealed class LocalIndependentDropCatalog
             &&entries.Any(entry=>entry.Flag==5&&entry.DungeonConditions.Contains(definition.Id)&&Eligible(entry));
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
         var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
+        var initial=generation is {DamagedEquipmentRatio:<100}
+            ?new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,generation.BindInitialDurability(Hash)):null;
+        ushort Durability(LocalItemTemplate template)=>initial is null?template.MaximumDurability
+            :generation!.RollInitialDurability(template.MaximumDurability,initial.Next);
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
         foreach(var entry in entries)
         {
@@ -235,13 +245,20 @@ public sealed class LocalIndependentDropCatalog
                 if(!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
                 if(direct.Kind==LocalItemKind.Stackable)
                     result.Add(new(0,direct){StackCount=count,PvfDungeonReward=direct.PvfGiftItem});
-                else for(uint item=0;item<count;item++)
-                    result.Add(new(0,direct,checked((uint)random.Next(999999998)+1),direct.MaximumDurability));
+                else
+                {
+                    // Direct records create once before copying count results.
+                    ushort durability=Durability(direct);
+                    for(uint item=0;item<count;item++)
+                        result.Add(new(0,direct,checked((uint)random.Next(999999998)+1),durability));
+                }
                 continue;
             }
             var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;
-            if(pool.IsEmpty&&entry.DirectItem!=0)pool=[new(entry.DirectItem,1)];
+            bool directRecord=pool.IsEmpty&&entry.DirectItem!=0;
+            if(directRecord)pool=[new(entry.DirectItem,1)];
             if(pool.IsEmpty)continue;
+            ushort? directDurability=null;
             ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.Weight);
             var stackIndices=new Dictionary<uint,int>();
             for(uint item=0;item<count;item++)
@@ -261,7 +278,15 @@ public sealed class LocalIndependentDropCatalog
                     else
                     {stackIndices.Add(selected,result.Count);result.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});}
                 }
-                else result.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
+                else
+                {
+                    // Inline lists create each selected success independently;
+                    // direct records retain the single creation result.
+                    ushort durability;
+                    if(directRecord){directDurability??=Durability(template);durability=directDurability.Value;}
+                    else durability=Durability(template);
+                    result.Add(new(0,template,checked((uint)random.Next(999999998)+1),durability));
+                }
             }
         }
         return result.ToImmutable();

@@ -41,6 +41,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         public ImmutableArray<uint> ItemTypes {get;init;}=[];
         public ulong ItemTypeWeight {get;init;}
         public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
+        public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
     }
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Paid card rewards must be prepared before listening");
     public LocalDungeonPaidCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
@@ -84,14 +85,16 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 foreach(var row in parsed)
                     candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,_items));
             }
-            var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen);
+            var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen,
+                LocalDungeonEquipmentGenerationParameters.Prepare(_resources));
             Volatile.Write(ref _snapshot,snapshot);return snapshot.Candidates;
         }
     }
 
     public static LocalDungeonPaidCardRewardCatalog Parse(string common,string clear,string commonHash,string clearHash,
-        IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions)
-        =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions)));
+        IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
+        =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions),equipmentGeneration));
 
     public LocalDungeonPaidCardPoolInfo PoolInfo(byte level,int rarity)
     {
@@ -151,6 +154,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         if(selected.Template is not {} template)return Unavailable("paid-card-unsupported-instance:"+selected.Id.ToString(CultureInfo.InvariantCulture));
         uint quality=checked((uint)random.Next(999999998)+1);
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        if(snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
+        {
+            var initial=new StableDraw(run,weightedKills,generation.BindInitialDurability(snapshot.Hash));
+            grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,initial.Next)}};
+        }
         LocalDungeonPaidCardItemReward item=new(template,grant.Attributes,grant.Raw119,[]);
         // The older normal clear caller clears goldCardItems[0]'s amount
         // before generating the paid item. Common gold belongs to the free
@@ -159,7 +167,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     }
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
-        IEnumerable<LocalDungeonDropCandidate> candidates,ImmutableArray<LocalDungeonDefinition> definitions)
+        IEnumerable<LocalDungeonDropCandidate> candidates,ImmutableArray<LocalDungeonDefinition> definitions,
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
     {
         if(common.Length>Budget||clear.Length>Budget||!HashValid(commonHash)||!HashValid(clearHash))
             throw new InvalidDataException("Paid card tables exceed bounds or lack original byte identities");
@@ -252,10 +261,12 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 room.X,room.Y,room.MapId,room.Gates,MapAliases=room.MapAliases.Order().ToArray(),room.Monsters
             }).ToArray()
         }));
-        return new(Convert.ToHexString(hash.GetHashAndReset()),costs.ToImmutable(),pools.ToImmutable(),
+        string identity=Convert.ToHexString(hash.GetHashAndReset());
+        if(equipmentGeneration is not null)identity=equipmentGeneration.BindInitialDurability(identity);
+        return new(identity,costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
             definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
-            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses};
+            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses,EquipmentGeneration=equipmentGeneration};
     }
 
     private static ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> ProbabilityProfiles(string clear)

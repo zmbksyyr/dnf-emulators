@@ -113,7 +113,8 @@ internal static partial class DungeonDropResourceTests
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
         yield return ("Object equipment generation preserves extra policy and unsupported weights",ObjectEquipmentGeneration);
         yield return ("Initial equipment durability reads PVF percentage and preserves reference truncation boundaries",InitialDurabilityParameters);
-        yield return ("Initial equipment durability varies main and object drops without changing extra generation",InitialDurabilitySampling);
+        yield return ("Initial equipment durability reaches independent drops through the production ground owner",IndependentInitialDurability);
+        yield return ("Initial equipment durability varies main object and extra drops without adding extra upgrade",InitialDurabilitySampling);
         yield return ("Ordinary generated upgrade reads PVF rarity weights and first-row gap factor with inclusive boundaries",GeneratedUpgradeParameters);
         yield return ("Ordinary generated quality preserves five opaque seeds level-gap endpoints and absent-rate fallback",GeneratedQualityParameters);
         yield return ("Generated upgrade qualification preserves forge-only restrictions and legacy zero-field receipts",GeneratedUpgradeEligibility);

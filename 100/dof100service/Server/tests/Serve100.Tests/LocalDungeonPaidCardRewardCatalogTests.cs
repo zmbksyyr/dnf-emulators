@@ -85,6 +85,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card fixed-10000 categories retain uncovered and excess probability without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
+        yield return("Paid card initial durability freezes the PVF creation result and leaves price and ownership intact",InitialDurability);
         yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
         yield return("Paid card dungeon basis selects native high-level price profile and equipment window",DungeonBasisLevel);
     }

@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v25;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v26;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -826,7 +826,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(Current.IndependentCards is {} cards)
             ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
         if(Current.IndependentDrops is {} independent)
-            ordinary=ordinary.AddRange(independent.Roll(run,actor,monster));
+            ordinary=ordinary.AddRange(independent.Roll(run,actor,monster,Current.EquipmentGeneration));
         if(Current.IndependentDrops?.HasSupportedEntries(monster.Code)!=true
             &&Current.FarmingBosses is {} bosses&&bosses.Covers(run,actor,monster))
             ordinary=ordinary.AddRange(bosses.Roll(run,actor,monster));
@@ -957,9 +957,17 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // caller. Extra/hell sources retain their own acquisition policy.
         if(channel==2&&source.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object)
             return [GeneratedEquipment(snapshot,selected,run,actor,monster,draw)];
-        return channel==2
-            ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
-            :[new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
+        if(channel!=2)return [new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
+        ushort durability=template.MaximumDurability;
+        // The older special-monster caller invokes create_item(type1), but
+        // does not invoke the main caller's quality/upgrade functions.
+        if(source.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
+            &&snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation&&durability>0)
+        {
+            var initial=new StableDraw(run.Seed,run.RunId,actor,monster,generation.BindInitialDurability(source.Hash));
+            durability=generation.RollInitialDurability(durability,initial.Next);
+        }
+        return [new(0,template,checked((uint)draw.Next(999_999_998)+1),durability)];
     }
     private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,int channel)

@@ -7,7 +7,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class LocalDungeonCardRewardCatalogTests
+internal static partial class LocalDungeonCardRewardCatalogTests
 {
     private const string Common="""
         [gold drop ref table]
@@ -63,6 +63,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
         yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
+        yield return("Free card initial durability freezes the PVF creation result without random reinforcement or red letters",InitialDurability);
         yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
     }
     private static LocalDungeonCardRewardCatalog Catalog(string common=Common,string clear=Clear)

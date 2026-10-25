@@ -31,6 +31,33 @@ internal static partial class DungeonDropResourceTests
             Check.Throws<InvalidDataException>(()=>Parse(value));
         return Task.CompletedTask;
     }
+    internal static LocalDungeonDropCatalog IndependentGenerationCatalog(LocalDungeonDefinition definition,LocalItemTemplate template,
+        LocalDungeonEquipmentGenerationParameters generation,byte count=1)
+    {
+        string independent=$"[independent drop]\n0 {definition.Start.Monsters[0].Code} 0 1000000 1000000 1000000 1000000 1000000 {count} {count} {count} {count} {count} 0 0 -1 1\n[list]\n{template.TemplateId} 1\n[/list]\n[/independent drop]";
+        var candidate=new LocalDungeonDropCandidate(template.TemplateId,definition.Start.Monsters[0].Level,
+            template.MinimumLevel,0,1,template.ResourceHash,template);
+        return LocalDungeonDropCatalog.Parse(Common,NativeGround.Replace("10000 10000 10000 10000 0","0 0 0 0 0"),[candidate],[definition],
+            independentDrops:LocalIndependentDropCatalog.Parse(independent,[template]),equipmentGeneration:generation);
+    }
+    private static Task IndependentInitialDurability()
+    {
+        var definition=Definition();var template=Candidate(120).Template!;
+        var catalog=IndependentGenerationCatalog(definition,template,
+            LocalDungeonEquipmentGenerationParameters.Parse("[damaged equipment ratio]\n0",DefinitionHash),3);
+        bool damaged=false;
+        for(uint seed=0;seed<16;seed++)
+        {
+            var run=Run(definition,seed);var rewards=catalog.Roll(run,402,definition.Start.Monsters[0]);
+            Check.Equal(3,rewards.Length);
+            foreach(var reward in rewards)
+            {Check.True(reward.Durability<=45);LocalDungeonDropRules.ValidateReward(reward);damaged|=reward.Durability<45;}
+            Check.Equal(JsonSerializer.Serialize(rewards),JsonSerializer.Serialize(catalog.Roll(run,402,definition.Start.Monsters[0])));
+        }
+        Check.True(damaged,"The production aggregator must pass frozen generation parameters to independent drops");
+        return Task.CompletedTask;
+    }
+
     private static Task InitialDurabilitySampling()
     {
         string source=Equipment.Replace("\r\n","\n").Replace("[rarity]\n0","[rarity]\n2");
@@ -42,7 +69,7 @@ internal static partial class DungeonDropResourceTests
         var main=LocalDungeonDropCatalog.Parse(Common,ground,[candidate],[definition],equipmentGeneration:generation);
         var objects=ObjectGenerationCatalog(definition,[candidate],generation,extra:true);
         var untouched=ObjectGenerationCatalog(definition,[candidate],LocalDungeonEquipmentGenerationParameters.Parse("",DefinitionHash));
-        var mainDurability=new HashSet<ushort>();var objectDurability=new HashSet<ushort>();
+        var mainDurability=new HashSet<ushort>();var objectDurability=new HashSet<ushort>();var extraDurability=new HashSet<ushort>();
         for(uint seed=0;seed<128;seed++)
         {
             var run=Run(definition,seed) with {RewardLevel=5};
@@ -53,11 +80,14 @@ internal static partial class DungeonDropResourceTests
             mainDurability.Add(ordinary.Durability);objectDurability.Add(obj.Durability);
             Check.Equal(JsonSerializer.Serialize(ordinary),JsonSerializer.Serialize(main.Roll(run,402,room.Monsters[0]).Single()));
             Check.Equal(JsonSerializer.Serialize(obj),JsonSerializer.Serialize(objects.RollObject(run,room,13099).Single()));
-            Check.Equal((ushort)45,objects.Roll(run,402,room.Monsters[0]).Single().Durability); // Separate extra caller remains unchanged.
+            var extra=objects.Roll(run,402,room.Monsters[0]).Single();
+            Check.True(extra.Durability is >=23 and <=45);Check.Equal((byte)0,extra.Reinforcement);
+            LocalDungeonDropRules.ValidateReward(extra);extraDurability.Add(extra.Durability);
+            Check.Equal(JsonSerializer.Serialize(extra),JsonSerializer.Serialize(objects.Roll(run,402,room.Monsters[0]).Single()));
             Check.Equal((ushort)45,untouched.RollObject(run,room,13099).Single().Durability);
         }
-        Check.True(mainDurability.Count>2&&objectDurability.Count>2);
-        Check.True(mainDurability.Any(d=>d<45)&&objectDurability.Any(d=>d<45));
+        Check.True(mainDurability.Count>2&&objectDurability.Count>2&&extraDurability.Count>2);
+        Check.True(mainDurability.Any(d=>d<45)&&objectDurability.Any(d=>d<45)&&extraDurability.Any(d=>d<45));
         return Task.CompletedTask;
     }
 }

@@ -37,6 +37,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
         public decimal SoloPartyRate {get;init;}=1;
         public RankParameters? Rank {get;init;}
+        public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         public string GuideHash {get;init;}="";
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
         public ImmutableArray<uint> Rarity {get;init;}=[];
@@ -104,9 +105,11 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
             bool native=_items is not null;
             var equipment=_items is null?ImmutableArray<LocalDungeonDropCandidate>.Empty:PrepareEquipment(_resources,_items);
-            var rank=RankParameters.Parse(_resources.ReadText(RankPath,Budget),_resources.ReadText(ParameterPath,Budget),
-                _resources.Probe(RankPath).Sha256,_resources.Probe(ParameterPath).Sha256);
-            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank);
+            string parameters=_resources.ReadText(ParameterPath,Budget),parameterHash=_resources.Probe(ParameterPath).Sha256;
+            var rank=RankParameters.Parse(_resources.ReadText(RankPath,Budget),parameters,
+                _resources.Probe(RankPath).Sha256,parameterHash);
+            var generation=native?LocalDungeonEquipmentGenerationParameters.Parse(parameters,parameterHash):null;
+            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank,generation);
             Volatile.Write(ref _snapshot,snapshot);
             return snapshot.Levels.Count;
         }
@@ -117,11 +120,13 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         =>new(Create(common,clear,commonHash,clearHash,[],false));
 
     internal static LocalDungeonCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash,
-        ImmutableArray<LocalDungeonDropCandidate> equipment=default,RankParameters? rank=null)
-        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true,rank));
+        ImmutableArray<LocalDungeonDropCandidate> equipment=default,RankParameters? rank=null,
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
+        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true,rank,equipmentGeneration));
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
-        ImmutableArray<LocalDungeonDropCandidate> equipment,bool native,RankParameters? rank=null)
+        ImmutableArray<LocalDungeonDropCandidate> equipment,bool native,RankParameters? rank=null,
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
     {
         if(common.Length>Budget || clear.Length>Budget || !ValidHash(commonHash) || !ValidHash(clearHash))
             throw new InvalidDataException("Card reward resources exceed preparation bounds or lack byte identities");
@@ -196,11 +201,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(var row in equipment.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
             identity.Append("acquisition|").Append(row.Id).Append('|').Append(row.Template?.InitialSealed==true).Append('|').Append(row.RequiresMagicSeal).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
+        if(equipmentGeneration is not null)hash=equipmentGeneration.BindInitialDurability(hash);
         return new(levels.ToImmutable(),multipliers[0],hash){DropKindProbabilities=kind,
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,SoloPartyRate=soloPartyRate,Rank=rank,
-            Equipment=equipment};
+            Equipment=equipment,EquipmentGeneration=equipmentGeneration};
     }
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>Plan(run,weightedKills,0);
@@ -410,6 +416,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(chosen?.Template is not {} template)return default;
         uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        if(snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
+            grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,
+                bound=>Sample(run,weightedKills,generation.BindInitialDurability(hash),6)%bound)}};
         return [new(template,grant.Attributes,grant.Raw119,[])];
     }
     private static int SelectItemType(ImmutableArray<uint> weights,ulong sample)

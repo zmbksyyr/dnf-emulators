@@ -104,6 +104,11 @@ public sealed class LocalDungeonEquipmentGenerationParameters
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),rarities.ToImmutable(),rates.ToImmutable(),damagedRatio);
     }
 
+    // New creation callers bind this rule separately from their probability,
+    // category and quality streams. No shared mutable/global RNG is introduced.
+    internal string BindInitialDurability(string sourceHash)
+        =>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceHash+"\ninitial-durability-callers-reference/v1\n"+InitialDurabilityHash)));
+
     public ushort RollInitialDurability(ushort maximum,Func<ulong,ulong> draw)
     {
         // The pinned create_item(type1) reference reads an integer percentage,

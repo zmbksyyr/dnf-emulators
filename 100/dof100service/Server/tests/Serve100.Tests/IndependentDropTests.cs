@@ -7,7 +7,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class IndependentDropTests
+internal static partial class IndependentDropTests
 {
     private static readonly LocalItemTemplate Inline=new(100140512,LocalItemKind.Equipment,9,64,14,1,28,100,ushort.MaxValue,new('A',64)){WornSlotIsNative=true};
     private static readonly LocalItemTemplate Replacement=Inline with {TemplateId=100140511,ResourceHash=new('B',64)};
@@ -36,6 +36,7 @@ internal static class IndependentDropTests
     {
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
+        yield return("Independent initial durability copies direct creations and rolls each list result without changing chance draws",InitialDurability);
         yield return("Independent drops retain zero-count direct rows without producing items",DisabledRowsAreIgnored);
         yield return("Independent direct drops sample solo attempts and cap without difficulty quantity substitution",DirectSoloSampling);
         yield return("Independent direct drops separate monster APC and existing seal ownership",DirectOwnership);
