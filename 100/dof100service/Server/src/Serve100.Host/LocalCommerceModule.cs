@@ -70,7 +70,7 @@ public static class LocalCommerceModule
     }
     public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes()
     {
-        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,305,306,393,510})
+        foreach(ushort opcode in new ushort[]{18,21,22,23,26,64,95,96,134,160,305,306,307,308,393,510})
             yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,opcode),new Handler(opcode));
     }
     private sealed class Handler(ushort opcode) : IFrameHandler
@@ -81,13 +81,15 @@ public static class LocalCommerceModule
             try{command=Parse(packet);}catch(ProtocolException ex)
             {
                 await context.RecordResultAsync("LocalCommerceRejected",System.Text.Json.JsonSerializer.Serialize(new{Opcode=opcode,Reason=ex.Message,ClientUI="NOT_OBSERVED"}));
-                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:(ushort)4));
+                await Ack(opcode==18?LocalInventoryDiscardPackets.Rejected():opcode==64?LocalCommercePackets.CashRejected(packet.Body.Length>=11?BinaryPrimitives.ReadUInt32LittleEndian(packet.Body.AsSpan(7)):0):LocalCommercePackets.Rejected(opcode is 23 or 393 || opcode==160 && packet.Body.Length==91?(ushort)0:opcode is 307 or 308?(ushort)10:(ushort)4));
                 return new("LocalCommerceRejected",ex.Message);
             }
             var result=await context.Session.SubmitAsync(command,token);var outcome=result.Outcome as LocalCommerceOutcome??throw new ProtocolException("Commerce owner omitted its result");
             await context.RecordResultAsync("LocalCommerce"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {Opcode=opcode,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalCommerceStatus.LeaseLost)throw new ProtocolException("Commerce account owner is retired");
+            if(opcode is 307 or 308 && outcome.Result==LocalCommerceStatus.PersistenceFailure)
+            {await Ack(LocalCommercePackets.Rejected(10));return new("LocalCommercePersistenceFailure",outcome.Reason);}
             if(opcode is 305 or 306 && outcome.Result is LocalCommerceStatus.Rejected or LocalCommerceStatus.PersistenceFailure)
             {
                 await Ack(LocalCommercePackets.Rejected(outcome.Error));
@@ -178,6 +180,10 @@ public static class LocalCommerceModule
                             character:outcome.Account.Selected,characterLimits:context.CharacterCashPurchaseLimits,policies:context.CashPurchasePolicies,
                             characterPolicies:context.CharacterCashPurchasePolicies));
                     break;
+                case LocalAccountCargoGoldCommand transfer:
+                    await Ack(LocalAccountCargoPackets.GoldTransferred(transfer.Amount));
+                    // Native ACK mutates carried gold by delta; absolute projections must follow it.
+                    await Bag();await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
                 case LocalAccountCargoUpgradeCommand:
                     await Ack(LocalAccountCargoPackets.Accepted());await Bag();
                     await Notice(13,LocalAssetsModule.CargoPacket(assets,12));break;
@@ -253,6 +259,8 @@ public static class LocalCommerceModule
         {
             switch(opcode)
             {
+                case 307:case 308:
+                    return new LocalAccountCargoGoldCommand(packet.Sequence,opcode==307,LocalAccountCargoPackets.ReadGold(packet.Body));
                 case 305:case 306:
                     LocalAccountCargoPackets.Read(packet.Body);return new LocalAccountCargoUpgradeCommand(packet.Sequence,opcode==305);
                 case 18:

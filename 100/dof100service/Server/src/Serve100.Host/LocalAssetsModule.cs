@@ -113,7 +113,7 @@ public static class LocalAssetsModule
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
-        list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray());
+        list==2?assets.PersonalCargoCapacity:assets.AccountCargoCapacity,LocalItemRules.All(assets).Where(row=>row.Location==list).Select(ItemView).ToArray(),list==12?checked((uint)assets.AccountCargoGold):0);
     public static byte[] WornPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryWornSet(assets.Worn.Select(ItemView).ToArray());
     public static byte[] CommonInventoryPacket(LocalAssetsSnapshot assets)=>LocalCommonInventoryPackets.Full45(
         LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());

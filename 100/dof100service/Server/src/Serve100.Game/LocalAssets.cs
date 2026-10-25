@@ -20,6 +20,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
 {
     public ImmutableArray<LocalItemAsset> Items { get; init; } = [];
     public long Gold { get; init; }
+    public long AccountCargoGold { get; init; }
     public long Coin { get; init; }
     public long Cera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
@@ -172,6 +173,9 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalCashFreePurchaseProof proof,
         ILocalCommerceCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated free cash purchases");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAccountCargoGoldAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,LocalAccountCargoGoldCommand command,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("Account cargo gold requires its exact shared wallet transfer proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAccountCargoUpgradeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,bool open,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("This store does not support account cargo opening and resource-paid upgrades");
@@ -233,6 +237,7 @@ public static partial class LocalAssetsRules
             if(!instances.Add(row.InstanceId)||!positions.Add((row.Location,row.Slot)))throw new InvalidDataException("Asset identity or position is duplicated");
         }
         if(assets.UniqueAvatarGauge is <0 or >1000 || assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
+            || assets.AccountCargoGold is <0 or >int.MaxValue || assets.AccountCargoGold!=account.AccountCargoGold
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
             || assets.TreasureGauge>int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");

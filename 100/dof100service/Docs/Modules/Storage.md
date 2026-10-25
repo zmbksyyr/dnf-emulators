@@ -106,3 +106,7 @@ schema27 在账号增加 `unique_avatar_gauge`，默认0、范围0～1000；已�
 瞬间移动药剂通过专用计划接入既有资产事务；通用写入仍不能任意修改坐标。源扣除、坐标、旅馆返回点和gameplay JSON内的冷却一次保存，事务内重验完整计划并重读实际结果，不另开位置事务。
 
 schema30只将local_weapon_assets的穿戴位置约束由list3/slot12扩为slot12或24。重建时保持原rowid、全列数据、UID、核心、detail、索引、视图和触发器，外部直接引用武器表的外键拒绝迁移，失败或取消沿完整DDL事务回滚。旧local_equipped_weapons视图及三个兼容触发器仍只映射slot12，不能让副武器占据主武器镜像。启动读取武器保存的真实slot，角色Weapon只取12，Worn同时保留12与24；业务资格见[副武器](Equipment.md#流浪武士副武器槽24)。不离线改写玩家职业、技能或装备模板，不迁移已有武器到副武器槽。
+
+## 账号金库金币 schema31
+
+LocalEntry v31仅向local_entry_accounts追加cargo_gold整数列（0..2147483647，旧账号默认0），不改写角色金币、既有物品、容量或UID。DDL及版本推进同一事务，失败回滚；升级、重启不补发历史存款。正常存取复用原资产prepared事务，同时保存角色gold与账号cargo_gold，按旧余额及账号版本CAS。专用proof重新计算完整转账，普通玩法及entry写入不能修改该余额。协议和业务边界见[账号金库金币](Assets.md#账号金库金币)。

@@ -106,6 +106,7 @@ internal static class Program
                 .Concat(Group(nameof(CashCargoTests),CashCargoTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(CashCargoTests),CashCargoTests.FullCases()):[])
                 .Concat(Group(nameof(CashAccountCargoTests),CashAccountCargoTests.Cases()))
+                .Concat(Group(nameof(AccountCargoGoldTests),AccountCargoGoldTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(CashAccountCargoTests),CashAccountCargoTests.FullCases()):[])
                 .Concat(Group(nameof(PersonalCargoMigrationTests),PersonalCargoMigrationTests.Cases()))
                 .Concat(Group(nameof(CashAvatarCapacityTests),CashAvatarCapacityTests.Cases()))
