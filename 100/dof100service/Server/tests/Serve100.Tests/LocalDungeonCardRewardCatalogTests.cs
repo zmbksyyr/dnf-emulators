@@ -55,7 +55,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
         yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
-        yield return("Free card unsupported equipment retains its PVF weight without reroll",UnsupportedEquipment);
+        yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
         yield return("Free card PVF grade window includes both endpoints without a wear-level gate or missing-window fallback",EquipmentWindow);
     }
@@ -207,11 +207,10 @@ internal static class LocalDungeonCardRewardCatalogTests
     private static Task ItemTypeSelection()
     {
         var run=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
-        var blank=new LocalItemTemplate(222,LocalItemKind.Stackable,9,64,ushort.MaxValue,100,0,1,ushort.MaxValue,CommonHash);
         string WithWeights(string weights)=>EquipmentClear.Replace("0 10000 0 0",weights,StringComparison.Ordinal)
             +"\n[gold card blank item]\n10000 222 3\n[/gold card blank item]";
         LocalDungeonCardRewardCatalog With(string weights)=>LocalDungeonCardRewardCatalog.ParseNative(Common,WithWeights(weights),
-            CommonHash,ClearHash,[EquipmentRow()],new Dictionary<uint,LocalItemTemplate>{{222,blank}});
+            CommonHash,ClearHash,[EquipmentRow()]);
         foreach(var (weights,ordinary) in new[]{("10000 0 0 0",false),("0 10000 0 0",true),
             ("0 0 10000 0",false),("0 0 0 10000",false),("0 0 0 0",false)})
         {
@@ -271,19 +270,18 @@ internal static class LocalDungeonCardRewardCatalogTests
             Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
         }
         Check.True(grants>0&&empty>0);
-        var blank=new LocalItemTemplate(222,LocalItemKind.Stackable,9,64,ushort.MaxValue,100,0,1,ushort.MaxValue,CommonHash);
         string clear=EquipmentClear+"\n[gold card blank item]\n10000 222 3\n[/gold card blank item]";
-        var blanks=new Dictionary<uint,LocalItemTemplate>{{222,blank}};
-        var unsupportedOnly=LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[unknown],blanks);
+        // The event-only row is deliberately not supplied as a prepared item.
+        var unsupportedOnly=LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[unknown]);
         var cleared=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
         Check.True(unsupportedOnly.Plan(cleared,12).Items.IsDefaultOrEmpty,
             "Unsupported equipment must not reroll into a configured blank-card material");
         var miss=LocalDungeonCardRewardCatalog.ParseNative(Common,clear.Replace("`default` 1 200 10000 0","`default` 1 200 0 0",StringComparison.Ordinal),
-            CommonHash,ClearHash,[unknown],blanks);
-        var blankPlan=miss.Plan(cleared,12);Check.Equal(222U,blankPlan.Items.Single().Template.TemplateId);
-        Check.Equal(3U,blankPlan.Items.Single().Count);LocalDungeonSettlementRules.ValidateFreePlan(blankPlan);
-        var changedBlank=LocalDungeonCardRewardCatalog.ParseNative(Common,clear,CommonHash,ClearHash,[unknown],
-            new Dictionary<uint,LocalItemTemplate>{{222,blank with {ResourceHash=new string('D',64)}}});
+            CommonHash,ClearHash,[unknown]);
+        var blankPlan=miss.Plan(cleared,12);Check.True(blankPlan.Items.IsDefaultOrEmpty);
+        Check.True(blankPlan.Gold>0);LocalDungeonSettlementRules.ValidateFreePlan(blankPlan);
+        var changedBlank=LocalDungeonCardRewardCatalog.ParseNative(Common,
+            clear.Replace("10000 222 3","9999 222 3",StringComparison.Ordinal),CommonHash,ClearHash,[unknown]);
         Check.True(unsupportedOnly.Hash!=changedBlank.Hash);
         return Task.CompletedTask;
     }

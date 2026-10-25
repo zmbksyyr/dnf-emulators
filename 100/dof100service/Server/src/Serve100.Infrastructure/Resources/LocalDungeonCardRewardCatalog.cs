@@ -15,9 +15,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
 {
     public const string Policy="LocalInheritedGold/v1";
     public const string NativePolicy="PVFFreeCard/v2";
-    // Keep the legacy identity for PVF files whose gold-card blank section is
-    // empty; non-empty rows are appended below and therefore invalidate the
-    // prepared snapshot without changing existing reward seeds.
+    // Legacy gold-only snapshots retain their identity. Native card plans
+    // append their current routing policy below; old receipts are not rerolled.
     private const string Rules="normal-only;base*0.175*weighted-kills/2*normal-rate;truncate-before-variance;truncate-after-variance;no-blank-bonus;sha256-run-seed-level-weight-rule;reject-zero-overflow";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
     private const int Budget=1024*1024;
@@ -25,7 +24,6 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private readonly object _gate=new();
     private Snapshot? _snapshot;
     private sealed record GoldRow(uint Amount,int Variance);
-    private sealed record BlankItem(uint Weight,uint Item,uint Quantity,LocalItemTemplate? Template);
     private sealed record ProbabilityRow(byte Minimum,byte Maximum,uint Probability);
     private sealed record Window(byte Down,byte Up);
     private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
@@ -42,7 +40,6 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public ImmutableDictionary<byte,Window> Windows {get;init;}=ImmutableDictionary<byte,Window>.Empty;
         public ImmutableDictionary<byte,uint> MapRates {get;init;}=ImmutableDictionary<byte,uint>.Empty;
         public ImmutableArray<LocalDungeonDropCandidate> Equipment {get;init;}=[];
-        public ImmutableArray<BlankItem> GoldCardBlankItems {get;init;}=[];
     }
     public LocalDungeonCardRewardCatalog(PvfResourceProvider resources)=>_resources=resources;
     public LocalDungeonCardRewardCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
@@ -67,8 +64,6 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             bool native=_items is not null;
             var equipment=_items is null?ImmutableArray<LocalDungeonDropCandidate>.Empty:PrepareEquipment(_resources,_items);
             var snapshot=Create(common,clear,commonHash,clearHash,equipment,native);
-            if(_items is not null)
-                snapshot=WithBlankItems(snapshot,PrepareBlankItems(_resources,_items,snapshot.GoldCardBlankItems));
             Volatile.Write(ref _snapshot,snapshot);
             return snapshot.Levels.Count;
         }
@@ -79,13 +74,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         =>new(Create(common,clear,commonHash,clearHash,[],false));
 
     internal static LocalDungeonCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash,
-        ImmutableArray<LocalDungeonDropCandidate> equipment=default,IReadOnlyDictionary<uint,LocalItemTemplate>? blankTemplates=null)
-    {
-        var snapshot=Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true);
-        if(blankTemplates is not null)snapshot=WithBlankItems(snapshot,snapshot.GoldCardBlankItems
-            .Select(row=>row with {Template=blankTemplates.GetValueOrDefault(row.Item)}).ToImmutableArray());
-        return new(snapshot);
-    }
+        ImmutableArray<LocalDungeonDropCandidate> equipment=default)
+        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true));
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
         ImmutableArray<LocalDungeonDropCandidate> equipment,bool native)
@@ -127,6 +117,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         if(native)identity.Append("free-item-type-fixed10000/v2;one-based;type2-conventional;other-types-empty-no-reroll;uncovered-type1;exclusive-upper-local;draw-domain5\n");
+        if(native)identity.Append("normal-free-no-event-goldcard-blank/v1;source-rows-frozen-only\n");
         var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
         if(native)identity.Append("free-difficulty-item-bonus/v1;add-after-exploration;clamp10000;pvf-five-slots\n");
         foreach(decimal bonus in itemBonuses)
@@ -161,7 +152,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,
-            Equipment=equipment,GoldCardBlankItems=blankItems.Select(row=>new BlankItem(row.Weight,row.Item,row.Quantity,null)).ToImmutableArray()};
+            Equipment=equipment};
     }
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
@@ -183,8 +174,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             int variance=Variance(run,weightedKills,hash,row.Variance);
             decimal gold=decimal.Truncate(basis*(100+variance)/100m);
             if(gold<=0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
-            var items=SelectEquipment(snapshot,run,weightedKills,hash,out bool selectedEquipment);
-            if(!selectedEquipment&&items.IsDefaultOrEmpty)items=SelectBlankItem(snapshot,run,weightedKills,hash);
+            // gold-card blank items belong to an event-gated paid-card
+            // branch in the reference caller, not normal free-card misses.
+            var items=SelectEquipment(snapshot,run,weightedKills,hash);
             return new(items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items);
         }
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
@@ -284,17 +276,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         }
         return candidates.Where(row=>row.CreationWeight>0).ToImmutableArray();
     }
-    private static ImmutableArray<BlankItem> PrepareBlankItems(PvfResourceProvider resources,LocalPvfItemTemplates items,
-        ImmutableArray<BlankItem> rows)
-    {
-        if(rows.IsDefaultOrEmpty)return rows;
-        items.Prepare(rows.Select(row=>row.Item));
-        return rows.Select(row=>row with {Template=items.Get(row.Item)}).ToImmutableArray();
-    }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectEquipment(Snapshot snapshot,LocalDungeonState run,
-        uint weightedKills,string hash,out bool selectedEquipment)
+        uint weightedKills,string hash)
     {
-        selectedEquipment=false;
         if(snapshot.Probabilities.IsEmpty||snapshot.Windows.IsEmpty)return default;
         var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         if(probability is null)return default;
@@ -316,7 +300,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         // keep type1; neither they nor unsupported types become an equipment
         // or blank-material reroll. This reconstruction is not N9 proof.
         if(SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5))!=2)
-        {selectedEquipment=true;return default;}
+            return default;
         if(snapshot.Equipment.IsEmpty)return default;
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
@@ -333,7 +317,6 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(var row in pool){if(pick<row.CreationWeight){chosen=row;break;}pick-=row.CreationWeight;}
         // Unsupported instances keep their original domain. A selected but
         // unavailable item is not another opportunity to draw a blank item.
-        selectedEquipment=chosen is not null;
         if(chosen?.Template is not {} template)return default;
         uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
@@ -350,26 +333,6 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             pick-=weights[index];
         }
         return 1;
-    }
-    private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectBlankItem(Snapshot snapshot,LocalDungeonState run,
-        uint weightedKills,string hash)
-    {
-        // Preserve the native weighted domain: an unsupported template keeps
-        // its source weight and produces an empty item result rather than
-        // silently rerolling against the supported subset.
-        var pool=snapshot.GoldCardBlankItems.Where(row=>row.Weight>0&&row.Quantity>0).ToArray();
-        if(pool.Length==0)return default;
-        ulong total=0;foreach(var row in pool)total=checked(total+row.Weight);
-        if(total==0)return default;
-        ulong pick=Sample(run,weightedKills,hash,4)%total;
-        foreach(var row in pool)
-        {
-            if(pick>=row.Weight){pick-=row.Weight;continue;}
-            if(row.Template is not {Kind:LocalItemKind.Stackable} template)return default;
-            if(row.Quantity>template.StackLimit)return default;
-            return [new(template,new(0,0),ImmutableArray.CreateRange(new byte[119]),[]){StackCount=row.Quantity}];
-        }
-        return default;
     }
     private static ulong Sample(LocalDungeonState run,uint weightedKills,string hash,uint attempt)
     {
@@ -400,13 +363,4 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private static bool ValidHash(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);
     private static string GuideHash(string hash)
         =>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("LocalGuideGold/v1\nresource-enabled-difficulty;"+Rules+"\n"+hash)));
-    private static Snapshot WithBlankItems(Snapshot snapshot,ImmutableArray<BlankItem> rows)
-    {
-        if(rows.IsEmpty)return snapshot;
-        var identity=new StringBuilder(snapshot.Hash).Append("\nprepared-blank-items/v1\n");
-        foreach(var row in rows)
-            identity.Append(row.Item).Append('|').Append(row.Template?.ResourceHash??"unsupported").Append('\n');
-        string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
-        return snapshot with {Hash=hash,GuideHash=GuideHash(hash),GoldCardBlankItems=rows};
-    }
 }

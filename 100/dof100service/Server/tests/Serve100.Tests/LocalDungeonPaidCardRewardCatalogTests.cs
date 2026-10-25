@@ -79,7 +79,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Ghent premium source exact chance boundary booster weights prepared variants and legacy fallback",GhentPremiumPlan);
         yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
-        yield return("Paid card deterministic weighted plan creates one complete ordinary item without blank bonus",StablePlan);
+        yield return("Paid card deterministic weighted plan creates one ordinary item without extra gold or event blank bonus",StablePlan);
         yield return("Paid card five PVF difficulty bonuses add after creation scaling without changing profiles or charging misses",DifficultyBonus);
         yield return("Paid card fixed-10000 categories retain uncovered and excess probability without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
@@ -158,7 +158,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         var definition=Definition();var known=Candidate();var catalog=Catalog(definition,[known]);var run=Run(definition);
         Check.Equal(1,catalog.PoolCount);Check.Equal(0,catalog.UnsupportedCount);Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
         var plan=catalog.Plan(run,12);Check.Equal("LocalNormalPaid/v1",plan.Policy);Check.Equal(catalog.Hash,plan.ResourceHash);
-        Check.True(plan.UnavailableReason is null);Check.Equal(2620U,plan.Cost);Check.Equal(100U,plan.Gold);Check.Equal(1,plan.Items.Length);
+        Check.True(plan.UnavailableReason is null);Check.Equal(2620U,plan.Cost);Check.Equal(0U,plan.Gold);Check.Equal(1,plan.Items.Length);
         var item=plan.Items.Single();Check.Equal(10U,item.Template.TemplateId);Check.Equal((ushort)45,item.Attributes.Durability);
         Check.Equal(119,item.Raw119.Length);Check.True(item.Raw119.All(value=>value==0));Check.True(item.Detail.IsEmpty&&!item.Detail.IsDefault);
         Check.True(item.Attributes.QualitySeed is >0 and <999999999);
@@ -298,7 +298,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
                 else Check.True(plan.UnavailableReason!="paid-card-unsupported-item-type:4");
                 if(plan.UnavailableReason is not null){Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty);continue;}
                 granted=true;Check.Equal(catalog.Price(level),plan.Cost);Check.Equal(1,plan.Items.Length);
-                Check.True(level==22?plan.Gold is >=164 and <=213:plan.Gold is >=1577 and <=1888);
+                Check.Equal(0U,plan.Gold);
                 var item=plan.Items.Single();Check.Equal(119,item.Raw119.Length);Check.True(item.Detail.IsEmpty);Check.True(LocalItemRules.ValidTemplate(item.Template));
             }
             Check.True(granted,"Actual high-level ordinary pool must produce a supported frozen reward");

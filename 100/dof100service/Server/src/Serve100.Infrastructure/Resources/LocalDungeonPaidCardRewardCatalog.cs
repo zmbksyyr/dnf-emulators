@@ -20,7 +20,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public const string Policy="LocalNormalPaid/v1";
     private const string Rules="normal-prepared-runs;default-profile;level1..100;pvf-grade-window-inclusive;no-wear-level-filter;"
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
-        +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;inherited-common-gold-percent-truncate;"
+        +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;paid-gold-zero-reference/v2;"
         +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
         +"difficulty-item-bonus/v1;add-after-creation;clamp10000;pvf-five-slots;"
         +"sha256-run-seed-level-weight-rule";
@@ -32,7 +32,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     private Snapshot? _snapshot;
     private sealed record GoldRow(uint Amount,int Variance);
     private sealed record Window(int Down,int Up);
-    private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,ImmutableDictionary<byte,uint> Costs,
+    private sealed record Snapshot(string Hash,ImmutableDictionary<byte,uint> Costs,
         ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> Pools,ImmutableArray<uint> Rarity,
         uint CreateRateParts,ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles,
         ImmutableDictionary<string,string> SpecialRules,ImmutableDictionary<(uint,byte),LocalDungeonDefinition> Definitions,
@@ -146,13 +146,12 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         if(selected is null)throw new InvalidDataException("Paid card weights are inconsistent");
         if(selected.Template is not {} template)return Unavailable("paid-card-unsupported-instance:"+selected.Id.ToString(CultureInfo.InvariantCulture));
         uint quality=checked((uint)random.Next(999999998)+1);
-        var goldRow=snapshot.Gold[run.RewardLevel];
-        int variance=checked((int)random.Next(checked((ulong)(goldRow.Variance*2+1))))-goldRow.Variance;
-        ulong gold=checked((ulong)goldRow.Amount*(uint)(100+variance))/100;
-        if(gold is 0 or >uint.MaxValue)throw new InvalidDataException("Paid card inherited gold is zero or exceeds the wallet width");
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
         LocalDungeonPaidCardItemReward item=new(template,grant.Attributes,grant.Raw119,[]);
-        return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],(uint)gold,[item]);
+        // The older normal clear caller clears goldCardItems[0]'s amount
+        // before generating the paid item. Common gold belongs to the free
+        // reward, not a rebate on this card. Existing receipts are unchanged.
+        return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,[item]);
     }
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
@@ -244,7 +243,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 room.X,room.Y,room.MapId,room.Gates,MapAliases=room.MapAliases.Order().ToArray(),room.Monsters
             }).ToArray()
         }));
-        return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),costs.ToImmutable(),pools.ToImmutable(),
+        return new(Convert.ToHexString(hash.GetHashAndReset()),costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
             definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
             {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses};

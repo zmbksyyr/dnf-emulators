@@ -74,12 +74,12 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon zero-price empty paid card independent receipt both claim orders and cold exact replay",EmptyPaid);
         yield return("Dungeon empty paid card result layout gates SQL rollback retired owner and unknown COMMIT",EmptyPaidFailures);
         yield return("Dungeon free gold real TCP empty paid card heartbeat barrier free claim replay and confirmed exit",FreeGoldTcp);
-        yield return("Dungeon paid card freezes complete reward and commits cost gold equipment UID once in both claim orders",PaidRewardAtomic);
+        yield return("Dungeon paid card freezes zero-gold and legacy rewards and commits cost equipment UID once in both claim orders",PaidRewardAtomic);
         yield return("Dungeon paid card rejects unaffordable gross cost closed capacity weight and wallet limits without consuming entitlement",PaidRewardLimits);
         yield return("Dungeon paid card SQL rollback owner CAS and unknown COMMIT preserve one frozen claim",PaidRewardFailures);
         yield return("Dungeon paid card rejects tampered plans receipts and legacy entitlement promotion",PaidRewardReceipts);
         yield return("Dungeon paid card unavailable frozen result charges nothing and does not reroll",PaidRewardUnavailable);
-        yield return("Dungeon paid card real TCP cost reveal committed bag and exact replay preserve both rows",PaidRewardTcp);
+        yield return("Dungeon paid card real TCP zero-gold and legacy replies preserve cost bag and exact replay",PaidRewardTcp);
         yield return("Dungeon PVF completion reward persists in the result receipt when no free card is planned",CompletionGrantPersists);
     }
     private static Task Wire()
@@ -1486,13 +1486,14 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static async Task PaidRewardAtomic()
     {
+        foreach(uint paidGold in new uint[]{0,7})
         foreach(bool sealedItem in new[]{false,true})
         foreach(bool freeFirst in new[]{false,true})
         {
-            var paid=new PaidRewards(PaidPlan(sealedItem:sealedItem));var free=new CardRewards();var f=await PaidRewardFixture("paid-atomic-"+freeFirst+"-"+sealedItem,paid,free);
+            var paid=new PaidRewards(PaidPlan(gold:paidGold,sealedItem:sealedItem));var free=new CardRewards();var f=await PaidRewardFixture("paid-atomic-"+freeFirst+"-"+sealedItem+"-"+paidGold,paid,free);
             string frozen=f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result;
             var result=JsonSerializer.Deserialize<LocalDungeonSettlementReceiptResult>(frozen)!;
-            Check.Equal(JsonSerializer.Serialize(PaidPlan(sealedItem:sealedItem)),JsonSerializer.Serialize(result.PaidCardReward));
+            Check.Equal(JsonSerializer.Serialize(PaidPlan(gold:paidGold,sealedItem:sealedItem)),JsonSerializer.Serialize(result.PaidCardReward));
             Check.Equal(1,paid.Calls.Count);Check.Equal((f.Run.RunId,5U),paid.Calls.Single());
             Check.Equal(100L,f.Assets.Gold);Check.True(LocalItemRules.All(f.Assets).IsEmpty);
             Check.True(f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Grants.IsEmpty);
@@ -1511,7 +1512,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.True(!assets.Receipts.ContainsKey(LocalDungeonSettlementRules.PaidCardKey(run)));
             var accepted=(LocalDungeonSettlementOutcome)f.Apply(pending).Outcome!;
             Check.Equal(LocalDungeonSettlementStatus.PaidCard,accepted.Result);
-            Check.Equal(assets.Gold-20+7,f.Assets.Gold);Check.Equal(assets.Coin,f.Assets.Coin);Check.Equal(assets.Cera,f.Assets.Cera);
+            Check.Equal(assets.Gold-20+paidGold,f.Assets.Gold);Check.Equal(assets.Coin,f.Assets.Coin);Check.Equal(assets.Cera,f.Assets.Cera);
             Check.Equal(before.Selected!.Revision+1,f.Account.Selected!.Revision);Check.Equal(run,f.Run);
             Check.Equal(character,JsonSerializer.Serialize(f.Account.Selected with {Revision=0}));
             Check.True(f.Settlement!.PaidCardRevealed);Check.Equal(freeFirst,f.Settlement.EmptyCardRevealed);
@@ -1521,7 +1522,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal((byte)0,item.Location);Check.Equal((ushort)9,item.Slot);
             var claim=f.Assets.Receipts[LocalDungeonSettlementRules.PaidCardKey(run)];
             Check.Equal(f.Assets.Revision,claim.Revision);Check.Equal(new LocalAssetGrantResult(item.InstanceId,811,0,9,1),claim.Grants.Single());
-            Check.Equal(new LocalDungeonPaidCardReceiptResult(20,7,1),JsonSerializer.Deserialize<LocalDungeonPaidCardReceiptResult>(claim.Result)!);
+            Check.Equal(new LocalDungeonPaidCardReceiptResult(20,paidGold,1),JsonSerializer.Deserialize<LocalDungeonPaidCardReceiptResult>(claim.Result)!);
             Check.Equal(frozen,f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(run)].Result);
             string claimed=JsonSerializer.Serialize(claim);long revision=f.Assets.Revision;
             Sql(f.Path,"CREATE TRIGGER paid_item_replay_no_save BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'paid replay wrote'); END");
@@ -1530,7 +1531,7 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(revision,f.Assets.Revision);Check.Equal(claimed,JsonSerializer.Serialize(f.Assets.Receipts[claim.Key]));
             Sql(f.Path,"DROP TRIGGER paid_item_replay_no_save");
             if(!freeFirst)await Execute(f,Free(),rewards:free,paidRewards:paid);
-            Check.Equal(124L,f.Assets.Gold);Check.True(f.Settlement!.EmptyCardRevealed&&f.Settlement.PaidCardRevealed);
+            Check.Equal(117L+paidGold,f.Assets.Gold);Check.True(f.Settlement!.EmptyCardRevealed&&f.Settlement.PaidCardRevealed);
             // A legitimate sale removes the original UID; replay must retain the current bag and wallet.
             await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[new(item.InstanceId,1,item)],[],new(Gold:3)));
             var cold=new SqliteStateStore(f.Path);f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);
@@ -1543,7 +1544,7 @@ internal static partial class LocalDungeonSettlementTests
                 var outcome=(LocalDungeonSettlementOutcome)f.Apply(duplicate).Outcome!;
                 Check.Equal(command is LocalDungeonPaidCardCommand?LocalDungeonSettlementStatus.PaidCard:
                     command is LocalDungeonPlayResultCommand?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.FreeCard,outcome.Result);
-                Check.Equal(127L,outcome.Assets!.Gold);Check.True(LocalItemRules.All(outcome.Assets).IsEmpty);
+                Check.Equal(120L+paidGold,outcome.Assets!.Gold);Check.True(LocalItemRules.All(outcome.Assets).IsEmpty);
                 Check.Equal(revision,f.Assets.Revision);Check.True(f.Settlement!.PaidCardRevealed&&f.Settlement.EmptyCardRevealed);
                 Check.Equal(claimed,JsonSerializer.Serialize(f.Assets.Receipts[claim.Key]));
             }
@@ -1678,15 +1679,16 @@ internal static partial class LocalDungeonSettlementTests
         long revision=f.Assets.Revision;Check.Equal(LocalDungeonSettlementStatus.PaidCard,(await Execute(f,Paid(),paidRewards:paid)).Result);
         Check.Equal(revision,f.Assets.Revision);Check.Equal(frozen,f.Assets.Receipts[LocalDungeonSettlementRules.ResultKey(f.Run)].Result);Check.Equal(1,paid.Calls.Count);
     }
-    private static byte[] PaidCardVector(bool free)
+    private static byte[] PaidCardVector(bool free,uint gold=7)
     {
-        // Independent native71 layout: gold7 and ordinary item811/count1,
+        // Independent native71 layout: optional gold and item811/count1,
         // then the member flag and seven complete unclaimed member groups.
-        var body=new byte[49];body[0]=1;body[1]=free?(byte)0:(byte)255;body[3]=2;
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),7);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(12),811);
-        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(16),1);
-        for(int member=1;member<8;member++){body[17+member*4]=255;body[18+member*4]=255;}
+        bool hasGold=gold!=0;var body=new byte[hasGold?49:41];body[0]=1;body[1]=free?(byte)0:(byte)255;body[3]=hasGold?(byte)2:(byte)1;
+        if(hasGold)BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),gold);
+        int itemOffset=hasGold?12:4;
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(itemOffset),811);
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(itemOffset+4),1);
+        for(int member=1;member<8;member++){body[itemOffset+5+member*4]=255;body[itemOffset+6+member*4]=255;}
         return body;
     }
     private static byte[] PaidBagUpdateVector(uint gold,bool item)
@@ -1709,11 +1711,12 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static async Task PaidRewardTcp()
     {
+        foreach(uint paidGold in new uint[]{0,7})
         foreach(bool freeFirst in new[]{false,true})
         {
             using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(40));var sink=new MemorySink();
-            var bootstrap=new SyntheticBootstrapExecutor();var paid=new PaidRewards();var free=new CardRewards();
-            await using var owner=new GameSession(8,bootstrap);var f=await Seed("paid-tcp-"+freeFirst,owner:owner.Id,token:deadline.Token);
+            var bootstrap=new SyntheticBootstrapExecutor();var paid=new PaidRewards(PaidPlan(gold:paidGold));var free=new CardRewards();
+            await using var owner=new GameSession(8,bootstrap);var f=await Seed("paid-tcp-"+freeFirst+"-"+paidGold,owner:owner.Id,token:deadline.Token);
             await Kill(f,402);await Kill(f,403);await Execute(f,Boss());
             await SaveAssets(f,LocalAssetMutations.PlanChange(f.Account,f.Assets,[],[],new(Gold:100,Coin:2,Cera:3)));
             var quests=new LocalGameplayRulesTests.QuestCatalog();TcpServer? server=null;
@@ -1742,9 +1745,9 @@ internal static partial class LocalDungeonSettlementTests
                     Check.Bytes(EmptyCardVector(true,false),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
                     Check.Bytes(PaidBagUpdateVector(137,false),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
                 }
-                var before=owner.Snapshot.Get<LocalAccountSnapshot>()!;uint balance=freeFirst?124U:87U;
+                var before=owner.Snapshot.Get<LocalAccountSnapshot>()!;uint balance=(freeFirst?117U:80U)+paidGold;
                 await LocalEntryTests.Send(client,71,[1,0],seq);
-                Check.Bytes(PaidCardVector(freeFirst),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
+                Check.Bytes(PaidCardVector(freeFirst,paidGold),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
                 Check.Bytes(PaidBagUpdateVector(balance,true),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);
                 Check.Bytes(PaidFullBagVector(balance,f.Assets.BagExpansion,true),(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body);seq++;
                 var assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;long revision=assets.Revision;
@@ -1754,7 +1757,7 @@ internal static partial class LocalDungeonSettlementTests
                 Check.Equal(item.InstanceId,receipt.Grants.Single().InstanceId);string receiptJson=JsonSerializer.Serialize(receipt);
                 Sql(f.Path,"CREATE TRIGGER paid_tcp_replay_no_save BEFORE UPDATE ON local_entry_characters BEGIN SELECT RAISE(ABORT,'TCP paid replay wrote'); END");
                 await LocalEntryTests.Send(client,71,[1,0],seq);
-                Check.Bytes(PaidCardVector(freeFirst),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
+                Check.Bytes(PaidCardVector(freeFirst,paidGold),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
                 Check.Bytes(PaidBagUpdateVector(balance,true),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);
                 Check.Bytes(PaidFullBagVector(balance,f.Assets.BagExpansion,true),(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body);seq++;
                 await LocalEntryTests.Send(client,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,seq)).Body);seq++;
@@ -1762,17 +1765,17 @@ internal static partial class LocalDungeonSettlementTests
                 if(!freeFirst)
                 {
                     await LocalEntryTests.Send(client,71,[0,0],seq);
-                    Check.Bytes(PaidCardVector(true),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
-                    Check.Bytes(PaidBagUpdateVector(124,false),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
+                    Check.Bytes(PaidCardVector(true,paidGold),(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
+                    Check.Bytes(PaidBagUpdateVector(117+paidGold,false),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
                 }
                 await LocalEntryTests.Send(client,46,Play().CompleteBody.ToArray(),seq);seq++;
                 await LocalEntryTests.Send(client,120,[],seq);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,120,seq)).Body);
-                assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(124L,assets.Gold);
+                assets=owner.Snapshot.Get<LocalAssetsSnapshot>()!;Check.Equal(117L+paidGold,assets.Gold);
                 Check.Equal(item.InstanceId,LocalItemRules.All(assets).Single().InstanceId);Check.Equal(receiptJson,JsonSerializer.Serialize(assets.Receipts[receipt.Key]));
                 Check.True(owner.Snapshot.Get<LocalDungeonSettlementState>()!.PaidCardRevealed&&owner.Snapshot.Get<LocalDungeonSettlementState>()!.EmptyCardRevealed);
                 Check.Equal(1,paid.Calls.Count);Check.Equal(1,free.Calls.Count);
                 var saved=await f.Store.ReadLocalEntryAsync(owner.Id,f.Account.Epoch,deadline.Token);
-                var durable=await f.Store.ReadAssetsAsync(saved,deadline.Token);Check.Equal(124L,durable.Gold);
+                var durable=await f.Store.ReadAssetsAsync(saved,deadline.Token);Check.Equal(117L+paidGold,durable.Gold);
                 Check.Equal(item.InstanceId,LocalItemRules.All(durable).Single().InstanceId);Check.Equal(receiptJson,JsonSerializer.Serialize(durable.Receipts[receipt.Key]));
             }
             finally
