@@ -7,7 +7,7 @@ using Serve100.Host;
 using Serve100.Infrastructure.Resources;
 using Serve100.Protocol;
 namespace Serve100.Tests;
-internal static class AvatarConversionTests
+internal static partial class AvatarConversionTests
 {
     private sealed class Catalog:ILocalAvatarConversionCatalog
     {
@@ -19,12 +19,17 @@ internal static class AvatarConversionTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Beast conversion action grammar monetary acquisition and clone appearance reset",BeastMetadataAndRules);
+        yield return("Beast conversion NPC purchase atomic rollback replay and cold restore",CommerceIntegrationTests.BeastTicketPurchaseTcp);
         yield return("Avatar conversion preserves instance details and rejects expired locked unlisted variants",Rules);
         yield return("Avatar conversion atomic debit rollback forgery cold recovery",Storage);
         yield return("Avatar conversion TCP507 bag refresh replay and unknown COMMIT",TcpAndFaults);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Actual PVF all twenty named clone upgrade tickets retain independent conversion lists",Actual);}
+    {
+        yield return("Actual PVF all twenty named clone upgrade tickets retain independent conversion lists",Actual);
+        yield return("Actual PVF beast conversion112 exact targets and Daphne NPC30 shop33 gold acquisition",BeastActual);
+    }
     private static LocalAvatarConversionCommand Request()=>new(507,65,0);
     private static LocalSpecialAsset Avatar(LocalAccountSnapshot a)=>a.Selected!.Gameplay.SpecialAssets.Items.Single();
     private static async Task<(QuestCinematicTests.Fixture F,Catalog C)> Create()

@@ -358,7 +358,7 @@ N1929消费者03433780读取一个I32，调用00F56EA0更新窗口+6B8能量和�
 
 沿用C507的19字节完整正文：`sourceSlot U16 / sourceList U8 / reserved U32 / action U32 / targetList U32 / targetSlot U32`。本轮实际使用捕获 `4100000000000041000000010000002B000000` 与 `42000000000000410000000100000028000000`，分别选择普通栏65/66格的券及装扮栏43/40格目标；sourceList/reserved为0，action65，targetList1。不借用C99合成器接口。
 
-ACK507沿用原生共同前缀，成功 `01 / sourceSlot U16 / sourceList U8 / action U32` 共8字节，失败 `00 / error U16=0 / sourceSlot U16 / sourceList U8 / action U32` 共10字节。成功回调先处理旧来源的本地扣除，因此先ACK再发普通N13、装扮N13实际快照；立即重复请求不重放成功扣除。既有共同消费者RVA039EA3D0在039EA42B..039EA444读取来源槽、栏和action，039EA521..039EA545处理来源扣除；沿用同版已有原字节分析，未修改启动器、PVF或客户端。真实TCP验证不代替用户游戏内UI验收。业务资格和各券清单见[特殊资产模块](Modules/SpecialAssets.md#稀有与神器克隆装扮升级券)。
+ACK507沿用原生共同前缀，成功 `01 / sourceSlot U16 / sourceList U8 / action U32` 共8字节，失败 `00 / error U16=0 / sourceSlot U16 / sourceList U8 / action U32` 共10字节。成功回调先处理旧来源的本地扣除，因此先ACK再发普通N13、装扮N13实际快照；立即重复请求不重放成功扣除。既有共同消费者RVA039EA3D0在039EA42B..039EA444读取来源槽、栏和action，039EA521..039EA545处理来源扣除；沿用同版已有原字节分析，未修改启动器、PVF或客户端。真实TCP验证不代替用户游戏内UI验收。业务资格和各券清单见[特殊资产模块](Modules/SpecialAssets.md#稀有与神器克隆装扮升级券)。 神兽变更券复用同一action65，实际19字节请求04000000000000410000000100000000000000选来源快捷格4与装扮栏0。业务拒绝在原生失败ACK后追加既有N488公告，不改ACK字段或填通用成功；神兽输入/输出映射由PVF读取。
 
 ## 装扮分解202
 

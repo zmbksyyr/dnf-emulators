@@ -13,7 +13,7 @@ internal static class LocalPvfActionSourceAcquisition
         "icon","icon mark","field image","move wav","stackable type","action type","/action type","use action packet",
         "action usable place","/action usable place","need material","/need material","daily purchase limit","purchase limit","/purchase limit",
         "string data","/string data","int data","/int data","stackable action limit indexes","/stackable action limit indexes","cool time","cooltime group",
-        "item category","/item category"
+        "item category","/item category","price","value"
     };
 
     internal static bool RequireMetadata(GiftResourceScript script)
@@ -26,6 +26,10 @@ internal static class LocalPvfActionSourceAcquisition
             throw new InvalidDataException("Action source has unsupported acquisition metadata: "+unsupported.Name);
         if(script.Fields.GroupBy(field=>field.Name,StringComparer.Ordinal).Any(group=>group.Key!="int data"&&group.Count()!=1))
             throw new InvalidDataException("Action source has duplicated metadata");
+        foreach(string field in new[]{"price","value"})
+            if(script.Fields.Any(f=>f.Name==field)
+                &&!uint.TryParse(script.Section(field),NumberStyles.None,CultureInfo.InvariantCulture,out _))
+                throw new InvalidDataException("Action source monetary metadata must be an unsigned integer: "+field);
         string action=Block(script,"action type",true);
         bool skin=action=="`[open creature skin slot]`";
         var conversion=Regex.Match(action,@"^`\[change avatar\]`\s+(.+)$",RegexOptions.CultureInvariant|RegexOptions.Singleline);

@@ -4,7 +4,7 @@ using System.Buffers.Binary;
 namespace Serve100.Game;
 
 public sealed record LocalAvatarConversionDefinition(LocalItemTemplate Source,ImmutableDictionary<uint,uint> Replacements);
-public sealed record LocalAvatarConversionTarget(LocalSpecialTemplate Template,byte Grade);
+public sealed record LocalAvatarConversionTarget(LocalSpecialTemplate Template,byte Grade,bool IsClone=false);
 public interface ILocalAvatarConversionCatalog
 {
     LocalAvatarConversionDefinition? GetConversion(uint template);
@@ -49,16 +49,16 @@ public static class LocalAvatarConversionRules
         var rule=catalog.GetTarget(target.Template.TemplateId)??throw new InvalidDataException("Conversion input resource is unavailable");
         var output=catalog.GetTarget(replacement)??throw new InvalidDataException("Conversion output resource is unavailable");
         if(target.Template.Kind!=LocalSpecialItemKind.Avatar||target.Avatar is not {} detail||target.Attributes.Locked
-            ||target.Attributes.ExpiresAt is not null||detail.Option!=0||target.Template.WornSlot>7
+            ||target.Attributes.ExpiresAt is not null||detail.Option!=0&&(!rule.IsClone||output.IsClone)||target.Template.WornSlot>7
             ||rule.Template.ResourceHash!=target.Template.ResourceHash||rule.Template.WornSlot!=target.Template.WornSlot
             ||rule.Grade is not (3 or 4)||output.Grade!=rule.Grade||output.Template.WornSlot!=target.Template.WornSlot
             ||output.Template.Kind!=LocalSpecialItemKind.Avatar||output.Template.ResourceExpiration is not null
             ||output.Template.RelativeLifetimeSeconds!=0||output.Template.DailyDeletion||output.Template.WeeklyDeletionDay is not null
             ||(output.Template.UsableJobs&(1<<character.Job))==0||character.Level<output.Template.MinimumLevel)
             throw new InvalidDataException("Conversion requires a matching permanent unlocked avatar and permanent same-part result");
-        // PVF conversion rows [input output 0 5] retain the instance's selected
-        // ability, sockets, emblems, colors and identity; only its template changes.
-        var changed=target with {Template=output.Template};
+        // Keep selected ability, sockets, emblems, colors and identity. A clone's
+        // copied appearance is not a property of the concrete output avatar.
+        var changed=target with {Template=output.Template,Avatar=detail with {Option=output.IsClone?detail.Option:0}};
         var profile=character.Gameplay with {SpecialAssets=character.Gameplay.SpecialAssets with
             {Items=character.Gameplay.SpecialAssets.Items.Select(x=>x.InstanceId==target.InstanceId?changed:x).ToImmutableArray()}};
         var nextCharacter=character with {Gameplay=profile};
