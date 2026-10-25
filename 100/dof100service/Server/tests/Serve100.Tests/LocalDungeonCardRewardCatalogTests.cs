@@ -59,6 +59,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Free card dungeon basis selects both gold and equipment independently of character level",DungeonBasisLevel);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
         yield return("Card creation truncation removes fractional free-card chance before difficulty points",CreationTruncation);
+        yield return("Free card zero map-rate bypass preserves base chance and partial exploration",MapRateSentinel);
         yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
         yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
@@ -315,6 +316,38 @@ internal static class LocalDungeonCardRewardCatalogTests
             }
             Check.Equal(3,seen.Count);
         }
+        return Task.CompletedTask;
+    }
+    private static Task MapRateSentinel()
+    {
+        const string table="[reward item rate per map max count]\n";
+        string zeroSource=EquipmentClear.Replace(table+"1 10000",table+"1 0",StringComparison.Ordinal);
+        LocalDungeonCardRewardCatalog With(string source)=>LocalDungeonCardRewardCatalog.ParseNative(Common,source,CommonHash,ClearHash,[EquipmentRow()]);
+        var zero=With(zeroSource);var full=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        for(uint seed=0;seed<16;seed++)
+            Check.Equal(10U,zero.Plan(full with {Seed=seed},12).Items.Single().Template.TemplateId);
+        // A zero table entry bypasses only the additional multiplier. Visiting
+        // one of two rooms must still leave exactly half of the base chance.
+        var partial=full with {Definition=full.Definition! with {Rooms=[full.Definition!.Start,new(1,0,101,[])]}};
+        foreach(string source in new[]{zeroSource.Replace(table+"1 0",table+"2 0",StringComparison.Ordinal),zeroSource})
+        {
+            var catalog=With(source);int granted=0,empty=0;
+            for(uint seed=0;seed<64;seed++)
+            {
+                var run=partial with {Seed=seed};var plan=catalog.Plan(run,12);
+                using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+                {writer.Write(run.RunId.ToByteArray());writer.Write(seed);writer.Write(run.RewardLevel);writer.Write(12U);
+                    writer.Write(Convert.FromHexString(plan.ResourceHash));writer.Write(0U);}
+                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+                Check.True((position<5000)==!plan.Items.IsDefaultOrEmpty,"Zero or missing map-rate must preserve half exploration");
+                if(plan.Items.IsDefaultOrEmpty)empty++;else granted++;
+            }
+            Check.True(granted>0&&empty>0);
+        }
+        // Bypassing a table multiplier must not manufacture a nonzero base.
+        var noBase=With(zeroSource.Replace("`default` 1 200 10000 0","`default` 1 200 0 0",StringComparison.Ordinal));
+        Check.True(noBase.Plan(full,12).Items.IsDefaultOrEmpty);
+        Check.True(zero.Hash!=With(EquipmentClear).Hash);
         return Task.CompletedTask;
     }
     private static Task ItemTypeSelection()

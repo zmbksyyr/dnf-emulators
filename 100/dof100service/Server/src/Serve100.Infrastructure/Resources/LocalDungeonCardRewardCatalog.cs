@@ -167,6 +167,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(native)identity.Append("ordinary-clear-dungeon-basis-level/v1;zero-basis-legacy-input;gold-and-equipment\n");
         var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
         if(native)identity.Append("free-difficulty-item-bonus/v2;truncate-exploration-before-add;integer-threshold;clamp10000;pvf-five-slots\n");
+        if(native)identity.Append("free-map-rate-zero-bypass/v1;preserve-exploration;missing-unchanged\n");
         foreach(decimal bonus in itemBonuses)
             identity.Append("DI|").Append(bonus.ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
@@ -369,7 +370,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         if(probability is null)return default;
         int roomCount=LocalDungeonNavigation.OrderedRooms(run.Definition!).Length;
-        uint mapRate=snapshot.MapRates.TryGetValue(checked((byte)Math.Min(byte.MaxValue,roomCount)),out uint rate)?rate:10000;
+        // The older caller scales only a nonzero table result. Zero keeps
+        // exploration intact; it is not a zero-percent equipment chance.
+        uint mapRate=snapshot.MapRates.TryGetValue(checked((byte)Math.Min(byte.MaxValue,roomCount)),out uint rate)&&rate!=0?rate:10000;
         // Reconstructed-reference inference: difficulty adds probability points
         // after truncating exploration scaling. Clamp the bonus first to avoid overflow
         // for valid large PVF decimals; no N9 random-function proof is claimed.
