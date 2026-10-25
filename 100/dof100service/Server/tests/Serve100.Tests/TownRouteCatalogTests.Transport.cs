@@ -53,7 +53,7 @@ internal static partial class TownRouteCatalogTests
         Check.True(!routes.AllowsTransition(Character(100,12121,12102),ship,Point(6,5,271,247)),"Board quest cannot be replaced by destination-area quest");
         Check.True(!routes.AllowsTransition(Character(95,12121,12102,12122),ship,Point(6,5,271,247)));
         Check.True(!routes.AllowsTransition(Character(100,12121,12177),ship,Point(78,0,1048,334)),"All declared open quests are required");
-        Check.True(routes.RoomEntry(actor with {Town=76,Area=0}) is null,"Menu transport does not grant a login room road");
+        Check.Equal(routes.RoomEntryPoint,routes.RoomEntry(actor with {Town=76,Area=0}));
         return Task.CompletedTask;
     }
     private static Task TransportInvalidResources()
