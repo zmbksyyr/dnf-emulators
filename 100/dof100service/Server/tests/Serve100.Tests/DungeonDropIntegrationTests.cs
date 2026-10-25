@@ -33,6 +33,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Hostile APC independent TCP preserves owner proof zero XP rollback native core pickup replay and reconnect",()=>ApcIndependentTcp());
         yield return("Hostile APC independent unknown COMMIT preserves durable source proof without publishing or duplicating drops",()=>ApcIndependentTcp(true));
         yield return("Monster resource restrictions TCP gate independent and world rewards with rollback replay and unchanged experience",ResourceRestrictionTcp);
+        yield return("Independent zero-weight pools TCP freeze empty deaths and retain subsequent positive card pickup and reconnect",ZeroWeightPoolsTcp);
         yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
         yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
         yield return("Initial amplification complete acquisition rejects hidden-state loss and preserves visible sentinel without enabling rolls",AmplificationAcquisitionRules);

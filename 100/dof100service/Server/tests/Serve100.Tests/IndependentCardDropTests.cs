@@ -6,7 +6,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class IndependentCardDropTests
+internal static partial class IndependentCardDropTests
 {
     private static readonly LocalItemTemplate Card=new(10154434,LocalItemKind.Stackable,65,120,ushort.MaxValue,99,0,1,ushort.MaxValue,new('A',64))
         {MonsterCard=true,WeaponQualification=LocalWeaponQualification.None};
@@ -28,6 +28,7 @@ internal static class IndependentCardDropTests
         yield return("Independent cards preserve monster APC ownership and solo qualification",Ownership);
         yield return("Independent cards enforce lower upper and explicit difficulty constraints",Eligibility);
         yield return("Independent cards preserve duplicate records as separate repeatable draws",DuplicateRows);
+        yield return("Independent card lists retain zero-weight source rows and all-zero outcomes without template loading",ZeroWeightLists);
         yield return("Independent card direct and list drops preserve prepared native acquisition through ground freezing",AcquisitionPolicy);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()

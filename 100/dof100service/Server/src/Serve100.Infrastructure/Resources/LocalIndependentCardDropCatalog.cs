@@ -16,7 +16,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed class LocalIndependentCardDropCatalog
 {
     public const int ProbabilityDenominator=1_000_000;
-    public const string Policy="IndependentDropCard/all-records;monster-owner-only;flag3-direct;flag4-weighted-list;million-denominator;independent-level-bounds;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;over-denominator-threshold-retained;complete-template-acquisition/v4";
+    public const string Policy="IndependentDropCard/all-records;monster-owner-only;flag3-direct;flag4-weighted-list;million-denominator;independent-level-bounds;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;over-denominator-threshold-retained;complete-template-acquisition;retained-zero-list-weights/v5";
     private sealed record Entry(byte OwnerKind,uint Monster,uint Item,ImmutableArray<int> Probabilities,ImmutableArray<int> AttemptsByPartySize,int ResultLimit,
         int LevelMin,int LevelMax,int Difficulty,byte Flag,ImmutableArray<(uint Item,uint Weight)> List);
     private sealed record Snapshot(string Hash,ImmutableDictionary<uint,ImmutableArray<Entry>> Entries,
@@ -35,7 +35,7 @@ public sealed class LocalIndependentCardDropCatalog
         string source=resources.ReadText("etc/independent_drop_card.etc",1024*1024);
         var parsed=Parse(source);
         var ids=parsed.SelectMany(pair=>pair.Value)
-            .SelectMany(entry=>entry.Flag==4?entry.List.Select(value=>value.Item):[entry.Item])
+            .SelectMany(entry=>entry.Flag==4?entry.List.Where(value=>value.Weight>0).Select(value=>value.Item):[entry.Item])
             .Where(id=>id>0).Distinct().Order().ToArray();
         items.Prepare(ids);
         var templates=ids.ToImmutableDictionary(id=>id,id=>items.Get(id)
@@ -57,8 +57,11 @@ public sealed class LocalIndependentCardDropCatalog
         var parsed=Parse(source);var catalog=templates.ToImmutableDictionary(value=>value.TemplateId);
         var ids=parsed.SelectMany(pair=>pair.Value).SelectMany(entry=>entry.Flag==4?entry.List.Select(value=>value.Item):[entry.Item])
             .Where(id=>id>0).Distinct().ToHashSet();
-        if(ids.Count!=catalog.Count||ids.Any(id=>!catalog.TryGetValue(id,out var template)
-            ||template.Kind!=LocalItemKind.Stackable||!template.MonsterCard||!LocalItemRules.ValidTemplate(template)))
+        var required=parsed.SelectMany(pair=>pair.Value)
+            .SelectMany(entry=>entry.Flag==4?entry.List.Where(value=>value.Weight>0).Select(value=>value.Item):[entry.Item])
+            .Where(id=>id>0).Distinct();
+        if(catalog.Keys.Any(id=>!ids.Contains(id))||required.Any(id=>!catalog.ContainsKey(id))
+            ||catalog.Values.Any(template=>template.Kind!=LocalItemKind.Stackable||!template.MonsterCard||!LocalItemRules.ValidTemplate(template)))
             throw new InvalidDataException("Synthetic independent card templates do not match the complete table");
         string identity=Policy+"\n"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)))+"\n"
             +System.Text.Json.JsonSerializer.Serialize(parsed.OrderBy(pair=>pair.Key))+"\ntemplates:"
@@ -89,7 +92,7 @@ public sealed class LocalIndependentCardDropCatalog
             while(Peek()!="[/list]")
             {
                 int item=Number(),weight=Number();
-                if(item<=0||weight<=0||result.Count>=4096)throw new InvalidDataException("Independent card list is invalid");
+                if(item<=0||weight<0||result.Count>=4096)throw new InvalidDataException("Independent card list is invalid");
                 result.Add(((uint)item,(uint)weight));
             }
             Tag("[/list]");if(result.Count==0)throw new InvalidDataException("Independent card list is empty");
@@ -148,6 +151,7 @@ public sealed class LocalIndependentCardDropCatalog
                 continue;
             }
             ulong total=0;foreach(var pair in entry.List)total=checked(total+pair.Weight);
+            if(total==0)continue; // A disabled weighted pool cannot draw or grant a direct fallback.
             var stackIndices=new Dictionary<uint,int>();
             for(int hit=0;hit<quantity;hit++)
             {

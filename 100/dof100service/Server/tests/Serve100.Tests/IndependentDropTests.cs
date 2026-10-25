@@ -36,6 +36,8 @@ internal static partial class IndependentDropTests
     {
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
+        yield return("Independent inline and challenge pools retain zero weights without fallback or probability redistribution",ZeroWeightLists);
+        yield return("Independent zero-weight formal sources do not load unavailable item templates",ZeroWeightPreparation);
         yield return("Independent direct creations copy quality and durability while lists retain separate creations",InitialDurability);
         yield return("Independent drops retain zero-count direct rows without producing items",DisabledRowsAreIgnored);
         yield return("Independent direct drops sample solo attempts and cap without difficulty quantity substitution",DirectSoloSampling);

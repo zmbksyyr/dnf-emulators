@@ -23,7 +23,7 @@ public sealed partial class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;typed-mon-and-aic-owners;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;qualified-aic-owner;event-aic-outcomes-deferred/v11";
+    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;typed-mon-and-aic-owners;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;qualified-aic-owner;event-aic-outcomes-deferred;retained-zero-list-weights/v12";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(byte OwnerKind,uint Monster,uint DirectItem,
@@ -69,7 +69,7 @@ public sealed partial class LocalIndependentDropCatalog
         string source=resources.ReadText("etc/independent_drop.etc",1024*1024);
         var external=new ExternalListReader(resources);
         var resource=Read(source,external.Resolve);
-        var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item))
+        var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Where(row=>row.Weight>0).Select(row=>row.Item))
             .Concat(resource.Entries.Where(entry=>entry.Flag is 0 or 2&&entry.Main.IsEmpty).Select(entry=>entry.DirectItem))
             .Where(id=>id>0).Distinct().Order().ToArray();
         // Event-owned direct materials need their own event qualification.
@@ -163,10 +163,10 @@ public sealed partial class LocalIndependentDropCatalog
             while(Peek()!=close)
             {
                 int id=Number(),weight=Number();
-                // PVF lists retain zero-weight placeholder candidates.  They
-                // are not selectable and should be ignored while preserving
-                // the remaining weighted candidates in the same list.
-                if(id<=0||weight<=0)continue;
+                // The matched N9 loader stores zero weights in its list.
+                // Retain those declarations without preparing their items;
+                // an all-zero pool is a frozen empty outcome, not no list.
+                if(id<=0||weight<0)continue;
                 if(rows.Count>=4096)
                     throw new InvalidDataException($"Independent-drop list is invalid (monster={rowMonster}, item={rowItem}, flag={rowFlag}, id={id}, weight={weight})");
                 rows.Add(new((uint)id,(uint)weight));
