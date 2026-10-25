@@ -90,6 +90,17 @@ internal static partial class CommerceTests
         var sale=LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000016000000"));
         Check.Equal(2u,sale.Rows[0].Count);Check.Equal(16,LocalCommercePackets.Sold(100,sale.Rows).Length);
         Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(Convert.FromHexString("0100000002000000010009000200000015000000")));
+        var cubeSale=LocalCommercePackets.ReadSale(Convert.FromHexString("020000000F000000010070010A000000F5020000"));
+        Check.Equal(2u,cubeSale.Npc);Check.Equal(15u,cubeSale.Shop);Check.Equal(new LocalSaleRow(0,368,10,757),cubeSale.Rows.Single());
+        byte[] SaleSlot(ushort slot,byte list=0,uint count=1,uint? checksum=null)=>new PacketWriter().U32(2).U32(15).U8(1)
+            .U8(list).U16(slot).U32(count).U32(checksum??unchecked(((uint)list+slot+count)*2)).Bytes();
+        foreach(ushort slot in Enumerable.Range(363,12).Select(x=>(ushort)x))Check.Equal(slot,LocalCommercePackets.ReadSale(SaleSlot(slot)).Rows.Single().Slot);
+        foreach(ushort slot in new ushort[]{0,2,345,362,375,ushort.MaxValue})Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(slot)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,list:2)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,count:0)));
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(SaleSlot(368,checksum:757)));
+        byte[] duplicate=new PacketWriter().U32(2).U32(15).U8(2).Raw(SaleSlot(368).AsSpan(9)).Raw(SaleSlot(368).AsSpan(9)).Bytes();
+        Check.Throws<ProtocolException>(()=>LocalCommercePackets.ReadSale(duplicate));
         var dis=LocalCommercePackets.ReadDisassembly(Convert.FromHexString("00FFFF010000000209000A00"));Check.Equal((ushort)65535,dis.ToolSlot);
         Check.Equal(20,LocalCommercePackets.Disassembled(0,65535,dis.Slots,[(121,10,5)]).Length);
         byte[] cash=Convert.FromHexString("0000010000FF00329E01000000000000000000");Check.Equal(106034u,LocalCommercePackets.ReadCash(cash));
