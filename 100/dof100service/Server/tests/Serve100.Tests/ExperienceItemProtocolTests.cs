@@ -84,7 +84,7 @@ internal static class ExperienceItemProtocolTests
         var original=new Original();var routes=new LocalExperienceItemModule(new Catalog(),new LocalGameplayRulesTests.QuestCatalog()).Routes(
             [new(new(TransportKind.Game,PacketDirection.ClientToServer,1,44),original),
                 new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1422),original)]).ToArray();
-        Check.Equal(2,routes.Length);_ =new RouteRegistry(routes);
+        Check.Equal(3,routes.Length);Check.True(routes.Any(r=>r.Key.Opcode==30));_ =new RouteRegistry(routes);
         return(routes.Single(r=>r.Key.Opcode==44).Value,routes.Single(r=>r.Key.Opcode==1422).Value,original);
     }
     private static async Task Routes()

@@ -38,7 +38,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
                 next[id]=!equipment&&definition.Contains("[teleport potion]",StringComparison.Ordinal)
                     &&new GiftResourceScript(definition).Section("stackable type")=="`[teleport potion]` 0"
                     ?ParseGm(id,false,definition,hash,tokens)!
-                    :!equipment&&LocalPvfPotionCatalog.IsOculusPotion(id)
+                    :!equipment&&(LocalPvfPotionCatalog.IsOculusPotion(id)||LocalExperienceBookResources.IsBook(id))
                     ?LocalPvfGiftItemTemplates.Parse(id,false,definition,hash,tokens):Parse(id,equipment,definition,hash,tokens);
             }
             catch(InvalidDataException){/* Unsupported detail cannot become an ordinary core. */}

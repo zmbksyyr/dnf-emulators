@@ -17,6 +17,7 @@ public static class LocalPvfGiftItemTemplates
         if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
+        bool experienceBook=!equipment&&LocalExperienceBookResources.RequireMetadata(id,script);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
         bool actionSource=!equipment&&LocalPvfActionSourceAcquisition.RequireMetadata(script);
         bool plainUnlimited=!equipment&&LocalPvfAvatarSourceAcquisition.PlainUnlimited(script);
@@ -134,7 +135,7 @@ public static class LocalPvfGiftItemTemplates
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
