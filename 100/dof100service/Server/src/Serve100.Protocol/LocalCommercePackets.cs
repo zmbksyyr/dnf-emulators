@@ -132,7 +132,9 @@ public static class LocalCommercePackets
         for(int i=0;i<rows.Length;i++)
         {
             byte list=r.U8();ushort slot=r.U16();uint count=r.U32(),checksum=r.U32(),expected=unchecked(((uint)list+slot+count)*2);
-            if(list!=0 || slot is <3 or >344 || count==0 || !keys.Add((list,slot)) || checksum!=expected && checksum!=unchecked(expected+1))
+            // The native cube/soul warehouse uses fixed slots in the same main
+            // inventory; gaps and other containers remain outside sale requests.
+            if(list!=0 || slot is not (>=3 and <=344 or >=363 and <=374) || count==0 || !keys.Add((list,slot)) || checksum!=expected && checksum!=unchecked(expected+1))
                 throw new ProtocolException("Sale source/count/checksum is invalid");
             rows[i]=new(list,slot,count,checksum);
         }

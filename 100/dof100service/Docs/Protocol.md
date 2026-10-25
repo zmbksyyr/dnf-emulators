@@ -109,6 +109,8 @@ S2C/class1/op507成功恰8B：`01 / slot U16 / list U8 / action U32`；失败采
 
 普通NPC交易 op21 的 body+12、op22 的 body+0 是商店资源 [NPC] 的网络身份，可与地图放置NPC不同；shop编号仍是 .shp 资源ID。共用商店按当前可见地图NPC的role引用反查资格，原始发送链与资源证据见[普通商店合同](Modules/Commerce.md)。本项没有改变包体长度或成功/失败格式。
 
+C22出售请求的list0除原有3～344槽外，还允许主容器的晶块／灵魂仓库固定363～374槽；345～362的空隙、375以上及其他list仍拒绝。2026-10-25实际20字节正文`020000000F000000010070010A000000F5020000`为NPC2、shop15、单行list0/slot368/count10/checksum757；校验值为`2×(list+slot+count)`或该值加1，按既有U32环绕规则核对。旧解析器的344上界在业务层之前误拒绝该合法请求。长度、非零数量、重复端点与校验码检查不变；成功仍回原C22格式再N13绝对背包，来源、售价及共同事务见商店合同。
+
 商城整单64的已接入类型、装扮属性Core11、完整外箱期限Core56、宠物栏13/详情105与账号限购851统一见[商城购买合同](Modules/Commerce.md)。851为完整替换快照，不可把单条增量伪装为全表；购买与开箱是独立事务；固定金秋佳期礼盒510开箱见同一合同，其他礼包使用或宠物孵化不由购买成功推导。
 
 C64券购买仍为`payment U8 / gift U8 / count U8 / hasCoupon U8`后接每行15B：`avatar U8 / ability U8 / model U8 / commodity U32 / detailCount0 U8 / detailCount1 U8 / couponTemplate U32 / couponSlot U16`。当前payment/gift及两组detailCount均0，hasCoupon必须等于全单是否存在用券行；券槽只接受实际普通消耗栏槽位，FFFF不能作为来源。AF044映像RVA04CFB9D2→02BD0750→02BD0950生成hasCoupon，02BD0510替换目的SKU，04CFBBB5→03B20610查真实来源槽；035210B0按库存数量和可用购物行生成逐单位选券项。ACK64/0339BFC0不承担扣券，提交后沿已有ACK、钱包53及完整库存13投影。kind45券来源经039E8050进入03B038E0普通构造，无新增detail。完整REA切片、原字节和合成19B向量保存在外部研究目录；未观察原服成功抓包及本机客户端UI。
