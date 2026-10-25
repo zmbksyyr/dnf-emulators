@@ -46,6 +46,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
         yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
+        yield return("Dungeon specific free-card production plan preserves SQL rollback frozen reward exact replay and cold UID",SpecificFreeCardAtomic);
         yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
         yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
         yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);

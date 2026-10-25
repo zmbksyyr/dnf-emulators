@@ -29,8 +29,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private sealed record Window(byte Down,byte Up);
     private sealed record Snapshot(ImmutableDictionary<byte,GoldRow> Levels,decimal NormalRate,string Hash)
     {
-        // Drop-kind semantics remain unproven. The item-type routing below is
-        // an explicit maximum-likelihood policy, not recovered N9 server code.
+        // Drop-kind uses the authorized older random/specific branch. Item-type
+        // routing remains a maximum-likelihood policy, not N9 server proof.
         public ImmutableArray<uint> DropKindProbabilities {get;init;}=[];
         public ImmutableArray<uint> DropItemTypeProbabilities {get;init;}=[];
         public ImmutableArray<decimal> DifficultyRates {get;init;}=[];
@@ -38,6 +38,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public decimal SoloPartyRate {get;init;}=1;
         public RankParameters? Rank {get;init;}
         public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
+        public LocalDungeonSpecificCardSource? SpecificItems {get;init;}
         public string GuideHash {get;init;}="";
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
         public ImmutableArray<uint> Rarity {get;init;}=[];
@@ -109,7 +110,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             var rank=RankParameters.Parse(_resources.ReadText(RankPath,Budget),parameters,
                 _resources.Probe(RankPath).Sha256,parameterHash);
             var generation=native?LocalDungeonEquipmentGenerationParameters.Parse(parameters,parameterHash):null;
-            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank,generation);
+            var kind=native&&clear.Contains("[drop kind prob]",StringComparison.Ordinal)?ParseUnsigned(clear,"drop kind prob",2):[];
+            var specific=!kind.IsEmpty&&kind[0]<10000?LocalDungeonSpecificCardSource.Prepare(_resources,_items!):null;
+            var snapshot=Create(common,clear,commonHash,clearHash,equipment,native,rank,generation,specific);
             Volatile.Write(ref _snapshot,snapshot);
             return snapshot.Levels.Count;
         }
@@ -121,12 +124,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
 
     internal static LocalDungeonCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash,
         ImmutableArray<LocalDungeonDropCandidate> equipment=default,RankParameters? rank=null,
-        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
-        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true,rank,equipmentGeneration));
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null,LocalDungeonSpecificCardSource? specificItems=null)
+        =>new(Create(common,clear,commonHash,clearHash,equipment.IsDefault?[]:equipment,true,rank,equipmentGeneration,specificItems));
 
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
         ImmutableArray<LocalDungeonDropCandidate> equipment,bool native,RankParameters? rank=null,
-        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null,LocalDungeonSpecificCardSource? specificItems=null)
     {
         if(common.Length>Budget || clear.Length>Budget || !ValidHash(commonHash) || !ValidHash(clearHash))
             throw new InvalidDataException("Card reward resources exceed preparation bounds or lack byte identities");
@@ -166,6 +169,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         var itemType=native
             ?ParseUnsigned(clear,"drop item type prob",4):[];
         foreach(uint value in kind)identity.Append("K|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        if(!kind.IsEmpty)identity.Append("free-drop-kind-reference/v1;first-threshold-fixed10000;random-or-dungeon-item;separate-domains7-8-9\n");
+        if(specificItems is not null)identity.Append("specific|").Append(specificItems.Hash).Append('\n');
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         if(native)identity.Append("free-item-type-fixed10000/v2;one-based;type2-conventional;other-types-empty-no-reroll;uncovered-type1;exclusive-upper-local;draw-domain5\n");
         if(native)identity.Append("normal-free-no-event-goldcard-blank/v1;source-rows-frozen-only\n");
@@ -206,7 +211,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,SoloPartyRate=soloPartyRate,Rank=rank,
-            Equipment=equipment,EquipmentGeneration=equipmentGeneration};
+            Equipment=equipment,EquipmentGeneration=equipmentGeneration,SpecificItems=specificItems};
     }
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>Plan(run,weightedKills,0);
@@ -372,6 +377,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectEquipment(Snapshot snapshot,LocalDungeonState run,
         uint weightedKills,string hash)
     {
+        // The older wrapper compares only the first kind threshold against
+        // a fixed10000 roll; its second value does not normalize the domain.
+        // Preserve the existing local exclusive endpoint and independent draw
+        // domains. An empty specific pool stays empty, never random equipment.
+        if(!snapshot.DropKindProbabilities.IsEmpty&&Sample(run,weightedKills,hash,7)%10000>=snapshot.DropKindProbabilities[0])
+            return SelectSpecific(snapshot,run,weightedKills,hash);
         if(snapshot.Probabilities.IsEmpty||snapshot.Windows.IsEmpty)return default;
         var probability=snapshot.Probabilities.FirstOrDefault(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         if(probability is null)return default;
@@ -420,6 +431,19 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,
                 bound=>Sample(run,weightedKills,generation.BindInitialDurability(hash),6)%bound)}};
         return [new(template,grant.Attributes,grant.Raw119,[])];
+    }
+    private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectSpecific(Snapshot snapshot,LocalDungeonState run,
+        uint weightedKills,string hash)
+    {
+        var template=snapshot.SpecificItems?.Select(run.Definition!.Id,checked((uint)(Sample(run,weightedKills,hash,8)%100)));
+        if(template is null)return default;
+        bool stackable=template.Kind==LocalItemKind.Stackable;
+        uint quality=stackable?0:checked((uint)(Sample(run,weightedKills,hash,9)%999_999_998)+1);
+        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        if(!stackable&&snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
+            grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,
+                bound=>Sample(run,weightedKills,generation.BindInitialDurability(hash),6)%bound)}};
+        return [new(template,grant.Attributes,grant.Raw119,[]){StackCount=stackable?1u:null}];
     }
     private static int SelectItemType(ImmutableArray<uint> weights,ulong sample)
     {

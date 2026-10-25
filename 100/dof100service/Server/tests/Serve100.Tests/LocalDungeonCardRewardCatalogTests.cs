@@ -56,6 +56,8 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
+        yield return("Free card specific source uses dungeon item percentages with empty and unavailable outcomes",SpecificItemSource);
+        yield return("Free card drop-kind selects random or specific rewards without renormalization or reroll",DropKindSelection);
         yield return("Free card dungeon basis selects both gold and equipment independently of character level",DungeonBasisLevel);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
         yield return("Card creation truncation removes fractional free-card chance before difficulty points",CreationTruncation);
@@ -492,6 +494,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         // and can carry a native free-card item without changing the legacy
         // gold-only fixture above.
         var items=new LocalPvfItemTemplates(provider);
+        Check.Equal(0,LocalDungeonSpecificCardSource.Prepare(provider,items).DungeonCount);
         var native=new LocalDungeonCardRewardCatalog(provider,items);
         Check.Equal(200,native.Prepare());
         var daily=Run(100) with {Definition=Run().Definition! with {BasisLevel=135}};
