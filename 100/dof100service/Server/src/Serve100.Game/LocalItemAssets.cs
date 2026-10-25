@@ -194,7 +194,7 @@ public static class LocalItemRules
         var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
-    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.Coin==b.Coin && a.Cera==b.Cera
+    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
         && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity

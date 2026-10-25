@@ -244,15 +244,15 @@ public sealed partial class SqliteStateStore
     }
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        Guid owner;long epoch,cera,assetRevision;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
+        Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
         using(var account=db.CreateCommand())
         {
-            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options FROM local_entry_accounts WHERE account='local'";
+            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold FROM local_entry_accounts WHERE account='local'";
             using var reader=await account.ExecuteReaderAsync(token);if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
             owner=reader.IsDBNull(0)?Guid.Empty:Guid.ParseExact(reader.GetString(0),"N");epoch=reader.GetInt64(1);phase=(LocalEntryPhase)reader.GetInt32(2);
             selectedId=reader.IsDBNull(3)?null:checked((ushort)reader.GetInt64(3));cera=reader.GetInt64(4);
             assetRevision=reader.GetInt64(5);
-            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));
+            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);
         }
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
         using(var command=db.CreateCommand())
@@ -342,7 +342,7 @@ public sealed partial class SqliteStateStore
         LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium};
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium,AccountCargoGold=cargoGold};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite
