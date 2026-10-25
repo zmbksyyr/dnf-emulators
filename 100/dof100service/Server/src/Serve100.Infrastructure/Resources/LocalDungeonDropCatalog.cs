@@ -13,17 +13,20 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool RequiresMagicSeal {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Recipe {get;init;}
 }
 
 /// <summary>
 /// Server-side PVF ground-drop snapshot. Ordinary monster rewards mirror the
 /// native <c>etc/itemdropinfo_monseter.etc</c> channels: gold, generic stackable,
-/// equipment and the second generic stackable channel are independent rolls.
+/// equipment and recipe channels are independent rolls. A recipe remains
+/// eligible for the generic stackable channel as well as its own channel.
 /// Preparation borrows the shared provider; Roll uses only the immutable snapshot.
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v18;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v19;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -78,7 +81,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             ||!GoldQuantity.IsEmpty||!GoldVolume.IsEmpty||!RarityControl.IsEmpty;
     }
     private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
-        ImmutableDictionary<(byte Level,int Rarity,bool Equipment),ImmutableArray<LocalDungeonDropCandidate>> Pools,
+        ImmutableDictionary<(byte Level,int Rarity,int Channel),ImmutableArray<LocalDungeonDropCandidate>> Pools,
         ImmutableArray<uint> Rarity,ImmutableArray<LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported,NativeDropRules? Native)
     {
@@ -95,9 +98,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
         internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
-        internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,bool Equipment),
+        internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,int Channel),
             ImmutableArray<LocalDungeonDropCandidate>> SecondaryPools {get;init;}=
-                ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,bool),ImmutableArray<LocalDungeonDropCandidate>>.Empty;
+                ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,int),ImmutableArray<LocalDungeonDropCandidate>>.Empty;
     }
     public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,ILocalWisdomEquipmentCatalog? wisdom=null)
     {_resources=resources;_items=items;_wisdom=wisdom;}
@@ -118,7 +121,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
     public int SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind kind,byte level)
-        =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level).Sum(row=>row.Value.Length);
+        =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level)
+            .SelectMany(row=>row.Value).DistinctBy(row=>row.Id).Count();
     public bool NativeControlLoaded=>Current.Secondary?.Sources.Any(row=>row.Control is not null)==true;
     /// <summary>Whether the optional native monster-drop vectors were present in the frozen PVF.</summary>
     public bool NativeAuxiliarySectionsLoaded=>Current.Native?.Auxiliary.IsPresent==true;
@@ -290,22 +294,22 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // arrays and no death handler rescans or allocates a candidate list.
         var groups=snapshot.AllCandidates.Where(row=>row.CreationWeight>0).GroupBy(row=>(row.Rarity,row.Equipment))
             .ToDictionary(group=>group.Key,group=>group.ToImmutableArray());
-        var windows=new Dictionary<(int Minimum,int Maximum,int Rarity,bool Equipment),ImmutableArray<LocalDungeonDropCandidate>>();
-        var pools=ImmutableDictionary.CreateBuilder<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,bool),ImmutableArray<LocalDungeonDropCandidate>>();
+        var windows=new Dictionary<(int Minimum,int Maximum,int Rarity,int Channel),ImmutableArray<LocalDungeonDropCandidate>>();
+        var pools=ImmutableDictionary.CreateBuilder<(LocalDungeonSecondaryDropSource.SourceKind,byte,int,int),ImmutableArray<LocalDungeonDropCandidate>>();
         foreach(var source in secondary.Sources.Where(source=>source.Kind is LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
             or LocalDungeonSecondaryDropSource.SourceKind.MonsterHell or LocalDungeonSecondaryDropSource.SourceKind.Object))
             foreach(var window in source.ItemDropWindows)
                 for(int rarity=0;rarity<8;rarity++)
-                    foreach(bool equipment in new[]{false,true})
+                    for(int channel=1;channel<=3;channel++)
                     {
-                        var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:window.Level+window.Up,Rarity:rarity,Equipment:equipment);
+                        var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:window.Level+window.Up,Rarity:rarity,Channel:channel);
                         if(!windows.TryGetValue(key,out var pool))
                         {
-                            pool=groups.TryGetValue((rarity,equipment),out var rows)
-                                ?rows.Where(row=>row.Grade>=key.Minimum&&row.Grade<=key.Maximum).ToImmutableArray():[];
+                            pool=groups.TryGetValue((rarity,channel==2),out var rows)
+                                ?rows.Where(row=>MatchesChannel(row,channel)&&row.Grade>=key.Minimum&&row.Grade<=key.Maximum).ToImmutableArray():[];
                             windows.Add(key,pool);
                         }
-                        pools.Add((source.Kind,window.Level,rarity,equipment),pool);
+                        pools.Add((source.Kind,window.Level,rarity,channel),pool);
                     }
         return snapshot with {Secondary=secondary,SecondaryPools=pools.ToImmutable(),
             Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+
@@ -366,11 +370,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         int minimum=Scalar(script,"minimum level");
         if(id==0 || grade is <1 or >255 || minimum is <1 or >255 || rarity is <0 or >7 || weight<0 || !HashValid(definitionHash))
             throw new InvalidDataException("Stackable drop metadata is invalid");
+        string type=LocalGameplayResourceText.Section(script,"stackable type").Trim();
+        bool recipe=Regex.IsMatch(type,@"^`\[recipe\]`(?:\s|$)");
         LocalItemTemplate? template;
         try
         {
             RequireOrdinaryDrop(script);
-            string type=LocalGameplayResourceText.Section(script,"stackable type").Trim();
             if(!Regex.IsMatch(type,@"^`\[(?:material|waste|recipe|throw)\]`(?:\s+(?:0|1|2|3|4|8|10))?$"))
                 throw new InvalidDataException("Stackable drop type is not a native ordinary channel");
             bool consumable=type=="`[recipe]` 1"||Regex.IsMatch(type,@"^`\[throw\]`\s+[123]$");
@@ -384,8 +389,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 throw new InvalidDataException("Ground consumable requires unsupported lifetime or ownership metadata");
         }
         catch(InvalidDataException){template=null;}
-        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template,false);
+        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template,false){Recipe=recipe};
     }
+
+    // Older native _itemTypeVerify separates recipe type 3 from all stackables
+    // in type 1. N9's stackable parser independently maps [recipe] to enum 3.
+    // The category selection is a reference reconstruction, not proof of N9 RNG.
+    private static bool MatchesChannel(LocalDungeonDropCandidate row,int channel)
+        =>channel switch {1=>!row.Equipment,2=>row.Equipment,3=>!row.Equipment&&row.Recipe,_=>false};
 
     private static void RejectDisabledRandomDrop(string script)
     {
@@ -577,20 +588,20 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         foreach(var row in rows)
         {
             if(row.Id==0 || row.Grade is <1 or >255 || row.MinimumLevel is <1 or >255 || row.Rarity is <0 or >7
-                || !HashValid(row.DefinitionHash) || row.Template is {} template &&
+                || row.Equipment&&row.Recipe || !HashValid(row.DefinitionHash) || row.Template is {} template &&
                     (template.TemplateId!=row.Id || !LocalItemRules.ValidTemplate(template)
                         || (row.Equipment?template.Kind==LocalItemKind.Stackable:template.Kind!=LocalItemKind.Stackable)
                         || template.ResourceHash!=row.DefinitionHash))
                 throw new InvalidDataException("Drop candidate metadata or ordinary qualification is invalid");
         }
-        var pools=ImmutableDictionary.CreateBuilder<(byte,int,bool),ImmutableArray<LocalDungeonDropCandidate>>();
+        var pools=ImmutableDictionary.CreateBuilder<(byte,int,int),ImmutableArray<LocalDungeonDropCandidate>>();
         foreach(byte level in levels)
         {
             if(!gold.ContainsKey(level) || !windows.TryGetValue(level,out var window))
                 throw new InvalidDataException("Supported monster level is missing its drop table rows");
             for(int r=0;r<8;r++)
-                foreach(bool equipment in new[]{false,true})
-                    pools[(level,r,equipment)]=rows.Where(row=>row.Equipment==equipment&&row.CreationWeight>0 && row.Rarity==r
+                for(int channel=1;channel<=3;channel++)
+                    pools[(level,r,channel)]=rows.Where(row=>MatchesChannel(row,channel)&&row.CreationWeight>0 && row.Rarity==r
                         && row.Grade>=Math.Max(1,level-window.Down)
                         && (nativeMode?row.Grade<=level+window.Up:row.Grade<level+window.Up)
                         && (nativeMode||row.MinimumLevel<=level+2)
@@ -796,7 +807,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
             // be skipped merely because the source came from the Hell table.
-            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,equipment:true),monster.Level);
+            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,channel:2),monster.Level);
         }
         if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
         uint goldBasis=row.Values[0];
@@ -818,20 +829,20 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
-            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,equipment);
+            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel);
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
         return ApplyControls(rewards.ToImmutable(),monster.Level);
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
-        LocalDungeonMonster monster,int profile,bool equipment)
+        LocalDungeonMonster monster,int profile,int channel)
     {
         if(source.RarityThresholds.Length<8*(profile+1))return [];
         uint roll=checked((uint)draw.Next(1_000_000));int rarity=profile*8;
         while(rarity<profile*8+8&&roll>=source.RarityThresholds[rarity])rarity++;
         if(rarity>=profile*8+8)return [];
-        var pool=SecondaryPool(snapshot,source,monster.Level,rarity-profile*8,equipment);
+        var pool=SecondaryPool(snapshot,source,monster.Level,rarity-profile*8,channel);
         if(pool.IsEmpty)return [];
         ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.CreationWeight);
         ulong value=draw.Next(total);LocalDungeonDropCandidate? selected=null;
@@ -841,13 +852,13 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             value-=candidate.CreationWeight;
         }
         if(selected?.Template is not {} template)return [];
-        return equipment
+        return channel==2
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
             :[new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
     }
     private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
-        LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,bool equipment)
-        =>snapshot.SecondaryPools.GetValueOrDefault((source.Kind,level,rarity,equipment),[]);
+        LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,int channel)
+        =>snapshot.SecondaryPools.GetValueOrDefault((source.Kind,level,rarity,channel),[]);
     private static uint RollGoldAmount(GoldRow gold,decimal multiplier,StableDraw random)
     {
         if(multiplier<=0)return 0;
@@ -946,7 +957,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 while(profileRarity<profile*8+8&&rarityRoll>=native.RarityThresholds[profileRarity])profileRarity++;
                 if(profileRarity>=profile*8+8)continue;
                 bool equipment=channel==2;
-                if(!snapshot.Pools.TryGetValue((monster.Level,profileRarity-profile*8,equipment),out var channelPool)||channelPool.IsEmpty)continue;
+                if(!snapshot.Pools.TryGetValue((monster.Level,profileRarity-profile*8,channel),out var channelPool)||channelPool.IsEmpty)continue;
                 ulong channelTotal=0;foreach(var candidate in channelPool)channelTotal=checked(channelTotal+candidate.CreationWeight);
                 ulong channelWeighted=random.Next(channelTotal);LocalDungeonDropCandidate? selected=null;
                 foreach(var candidate in channelPool)
@@ -980,7 +991,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         uint roll=checked((uint)random.Next(1000000));
         int rarity=0;while(rarity<snapshot.Rarity.Length && roll>=snapshot.Rarity[rarity])rarity++;
-        if(rarity>=snapshot.Rarity.Length || !snapshot.Pools.TryGetValue((monster.Level,rarity,true),out var legacyPool) || legacyPool.IsEmpty)return [];
+        if(rarity>=snapshot.Rarity.Length || !snapshot.Pools.TryGetValue((monster.Level,rarity,2),out var legacyPool) || legacyPool.IsEmpty)return [];
         ulong legacyTotal=0;foreach(var row in legacyPool)legacyTotal=checked(legacyTotal+row.CreationWeight);
         ulong legacyWeighted=random.Next(legacyTotal);
         foreach(var row in legacyPool)
