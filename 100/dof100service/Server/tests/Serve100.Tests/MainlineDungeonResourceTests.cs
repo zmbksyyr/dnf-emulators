@@ -264,6 +264,8 @@ internal static partial class MainlineDungeonResourceTests
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
+        Check.Equal(0,drops.FarmingBossTemplateCount);
+        Check.True(drops.IndependentDropRecordCount>0&&drops.IndependentDropSupportedRecordCount>0);
         Check.Equal(5,drops.SecondarySourceCount);
         Check.True(drops.NativeControlLoaded);
         var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,definitions);

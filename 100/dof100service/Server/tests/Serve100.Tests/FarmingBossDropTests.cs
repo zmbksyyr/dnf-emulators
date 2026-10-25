@@ -19,8 +19,37 @@ internal static class FarmingBossDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Farming Boss inline probabilities use exact difficulty boundaries PVF weights and a stable frozen outcome",Boundaries);
+        yield return("Generic farming Boss owner preserves variable PVF attempts caps and duplicate weights without legacy limits",GenericOwnership);
         yield return("Farming Boss inline pools reject unsupported counts missing templates malformed tails and changed source identity",Refusals);
         yield return("Farming Boss independent gear appends to ordinary ground rewards without consuming special-card quota",Composition);
+    }
+    private static Task GenericOwnership()
+    {
+        var definition=Definition();
+        string reference=Source.Replace("300 300 300 600 300","1000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal);
+        var old=LocalFarmingBossDropCatalog.Parse(reference,[First,Second],[definition]);
+        string source=reference.Replace("1000000 1000000 1000000 1000000 1000000","2000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal)
+            .Replace("1 1 1 1 1 0 0 -1 1","3 1 1 1 2 0 0 -1 1",StringComparison.Ordinal)
+            .Replace("100140512 1","100140512 1 100140512 1",StringComparison.Ordinal);
+        var first=First with {MinimumLevel=99};
+        var independent=LocalIndependentDropCatalog.Parse(source,[first,Second]);
+        Check.Throws<InvalidDataException>(()=>LocalFarmingBossDropCatalog.Parse(source,[first,Second],[definition]));
+        const string common="[gold drop ref table]\n135 10 0";
+        const string ground="[item drop ref table]\n135 35 3\n[basis of rarity dicision]\n1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
+        var candidate=new LocalDungeonDropCandidate(first.TemplateId,105,99,0,1,first.ResourceHash,null);
+        var productionShape=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],independentDrops:independent);
+        var compatibility=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],old,independentDrops:independent);
+        Check.Equal(0,productionShape.FarmingBossTemplateCount);
+        for(uint seed=0;seed<32;seed++)
+        {
+            var run=Run(definition) with {Seed=seed};var monster=definition.Start.Monsters[0];
+            var expected=independent.Roll(run,402,monster);Check.Equal(2,expected.Length);
+            var actual=productionShape.Roll(run,402,monster).Where(reward=>reward.Template is not null).ToArray();
+            var composed=compatibility.Roll(run,402,monster).Where(reward=>reward.Template is not null).ToArray();
+            Check.True(expected.SequenceEqual(actual));Check.True(expected.SequenceEqual(composed));
+            foreach(var reward in actual)LocalDungeonDropRules.ValidateReward(reward);
+        }
+        return Task.CompletedTask;
     }
     private static Task Boundaries()
     {

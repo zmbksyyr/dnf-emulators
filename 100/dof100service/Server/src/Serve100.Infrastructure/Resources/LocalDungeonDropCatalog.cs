@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v27;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v28;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -191,20 +191,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             var prepared=candidates.Select(row=>PreparedCandidate(row,_items)).ToImmutableArray();
             var snapshot=Create(common,ground,prepared,frozen,nativeMode:true);
             snapshot=WithNative(snapshot,ParseNative(ground,_resources.Probe("etc/itemdropinfo_monseter.etc").Sha256));
-            // The generic independent table owns every supported monster row.
-            // Seven farming dungeons also have a PVF inline equipment pool
-            // whose item templates are complete but which is absent from the
-            // generic supported snapshot for some Boss identities. Attach the
-            // dedicated reader as a fallback; Roll suppresses it whenever the
-            // generic table already owns that Boss code, preventing duplicate
-            // samples from the same PVF row.
-            var farming=frozen.Where(definition=>LocalFarmingBossDropCatalog.SupportsDungeon(definition.Id)
-                &&definition.UsesOrdinaryRewards&&!definition.DisableDrops).ToArray();
-            if(farming.Length>0)
-            {
-                var bosses=LocalFarmingBossDropCatalog.Prepare(_resources,_items,farming);
-                snapshot=WithFarming(snapshot,bosses);
-            }
+            // The complete generic independent owner prepares all supported
+            // farming-Boss rows and their intact items. Do not also prepare
+            // the retired seven-dungeon reader: its single-count/legendary100
+            // restrictions would reject valid PVF rows before this owner runs.
+            // Explicit Parse fixtures may still opt into that old reader.
             // etc/secretshop.etc is a secret-shop/NPC resource with dungeon
             // contexts, not a proven final-Boss settlement source. Keep its
             // parser available for the native-source audit, but do not attach
@@ -821,8 +812,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             ordinary=ordinary.AddRange(templates.Roll(run,actor,monster));
         // The formal listener combines the native monster channels with the
         // explicitly selected PVF independent-card source. The dedicated
-        // farming-Boss pool is used only when the generic independent table
-        // has no supported row for that exact Boss code.
+        // farming-Boss pool below belongs only to explicit Parse compatibility
+        // fixtures; formal preparation uses the generic independent owner.
         if(Current.IndependentCards is {} cards)
             ordinary=ordinary.AddRange(cards.Roll(run,actor,monster));
         if(Current.IndependentDrops is {} independent)

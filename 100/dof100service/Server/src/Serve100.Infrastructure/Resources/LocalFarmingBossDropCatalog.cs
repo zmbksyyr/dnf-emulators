@@ -6,6 +6,8 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
+// Retired narrow reader for explicit Parse compatibility fixtures and audits.
+// Formal LocalDungeonDropCatalog.Prepare uses LocalIndependentDropCatalog.
 // Inline independent rows use the recovered 100-version million-denominator
 // comparison. The threshold, difficulty columns and item weights remain PVF
 // inputs; this is a compatibility rule, not a claim that the original server
