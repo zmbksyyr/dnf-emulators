@@ -341,7 +341,7 @@ internal static partial class AssetsTests
             for(int index=0;index<119;index++)if(index is not (>=0 and <=9) and not (11 or 12))Check.Equal(Raw()[index],bag.Body[243+index]);
         }
         var slot=await LocalEntryTests.ReadExpected(socket,0,14,sequence);
-        Check.Equal(3+14*119,slot.Body.Length);Check.Equal((byte)3,slot.Body[0]);Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(slot.Body.AsSpan(1)));
+        Check.Equal(3+15*119,slot.Body.Length);Check.Equal((byte)3,slot.Body[0]);Check.Equal((ushort)15,BinaryPrimitives.ReadUInt16LittleEndian(slot.Body.AsSpan(1)));
         Check.Equal((ushort)12,BinaryPrimitives.ReadUInt16LittleEndian(slot.Body.AsSpan(3)));
         Check.Equal(worn?Template:uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(slot.Body.AsSpan(5)));
         if(worn){Check.Equal(Quality,BinaryPrimitives.ReadUInt32LittleEndian(slot.Body.AsSpan(9)));Check.Equal((ushort)45,BinaryPrimitives.ReadUInt16LittleEndian(slot.Body.AsSpan(14)));}

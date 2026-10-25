@@ -83,7 +83,8 @@ public static class LocalItemRules
         =>template.PetConsumable?LastPetConsumableSlot:LocalEmblemRules.IsEmblem(template)?(ushort)360:checked((ushort)Math.Min(template.LastBagSlot,template.FirstBagSlot+31+assets.BagExpansion));
     public static ushort BagLastSlot(LocalItemAsset row,LocalAssetsSnapshot assets)=>LocalSharedMaterialRules.IsShared(row)?row.Slot:BagLastSlot(row.Template,assets);
     public static readonly ImmutableArray<ushort> OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
-    public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon?item.Slot==12:
+    public static bool WearSlot(LocalItemAsset item)=>item.Template.Kind==LocalItemKind.Weapon
+        ?item.Slot==12||item.Slot==LocalOffhandWeaponRules.Slot&&LocalOffhandWeaponRules.LightSword(item.Template):
         item.Template.Kind==LocalItemKind.Equipment && item.Template.WornSlotIsNative && item.Slot==item.Template.WornSlot
             && item.Slot!=12 && OrdinaryWearSlots.Contains(item.Slot);
     public static bool ValidTemplate(LocalItemTemplate t)=>t.TemplateId is >0 and <uint.MaxValue
