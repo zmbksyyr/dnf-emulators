@@ -70,7 +70,7 @@ public static class LocalEquipmentCraftRules
             && BinaryPrimitives.ReadUInt32LittleEndian(row.Raw119.AsSpan(14,4))==row.Attributes.Enchantment
             && row.Raw119[18]==row.Attributes.EnchantUpgradeCount
             && LocalItemRules.OrdinaryNew(row with {Raw119=raw.ToImmutableArray(),Attributes=row.Attributes with
-                {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,Enchantment=0,EnchantUpgradeCount=0}});
+                {Reinforcement=0,Forge=0,AmplificationType=0,AmplificationValue=0,InitialAmplification=false,Enchantment=0,EnchantUpgradeCount=0}});
     }
     public static LocalItemAsset WithAttributes(LocalItemAsset item,LocalItemAttributes attributes)
     {

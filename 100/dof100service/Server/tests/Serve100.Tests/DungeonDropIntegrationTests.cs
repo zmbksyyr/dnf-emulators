@@ -32,6 +32,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Object equipment generation resource-to-passive TCP preserves core pickup and reconnect",GeneratedObjectEquipmentTcp);
         yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
         yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
+        yield return("Initial amplification complete acquisition rejects hidden-state loss and preserves visible sentinel without enabling rolls",AmplificationAcquisitionRules);
+        yield return("Amplified weapon and equipment TCP preserve hidden result death pickup rollback replay and reconnect",AmplificationDropsTcp);
         yield return("Artifact TCP ground and pickup use native item fields and replace pet bag without replaying increments",ArtifactDrops);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
         yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);

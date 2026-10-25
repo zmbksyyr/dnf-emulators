@@ -10,6 +10,10 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
     public LocalSpecialTemplate? Artifact {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public byte Reinforcement {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte AmplificationType {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ushort AmplificationValue {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsGold=>Template is null&&Artifact is null;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -84,6 +88,10 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(!LocalItemAmplificationRules.Complete(reward.AmplificationType,reward.AmplificationValue)
+            ||reward.AmplificationType!=0&&(reward.Reinforcement!=0||reward.Artifact is not null
+                ||reward.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)))
+            throw new InvalidDataException("Ground amplification requires a complete ordinary equipment result without random reinforcement");
         if(reward.Reinforcement>31||reward.Reinforcement!=0&&(reward.Artifact is not null
             ||reward.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)))
             throw new InvalidDataException("Ground reinforcement requires a supported ordinary equipment core");
@@ -329,9 +337,17 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                 raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(13,1);
             if(drop.Reward.Reinforcement!=0)
                 raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(10,drop.Reward.Reinforcement);
+            if(drop.Reward.AmplificationType!=0)
+            {
+                var core=raw.IsDefault?new byte[119]:raw.ToArray();
+                core[19]=LocalItemAmplificationRules.VisibleType(drop.Reward.AmplificationType);
+                BinaryPrimitives.WriteUInt16LittleEndian(core.AsSpan(20),LocalItemAmplificationRules.VisibleValue(
+                    drop.Reward.AmplificationType,drop.Reward.AmplificationValue));raw=core.ToImmutableArray();
+            }
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
                 ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,Reinforcement:drop.Reward.Reinforcement,
-                    Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology},
+                    AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
+                    Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology,InitialAmplification=drop.Reward.AmplificationType!=0},
                     raw)]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;

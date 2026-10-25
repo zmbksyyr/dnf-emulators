@@ -85,8 +85,8 @@ public static class LocalAssetsModule
     }
     public static LocalBagItemView ItemView(LocalItemAsset row)=>new(row.Slot,row.Template.TemplateId,
         row.Template.Kind==LocalItemKind.Stackable?row.Count:row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row),
-        row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,
-        row.Attributes.AmplificationValue,row.Attributes.Binding);
+        row.Template.Kind!=LocalItemKind.Stackable,row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,
+        row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
     public static byte[] BagPacket(LocalAssetsSnapshot assets)=>LocalAssetsPackets.OrdinaryBag(checked((uint)assets.Gold),checked((uint)assets.Coin),
         LocalItemRules.All(assets).Where(row=>row.Location==0).Select(ItemView).ToArray(),assets.BagExpansion);
     public static byte[] CargoPacket(LocalAssetsSnapshot assets,byte list)=>LocalAssetsPackets.Cargo(list,
@@ -98,8 +98,8 @@ public static class LocalAssetsModule
         LocalItemRules.All(assets).Where(row=>row.Location==LocalItemRules.CommonInventoryLocation).Select(ItemView).ToArray());
     public static LocalEquipmentView EquipmentView(LocalItemAsset row)=>new(checked((byte)row.Slot),row.Template.TemplateId,
         row.Attributes.QualitySeed,row.Attributes.Durability,ProjectedCore(row))
-    {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
-        AmplificationValue=row.Attributes.AmplificationValue};
+    {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
+        AmplificationValue=row.Attributes.VisibleAmplificationValue};
     private static byte[] ProjectedCore(LocalItemAsset row)=>row.Attributes.MagicSeal is {} state
         ?LocalMagicSealPackets.UnsealedCore(row.Raw119.AsSpan(),state.Options.Select(o=>new LocalMagicSealOptionView(o.Id,o.FirstRatio,o.SecondRatio)).ToArray(),state.Seed)
         :row.Raw119.ToArray();

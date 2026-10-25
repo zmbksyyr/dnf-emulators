@@ -30,8 +30,8 @@ public static class LocalSpecialAssetsModule
     {
         if(row.Template.Kind==LocalSpecialItemKind.Pet)throw new InvalidDataException("Creature belongs to the dedicated actor endpoint");
         return new(checked((byte)row.Slot),row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.AsSpan(0,119).ToArray())
-        {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.AmplificationType,
-            AmplificationValue=row.Attributes.AmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
+        {Reinforcement=row.Attributes.Reinforcement,Forge=row.Attributes.Forge,AmplificationType=row.Attributes.VisibleAmplificationType,
+            AmplificationValue=row.Attributes.VisibleAmplificationValue,AvatarSockets=row.Avatar?.Sockets.ToArray()??[],AvatarColors=row.Avatar?.Colors.ToArray()??[]};
     }
     public static LocalCreatureView CreatureView(LocalSpecialAsset row,bool display=false)
     {
@@ -45,7 +45,7 @@ public static class LocalSpecialAssetsModule
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
-        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.AmplificationType,row.Attributes.AmplificationValue,row.Attributes.Binding);
+        row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);
     // Every body is built before sending. Root can compose this with ordinary assets, actor, skills and scene restoration.
     public static byte[] PetBagPacket(LocalCharacter c,LocalAssetsSnapshot assets)=>LocalSpecialAssetsPackets.PetBag(
         c.Gameplay.SpecialAssets.Items.Where(r=>r.Location==7).Select(ItemView).ToArray(),

@@ -47,6 +47,18 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
     public byte EnchantUpgradeCount {get;init;}
+    // Opt in only complete new acquisition. Existing opaque attributes may
+    // share these bits and must not be reinterpreted or rewritten on load.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InitialAmplification {get;init;}
+    // Hidden ability type/value are saved facts. Native inventory/ground
+    // getters expose only the unidentified sentinel, never the hidden roll.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasUnidentifiedAmplification=>AmplificationType==0x80||InitialAmplification&&(AmplificationType&0x80)!=0;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte VisibleAmplificationType=>InitialAmplification?LocalItemAmplificationRules.VisibleType(AmplificationType):AmplificationType;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ushort VisibleAmplificationValue=>InitialAmplification?LocalItemAmplificationRules.VisibleValue(AmplificationType,AmplificationValue):AmplificationValue;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMagicSealState? MagicSeal { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -158,6 +170,14 @@ public static class LocalItemRules
     {
         LocalMythologyRules.Validate(item);
         LocalMagicSealRules.ValidateState(item);
+        // Legacy visible-only 0x80 cores remain untouched. A complete hidden
+        // result introduced by acquisition must agree with its visible core.
+        if(item.Attributes.InitialAmplification
+            &&(item.Attributes.AmplificationType==0||!LocalItemAmplificationRules.Complete(item.Attributes.AmplificationType,item.Attributes.AmplificationValue)
+                ||item.Template.Kind==LocalItemKind.Stackable||item.Raw119.IsDefault||item.Raw119.Length!=119
+                ||item.Raw119[19]!=item.Attributes.VisibleAmplificationType
+                ||BinaryPrimitives.ReadUInt16LittleEndian(item.Raw119.AsSpan(20,2))!=item.Attributes.VisibleAmplificationValue))
+            throw new InvalidDataException("Hidden amplification lacks its complete saved result or visible sentinel");
         if((!pending && item.InstanceId==Guid.Empty) || !ValidTemplate(item.Template) || item.Count==0 || item.Count>StackCapacity(item.Template)
             || !Position(item,assets) || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault
             || item.Detail.Length>65536 || item.Attributes.Durability>item.Template.MaximumDurability
@@ -220,13 +240,25 @@ public static class LocalItemRules
     // Complete ordinary weapon/native-equipment and existing PVF gift cores
     // may carry this frozen generated attribute; every other field retains
     // the ordinary-new restrictions, including unsupported detail rejection.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row) || LocalMythologyRules.SupportedNew(row);
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row)
+        ||AmplifiedOrdinaryNew(row)||LocalMythologyRules.SupportedNew(row);
+    private static bool AmplifiedOrdinaryNew(LocalItemAsset row)
+    {
+        if((!row.Template.PvfGiftItem&&row.Template.Kind!=LocalItemKind.Weapon&&!row.Template.WornSlotIsNative)
+            ||row.Template.Kind==LocalItemKind.Stackable||!row.Attributes.InitialAmplification||row.Attributes.AmplificationType==0
+            ||!LocalItemAmplificationRules.Complete(row.Attributes.AmplificationType,row.Attributes.AmplificationValue)
+            ||row.Raw119.Length!=119||row.Raw119[19]!=row.Attributes.VisibleAmplificationType
+            ||BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))!=row.Attributes.VisibleAmplificationValue)return false;
+        var raw=row.Raw119.ToArray();Array.Clear(raw,19,3);
+        var plain=row with {Attributes=row.Attributes with {AmplificationType=0,AmplificationValue=0,InitialAmplification=false},Raw119=raw.ToImmutableArray()};
+        return OrdinaryNew(plain)||LocalMythologyRules.SupportedNew(plain);
+    }
     private static bool ReinforcedOrdinaryNew(LocalItemAsset row)=>(row.Template.PvfGiftItem
         ||row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
         && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});
-    public static bool OrdinaryNew(LocalItemAsset row)=>row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
+    public static bool OrdinaryNew(LocalItemAsset row)=>!row.Attributes.InitialAmplification&&row.Attributes.MagicSeal is null && row.Attributes.Mythology is null && row.Detail.IsEmpty && row.Attributes.Reinforcement==0
         && row.Attributes.Forge==0 && row.Attributes.AmplificationType==0 && row.Attributes.AmplificationValue==0
         && row.Attributes.Enchantment==0 && row.Attributes.EnchantUpgradeCount==0 && row.Attributes.Binding==(row.Template.InitialSealed?1:0) && !row.Attributes.Locked
         && row.Raw119.Length==119 && row.Raw119[13]==row.Attributes.Binding

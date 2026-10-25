@@ -71,7 +71,7 @@ public static partial class LocalAssetsRules
             var moved=row with {Location=list,Slot=slot};
             if(!LocalItemRules.Position(moved,before) || list==0&&LocalMedalInventory.IsMedal(row.Template)
                 || list==0 && !LocalSharedMaterialRules.IsShared(moved) && slot>LocalItemRules.BagLastSlot(moved,before)
-                || list==3 && (account.Selected!.Level<row.Template.MinimumLevel
+                || list==3 && (row.Attributes.HasUnidentifiedAmplification||account.Selected!.Level<row.Template.MinimumLevel
                 || (row.Template.UsableJobs&(1<<account.Selected.Job))==0
                 || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
