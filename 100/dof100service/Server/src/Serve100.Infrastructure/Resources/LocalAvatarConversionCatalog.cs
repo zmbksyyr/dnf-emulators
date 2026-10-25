@@ -33,15 +33,13 @@ public sealed class LocalAvatarConversionCatalog(PvfResourceProvider provider):I
                 string path=_resources.Resolve("equipment",id),text=_resources.Text(path);
                 var product=LocalPvfGiftSpecialResources.Parse(id,text,_resources.Hash(path),4,cases:_cases);
                 byte grade=byte.Parse(new GiftResourceScript(text).Section("grade"),System.Globalization.CultureInfo.InvariantCulture);
-                _targets.Add(id,new(product.Template,grade));
+                _targets.Add(id,new(product.Template,grade,LocalAvatarCloneCatalog.Parse(id,text,_resources.Hash(path)).IsClone));
             }
         }
     }
     public static LocalAvatarConversionDefinition ParseSource(uint id,string text,string hash)
     {
         var script=new GiftResourceScript(text);
-        if(script.Section("name") is not ("`稀有克隆装扮升级券`" or "`神器克隆装扮升级券`"))
-            throw new InvalidDataException("Conversion ticket family is unavailable");
         // Validate the complete action/acquisition grammar, including duplicated
         // blocks and action-limit indexes. No item-ID allowlist is shared across variants.
         if(!LocalPvfActionSourceAcquisition.RequireMetadata(script))
