@@ -7,12 +7,16 @@ using Serve100.Protocol;
 
 namespace Serve100.Tests;
 
-internal static class OculusBossEquipmentTests
+internal static partial class OculusBossEquipmentTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Oculus mythology Boss drop SQL rollback replay pickup and cold load preserve all declared variant bytes",MythologyPickup);
         yield return("Oculus exclusive equipment intervals reject changed rarity weights quantities and missing mythology state",Refusals);
+        yield return("Oculus native pool parser retains repeated items zero weights and first area-category declaration",NativePoolRows);
+        yield return("Oculus weighted pool plans keep missing candidates and never redraw or load zero-weight equipment",WeightedPoolPlans);
+        yield return("Oculus explicit empty equipment proofs retain strict historical plan shapes",EmptyEquipmentProofs);
+        yield return("Oculus empty equipment outcomes persist Boss qualification and replay without awarding replacement items",EmptyEquipmentPersistence);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Oculus equipment prepares Wisdom epic198 mythic35 PVF options and exact reference rate boundaries",Actual);}
@@ -20,11 +24,11 @@ internal static class OculusBossEquipmentTests
         {WornSlotIsNative=true,MythologyHash=new('B',64),MythologyOptions=3};
     private static LocalOculusBossEquipmentPlan Mythic()=>new(LocalOculusBossEquipmentRules.Policy,new('C',64),100000,600,0,3,1,0,0,1,
         new LocalDungeonDropReward(0,Template,123,28){Mythology=new(new('B',64),3,7,9,10)});
-    private sealed class Catalog:ILocalOculusBossEquipmentCatalog
+    private sealed class Catalog(LocalOculusBossEquipmentPlan? plan=null):ILocalOculusBossEquipmentCatalog
     {
         public int Calls {get;private set;}
         public string Hash=>new('C',64);
-        public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null){Calls++;return Mythic();}
+        public LocalOculusBossEquipmentPlan Plan(Guid run,ushort actor,Func<uint,uint>? random=null){Calls++;return plan??Mythic();}
     }
     private static async Task MythologyPickup()
     {

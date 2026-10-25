@@ -10,11 +10,11 @@ namespace Serve100.Infrastructure.Resources;
 
 /// <summary>Read-only PVF Wisdom pools and mythology variants. The trigger
 /// rates are the explicitly adopted replica reference, not claimed PVF rates.</summary>
-public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
+public sealed partial class LocalOculusBossEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
     uint epic=LocalOculusBossEquipmentRules.ReferenceEpic,uint mythic=LocalOculusBossEquipmentRules.ReferenceMythic)
     :ILocalOculusBossEquipmentCatalog
 {
-    private sealed record Candidate(LocalItemTemplate Template,uint Weight,ImmutableArray<byte[]> Options);
+    private sealed record Candidate(uint Id,LocalItemTemplate? Template,uint Weight,ImmutableArray<byte[]> Options);
     private ImmutableDictionary<byte,ImmutableArray<Candidate>>? _pools;
     private string? _hash;
     public string Hash=>_hash??throw new InvalidOperationException("Oculus equipment catalog is not prepared");
@@ -28,20 +28,9 @@ public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resource
         var areas=LocalGameplayResourceText.Blocks(support,"info").Where(block=>Numbers(block,"dungeon index").SequenceEqual(new[]{100000151}))
             .Select(block=>Numbers(block,"area")).ToArray();
         if(areas.Length!=1||areas[0].Length!=2||areas[0][0]<=0)throw new InvalidDataException("Wisdom has no unique PVF drop-area mapping");
-        int area=0;var raw=new Dictionary<byte,(uint Id,uint Weight)[]>();
-        foreach(Match block in Regex.Matches(table,@"\[drop area\]\s*(\d+)|\[drop epic item list\](.*?)\[/drop epic item list\]",RegexOptions.Singleline))
-        {
-            if(block.Groups[1].Success){area=int.Parse(block.Groups[1].Value,CultureInfo.InvariantCulture);continue;}
-            if(area!=areas[0][0])continue;
-            var values=Ints(block.Groups[2].Value);
-            if(values.Length<3||values.Length%2!=1)throw new InvalidDataException("Wisdom pool is not an item/weight stream");
-            if(values[0] is not (2 or 3))continue;
-            var rows=Enumerable.Range(0,(values.Length-1)/2).Select(i=>(Id:checked((uint)values[1+2*i]),Weight:checked((uint)values[2+2*i]))).ToArray();
-            if(rows.Length>8192||rows.Any(row=>row.Id==0||row.Weight==0)||rows.Select(row=>row.Id).Distinct().Count()!=rows.Length
-                ||!raw.TryAdd((byte)values[0],rows))throw new InvalidDataException("Wisdom equipment pool has duplicate or invalid rows");
-        }
-        if(raw.Count!=2)throw new InvalidDataException("Wisdom epic and mythology pools are required");
-        items.Prepare(raw.Values.SelectMany(row=>row.Select(candidate=>candidate.Id)));
+        var raw=ReadPools(table,areas[0][0]);
+        var equipmentIndex=resources.ReadCommerceIndex("equipment").Entries;
+        items.Prepare(raw.Values.SelectMany(pool=>pool.Where(row=>row.Weight>0&&equipmentIndex.ContainsKey(row.Id)).Select(row=>row.Id)));
         string type=Read("etc/customability/mythoptions.etc"),index=Read("etc/customability/mythoptions.lst");
         if(CommerceResourceTexts.Section(type,"custom ability type").Trim()!="`mythology enchant`")
             throw new InvalidDataException("Mythology type differs from its PVF catalog");
@@ -69,7 +58,14 @@ public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resource
             var candidates=ImmutableArray.CreateBuilder<Candidate>();ulong sum=0;
             foreach(var row in pool.Value)
             {
-                string path=text.Resolve("equipment",row.Id),definition=Read(path);
+                sum+=row.Weight;
+                if(row.Weight==0||!equipmentIndex.TryGetValue(row.Id,out var path))
+                {
+                    candidates.Add(new(row.Id,null,row.Weight,[]));
+                    source.Append('\n').Append(row.Id).Append(':').Append(row.Weight).Append(":unavailable");
+                    continue;
+                }
+                string definition=Read(path);
                 if(Numbers(definition,"minimum level").Single()!=100||Numbers(definition,"rarity").Single()!=(pool.Key==3?7:4))
                     throw new InvalidDataException("Wisdom pool contains an item outside its level100 rarity");
                 var template=items.Get(row.Id);
@@ -78,8 +74,15 @@ public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resource
                     // Reuse the existing pinned level100 legacy-skill parser.
                     // A boxglove/staff/chakra weapon keeps its real per-job
                     // skill permission; acquisition does not grant that skill.
-                    template=LocalGhentSpecialRewardCatalog.ParseTemplate(row.Id,true,definition,text.Hash(path),text.WeaponRequirementTokens(path));
-                    items.RegisterGiftTemplates([template]);
+                    try{template=LocalGhentSpecialRewardCatalog.ParseTemplate(row.Id,true,definition,text.Hash(path),text.WeaponRequirementTokens(path));}
+                    catch(InvalidDataException){/* Keep the unavailable interval; never choose another row. */}
+                    if(template is not null)items.RegisterGiftTemplates([template]);
+                }
+                if(template is null)
+                {
+                    candidates.Add(new(row.Id,null,row.Weight,[]));
+                    source.Append('\n').Append(row.Id).Append(':').Append(row.Weight).Append(":unavailable:").Append(text.Hash(path));
+                    continue;
                 }
                 ImmutableArray<byte[]> options=[];
                 if(pool.Key==3)
@@ -95,10 +98,10 @@ public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resource
                 }
                 if(template.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)||!LocalItemRules.ValidTemplate(template))
                     throw new InvalidDataException("Oculus equipment is not a complete ordinary instance");
-                candidates.Add(new(template,row.Weight,options));sum+=row.Weight;
+                candidates.Add(new(row.Id,template,row.Weight,options));
                 source.Append('\n').Append(row.Id).Append(':').Append(row.Weight).Append(':').Append(template.ResourceHash).Append(':').Append(template.MythologyHash);
             }
-            if(sum is 0 or >uint.MaxValue)throw new InvalidDataException("Oculus equipment pool weight exceeds its bounded draw");
+            if(sum>uint.MaxValue)throw new InvalidDataException("Oculus equipment pool weight exceeds its bounded draw");
             pools.Add(pool.Key,candidates.ToImmutable());
         }
         _pools=pools.ToImmutable();_hash=Sha(source.ToString());return _pools.Values.Sum(pool=>pool.Length);
@@ -123,17 +126,22 @@ public sealed class LocalOculusBossEquipmentCatalog(PvfResourceProvider resource
         uint outcome=Next(LocalOculusBossEquipmentRules.Denominator);
         byte pool=outcome<mythic?(byte)3:outcome<(ulong)mythic+epic?(byte)2:(byte)0;
         if(pool==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,0,0,0,0,0,null);
-        var choices=_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight)),draw=Next(total),start=0;
+        var choices=_pools[pool];uint total=checked((uint)choices.Sum(row=>(long)row.Weight));
+        if(total==0)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,pool,0,0,0,0,null){EmptyPool=true};
+        uint draw=Next(total),start=0;
         foreach(var choice in choices)
         {
             if(draw>=start+choice.Weight){start+=choice.Weight;continue;}
+            var template=choice.Template;
+            if(template is null)return new(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,pool,total,draw,start,choice.Weight,null)
+                {UnavailableItem=choice.Id};
             LocalMythologyState? state=null;
             if(pool==3)
             {
                 var values=new byte[5];for(int i=0;i<choice.Options.Length;i++)values[i]=choice.Options[i][Next((uint)choice.Options[i].Length)];
-                state=new(choice.Template.MythologyHash!,choice.Template.MythologyOptions,values[0],values[1],values[2],values[3],values[4]);
+                state=new(template.MythologyHash!,template.MythologyOptions,values[0],values[1],values[2],values[3],values[4]);
             }
-            var reward=new LocalDungeonDropReward(0,choice.Template,Next(999999998)+1,choice.Template.MaximumDurability){Mythology=state};
+            var reward=new LocalDungeonDropReward(0,template,Next(999999998)+1,template.MaximumDurability){Mythology=state};
             var result=new LocalOculusBossEquipmentPlan(LocalOculusBossEquipmentRules.Policy,Hash,epic,mythic,outcome,pool,total,draw,start,choice.Weight,reward);
             LocalOculusBossEquipmentRules.Validate(result);return result;
         }
