@@ -35,11 +35,13 @@ internal static partial class DungeonDropResourceTests
                 {
                     var rewards=catalog.Roll(run with {Seed=seed},402,definition.Start.Monsters[0]);
                     Check.True(rewards.SequenceEqual(catalog.Roll(run with {Seed=seed},402,definition.Start.Monsters[0])));
-                    if(expectedGold==0)Check.True(rewards.IsEmpty,"Missing/zero dungeon probability cannot fall back to the monster row");
+                    if(expectedItem==0)Check.True(rewards.IsEmpty,"Missing/zero dungeon probability cannot fall back to the monster row");
                     else
                     {
-                        Check.Equal(2,rewards.Length);
-                        Check.Equal(expectedGold,rewards.Single(row=>row.Template is null).Gold);
+                        bool primary=path=="primary";
+                        Check.Equal(primary?2:1,rewards.Length);
+                        if(primary)Check.Equal(expectedGold,rewards.Single(row=>row.Template is null).Gold);
+                        else Check.True(rewards.All(row=>row.Gold==0),"MonsterExtra does not sample its copied gold column");
                         Check.Equal(expectedItem,rewards.Single(row=>row.Template is not null).Template!.TemplateId);
                     }
                 }

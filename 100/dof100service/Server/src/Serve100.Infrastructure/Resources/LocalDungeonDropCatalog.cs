@@ -26,7 +26,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v20;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v21;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -727,10 +727,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(reward.Reward is {} equipment)ordinary=ordinary.Add(equipment);
             ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
         }
-        // [drop prob] in itemdropinfo_monseter_extra.etc is the second
-        // ordinary hostile-monster channel. A static dungeon capability
-        // does not identify an active hell encounter or a hell reward actor.
-        ordinary=ordinary.AddRange(RollSecondaryMonster(run,actor,monster));
+        // Native ordinary sampling handles the extra table first and keeps
+        // its selection flag even when the local item instance is unsupported.
+        // Only legacy synthetic fixtures retain their separate append path.
+        if(Current.Native is null)ordinary=ordinary.AddRange(RollSecondaryMonster(run,actor,monster,out _));
         if(Current.MonsterTemplates is {} templates)
             ordinary=ordinary.AddRange(templates.Roll(run,actor,monster));
         // The formal listener combines the native monster channels with the
@@ -760,10 +760,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var source=Current.Secondary!.Sources.Single(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object);
         byte level=run.RewardLevel!=0?run.RewardLevel:run.Definition!.MinimumLevel;
         var synthetic=new LocalDungeonMonster(objectCode,level,0,BlocksRoom:false);
-        return RollSecondaryChannels(run,checked((ushort)objectCode),synthetic,source,objectMode:true);
+        return RollSecondaryChannels(run,checked((ushort)objectCode),synthetic,source,objectMode:true,out _);
     }
-    private ImmutableArray<LocalDungeonDropReward> RollSecondaryMonster(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    private ImmutableArray<LocalDungeonDropReward> RollSecondaryMonster(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,out bool itemSelected)
     {
+        itemSelected=false;
         var secondary=Current.Secondary;
         if(secondary is null||run.Definition is not {} definition||definition.DisableDrops
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)return [];
@@ -773,11 +774,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // Special hell phases retain their existing dedicated reward owners.
         // A generic hell sampler still needs a proven encounter/actor owner.
         var source=secondary.Sources.SingleOrDefault(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra);
-        return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false);
+        return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false,out itemSelected);
     }
     private ImmutableArray<LocalDungeonDropReward> RollSecondaryChannels(LocalDungeonState run,ushort actor,
-        LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode)
+        LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode,out bool itemSelected)
     {
+        itemSelected=false;
         var snapshot=Current;
         if(objectMode!= (source.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object)
             ||!objectMode&&source.Kind is not (LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
@@ -809,18 +811,20 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
             // be skipped merely because the source came from the Hell table.
-            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,channel:2),monster.Level);
+            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,channel:2,out itemSelected),monster.Level);
         }
-        if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
-        uint goldBasis=row.Values[0];
-        decimal goldDifficulty=Bonus(source.DifficultyBonus,5,0);
-        if(IsHit(goldBasis,goldDifficulty*partyBonus*monsterBonus))
+        // The older special-monster sampler starts at channel1; its copied
+        // gold column is not a second gold roll. Objects have their own gold
+        // channel and retain their existing probability/amount calculation.
+        if(objectMode)
         {
-            // As in the reconstructed reference, type affects probability,
-            // not both the trigger and amount. Existing party factors stay
-            // on their respective paths; this change does not prove multiplayer.
-            uint value=RollGoldAmount(gold,goldDifficulty*partyBonus,draw);
-            if(value>0)rewards.Add(new(value));
+            if(!snapshot.Gold.TryGetValue(monster.Level,out var gold))return [];
+            decimal goldDifficulty=Bonus(source.DifficultyBonus,5,0);
+            if(IsHit(row.Values[0],goldDifficulty*partyBonus*monsterBonus))
+            {
+                uint value=RollGoldAmount(gold,goldDifficulty*partyBonus,draw);
+                if(value>0)rewards.Add(new(value));
+            }
         }
         for(int channel=1;channel<=3;channel++)
         {
@@ -831,15 +835,17 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
-            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel);
+            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel,out bool selected);
+            itemSelected|=selected;
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
         return ApplyControls(rewards.ToImmutable(),monster.Level);
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
-        LocalDungeonMonster monster,int profile,int channel)
+        LocalDungeonMonster monster,int profile,int channel,out bool itemSelected)
     {
+        itemSelected=false;
         if(source.RarityThresholds.Length<8*(profile+1))return [];
         uint roll=checked((uint)draw.Next(1_000_000));int rarity=profile*8;
         while(rarity<profile*8+8&&roll>=source.RarityThresholds[rarity])rarity++;
@@ -853,6 +859,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(value<candidate.CreationWeight){selected=candidate;break;}
             value-=candidate.CreationWeight;
         }
+        // A valid weighted candidate consumes this source's selection even if
+        // its complete local acquisition is unsupported. Do not transfer that
+        // weight into a reroll or the ordinary fallback table.
+        itemSelected=selected is not null;
         if(selected?.Template is not {} template)return [];
         return channel==2
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
@@ -942,17 +952,23 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var random=new StableDraw(run.Seed,run.RunId,actor,monster,snapshot.Hash);
         if(snapshot.Native is {} native)
         {
+            // Older CMonsterDrop::generateRandomItem runs the extra source
+            // before the main source. Any selected extra item sets done;
+            // main gold precedes that guard, but its item channels do not.
+            var extra=RollSecondaryMonster(run,actor,monster,out bool extraSelected);
             var row=native.ForLevel(MonsterProbabilityLevel(definition,monster));
-            if(row is null)return [];
+            if(row is null)return extra;
             int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
             int party=Math.Clamp((int)run.PartyMemberCount,1,4)-1;
             int monsterKind=Math.Clamp((int)monster.Type,0,3);
             var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
+            rewards.AddRange(extra);
             if(random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind]))
             {
                 uint amount=RollGoldAmount(gold,native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
                 AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
+            if(extraSelected)return ApplyControls(rewards.ToImmutable(),monster.Level);
             for(int channel=1;channel<=3;channel++)
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],

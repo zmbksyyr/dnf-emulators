@@ -11,7 +11,7 @@ internal static partial class DungeonDropResourceTests
         // These are policy vectors, not captured original-server probabilities.
         // Independent SHA input and explicit quantity sets distinguish chance
         // scaling, double application, continuous amounts and negative rounding.
-        foreach(string path in new[]{"primary","etc/itemdropinfo_monseter_extra.etc","etc/itemdropinfo_object.etc"})
+        foreach(string path in new[]{"primary","etc/itemdropinfo_object.etc"})
         foreach(var vector in new (uint Basis,decimal Type,decimal Difficulty,uint Threshold)[]{
             (500,0,1,0),(500,0.5m,1,250),(500,4,1,2000),(500,4,1.5m,3000),(4000,4,1,10000)})
         {
