@@ -284,7 +284,7 @@ public sealed partial class SqliteStateStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
-                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json
+                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json,w.slot
                 FROM local_weapon_assets w JOIN local_entry_characters c ON c.id=w.character_id
                 WHERE c.account='local' AND w.location=3 ORDER BY w.character_id,w.slot;
                 """;
@@ -303,9 +303,12 @@ public sealed partial class SqliteStateStore
                 if(!weapon.IsValidFor(character.Job,byte.MaxValue))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 string attributesJson=reader.GetString(10);
                 var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
-                var worn=LocalItemRules.FromWeapon(new(weapon,3,12,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
+                ushort weaponSlot=checked((ushort)reader.GetInt32(13));
+                var worn=LocalItemRules.FromWeapon(new(weapon,3,weaponSlot,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
                     attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))){FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
-                characters[index]=character with {Weapon=weapon,Worn=character.Worn.Add(worn)};
+                if(!LocalItemRules.WearSlot(worn)||weaponSlot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(character,worn.Template))
+                    throw new InvalidDataException("Saved weapon worn slot or wearer is invalid");
+                characters[index]=character with {Weapon=weaponSlot==12?weapon:character.Weapon,Worn=character.Worn.Add(worn)};
             }
         }
         using(var command=db.CreateCommand())

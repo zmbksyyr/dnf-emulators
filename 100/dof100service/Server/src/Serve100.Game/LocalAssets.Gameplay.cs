@@ -101,6 +101,7 @@ public static partial class LocalAssetsRules
                 || list==3 && (!LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
                 || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
+                || slot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(account.Selected!,row.Template)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }
         uint count=request.Count;

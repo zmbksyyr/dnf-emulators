@@ -70,7 +70,7 @@ list0 的 3～8 是六个原生物品快捷格，与普通背包共用真实实�
 
 位置变化以UPDATE保留行身份。交换时只在同一未提交事务内部使用location255暂存避开UNIQUE，提交前逐行重读并确认不存在该位置；失败完整回滚。只有实际消耗的UID删除，新增实例INSERT；不用REPLACE或删除重插模拟移动。存储检查跨武器/普通物品的UID唯一，以及账号共享格唯一。
 
-普通Equipment模板只有 `WornSlotIsNative=true` 才能穿戴；已有未标记模板继续保留在背包/仓库，不把旧Serve100内部槽或第一阶段未核证槽静默解释为原生槽。type24尚无完整资源/旧业务映射，明确拒绝。`LocalCharacter.Worn`同事务读取全部普通穿戴行，武器旧字段保持兼容。穿脱不改变UID、质量、耐久、冻结属性、Raw119/detail，也不重新计算已保存基础Stats：来源InventoryMoves只保存Inventory/Equipment；CharacterStatCatalog只拥有职业/等级基础属性，没有已核证的装备战斗加成汇总规则。
+普通Equipment模板只有 `WornSlotIsNative=true` 才能穿戴；已有未标记模板继续保留在背包/仓库，不把旧Serve100内部槽或第一阶段未核证槽静默解释为原生槽。副武器槽24仅按[流浪武士副武器合同](Equipment.md#流浪武士副武器槽24)接入已证实光剑，普通Equipment模板仍不能将24作为护甲槽。`LocalCharacter.Worn`同事务读取全部普通穿戴行，武器旧字段保持兼容。穿脱不改变UID、质量、耐久、冻结属性、Raw119/detail，也不重新计算已保存基础Stats：来源InventoryMoves只保存Inventory/Equipment；CharacterStatCatalog只拥有职业/等级基础属性，没有已核证的装备战斗加成汇总规则。
 
 任务3198的四种技能限制武器按配套PVF精确声明开放普通资产获取：101040193要求职业0/9的技能33或职业11的技能95；102030225要求职业1/7的技能34；106040148要求职业3/8/10的技能91；109040035要求职业6的技能83。初始任务3145的402030091、106040494、409040106分别沿用拳套技能34、扫把技能91、苦无技能83及对应职业限制。资源目录分别核对3198武器的25级、3145武器的5级，以及各自武器类型、耐久、自由交易及完整技能字段，只豁免这些已核对模板的技能标签，不放开其他特殊详情或任意带技能标签的物品。获取、背包及仓库移动不检查穿戴技能；移动进入穿戴位（包括交换的另一端）按当前保存技能等级大于0检查，并保留原有职业及等级限制。此为本服按PVF接入的穿戴政策，未新增客户端协议；不会因技能变化在读取时改写旧装备或重算属性。
 
@@ -122,7 +122,7 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 首次选角的Selected→TownLoading转换追加一次完整bag/worn/CERA和已支持容量的仓库快照；入口120/143、重复同步和副本同步边界沿用原合同。`OrdinaryBag`发送Gold槽0、Coin槽1及所有普通list0资产；购买、奖励、领取和移动不得用仅武器列表覆盖完整库存。客户端gold checkout按signed32读余额，因此仅wire视图上限int.MaxValue，存储uint32金币不丢失。`GameplayPackets`在第一次发送前构造所有body，回城全部Encode后在投影门内逐帧连续发送；现有SendAsync接口只接受单帧。`ProjectGameplayAsync`发送同一完整集合。actor/技能/任务投影由所属模块组织。
 
-119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送14个原生槽，空槽FFFFFFFF清除旧对象。
+119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送15个原生槽（包含副武器24），空槽FFFFFFFF清除旧对象。
 
 Actor Mode1/3使用 `LocalEquipmentView` 与独立 `LocalEquipmentPackets.ActorRow`逐字段构造；普通空向量行56字节，非空记录/插槽/选中列/晚段blob产生可变长度。记录和DWORD向量最多2、索引列最多3，晚段blob上限4/8/5；装扮socket/color上限30/4，光环借用详情有独立条件。依据源NativeEquipmentFields100与匹配33EDC30消费者，不能将Raw119截断成56字节。Mode0保留固定0..13摘要，Roster与Mode1/3使用完整wear；宠物槽26由特殊专尾读取，不能放入一般装备行。
 

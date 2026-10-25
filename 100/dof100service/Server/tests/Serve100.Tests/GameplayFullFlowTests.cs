@@ -745,7 +745,7 @@ internal static partial class GameplayFullFlowTests
     {Check.Equal((byte)0,body[0]);ushort count=BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3));Check.True(count>=2);Check.Equal(5+count*119,body.Length);Check.Equal(gold,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(11)));Check.Equal(coin,BinaryPrimitives.ReadUInt32LittleEndian(body.AsSpan(130)));}
     private static void AssertWorn(byte[] body,LocalItemAsset reward)
     {
-        Check.Equal((byte)3,body[0]);Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));Check.Equal(3+14*119,body.Length);
+        Check.Equal((byte)3,body[0]);Check.Equal((ushort)15,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));Check.Equal(3+15*119,body.Length);
         var row=body.AsSpan(3+2*119,119);Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(row));Check.Equal(RewardItem,BinaryPrimitives.ReadUInt32LittleEndian(row[2..]));
         Check.Equal(reward.Attributes.QualitySeed,BinaryPrimitives.ReadUInt32LittleEndian(row[6..]));Check.Equal(reward.Attributes.Durability,BinaryPrimitives.ReadUInt16LittleEndian(row[11..]));
     }

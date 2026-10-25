@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-/// <summary>A single ordinary weapon instance; list0 bag or native list3/slot12 wear.</summary>
+/// <summary>A complete ordinary weapon instance in a bag, cargo, or native main/offhand worn slot.</summary>
 public sealed record LocalWeaponAsset(LocalEquippedWeapon Weapon, byte Location, ushort Slot, ImmutableArray<byte> Raw119,
     LocalItemAttributes? Attributes=null, ImmutableArray<byte> Detail=default)
 {
@@ -39,7 +39,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public LocalFateExchangeInput? PendingExchange { get; init; }
     public bool Current(LocalAccountSnapshot account)=>account.Selected is {} character
         && Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==character.Id && Revision==character.Revision;
-    public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3)?.Weapon;
+    public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3&&w.Slot==12)?.Weapon;
     public ImmutableArray<LocalItemAsset> Worn=>LocalItemRules.All(this).Where(row=>row.Location==3).OrderBy(row=>row.Slot).ToImmutableArray();
 }
 public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted }
@@ -221,6 +221,9 @@ public static partial class LocalAssetsRules
                 || row.Attributes is {} attributes && (attributes.QualitySeed!=row.Weapon.QualitySeed || attributes.Durability!=row.Weapon.Durability)
                 || row.Location==3 && !row.Weapon.IsValidFor(selected.Job,byte.MaxValue))
                 throw new InvalidDataException("Invalid ordinary weapon instance or position");
+            if(row.Location==3&&row.Slot==LocalOffhandWeaponRules.Slot
+                &&!LocalOffhandWeaponRules.Allows(selected,LocalItemRules.FromWeapon(row).Template))
+                throw new InvalidDataException("Saved offhand weapon is incompatible with its wearer");
         }
         foreach(var row in assets.Items)
         {
