@@ -12,6 +12,7 @@ namespace Serve100.Infrastructure.Resources;
 public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,ILocalQuestCatalog? quests=null) : ILocalDungeonCatalog
 {
     private const int Budget=1024*1024;
+    private const int TrainingGate=102;
     private readonly object _gate=new();
     private sealed record SkyBranch(LocalQuestDefinition Quest,LocalDungeonDefinition Dungeon);
     private sealed record Snapshot(ImmutableDictionary<uint,ImmutableArray<LocalDungeonDefinition>> Gran,
@@ -21,6 +22,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         public LocalMainlineDungeonCatalog? Mainline {get;init;}
         public ImmutableArray<AdvancementBranch> Advancement {get;init;}=[];
         public ImmutableArray<FarmingBranch> Farming {get;init;}=[];
+        public ImmutableDictionary<uint,LocalDungeonDefinition> Training {get;init;}=ImmutableDictionary<uint,LocalDungeonDefinition>.Empty;
     }
     private Snapshot? _snapshot;
     internal sealed record SelectorRow(uint Dungeon,int Quest,bool InProgress);
@@ -30,13 +32,17 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         var snapshot=Current();
         return snapshot.Gran.Values.SelectMany(rows=>rows).Concat(snapshot.Sky.Values.Select(row=>row.Dungeon))
             .Concat(snapshot.PassOrdinary.Values).Concat(snapshot.Advancement.Select(row=>row.Dungeon)).Concat(snapshot.Mainline?.Definitions??[])
-            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).ToImmutableArray();
+            .Concat(snapshot.Farming.Select(row=>row.Dungeon)).Concat(snapshot.Training.Values).ToImmutableArray();
     }
     public ImmutableArray<LocalDungeonResourceIssue> UnavailableMainlineMazes=>Current().Mainline?.Issues??[];
-    public ImmutableArray<uint> Available(int gate,byte level)=>gate==2
+    public ImmutableArray<uint> Available(int gate,byte level)=>gate==TrainingGate
+        ?Current().Training.Values.Where(d=>level>=d.MinimumLevel).OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray()
+        :gate==2
         ?Current().Gran.Values.Select(rows=>rows.Single(d=>d.QuestConnections.IsEmpty)).Where(d=>level>=d.MinimumLevel)
             .OrderBy(d=>d.Id).Select(d=>d.Id).ToImmutableArray():[];
-    public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==2
+    public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>gate==TrainingGate
+        ?Current().Training.TryGetValue(id,out var training)&&level>=training.MinimumLevel?training:null
+        :gate==2
         &&Current().Gran.TryGetValue(id,out var rows)&&rows.Single(d=>d.QuestConnections.IsEmpty) is {} value&&level>=value.MinimumLevel?value:null;
     public ImmutableArray<uint> AvailableForCharacter(int gate,LocalCharacter character)
     {
@@ -74,6 +80,7 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 .OrderByDescending(row=>questHint==row.Quest.Id).ThenBy(row=>row.Quest.Id).Select(row=>row.Dungeon).FirstOrDefault();
         }
         if(Current().Mainline is {} mainline&&mainline.Contains(gate,id))return mainline.Get(gate,id,character,questHint,eligibleQuests);
+        if(gate==TrainingGate)return Get(gate,id,character.Level);
         if(gate==185)
         {
             if(id is not (11 or 12 or 13))return null;
@@ -162,8 +169,23 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             var advancement=quests is null?ImmutableArray<AdvancementBranch>.Empty:BuildAdvancement(worlds,dungeons,maps,monsters);
             if(quests is not null)advancement=advancement.AddRange(BuildTournament(worlds,dungeons,maps,monsters)
                 .Select(row=>new AdvancementBranch(row.Gate,row.Quest,row.Dungeon with {Tournament=row.Tournament})));
+            var training=ImmutableDictionary.CreateBuilder<uint,LocalDungeonDefinition>();
+            if(worlds.Entries.TryGetValue(TrainingGate,out var trainingWorld))
+                foreach(uint id in Numbers(Block(resources.ReadText(trainingWorld,Budget),"dungeon")
+                    .Split("[in progress]",StringSplitOptions.None)[0]).Chunk(2)
+                    .Where(row=>row.Length==2&&row[0]>0&&row[0]<=int.MaxValue&&row[1]==-1).Select(row=>(uint)row[0]).Distinct())
+                {
+                    if(!dungeons.Entries.TryGetValue(id,out var trainingDungeon))
+                        throw new InvalidDataException("Training dungeon definition is missing");
+                    var parsed=ParseDefinition(id,resources.ReadText(trainingDungeon,Budget),
+                        map=>maps.Entries.TryGetValue(map,out var mapPath)?resources.ReadText(mapPath,Budget)
+                            :throw new InvalidDataException("Training room resource is missing"),
+                        code=>monsters.Entries.ContainsKey(code),0)!;
+                    training.Add(id,parsed with {EntryFatigueCost=0,RoomFatigueCost=0,DisableDrops=true,
+                        DisableClearReward=true,DisableExperience=true,UsesOrdinaryRewards=false,ExperienceMultiplier=0});
+                }
             var legacy=result.Keys.Concat(sky.Values.Select(row=>row.Dungeon.Id)).Concat(ordinary.Keys)
-                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds)
+                .Concat(advancement.Select(row=>row.Dungeon.Id)).Concat(FarmingIds).Concat(training.Keys)
                 .Concat(new uint[]{7123,5100,100000194,100000325,291100433,291100434,100000006,100000156,123,124}).ToHashSet();
             var mainline=quests is null?null:LocalMainlineDungeonCatalog.Prepare(resources,quests,legacy);
             var farmingAics=quests is null?null:resources.ReadIndex("aicharacter",Budget);
@@ -186,7 +208,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             advancement=advancement.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
             mainline=mainline?.BindCinematics(cinematics);
             farming=farming.Select(row=>row with {Dungeon=cinematics.Bind(row.Dungeon)}).ToImmutableArray();
-            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,Advancement=advancement,Farming=farming};return _snapshot;
+            foreach(uint id in training.Keys.ToArray())training[id]=cinematics.Bind(training[id]);
+            _snapshot=new(result.ToImmutable(),sky){PassOrdinary=ordinary.ToImmutable(),Mainline=mainline,
+                Advancement=advancement,Farming=farming,Training=training.ToImmutable()};return _snapshot;
         }
     }
     internal static ImmutableArray<SelectorRow> ParseSkySelector(string text)

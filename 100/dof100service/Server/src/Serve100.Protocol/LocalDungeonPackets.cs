@@ -40,6 +40,12 @@ public static class LocalDungeonPackets
         && request.Field9 is 0 or ushort.MaxValue && request.Field11==0 && request.Field15==0
         && request.Flag==0 && request.NativeExtension is null or 0;
     public static bool SupportedOptions(EnterDungeonRequest request)=>request.Difficulty<=4&&NormalOptions(request with {Difficulty=0});
+    /// <summary>The training room opens through the native selector but sets
+    /// Field8 to1 where the ordinary request leaves it0.</summary>
+    public static bool TrainingOptions(EnterDungeonRequest request)=>request.Field8==1
+        &&NormalOptions(request with {Field8=0});
+    public static bool SupportedTrainingOptions(EnterDungeonRequest request)=>request.Difficulty<=4
+        &&TrainingOptions(request with {Difficulty=0});
     public static void ReadLoaded(ReadOnlySpan<byte> body)
     {if(body.Length is not (8 or 16))throw new ProtocolException("Load completion must contain 8 or 16 bytes");}
     public static (byte State,byte Kind) ReadSceneControl(ReadOnlySpan<byte> body)

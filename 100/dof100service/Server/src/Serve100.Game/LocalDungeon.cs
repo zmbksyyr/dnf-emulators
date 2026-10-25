@@ -162,7 +162,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     }
 }
 public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
-public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
+public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 { public byte Difficulty { get; init; } }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
@@ -284,7 +284,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 return Result(LocalDungeonStatus.SelectorOpened,new(context.SessionId,account.Epoch,character.Id,
                     LocalDungeonPhase.Selecting,gate.Value,permissions),true);
             case LocalDungeonEnterCommand enter:
-                if(!current || !enter.NormalOptions || !run.Permissions.Contains(enter.Dungeon))
+                if(!current || (!enter.NormalOptions&&!enter.TrainingOptions) || !run.Permissions.Contains(enter.Dungeon))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Unsupported options or no current selector permission");
                 if(loading)
                     return run.Phase==LocalDungeonPhase.Loading && run.Definition?.Id==enter.Dungeon&&run.Definition.Difficulty==enter.Difficulty
@@ -341,7 +341,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                         {
                             var now=DateTimeOffset.UtcNow;
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
-                            if(progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
+                            if(progress.Fatigue==0&&definition.EntryFatigueCost>0)return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
                             progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost);
                         }
