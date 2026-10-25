@@ -23,7 +23,7 @@ public sealed partial class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;monster-owner-only;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement/v10";
+    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;typed-mon-and-aic-owners;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;qualified-aic-owner;event-aic-outcomes-deferred/v11";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(byte OwnerKind,uint Monster,uint DirectItem,
@@ -33,13 +33,17 @@ public sealed partial class LocalIndependentDropCatalog
         ImmutableArray<Candidate> Replacement);
     private sealed record Resource(string Hash,int RecordCount,ImmutableArray<Entry> Entries);
 
-    private readonly ImmutableDictionary<uint,ImmutableArray<Entry>> _entries;
+    private readonly ImmutableDictionary<(byte Owner,uint Code),ImmutableArray<Entry>> _entries;
     private readonly ImmutableDictionary<uint,LocalItemTemplate> _templates;
     private readonly ImmutableHashSet<uint> _allowedDirectItems;
+    private readonly ImmutableHashSet<uint> _allowedApcItems;
+    private readonly ImmutableHashSet<uint> _allowedApcSources;
     public string Hash {get;}
     public int RecordCount {get;}
     public int TemplateCount=>_templates.Count;
     public int SupportedRecordCount=>_entries.Values.Sum(rows=>rows.Length);
+    public int MonsterRecordCount=>_entries.Where(pair=>pair.Key.Owner==0).Sum(pair=>pair.Value.Length);
+    public int ApcRecordCount=>_entries.Where(pair=>pair.Key.Owner==1).Sum(pair=>pair.Value.Length);
     /// <summary>
     /// Returns whether the frozen PVF snapshot contains at least one row with
     /// supported grammar and scale, even if its item templates are unavailable.
@@ -47,13 +51,17 @@ public sealed partial class LocalIndependentDropCatalog
     /// same source table; the caller uses this bit to avoid running a second
     /// compatibility pool for a row that is already represented here.
     /// </summary>
-    public bool HasSupportedEntries(uint monster)=>_entries.ContainsKey(monster);
+    public bool HasSupportedEntries(uint monster)=>_entries.ContainsKey((0,monster));
+    public bool HasSupportedEntries(uint code,bool apc)=>apc
+        ?_allowedApcSources.Contains(code)&&_entries.ContainsKey((1,code)):HasSupportedEntries(code);
 
     private LocalIndependentDropCatalog(string hash,Resource resource,
-        ImmutableDictionary<uint,ImmutableArray<Entry>> entries,
-        ImmutableDictionary<uint,LocalItemTemplate> templates,ImmutableHashSet<uint> allowedDirectItems)
+        ImmutableDictionary<(byte Owner,uint Code),ImmutableArray<Entry>> entries,
+        ImmutableDictionary<uint,LocalItemTemplate> templates,ImmutableHashSet<uint> allowedDirectItems,
+        ImmutableHashSet<uint> allowedApcItems,ImmutableHashSet<uint> allowedApcSources)
     {
         Hash=hash;RecordCount=resource.RecordCount;_entries=entries;_templates=templates;_allowedDirectItems=allowedDirectItems;
+        _allowedApcItems=allowedApcItems;_allowedApcSources=allowedApcSources;
     }
 
     public static LocalIndependentDropCatalog Prepare(PvfResourceProvider resources,LocalPvfItemTemplates items)
@@ -68,7 +76,7 @@ public sealed partial class LocalIndependentDropCatalog
         // Reading a shared monster row must not silently activate an event.
         var stackable=resources.ReadCommerceIndex("stackable").Entries;
         var equipment=resources.ReadCommerceIndex("equipment").Entries;
-        var allowedDirect=resource.Entries.Where(entry=>entry.OwnerKind==0&&entry.Flag==0)
+        var allowedDirect=resource.Entries.Where(entry=>entry.Flag==0)
             .Select(entry=>entry.DirectItem).Where(id=>UnclaimedDirectItem(id)
                 &&(stackable.TryGetValue(id,out var path)||equipment.TryGetValue(id,out path))
                 &&!path.Replace('\\','/').Split('/').Contains("event",StringComparer.OrdinalIgnoreCase))
@@ -77,7 +85,15 @@ public sealed partial class LocalIndependentDropCatalog
             .SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item)
                 .Concat(entry.Flag==2&&entry.Main.IsEmpty?[entry.DirectItem]:[])).ToHashSet();
         var templates=LocalMonsterDropItemTemplates.Prepare(resources,items,ids.Where(id=>allowedDirect.Contains(id)||existingIds.Contains(id)));
-        return Create(resource,templates,allowedDirect);
+        var apcCodes=resource.Entries.Where(entry=>entry.OwnerKind==1).Select(entry=>entry.Monster).Distinct().ToArray();
+        var aics=apcCodes.Length==0?ImmutableDictionary<long,string>.Empty:resources.ReadIndex("aicharacter",1024*1024).Entries;
+        var allowedApcSources=apcCodes.Where(id=>aics.TryGetValue(id,out var path)
+            &&!path.Replace('\\','/').Split('/').Contains("event",StringComparer.OrdinalIgnoreCase)).ToImmutableHashSet();
+        var allowedApcItems=resource.Entries.Where(entry=>entry.OwnerKind==1)
+            .SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item).Append(entry.DirectItem)).Where(id=>id>0)
+            .Where(id=>(stackable.TryGetValue(id,out var path)||equipment.TryGetValue(id,out path))
+                &&!path.Replace('\\','/').Split('/').Contains("event",StringComparer.OrdinalIgnoreCase)).ToImmutableHashSet();
+        return Create(resource,templates,allowedDirect,allowedApcItems,allowedApcSources);
     }
 
     public static LocalIndependentDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
@@ -91,8 +107,9 @@ public sealed partial class LocalIndependentDropCatalog
             .Where(id=>id>0).Distinct().ToHashSet();
         if(catalog.Keys.Any(id=>!ids.Contains(id)))
             throw new InvalidDataException("Independent-drop template is outside the selected source");
-        return Create(resource,catalog,resource.Entries.Where(entry=>entry.OwnerKind==0&&entry.Flag==0)
-            .Select(entry=>entry.DirectItem).Where(UnclaimedDirectItem).ToImmutableHashSet());
+        return Create(resource,catalog,resource.Entries.Where(entry=>entry.Flag==0)
+            .Select(entry=>entry.DirectItem).Where(UnclaimedDirectItem).ToImmutableHashSet(),catalog.Keys.ToImmutableHashSet(),
+            resource.Entries.Where(entry=>entry.OwnerKind==1).Select(entry=>entry.Monster).ToImmutableHashSet());
     }
 
     // These exact independent rows already belong to the awakening-material
@@ -100,7 +117,8 @@ public sealed partial class LocalIndependentDropCatalog
     private static bool UnclaimedDirectItem(uint id)=>id>0&&!LocalAwakeningMaterialDropCatalog.PrepareIds.Contains(id);
 
     private static LocalIndependentDropCatalog Create(Resource resource,
-        ImmutableDictionary<uint,LocalItemTemplate> templates,ImmutableHashSet<uint> allowedDirectItems)
+        ImmutableDictionary<uint,LocalItemTemplate> templates,ImmutableHashSet<uint> allowedDirectItems,
+        ImmutableHashSet<uint> allowedApcItems,ImmutableHashSet<uint> allowedApcSources)
     {
         if(templates.Any(pair=>!LocalMonsterDropItemTemplates.Supported(pair.Value)))
             throw new InvalidDataException("Independent-drop template is invalid");
@@ -110,14 +128,15 @@ public sealed partial class LocalIndependentDropCatalog
         // falling through to DirectItem, or re-enabling another Boss pool.
         // The leading field distinguishes MON(0) from AIC(1), not enabled vs
         // disabled. A coincident numeric APC id must not reward a normal mob.
-        var byMonster=resource.Entries.Where(entry=>entry.OwnerKind==0).GroupBy(entry=>entry.Monster)
+        var byMonster=resource.Entries.GroupBy(entry=>(Owner:entry.OwnerKind,Code:entry.Monster))
             .ToImmutableDictionary(group=>group.Key,group=>group.ToImmutableArray());
         string identity=Policy+"\n"+resource.Hash+"\n"
             +JsonSerializer.Serialize(resource.Entries.OrderBy(entry=>entry.Monster).ThenBy(entry=>entry.Flag))+"\n"
             +JsonSerializer.Serialize(templates.OrderBy(pair=>pair.Key))+"\n"
-            +JsonSerializer.Serialize(allowedDirectItems.Order());
+             +JsonSerializer.Serialize(allowedDirectItems.Order())+"\nAIC-items:"+JsonSerializer.Serialize(allowedApcItems.Order())
+            +"\nAIC-sources:"+JsonSerializer.Serialize(allowedApcSources.Order());
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),resource,
-            byMonster,templates,allowedDirectItems);
+            byMonster,templates,allowedDirectItems,allowedApcItems,allowedApcSources);
     }
 
     private static Resource Read(string source,Func<uint,(string Text,string Hash)> resolveExternal)
@@ -231,9 +250,11 @@ public sealed partial class LocalIndependentDropCatalog
     internal ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,
         LocalDungeonEquipmentGenerationParameters? generation)
     {
-        if(!_entries.TryGetValue(monster.Code,out var entries))return [];
+        bool apc=monster.AiScriptIndex is not null;
+        if(apc&&(!LocalDungeonApcDropRules.Eligible(run,monster)||!_allowedApcSources.Contains(monster.Code)))return [];
+        if(!_entries.TryGetValue((apc?(byte)1:(byte)0,monster.Code),out var entries))return [];
         var definition=run.Definition??throw new InvalidDataException("Independent-drop roll requires a dungeon definition");
-        if(monster.AiScriptIndex is not null||run.PartyMemberCount!=1)return [];
+        if(run.PartyMemberCount!=1)return [];
         var room=run.Room??definition.Start;int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(run.RunId==Guid.Empty||offset<0||offset>=room.Monsters.Length||room.Monsters[offset]!=monster)
             throw new InvalidDataException("Independent-drop actor does not match the current generated room");
@@ -273,7 +294,7 @@ public sealed partial class LocalIndependentDropCatalog
             bool directRecord=entry.Flag==0||pool.IsEmpty&&entry.DirectItem!=0;
             if(directRecord)
             {
-                if(!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
+                if(apc&&!_allowedApcItems.Contains(entry.DirectItem)||!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
                 if(direct.Kind==LocalItemKind.Stackable)
                     result.Add(new(0,direct){StackCount=count,PvfDungeonReward=direct.PvfGiftItem});
                 else
@@ -299,7 +320,7 @@ public sealed partial class LocalIndependentDropCatalog
                 {if(draw<candidate.Weight){selected=candidate.Item;break;}draw-=candidate.Weight;}
                 // Missing templates consume their selected outcome. Never
                 // reroll or remove their weight from subsequent selections.
-                if(selected==0||!_templates.TryGetValue(selected,out var template))continue;
+                if(selected==0||apc&&!_allowedApcItems.Contains(selected)||!_templates.TryGetValue(selected,out var template))continue;
                 if(template.Kind==LocalItemKind.Stackable)
                 {
                     // Preserve individual draws, then coalesce identical

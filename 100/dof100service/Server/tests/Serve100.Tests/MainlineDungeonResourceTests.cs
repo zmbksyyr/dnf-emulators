@@ -271,6 +271,7 @@ internal static partial class MainlineDungeonResourceTests
         var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,definitions);
         Check.True(drops.PreparedLevels.Contains(100));
         AssertOrdinaryBossDrops(drops,pvfRewards,definitions);
+        ActualApcSources(drops,definitions);
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         LocalDungeonPaidCardRewardCatalogTests.ActualChallengeResources(resources,items,definitions,paid);
         GhentActual(resources,catalog,drops,paid);

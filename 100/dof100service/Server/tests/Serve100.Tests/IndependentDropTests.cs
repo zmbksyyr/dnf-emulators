@@ -40,6 +40,7 @@ internal static partial class IndependentDropTests
         yield return("Independent drops retain zero-count direct rows without producing items",DisabledRowsAreIgnored);
         yield return("Independent direct drops sample solo attempts and cap without difficulty quantity substitution",DirectSoloSampling);
         yield return("Independent direct drops separate monster APC and existing seal ownership",DirectOwnership);
+        yield return("Hostile APC independent drops use typed template ownership solo attempts and scoped eligibility",ApcIndependentSampling);
         yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
         yield return("Independent drops enforce separate lower upper and difficulty eligibility",IndependentBounds);
         yield return("Independent drops replace ordinary rows only with an eligible challenge record",ReplacementEligibility);
@@ -146,11 +147,11 @@ internal static partial class IndependentDropTests
             +direct.Replace("6001","3051",StringComparison.Ordinal)
             +"1 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140510 1\n[/list]\n";
         var catalog=LocalIndependentDropCatalog.Parse(Wrap(rows),[item,seal,External]);
-        Check.Equal(4,catalog.RecordCount);Check.Equal(2,catalog.SupportedRecordCount);
+        Check.Equal(4,catalog.RecordCount);Check.Equal(4,catalog.SupportedRecordCount);Check.Equal(2,catalog.MonsterRecordCount);Check.Equal(2,catalog.ApcRecordCount);
         var normal=RunAt(100);var rewards=catalog.Roll(normal,402,normal.Room!.Monsters[0]);
         Check.Equal(1,rewards.Length);Check.Equal(6001U,rewards[0].Template!.TemplateId);Check.Equal(2U,rewards[0].StackCount);
         foreach(var monster in new[]{normal.Room.Monsters[0] with {Dummy=true},normal.Room.Monsters[0] with {BlocksRoom=false},
-            normal.Room.Monsters[0] with {AiScriptIndex=0},normal.Room.Monsters[0] with {HellPhase=3}})
+            normal.Room.Monsters[0] with {HellPhase=3}})
         {
             var room=normal.Room with {Monsters=[monster]};
             Check.True(catalog.Roll(normal with {Room=room},402,monster).IsEmpty);
@@ -410,7 +411,8 @@ internal static partial class IndependentDropTests
         using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
-        Check.Equal(2000,catalog.RecordCount);Check.Equal(1747,catalog.SupportedRecordCount);
+        Check.Equal(2000,catalog.RecordCount);Check.Equal(2000,catalog.SupportedRecordCount);
+        Check.Equal(1747,catalog.MonsterRecordCount);Check.Equal(253,catalog.ApcRecordCount);ActualApcIndependent(catalog);
         Check.Equal(0,resources.ReadIndependentDropIndex().Entries.Count); // This paired PVF has no external lists.
         foreach(uint monster in new uint[]{120141,120121,120122})Check.True(catalog.HasSupportedEntries(monster));
         Check.True(catalog.TemplateCount>=2994);

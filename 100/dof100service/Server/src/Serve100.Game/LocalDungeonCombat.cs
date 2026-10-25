@@ -50,6 +50,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     public LocalOculusBossDropProof? OculusBossPolicy {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonLuckProof? Luck {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonApcDropProof? ApcIndependentPolicy {get;init;}
     // Only the validated receipt reader supplies this provenance. Keep the
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
@@ -85,6 +87,7 @@ public static partial class LocalDungeonCombatRules
     public static void RequireActorRewardShape(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
         LocalDungeonLuckRules.ValidateProof(result.Luck);
+        LocalDungeonApcDropRules.ValidateShape(input,result);
         if(result.Luck is not null&&(result.DropRuleHash.Length!=64||input.ScriptTerminal is not null
             ||input.CleanupBossActor!=0||input.Version==UnattributedVersion||input.AiScriptIndex is not null||input.Dummy))
             throw new InvalidDataException("Luck requires a credited monster drop source");
@@ -108,7 +111,7 @@ public static partial class LocalDungeonCombatRules
             ||result.Drops.IsDefault||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0||result.QuestDrop is not null))
             throw new InvalidDataException("Script terminal cannot generate combat rewards");
         if(input.AiScriptIndex is {} script&&(script>=64||input.Dummy||input.ExperienceAward!=0||result.ExperienceAward!=0
-            ||result.Drops.IsDefault||!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
+            ||result.Drops.IsDefault||result.ApcIndependentPolicy is null&&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0)))
             throw new InvalidDataException("Hostile APC death has invalid identity or forbidden monster rewards");
     }
     public const string Source="ClientDelegated",Version="TrustedLocalClientCombat/v1";
@@ -344,8 +347,9 @@ public static partial class LocalDungeonCombatRules
             // check; a native receipt never enters that custom validator.
             var ordinary=result.OculusBossPolicy is null?result:
                 LocalOculusBossDropRules.ValidateCommitted(assets,run,room,input,result,receipt);
+            LocalDungeonApcDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
             if((run.Definition!.DisableExperience||room.Monsters[index].AiScriptIndex is not null)&&(input.ExperienceAward!=0||result.ExperienceAward!=0)
-                ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
+                ||(run.Definition.DisableDrops||room.Monsters[index].AiScriptIndex is not null&&ordinary.ApcIndependentPolicy is null)&&(!ordinary.Drops.IsEmpty||ordinary.DropRuleHash.Length!=0))
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
@@ -586,7 +590,8 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         try{questDrop=removal||!enableServerQuestDropRolls?new([],null):LocalQuestDrops.Plan(account,assets,run,key,monster.Code,
                 monster.AiScriptIndex is null?(byte)1:(byte)2,quests,questItems);}
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
-        bool noDrops=removal||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null||monster.HellPhase==8;
+        bool apcIndependent=!removal&&drops is ILocalDungeonApcDropCatalog apcSource&&apcSource.SupportsApcIndependent(run,monster);
+        bool noDrops=removal||!run.Definition.AllowsOrdinaryMonsterDrops||monster.AiScriptIndex is not null&&!apcIndependent||monster.HellPhase==8;
         string dropHash=noDrops?"":drops?.Hash??"";
         if(!noDrops&&drops is not null&&(dropHash.Length!=64||!dropHash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared ground reward provenance is unavailable");
@@ -664,7 +669,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
-            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck});
+            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
         LocalAssetsSnapshot nextAssets;
         try
         {
