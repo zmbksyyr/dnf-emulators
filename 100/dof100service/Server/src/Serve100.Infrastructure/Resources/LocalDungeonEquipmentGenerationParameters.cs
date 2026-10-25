@@ -9,18 +9,23 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Frozen PVF ordinary-equipment generation weights, not an independent-drop chance.</summary>
 public sealed class LocalDungeonEquipmentGenerationParameters
 {
-    public const string Policy="PVFOrdinaryEquipmentUpgrade/v3;older-five-quality-seeds-and-main-monster-object-callers;first-weight-f32-gap-factor;inclusive-weighted-reference;no-extra-hell-or-card-upgrade";
+    public const string Policy="PVFOrdinaryEquipmentUpgrade/v4;initial-durability-reference;older-five-quality-seeds-and-main-monster-object-callers;first-weight-f32-gap-factor;inclusive-weighted-reference;no-extra-hell-or-card-upgrade";
     // Older generateEquipGrade returns representative opaque seeds, not
     // quality percentages or rarity IDs. Their N9 visual bins are unproven.
     private static readonly ImmutableArray<uint> QualitySeeds=[0x5aa7,0xfa6,0x6a23,0x5df0,0x7270];
     public sealed record UpgradeWeight(byte Level,int Weight);
     public sealed record GapRate(int Gap,float Factor);
     public string Hash {get;}
+    public byte? DamagedEquipmentRatio {get;}
+    public string InitialDurabilityHash {get;}
     public ImmutableDictionary<int,ImmutableArray<UpgradeWeight>> Rarities {get;}
     public ImmutableArray<GapRate> Rates {get;}
     private LocalDungeonEquipmentGenerationParameters(string hash,
-        ImmutableDictionary<int,ImmutableArray<UpgradeWeight>> rarities,ImmutableArray<GapRate> rates)
-    {Hash=hash;Rarities=rarities;Rates=rates;}
+        ImmutableDictionary<int,ImmutableArray<UpgradeWeight>> rarities,ImmutableArray<GapRate> rates,byte? damagedRatio)
+    {
+        Hash=hash;Rarities=rarities;Rates=rates;DamagedEquipmentRatio=damagedRatio;
+        InitialDurabilityHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"\ninitial-durability-v1")));
+    }
 
     public static LocalDungeonEquipmentGenerationParameters Prepare(PvfResourceProvider resources)
         =>Parse(resources.ReadText(LocalDungeonLuckParameters.Path,1024*1024),resources.Probe(LocalDungeonLuckParameters.Path).Sha256);
@@ -28,6 +33,16 @@ public sealed class LocalDungeonEquipmentGenerationParameters
     public static LocalDungeonEquipmentGenerationParameters Parse(string text,string sourceHash)
     {
         if(text.Length>1024*1024||sourceHash.Length!=64||!sourceHash.All(Uri.IsHexDigit))throw Invalid("source identity");
+        string damagedBody=LocalGameplayResourceText.Section(text,"damaged equipment ratio");
+        byte? damagedRatio=null;
+        if(!string.IsNullOrWhiteSpace(damagedBody))
+        {
+            if(!byte.TryParse(damagedBody.Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out byte ratio)||ratio>100)
+                throw Invalid("unsupported initial durability percentage");
+            damagedRatio=ratio;
+        }
+        else if(Regex.IsMatch(text,@"(?m)^\s*\[damaged equipment ratio\]\s*$",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+            throw Invalid("empty initial durability percentage");
         string body=LocalGameplayResourceText.Section(text,"drop upgrade rarity");
         string rateBody=LocalGameplayResourceText.Section(text,"drop bonus of dungeon level increase");
         var lexemes=Regex.Matches(body,@"`[^`]*`|[^\s`]+",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
@@ -83,10 +98,27 @@ public sealed class LocalDungeonEquipmentGenerationParameters
                     throw Invalid("unrepresentable scaled pool");
             }
         // Missing legacy sections are inactive, not a server-owned replacement pool.
-        string identity=Policy+"\n"+sourceHash.ToUpperInvariant()+"\n"+string.Join(' ',QualitySeeds)+"\n"+string.Join("\n",rarities.OrderBy(r=>r.Key)
+        string identity=Policy+"\n"+sourceHash.ToUpperInvariant()+"\n"+(damagedRatio?.ToString(CultureInfo.InvariantCulture)??"absent")+"\n"+string.Join(' ',QualitySeeds)+"\n"+string.Join("\n",rarities.OrderBy(r=>r.Key)
             .Select(r=>r.Key+":"+string.Join(' ',r.Value.Select(w=>w.Level+":"+w.Weight))))
             +"\n"+string.Join(' ',rates.Select(r=>r.Gap+":"+r.Factor.ToString("R",CultureInfo.InvariantCulture)));
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),rarities.ToImmutable(),rates.ToImmutable());
+        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),rarities.ToImmutable(),rates.ToImmutable(),damagedRatio);
+    }
+
+    public ushort RollInitialDurability(ushort maximum,Func<ulong,ulong> draw)
+    {
+        // The pinned create_item(type1) reference reads an integer percentage,
+        // truncates a float32 loss budget, then subtracts a random percentage.
+        // Its global RNG is not the inclusive CMTRand used by upgrade pools.
+        // Preserve the dominant [0,100) branch under the authorized local
+        // reconstruction; exact N9/global random bitstream remains unproven.
+        if(maximum==0||DamagedEquipmentRatio is null or 100)return maximum;
+        ulong roll=draw(100);
+        if(roll>=100)throw Invalid("durability draw outside frozen percentage domain");
+        int budget=(int)((float)maximum*((100-DamagedEquipmentRatio.Value)/100f));
+        float deduction=(float)budget*((float)roll/-100f);
+        int result=(int)((float)maximum+deduction);
+        // Zero is a valid result in the reference; only negative results become1.
+        return checked((ushort)(result<0?1:Math.Min(result,maximum)));
     }
 
     public float LookupFactor(int gap)

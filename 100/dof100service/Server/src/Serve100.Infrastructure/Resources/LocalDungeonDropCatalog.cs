@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v24;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v25;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -971,6 +971,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var generation=snapshot.EquipmentGeneration;
         var generatedRandom=generation is null?null:new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash);
         int gap=monster.Level-selected.Grade;
+        // Initial creation is a separate global-RNG owner in the reference.
+        // Use a frozen local domain without borrowing quality/upgrade draws.
+        ushort durability=template.MaximumDurability;
+        if(generation is {DamagedEquipmentRatio:<100}&&durability>0)
+        {
+            var initialRandom=new StableDraw(run.Seed,run.RunId,actor,monster,generation.InitialDurabilityHash);
+            durability=generation.RollInitialDurability(durability,initialRandom.Next);
+        }
         // Matching older main/object callers draw quality first, then eligible
         // reinforcement from the same frozen generation stream. This is an
         // authorized reference reconstruction, not a recovered N9 random stream.
@@ -978,7 +986,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             :checked((uint)fallbackDraw.Next(999999998)+1);
         byte upgrade=selected.CanRandomUpgrade&&generation is not null
             ?generation.Roll(selected.Rarity,gap,generatedRandom!.Next):(byte)0;
-        return new(0,template,quality,template.MaximumDurability){Reinforcement=upgrade};
+        return new(0,template,quality,durability){Reinforcement=upgrade};
     }
     private static uint RollGoldAmount(GoldRow gold,decimal multiplier,StableDraw random)
     {

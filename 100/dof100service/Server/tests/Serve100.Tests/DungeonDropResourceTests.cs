@@ -112,6 +112,8 @@ internal static partial class DungeonDropResourceTests
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
         yield return ("Object equipment generation preserves extra policy and unsupported weights",ObjectEquipmentGeneration);
+        yield return ("Initial equipment durability reads PVF percentage and preserves reference truncation boundaries",InitialDurabilityParameters);
+        yield return ("Initial equipment durability varies main and object drops without changing extra generation",InitialDurabilitySampling);
         yield return ("Ordinary generated upgrade reads PVF rarity weights and first-row gap factor with inclusive boundaries",GeneratedUpgradeParameters);
         yield return ("Ordinary generated quality preserves five opaque seeds level-gap endpoints and absent-rate fallback",GeneratedQualityParameters);
         yield return ("Generated upgrade qualification preserves forge-only restrictions and legacy zero-field receipts",GeneratedUpgradeEligibility);
@@ -156,6 +158,7 @@ internal static partial class DungeonDropResourceTests
         Check.Equal(5500,luck.LookupRareDeduction(99,0));Check.Equal(0,luck.LookupRareDeduction(100,0));
         Check.Equal(64,catalog.Hash.Length);
         var generation=catalog.EquipmentGeneration??throw new InvalidDataException("Actual PVF upgrade weights were not prepared");
+        Check.Equal((byte?)100,generation.DamagedEquipmentRatio);
         Check.Equal(11,generation.Rarities[2].Length);Check.Equal(926,generation.Rarities[2].Sum(row=>row.Weight));
         Check.Equal(.4f,generation.LookupFactor(8));Check.Equal(1.225f,generation.LookupFactor(-3));
         foreach(uint id in new uint[]{6001,6002,6003,10090091})
