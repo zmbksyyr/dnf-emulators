@@ -4,7 +4,7 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
-普通装备在副本通关后可通过原C19在背包list0与穿戴list3之间穿脱、交换。仅当当前owner/run的通关事实已发布，角色存活，处于已加载且已清理的实际房间、没有场景恢复或剧情层切换时开放；复用通关后德利拉业务的房间资格核验。未通关、加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放。职业、等级、技能、锁、期限、槽位和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中Dungeon cleared equipment用例覆盖正式死亡/结算提交后的穿脱TCP、重复、SQL回滚、冷读取与旧owner拒绝；客户端通关后穿戴显示待用户验收。
+普通装备在副本内可通过原C19在背包list0与穿戴list3之间穿脱、交换。当前owner/run有效、角色存活且已初始化，处于Ready及已加载的声明房间、没有场景恢复或剧情层切换时开放；房间仍有怪物或副本尚未通关不阻止换装。加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放；德利拉交易和魔法封印解除的资格规则不由此放宽。职业、等级、技能、锁、期限、槽位、实际容量和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中副本装备移动用例覆盖有怪未通关与正式结算后的穿脱、占用槽交换、重复、SQL回滚、冷读取与旧owner拒绝；客户端实际穿戴显示待用户验收。
 ## 神话装备变体
 
 洞察Boss获取的100级神话另保存EQU有序词条的实际变体键，来源见[洞察奖励](Dungeon.md#洞察之眼资源与接入边界)。模板冻结词条来源hash及3／4个有效位置，typed实例保存完整五字节，Raw119的114～118与之严格一致；未知、丢失或冲突状态拒绝创建／读取，不丢弃词条冒充普通装备。新UID仍在原拾取事务内分配，移动、保存及重连保留完整状态。旧模板没有新字段时不重新解释或重算旧资产；本次只生成本版PVF声明的词条，不接入词条重洗功能。实际客户端显示仍待用户验收。
@@ -110,7 +110,7 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 ## 请求与投影
 
-请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady，当前副本Loading/Ready拒绝。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。
+请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady；副本Loading时拒绝，Ready时仅在上述已加载且存活的房间资格下允许背包与穿戴栏互换。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。
 
 跨普通背包/个人金库/账号金库的count>0请求另按原生发送器校验：RVA03B2B900在03B2C1DA..03B2C276从**源容器的destinationSlot**取destinationTemplate，03B2C2B7..03B2C2B9固定写destinationStack=0。该提示可与实际目标容器不同；服务端先核对源同号格提示。若鼠标目标被不相容物品占用，保留原占位实例，按来源物品的合法类别与容量另找兼容堆叠或空槽，再校验实际落点；没有空间整笔拒绝。该路径不能交换异物：AF044客户端03B24E30在03B2513F..03B25147对不兼容目标退出，后续只执行加减数量。目标提示不作为真实目标模板，绑定/期限不同或锁定的无关占位品也不被搬动。跨list0/2/12、count>0的可堆叠物品，即使请求指定空槽，也先填充目标容器中完整兼容的现有堆叠（明确指向的兼容堆叠优先，其余按槽序），余量才放入指定空格或其他合法空格；容量不足整笔拒绝。同一容器内部的整理、拆分保留明确槽位，不自动消除用户分堆。部分移动保留来源UID，合并保留目标UID，完整来源有溢出时由余量保留来源UID。ACK19只描述首个实际改变目标及其增量，随后两侧N13发布完整最终数量。规则复用100交接源码ContainerMoves及ChainRepair-20261003中已记录的跨空槽合并修复，并以AF044客户端033B21E0→033B28D2→03B24E30复核实际ACK槽/数量消费者；不是从空槽字段推导禁止自动合并。
 

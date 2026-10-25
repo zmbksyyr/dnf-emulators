@@ -39,8 +39,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
         yield return("Ghent free-card item tuples preserve native member groups and paid-price tail",GhentSpecialWire);
         yield return("Ghent native remaining count projection is read-only and rejects stale owner",GhentSpecialCountReadOnly);
-        yield return("Dungeon cleared equipment movement gates preserve combat loading recovery and cargo restrictions",ClearedEquipmentGates);
-        yield return("Dungeon cleared equipment TCP wear unequip replay SQL rollback cold reload and retired owner preserve receipts",ClearedEquipmentTcp);
+        yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
+        yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
         yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
         yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);

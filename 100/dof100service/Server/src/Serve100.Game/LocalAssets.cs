@@ -183,10 +183,18 @@ public static partial class LocalAssetsRules
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
-        =>CanMove(account,run,recovery)
-            || ((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
-                && run is {InCinematicLayer:false}
-                && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
+    {
+        if(CanMove(account,run,recovery))return true;
+        // Equipment changes do not depend on the clear-state merchant; keep other containers town-only.
+        if(!((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+            || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
+            || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty
+            || run.InCinematicLayer || run.Death is not null || !account.Selected!.Gameplay.Initialized
+            || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition
+            || string.IsNullOrWhiteSpace(definition.ResourceHash) || run.Room is not {} room
+            || !run.InitializedRooms.Contains((room.X,room.Y)))return false;
+        return LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y)==room;
+    }
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
@@ -302,7 +310,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             var request=((LocalAssetsMoveCommand)command).Move;
             if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a cleared dungeon room");
+                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a loaded dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)
