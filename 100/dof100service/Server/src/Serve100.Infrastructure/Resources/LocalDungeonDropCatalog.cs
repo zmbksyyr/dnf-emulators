@@ -23,7 +23,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v16;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v17;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -709,8 +709,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             ordinary=ordinary.AddRange(run.Definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials);
         }
         // [drop prob] in itemdropinfo_monseter_extra.etc is the second
-        // ordinary hostile-monster channel.  Hell dungeons select the native
-        // hell table instead of adding both grammars to one death.
+        // ordinary hostile-monster channel. A static dungeon capability
+        // does not identify an active hell encounter or a hell reward actor.
         ordinary=ordinary.AddRange(RollSecondaryMonster(run,actor,monster));
         if(Current.MonsterTemplates is {} templates)
             ordinary=ordinary.AddRange(templates.Roll(run,actor,monster));
@@ -748,9 +748,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var secondary=Current.Secondary;
         if(secondary is null||run.Definition is not {} definition||definition.DisableDrops
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)return [];
-        var kind=definition.HellDungeon?LocalDungeonSecondaryDropSource.SourceKind.MonsterHell:
-            LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra;
-        var source=secondary.Sources.SingleOrDefault(row=>row.Kind==kind);
+        // Current ordinary runs send normal N28 state and phase-zero actors.
+        // [hell dungeon] is copied from the resource into the client dungeon
+        // object, including normal Ghent; it must not replace this channel.
+        // Special hell phases retain their existing dedicated reward owners.
+        // A generic hell sampler still needs a proven encounter/actor owner.
+        var source=secondary.Sources.SingleOrDefault(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra);
         return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false);
     }
     private ImmutableArray<LocalDungeonDropReward> RollSecondaryChannels(LocalDungeonState run,ushort actor,

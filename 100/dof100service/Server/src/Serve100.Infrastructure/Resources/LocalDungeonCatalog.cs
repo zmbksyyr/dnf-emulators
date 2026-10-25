@@ -436,12 +436,26 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
                 DisableDrops=Match(text,@"^\[disable drop item\]").Success,
                 DisableClearReward=Match(text,@"^\[disable clear reward\]").Success,
                 DisableExperience=Match(text,@"^\[no experience monster and result\]").Success,
-                HellDungeon=Match(text,@"^\[hell dungeon\]").Success,
+                HellDungeon=HellDungeonFlag(text),
                 TowerOfGrief=Match(text,@"(?im)^\[(?:tower of grief|towerofgrief)\]").Success
                     ||text.Contains("tower of grief",StringComparison.OrdinalIgnoreCase),
                 EntryFatigueCost=entryFatigue,RoomFatigueCost=roomFatigue,
                 DifficultyDropItems=DifficultyDropItems(text)};
         LocalDungeonNavigation.OrderedRooms(definition);return definition;
+    }
+    private static bool HellDungeonFlag(string text)
+    {
+        // Native 0580E50D..0580E529 reads I32, compares with zero and writes
+        // the original dungeon resource at +594. It is a global resource
+        // field even when declared between maze sections; later values win.
+        bool enabled=false;
+        foreach(var declaration in Matches(text,@"^\[hell dungeon\]\s*(.*?)(?=^\[|\z)"))
+        {
+            if(!int.TryParse(declaration.Groups[1].Value.Trim(),NumberStyles.Integer,CultureInfo.InvariantCulture,out int value))
+                throw new InvalidDataException("Dungeon hell capability requires one native integer");
+            enabled=value!=0;
+        }
+        return enabled;
     }
     private static ImmutableArray<ImmutableArray<uint>> DifficultyDropItems(string text)
     {

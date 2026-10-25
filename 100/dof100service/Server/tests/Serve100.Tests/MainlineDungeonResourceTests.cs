@@ -53,6 +53,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
+        yield return ("Dungeon hell capability reads a global numeric value rather than maze presence",HellCapability);
     }
     private static Task NativeCompletionPool()
     {

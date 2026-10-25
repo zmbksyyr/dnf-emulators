@@ -77,7 +77,11 @@ internal static partial class MainlineDungeonResourceTests
                 Check.True(catalog.GetForCharacter(gate,id,character,0,[],4,0,stage) is null);
             var below=character with {Stats=character.Stats with {Values=character.Stats.Values.SetItem("fame",9884)}};
             Check.True(catalog.AvailableForCharacter(gate,below).Contains(id));
-            Check.True(catalog.GetForCharacter(gate,id,below,0,[],4,0,1) is null);
+            // Keep the qualified resource visible to Game admission so its
+            // low-fame rejection reaches the native notice path. The catalog
+            // must not swallow that reason by returning an unknown dungeon.
+            Check.True(catalog.GetForCharacter(gate,id,below,0,[],4,0,1) is not null);
+            Check.True(!LocalFarmingDungeonRules.ChallengeFameEligible(below));
             var at=character with {Stats=character.Stats with {Values=character.Stats.Values.SetItem("fame",9885)}};
             Check.True(catalog.GetForCharacter(gate,id,at,0,[],4,0,1) is not null);
             Check.True(catalog.GetForCharacter(gate,id,character with {Level=99},0,[],4,0,1) is null);
