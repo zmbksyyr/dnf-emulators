@@ -103,6 +103,7 @@ public sealed record LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus 
 
 public static class LocalDungeonSettlementRules
 {
+    public const string SpecificPaidPolicy="PVFSpecificPaidCard/v1";
     public const string ChallengePremiumPolicyPrefix="LocalFarmingChallengeResourcePremium/v1";
     // The matched native phase4 displays four seconds (04D32391..04D323C7).
     // The local single-player server owns timeout selection; this clock starts
@@ -408,6 +409,11 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Frozen paid-card reward or no-charge unsupported plan is invalid");
         if(reward.Items.Any(item=>item is null||item.Template is null))
             throw new InvalidDataException("Paid-card item qualification is absent");
+        bool specific=reward.Policy==SpecificPaidPolicy;
+        if(specific&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
+            ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
+            throw new InvalidDataException("Specific paid card requires one complete dungeon-source item");
         bool challengeSurprise=reward.Policy.StartsWith(LocalDungeonSettlementRules.ChallengePremiumPolicyPrefix+"/",StringComparison.Ordinal);
         if(reward.Surprise&&(PremiumDungeon(reward)==0||reward.UnavailableReason is not null
             ||reward.Gold!=0||reward.Items.Length!=1
@@ -419,10 +425,10 @@ public static class LocalDungeonSettlementRules
             bool material=item.Template.Kind==LocalItemKind.Stackable;
             bool challengeItem=challengeSurprise&&item.Template.Kind==LocalItemKind.Equipment;
             if(!LocalItemRules.ValidTemplate(item.Template)
-                ||!reward.Surprise&&material
+                ||!reward.Surprise&&!specific&&material
                 ||reward.Surprise&&!challengeSurprise&& !material
                 ||challengeItem&&item.StackCount is not null
-                ||material&&reward.Surprise&&(item.StackCount is null||item.Count is 0 or >1000000
+                ||material&&(reward.Surprise||specific)&&(item.StackCount is null||item.Count is 0 or >1000000
                     ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0)
                 ||!material&&(item.StackCount is not null||item.Attributes.QualitySeed is 0 or >=999999999)
                 || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault || !item.Detail.IsEmpty

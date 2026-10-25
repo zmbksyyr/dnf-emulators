@@ -23,7 +23,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;paid-gold-zero-reference/v2;"
         +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
         +"difficulty-item-bonus/v2;truncate-creation-before-add;integer-threshold;clamp10000;pvf-five-slots;"
-        +"sha256-run-seed-level-weight-rule";
+        +"drop-kind-first-fixed10000/v1;specific-dungeon-item-fixed100-reference;separate-kind-domain;sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
     private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
     private readonly PvfResourceProvider? _resources;
@@ -38,6 +38,9 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         ImmutableDictionary<string,string> SpecialRules,ImmutableDictionary<(uint,byte),LocalDungeonDefinition> Definitions,
         int Candidates,int Unsupported)
     {
+        public ImmutableArray<uint> DropKinds {get;init;}=[];
+        public LocalDungeonSpecificCardSource? SpecificItems {get;init;}
+        public string KindHash {get;init;}="";
         public ImmutableArray<uint> ItemTypes {get;init;}=[];
         public ulong ItemTypeWeight {get;init;}
         public ImmutableArray<decimal> DifficultyItemBonuses {get;init;}=[];
@@ -50,6 +53,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public string Hash=>Current.Hash;
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
+    public ImmutableArray<uint> DropKindProbabilities=>Current.DropKinds;
     public ImmutableArray<uint> DropItemTypeProbabilities=>Current.ItemTypes;
     public ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles=>Current.Profiles;
     public ImmutableDictionary<string,string> PreservedSpecialRules=>Current.SpecialRules;
@@ -85,8 +89,10 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 foreach(var row in parsed)
                     candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,_items));
             }
+            var kinds=ParseDropKinds(clear);
+            var specific=!kinds.IsEmpty&&kinds[0]<10000?LocalDungeonSpecificCardSource.Prepare(_resources,_items):null;
             var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen,
-                LocalDungeonEquipmentGenerationParameters.Prepare(_resources));
+                LocalDungeonEquipmentGenerationParameters.Prepare(_resources),specific);
             Volatile.Write(ref _snapshot,snapshot);return snapshot.Candidates;
         }
     }
@@ -95,6 +101,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
         LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
         =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions),equipmentGeneration));
+
+    internal static LocalDungeonPaidCardRewardCatalog ParseNative(string common,string clear,string commonHash,string clearHash,
+        IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
+        LocalDungeonSpecificCardSource? specificItems=null,LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
+        =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions),equipmentGeneration,specificItems));
 
     public LocalDungeonPaidCardPoolInfo PoolInfo(byte level,int rarity)
     {
@@ -116,8 +127,23 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             ||definition.Difficulty>=snapshot.DifficultyItemBonuses.Length
             ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||!prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
-        var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>new(Policy,snapshot.Hash,0,0,[],reason);
+        // The reference wrapper chooses random/specific before reading the
+        // random branch's probability, type or special-group profile. Keep a
+        // separate local draw domain so unchanged random plans retain their
+        // counter order; this is not the authenticated N9 random stream.
+        if(!snapshot.DropKinds.IsEmpty)
+        {
+            var kind=new StableDraw(run,weightedKills,snapshot.KindHash);
+            if(kind.Next(10000)>=snapshot.DropKinds[0])
+            {
+                var specificTemplate=snapshot.SpecificItems?.Select(definition.Id,checked((uint)kind.Next(100)));
+                if(specificTemplate is null)return Unavailable("paid-card-specific-unavailable");
+                return new(LocalDungeonSettlementRules.SpecificPaidPolicy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,
+                    [CreateItem(snapshot,run,weightedKills,specificTemplate,kind)]);
+            }
+        }
+        var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
         if(profile.SpecialGroup!=0)return Unavailable("paid-card-special-group-unconfirmed");
         var random=new StableDraw(run,weightedKills,snapshot.Hash);
         // Explicit reconstructed-reference inference, not a recovered N9 roll.
@@ -152,23 +178,30 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         {if(weighted<row.CreationWeight){selected=row;break;}weighted-=row.CreationWeight;}
         if(selected is null)throw new InvalidDataException("Paid card weights are inconsistent");
         if(selected.Template is not {} template)return Unavailable("paid-card-unsupported-instance:"+selected.Id.ToString(CultureInfo.InvariantCulture));
-        uint quality=checked((uint)random.Next(999999998)+1);
-        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
-        if(snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
-        {
-            var initial=new StableDraw(run,weightedKills,generation.BindInitialDurability(snapshot.Hash));
-            grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,initial.Next)}};
-        }
-        LocalDungeonPaidCardItemReward item=new(template,grant.Attributes,grant.Raw119,[]);
+        var item=CreateItem(snapshot,run,weightedKills,template,random);
         // The older normal clear caller clears goldCardItems[0]'s amount
         // before generating the paid item. Common gold belongs to the free
         // reward, not a rebate on this card. Existing receipts are unchanged.
         return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,[item]);
     }
 
+    private static LocalDungeonPaidCardItemReward CreateItem(Snapshot snapshot,LocalDungeonState run,uint weightedKills,
+        LocalItemTemplate template,StableDraw random)
+    {
+        bool stackable=template.Kind==LocalItemKind.Stackable;
+        uint quality=stackable?0:checked((uint)random.Next(999999998)+1);
+        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
+        if(!stackable&&snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
+        {
+            var initial=new StableDraw(run,weightedKills,generation.BindInitialDurability(snapshot.Hash));
+            grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,initial.Next)}};
+        }
+        return new(template,grant.Attributes,grant.Raw119,[]){StackCount=stackable?1u:null};
+    }
+
     private static Snapshot Create(string common,string clear,string commonHash,string clearHash,
         IEnumerable<LocalDungeonDropCandidate> candidates,ImmutableArray<LocalDungeonDefinition> definitions,
-        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null,LocalDungeonSpecificCardSource? specificItems=null)
     {
         if(common.Length>Budget||clear.Length>Budget||!HashValid(commonHash)||!HashValid(clearHash))
             throw new InvalidDataException("Paid card tables exceed bounds or lack original byte identities");
@@ -201,6 +234,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         if(create.Length!=1||!decimal.TryParse(create[0],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal createRate)
             ||createRate is <0 or >1||createRate*10000!=decimal.Truncate(createRate*10000))
             throw new InvalidDataException("Paid card creation rate requires a supported exact probability");
+        var kinds=ParseDropKinds(clear);
         var profiles=ProbabilityProfiles(clear);
         if(profiles["default"][^1].Maximum<maximum)
             throw new InvalidDataException("Paid card profiles do not cover the prepared PVF level domain");
@@ -237,6 +271,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         }
         Append(Policy);Append(Rules);Append(CommonPath);Append(commonHash.ToUpperInvariant());Append(common);
         Append(ClearPath);Append(clearHash.ToUpperInvariant());Append(clear);
+        if(specificItems is not null)Append(specificItems.Hash);
         // Hash only the immutable source fields used by the paid-card plan.
         // Serializing the full PVF dungeon graph here walks optional cinematic
         // layers and can hit null metadata on the deployed .NET runtime during
@@ -266,7 +301,20 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         return new(identity,costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
             definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
-            {ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses,EquipmentGeneration=equipmentGeneration};
+            {DropKinds=kinds,SpecificItems=specificItems,
+                KindHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("paid-drop-kind/v1|"+identity))),
+                ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses,EquipmentGeneration=equipmentGeneration};
+    }
+
+    private static ImmutableArray<uint> ParseDropKinds(string clear)
+    {
+        string[] values=Tokens(clear,"drop kind prob");
+        // Preserve the existing synthetic/legacy random-only source when
+        // this optional section is absent; a declared section needs both values.
+        if(values.Length==0&&!clear.Contains("[drop kind prob]",StringComparison.Ordinal))return [];
+        if(values.Length!=2||values.Any(value=>!uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
+            throw new InvalidDataException("Paid card kinds require two unsigned source values");
+        return values.Select(value=>uint.Parse(value,NumberStyles.None,CultureInfo.InvariantCulture)).ToImmutableArray();
     }
 
     private static ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> ProbabilityProfiles(string clear)

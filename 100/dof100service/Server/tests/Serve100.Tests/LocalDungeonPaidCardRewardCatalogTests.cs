@@ -79,6 +79,8 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Ghent premium source exact chance boundary booster weights prepared variants and legacy fallback",GhentPremiumPlan);
         yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
+        yield return("Paid card drop-kind selects the dungeon item source before random probability and retains empty outcomes",SpecificKind);
+        yield return("Paid specific item freezes source identity durability and strict ordinary asset qualification",SpecificQualification);
         yield return("Paid card deterministic weighted plan creates one ordinary item without extra gold or event blank bonus",StablePlan);
         yield return("Paid card five PVF difficulty bonuses add after creation scaling without changing profiles or charging misses",DifficultyBonus);
         yield return("Card creation truncation removes fractional paid-card chance without charging misses",CreationTruncation);
@@ -329,6 +331,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
         Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
         Check.Equal(8014,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(0,catalog.UnsupportedCount);
+        Check.True(catalog.DropKindProbabilities.SequenceEqual(new uint[]{10000,0}));
         Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));Check.Equal(16180U,catalog.Price(135));Check.Equal(23980U,catalog.Price(200));
