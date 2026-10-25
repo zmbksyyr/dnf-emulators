@@ -23,6 +23,14 @@ internal static class EquipmentCraftPacketTests
         Check.Equal(new LocalEquipmentBeadRequest(0,65,0,9,-1),LocalEquipmentCraftPackets.ReadBead(Convert.FromHexString("004100000900FFFFFFFF")));
         Check.Equal(new LocalEquipmentExpertEnchantRequest(17,10015129,2,0,9,0,233),
             LocalEquipmentCraftPackets.ReadExpertEnchant(Convert.FromHexString("110099D198000200090000E900")));
+        // Invest and twist books carry no display name; only the random upgrade adds it.
+        Check.Equal(new LocalEquipmentAmplifyBookRequest(0,26,100390336,73,1286,3,""),
+            LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("001A00C0D5FB0549000605000003")));
+        Check.Equal(new LocalEquipmentAmplifyBookRequest(1,25,100050903,74,1284,2,""),
+            LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("011900D7A7F6054A000405000002")));
+        Check.Equal(new LocalEquipmentAmplifyBookRequest(2,26,100390336,73,1286,5,"测"),
+            LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("021A00C0D5FB054900060500000502000000B2E2")));
+        Check.Throws<ProtocolException>(()=>LocalEquipmentCraftPackets.ReadAmplifyBook(Convert.FromHexString("001A00C0D5FB05490006050000")));
         foreach(var parser in new Func<byte[],object>[]
         {
             b=>LocalEquipmentCraftPackets.ReadUpgrade(b),b=>LocalEquipmentCraftPackets.ReadForge(b),
