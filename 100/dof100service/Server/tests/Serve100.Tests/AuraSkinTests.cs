@@ -288,11 +288,12 @@ internal static class AuraSkinTests
         if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var c=new LocalAuraSkinCatalog(provider);c.Prepare();Check.True(c.Source is {TemplateId:490700411,FirstBagSlot:121,LastBagSlot:176,StackLimit:1});
-        var templates=new LocalPvfSpecialTemplates(provider);templates.Prepare([401590137]);
+        var templates=new LocalPvfSpecialTemplates(provider);templates.Prepare([401590137,401590070]);
         var actual=templates.Get(401590137)??throw new InvalidDataException("Actual aura template is absent");
         Check.Equal(LocalSpecialItemKind.Avatar,actual.Kind);Check.Equal((ushort)9,actual.WornSlot);
         Check.True(LocalSpecialAssetsRules.FitsWornSlot(actual,9));Check.True(LocalSpecialAssetsRules.FitsWornSlot(actual,11));
         Check.True(!LocalSpecialAssetsRules.FitsWornSlot(actual,10));
+        Check.True(templates.Get(401590070) is {Kind:LocalSpecialItemKind.Avatar,WornSlot:9});
         return Task.CompletedTask;
     }
 }

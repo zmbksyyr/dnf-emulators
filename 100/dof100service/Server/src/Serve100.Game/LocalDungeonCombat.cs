@@ -375,7 +375,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         else report=(LocalDungeonDeathCommand)command;
         if(!enabled&&!report.GmAuthorized)return Result(LocalDungeonCombatStatus.Rejected,reason:"Local client combat delegation is disabled");
         if(!LocalEntryRules.Owns(account,context.SessionId)||!run.Current(account)||run.Phase!=LocalDungeonPhase.Ready
-            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
+            ||run.InCinematicLayer&&!LocalDungeonScriptTerminal.AwakeningLayerLoaded(run)&&!LocalNoireCinematic.Loaded(run)||run.RunId==Guid.Empty||run.Death is not null||account.Selected is not {Gameplay.Initialized:true} character
             ||character.Gameplay.Progression.Hp==0)return Result(LocalDungeonCombatStatus.Rejected,reason:"No living player in a current loaded run");
         if(!LocalDungeonCombatRules.BodyMatches(report)||report.ActorKey==0)
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
@@ -389,7 +389,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
         if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run))
-            return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared awakening terminal belongs to this layer");
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.GmApcs.Any(a=>a.Actor==actor&&LocalGmApcRules.InRoom(a,run)))
         {
             // Administrative temporary actors never generate monster loot, EXP,
@@ -624,6 +624,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                 nextCharacter.Gameplay,change.Progression.GrowType,skills)};
         if(!removal)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
             new(key,checked((int)run.Definition.Id),LocalQuestDungeonEventKind.MonsterKilled,checked((int)monster.Code),MonsterKind:monster.AiScriptIndex is null?1:2,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
+        if(cinematic&&LocalNoireCinematic.Loaded(run))nextCharacter=LocalNoireCinematic.Advance(nextCharacter,scriptProof!,key,quests);
         if(clear)nextCharacter=LocalDungeonCombatRules.AdvanceRoom(nextCharacter,assets,nextRun,room,quests);
         if(dungeonClear)nextCharacter=LocalQuestsRules.AdvanceDungeon(nextCharacter,assets,
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);

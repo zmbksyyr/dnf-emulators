@@ -21,7 +21,9 @@ internal static partial class GameplayAssetsTests
             obstacle=obstacle with {Attributes=obstacle.Attributes with {Locked=true}};
             var before=new LocalAssetsSnapshot(account.OwnerGuid,account.Epoch,account.Selected!.Id,account.Selected.Revision,[])
                 {Items=[source,obstacle],PersonalCargoCapacity=8,AccountCargoCapacity=8};
-            var request=Move(source,to,occupied,3);
+            // Native bag slot2 is a reserved source-container hint, including
+            // when the actual cargo slot2 contains an unrelated locked item.
+            var request=Move(source,to,occupied,3,destination:from==0?2u:0u);
             var plan=LocalAssetsRules.Plan(account,before,request);
             Check.Equal(first,plan.Result.DestinationSlot);Check.Equal(3u,plan.Result.Count);
             Check.Equal(obstacle,plan.Next.Items.Single(x=>x.InstanceId==obstacle.InstanceId));

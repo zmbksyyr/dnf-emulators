@@ -2,9 +2,10 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-// Account-owned absolute deadline. Native packets carry remaining seconds instead.
+// Account-owned services. Timed services persist deadlines; native packets carry remaining seconds.
 public sealed record LocalAccountPremium(long ConquerorExpiresAt=0,long SkillMasterExpiresAt=0)
 {
+    public byte CharacterSlotExpansion {get;init;}
     public long CrystalExpiresAt {get;init;}
     public LocalServiceDeadlines Services {get;init;}=LocalServiceDeadlines.Empty;
     public LocalBattlePassState BattlePass {get;init;}=LocalBattlePassState.Empty;
@@ -30,6 +31,7 @@ public static class LocalPremiumRules
             ||state.SkillMasterExpiresAt<0||state.SkillMasterExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds()
             ||state.CrystalExpiresAt<0||state.CrystalExpiresAt>DateTimeOffset.MaxValue.ToUnixTimeSeconds())
             throw new InvalidDataException("Account premium deadline is invalid");
+        _=LocalCharacterSlots.Capacity(state);
         LocalCharacterServiceRules.Validate(state.Services,LocalServiceUsage.Empty);
         LocalBattlePassRules.Validate(state.BattlePass);
     }
@@ -73,7 +75,7 @@ public static class LocalPremiumRules
     {
         LocalAssetsRules.Validate(before,account);
         var quote=Quote(account,before,purchase,catalog,null);
-        if(purchase.Lines.Any(line=>!line.Ordinary||catalog.ResolveCash(account.Selected!,line.Commodity).Premium is null))
+        if(purchase.Lines.Any(line=>!line.Ordinary||catalog.ResolveCash(account.Selected!,line.Commodity) is {Premium:null,CharacterSlot:null}))
             throw new InvalidDataException("Mixed premium carts require the complete commerce item plan");
         return before with {Gold=before.Gold-quote.Gold,Cera=before.Cera-quote.Cera,Premium=quote.Premium,LastMove=null};
     }
@@ -138,6 +140,11 @@ public static class LocalPremiumRules
                 throw new InvalidDataException("Premium cart quote identity or payment changed");
             gold=checked(gold+offer.Gold);cera=checked(cera+offer.Cera);
             if(offer.RevivalCoins)coins=checked(coins+offer.Count);
+            if(offer.CharacterSlot is not null)
+            {
+                if(line.CouponTemplate!=0||line.CouponSlot!=0)throw new InvalidDataException("Character slot coupon payment is unsupported");
+                premium=LocalCharacterSlots.Buy(premium,offer);changed=true;continue;
+            }
             if(offer.BattlePass is not null)
             {
                 if(line.CouponTemplate!=0||line.CouponSlot!=0)throw new InvalidDataException("Battle Pass coupon is unsupported");

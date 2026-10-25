@@ -123,7 +123,7 @@ public sealed class LocalEntryPersistenceException(string phase,Exception inner)
 
 public static class LocalEntryRules
 {
-    public const int MaximumCharacters=32;
+    public const int MaximumCharacters=LocalCharacterSlots.MaximumCapacity;
     public const long InitialRevivalCoins=10;
     public static bool ValidName(string? name)
     {
@@ -218,7 +218,7 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                 case LocalCreateCommand create:
                     if(before.Phase!=LocalEntryPhase.CharacterList)return Result(LocalEntryStatus.InvalidPhase);
                     if(!LocalEntryRules.ValidName(create.Name) || create.Job>15 || create.GrowType>5)return Result(LocalEntryStatus.Invalid);
-                    if(current.Characters.Length>=LocalEntryRules.MaximumCharacters)return Result(LocalEntryStatus.CapacityReached);
+                    if(current.Characters.Length>=LocalCharacterSlots.Capacity(current.Premium))return Result(LocalEntryStatus.CapacityReached);
                     if(current.Characters.Any(c=>LocalEntryRules.NameKey(c.Name)==LocalEntryRules.NameKey(create.Name)))return Result(LocalEntryStatus.NameTaken);
                     var template=templates.Get(create.Job,create.GrowType);
                     if(template==null || template.Job!=create.Job || template.Gameplay.Progression.GrowType!=create.GrowType)

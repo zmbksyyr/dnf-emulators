@@ -380,6 +380,24 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
             if(gate is <'A' or >'P'||stride==2&&grid[at+1]!=gate)throw new InvalidDataException("Unsupported ordinary maze gate shape");
             var aliases=specs.Where(row=>row.Kind=="layered"&&row.X==x&&row.Y==y).Select(row=>row.Map).ToImmutableHashSet();
             LocalDungeonRoom? cinematic=null;
+            if(mainline&&id==239&&maze==2&&map==70168&&x==5&&y==0)
+            {
+                if(!aliases.SetEquals([70171])||actors.Count!=1
+                    ||actors[0] is not {Code:70150,Type:3,Dummy:true,BlocksRoom:true,AiScriptIndex:null})
+                    throw new InvalidDataException("Noire cinematic base actor declaration changed");
+                string layerText=readMap(70171);
+                if(Regex.Matches(layerText,@"(?m)^\[/?monster\]\s*$").Count!=2
+                    ||!Regex.IsMatch(Block(layerText,"monster"),@"\A\s*70150\s+1\s+0\s+-?\d+\s+-?\d+\s+-?\d+\s+1\s+1\s+`\[fixed\]`\s+`\[boss\]`\s*\z"))
+                    throw new InvalidDataException("Noire layer must contain its shared Direzie actor");
+                var layerActors=ImmutableArray.CreateBuilder<LocalDungeonMonster>();
+                var layerCompanions=MainlineCompanions(layerText,basis,layerActors,knownAic);
+                if(layerActors.Count!=0||layerCompanions.Length!=1||layerCompanions[0].Code!=6517)
+                    throw new InvalidDataException("Noire layer companion declaration changed");
+                hash.AppendData(BitConverter.GetBytes(70171U));hash.AppendData(SHA256.HashData(Encoding.UTF8.GetBytes(layerText)));
+                cinematic=new(Width(x),Width(y),70171,[actors[0] with {Dummy=false}],0)
+                    {Companions=layerCompanions.Select(c=>c with {CreditsPlayerKills=false}).ToImmutableArray(),
+                        PassiveObjectCodes=PassiveObjects(layerText,allowZero:true),NpcTemplates=UnconditionalNpcs(layerText)};
+            }
             if(id==100000194&&maze==0&&map==100000355&&x==1&&y==0)
             {
                 if(!aliases.SetEquals([100000442])||actors.Count!=1

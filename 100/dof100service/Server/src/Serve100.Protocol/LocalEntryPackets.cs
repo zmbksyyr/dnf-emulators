@@ -69,7 +69,7 @@ public sealed record LocalWeaponView(uint TemplateId,uint QualitySeed,ushort Dur
 public static class LocalEntryPackets
 {
     public const byte RequestClass=1, NotificationClass=0;
-    public const int StatsBytes=92, MaximumCharacters=32;
+    public const int StatsBytes=92, MaximumCharacters=100;
     public const ushort LoginOpcode=1, RosterOpcode=2, ExitOpcode=3, SelectOpcode=4,
         CreateOpcode=5, ReturnOpcode=7, ListOpcode=8, PositionOpcode=22, AreaOpcode=23,
         TownOpcode=24, FatigueOpcode=36, TownChangeOpcode=36, MotionOpcode=623,
@@ -328,12 +328,12 @@ public static class LocalEntryPackets
     {
         Validate(character);return String(new PacketWriter(37).U8(1).U16(character.Id),character.Name).Bytes();
     }
-    public static byte[] Roster(IReadOnlyList<LocalCharacterView> characters)
+    public static byte[] Roster(IReadOnlyList<LocalCharacterView> characters,byte capacity=32)
     {
         ArgumentNullException.ThrowIfNull(characters);
-        if(characters.Count>MaximumCharacters)throw new ProtocolException("Roster exceeds native 32-character capacity");
+        if(capacity is <32 or >MaximumCharacters||characters.Count>capacity)throw new ProtocolException("Roster exceeds the purchased native character capacity");
         var writer=new PacketWriter(32768).U8(2).U8((byte)characters.Count).U8(5)
-            .U16(32).U16(32).U16((ushort)characters.Count).U32(0).U16((ushort)characters.Count);
+            .U16(capacity).U16(capacity).U16((ushort)characters.Count).U32(0).U16((ushort)characters.Count);
         var ids=new HashSet<ushort>();
         for(int index=0;index<characters.Count;index++)
         {

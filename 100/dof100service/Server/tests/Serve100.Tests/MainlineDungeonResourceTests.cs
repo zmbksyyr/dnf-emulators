@@ -47,6 +47,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
+        yield return ("Mainline parent hint selects only its accepted qualified child maze and retains blocked failures",ParentHint);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
@@ -85,6 +86,33 @@ internal static partial class MainlineDungeonResourceTests
         quests.Rows[101]=quests.Rows[101] with {Hash=new string('E',64)};
         Check.Equal((byte)0,catalog.Get(20,14,c,0,[101])!.MazeIndex);
         Check.True(catalog.Issues.Any(i=>i.Dungeon==16&&i.Reason.Contains("selector",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
+    private static Task ParentHint()
+    {
+        var quests=new Quests();var child=quests.Rows[101];
+        var parent=child with {Id=102,Kind=LocalQuestKind.QuestClear,Subtype=2,Data=[103,101],Children=[103,101],Hash=new('B',64)};
+        quests.Rows[102]=parent;quests.Rows[103]=child with {Id=103,Parent=102,Hash=new('C',64)};
+        quests.Rows[101]=child with {Parent=102};
+        var c=Character(quests);c=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with
+            {Active=c.Gameplay.Quests.Active.Add(102,new(parent.Hash,[1],ImmutableHashSet<string>.Empty)),
+             Cleared=c.Gameplay.Quests.Cleared.Add(103,1)}}};
+        var catalog=Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101));
+        Check.Equal((byte)0,catalog.Get(20,14,c,102,[101,102])!.MazeIndex);
+        Check.True(catalog.Get(20,14,c,102,[102]) is null,"A parent hint cannot accept its child");
+        var absent=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.Remove(101)}}};
+        Check.True(catalog.Get(20,14,absent,102,[101,102]) is null);
+        var unordered=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=c.Gameplay.Quests.Cleared.Remove(103)}}};
+        Check.True(catalog.Get(20,14,unordered,102,[101,102]) is null);
+        var stale=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Active=c.Gameplay.Quests.Active.SetItem(101,
+            c.Gameplay.Quests.Active[101] with {ObjectiveHash=new('D',64)})}}};
+        Check.True(catalog.Get(20,14,stale,102,[101,102]) is null);
+        quests.Rows[101]=child;
+        Check.True(Catalog(quests,"[minimum required level]\n21\n[basis level]\n23\n"+Maze(200,101)).Get(20,14,c,102,[101,102]) is null,
+            "A parent hint does not fall back to an unrelated accepted quest");
+        quests.Rows[101]=child with {Parent=102};
+        var blocked=Catalog(quests,readMap:id=>id==201?throw new InvalidDataException("missing child room"):Room);
+        Check.Throws<InvalidDataException>(()=>blocked.Get(20,14,c,102,[101,102]));
         return Task.CompletedTask;
     }
     private static Task Failures()
@@ -156,6 +184,11 @@ internal static partial class MainlineDungeonResourceTests
         var towns=new LocalTownRoutes(resources);MainlineNpcRangeTests.ActualResources(quests,towns);
         MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
+        var noire=definitions.Single(d=>d.Id==239&&d.MazeIndex==2);
+        var noireRoom=noire.Rooms.Single(r=>r.MapId==70168);
+        Check.True(LocalNoireCinematic.SharedLayer(noire,noireRoom));Check.True(LocalNoireCinematic.Quest(quests.Get(3275)!));
+        Check.Equal(1,noireRoom.CinematicDestroys.Length);Check.Equal(426U,noireRoom.CinematicDestroys[0].Movie);
+        Check.Equal((byte)0,noireRoom.CinematicDestroys[0].Index);Check.True(noireRoom.CinematicDestroys[0].TriggerIndex is null);
         var guardQuest=quests.Get(3265)!;
         Check.Equal(LocalQuestKind.ClearMap,guardQuest.Kind);Check.True(guardQuest.Data.SequenceEqual(new[]{70174}));
         var guardDungeon=definitions.Single(d=>d.Id==154&&d.QuestConnections.Contains(3265));

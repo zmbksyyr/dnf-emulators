@@ -1,6 +1,7 @@
 namespace Serve100.Game;
 
-public sealed record LocalInventorySortCommand(uint Category,uint Order) : SessionCommand;
+public sealed record LocalInventorySortCommand(uint Category,uint Order) : SessionCommand
+{public uint List {get;init;}}
 
 public static class LocalInventorySortRules
 {
@@ -10,13 +11,22 @@ public static class LocalInventorySortRules
     {
         LocalAssetsRules.Validate(before,account);
         if(command.Order!=0)throw new InvalidDataException("Inventory sort order is not supported");
-        ushort first=command.Category switch {1=>9,2=>65,3=>121,4=>177,10=>233,
-            _=>throw new InvalidDataException("Inventory sort category is not supported")};
-        ushort last=checked((ushort)(first+31+before.BagExpansion));
-        last=Math.Min(last,checked((ushort)(first+55)));
+        if(command.List is not (0 or 2))throw new InvalidDataException("Inventory sort container is not supported");
+        ushort first,last;
+        if(command.List==2)
+        {
+            if(command.Category!=20||before.PersonalCargoCapacity==0)throw new InvalidDataException("Personal cargo sort category or capacity is not supported");
+            first=0;last=checked((ushort)(before.PersonalCargoCapacity-1));
+        }
+        else
+        {
+            first=command.Category switch {1=>9,2=>65,3=>121,4=>177,10=>233,
+                _=>throw new InvalidDataException("Inventory sort category is not supported")};
+            last=Math.Min(checked((ushort)(first+31+before.BagExpansion)),checked((ushort)(first+55)));
+        }
         var all=LocalItemRules.All(before);
-        var selected=all.Where(row=>row.Location==0&&row.Slot>=first&&row.Slot<=last).OrderBy(row=>row.Slot).ToArray();
-        if(selected.Any(row=>row.Template.FirstBagSlot!=first||row.Template.LastBagSlot!=first+55||LocalSharedMaterialRules.IsShared(row)))
+        var selected=all.Where(row=>row.Location==command.List&&row.Slot>=first&&row.Slot<=last).OrderBy(row=>row.Slot).ToArray();
+        if(command.List==0&&selected.Any(row=>row.Template.FirstBagSlot!=first||row.Template.LastBagSlot!=first+55||LocalSharedMaterialRules.IsShared(row)))
             throw new InvalidDataException("Inventory sort contains an incompatible category");
         var occupied=selected.Where(row=>row.Attributes.Locked).Select(row=>row.Slot).ToHashSet();
         var destinations=new Dictionary<Guid,ushort>();int slot=first;

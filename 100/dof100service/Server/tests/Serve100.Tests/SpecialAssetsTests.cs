@@ -14,10 +14,14 @@ internal static class SpecialAssetsTests
     {
         yield return("Special native avatar suffix creature serial and artifact vector",Packets);
         yield return("Special full instance container swap wearer expiry lock and detail conservation",Moves);
+        yield return("Pet default nickname projection clears duplicate title and preserves custom saved names",PetNames);
+        yield return("Pet nickname resource catalog requires exact frozen hash creature kind and bounded default name",PetNameResources);
+
         yield return("Pet skin slot33 unlock movement swap removal and complete detail conservation",PetSkinMoves);
         yield return("Special explicit PVF subtype mapping and bounded ordinary creation",Templates);
         yield return("Actor native Mode1 actual two skill trees and independent pet endpoint",Actor);
         yield return("Avatar native lifetime replaces quality in bag worn and actor without mutating stored identity",AvatarLifetime);
+        yield return("Aura skin slot11 normal aura source unlock swap rejection and complete identity preservation",AuraMoves);
     }
     internal static LocalSpecialTemplate Template(LocalSpecialItemKind kind,ushort slot=0,uint id=100)=>new(id,kind,kind==LocalSpecialItemKind.Pet?(ushort)26:kind==LocalSpecialItemKind.PetArtifact?(ushort)27:slot,
         kind==LocalSpecialItemKind.Pet?(ushort)0:(ushort)45,1,ushort.MaxValue,Hash);
@@ -26,6 +30,41 @@ internal static class SpecialAssetsTests
         Avatar:kind==LocalSpecialItemKind.Avatar?new(Guid.NewGuid(),[1,2,3],[4,5],7):null,
         Pet:kind==LocalSpecialItemKind.Pet?new(Guid.NewGuid(),123,"PET",5,90,80,1234,1,2,3,1):null,
         Artifact:kind==LocalSpecialItemKind.PetArtifact?new(Guid.NewGuid(),27):null);
+    private sealed class Names : ILocalPetNameCatalog
+    {public string? DefaultName(uint id,string hash)=>id==100&&hash==Hash?"PET":null;}
+    private static Task PetNames()
+    {
+        var names=new Names();var pet=Asset(LocalSpecialItemKind.Pet);
+        foreach(string saved in new[]{"PET","MyPet","pet",""})
+        {
+            var row=pet with {Pet=pet.Pet! with {Name=saved}};
+            var view=LocalSpecialAssetsModule.CreatureView(row,names:names);
+            Check.Equal(saved=="PET"?"":saved,view.Name);Check.Equal(saved,row.Pet!.Name);
+            Check.Equal(saved,LocalSpecialAssetsModule.CreatureView(row).Name);
+        }
+        var wire=LocalSpecialAssetsPackets.Creatures([LocalSpecialAssetsModule.CreatureView(pet,names:names)]);
+        Check.Bytes(Convert.FromHexString("017B00000050015A0000000203050000000001"),wire);
+        foreach(var row in new[]{pet with {Template=pet.Template with {ResourceHash=new string('B',64)}},pet with {Template=pet.Template with {TemplateId=101}}})
+            Check.Equal("PET",LocalSpecialAssetsModule.CreatureView(row,names:names).Name);
+        return Task.CompletedTask;
+    }
+    private static Task PetNameResources()
+    {
+        const string text="[equipment type]\n`[creature]` 0\n[name]\n`克里斯`\n";
+        string longText=text.Replace("克里斯",new string('宠',15));
+        var resources=new CommerceResourceTexts(new Dictionary<string,string>
+            {["pet.equ"]=text,["long.equ"]=longText,["other.equ"]=text.Replace("[creature]","[hat avatar]")},
+            new Dictionary<string,IReadOnlyDictionary<long,string>>
+                {["equipment"]=new Dictionary<long,string>{{200,"pet.equ"},{201,"long.equ"},{202,"other.equ"}}});
+        var catalog=new LocalPetNameCatalog(resources);
+        Check.Equal("克里斯",catalog.DefaultName(200,resources.Hash("pet.equ"))!);
+        Check.True(catalog.DefaultName(200,new string('B',64)) is null);
+        Check.Equal("克里斯",catalog.DefaultName(200,resources.Hash("pet.equ").ToLowerInvariant())!);
+        Check.Equal(new string('宠',14),catalog.DefaultName(201,resources.Hash("long.equ"))!);
+        Check.True(catalog.DefaultName(202,resources.Hash("other.equ")) is null);
+        Check.True(catalog.DefaultName(999,new string('A',64)) is null);
+        return Task.CompletedTask;
+    }
     private static LocalAccountSnapshot Account(LocalGameplayProfile profile)
     {
         var character=new LocalCharacter(1,0,"TEST",0,1,0,0,new(ImmutableDictionary<string,long>.Empty),38,0,0,0,0,0,""){Gameplay=profile};
@@ -120,6 +159,32 @@ internal static class SpecialAssetsTests
         var materialized=plan.MaterializeSpecialAssets(Guid.NewGuid,()=>1);Check.True(LocalSpecialAssetsRules.MatchesSpecialMaterialization(plan,materialized));
         Check.True(materialized.SpecialAssets.Items.Single().InstanceId!=materialized.SpecialAssets.Items.Single().Avatar!.DetailId);
         Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.PlanGrant(LocalGameplayProfile.Empty,[grant with {Avatar=grant.Avatar! with {Sockets=[1]}}]));return Task.CompletedTask;
+    }
+    private static Task AuraMoves()
+    {
+        static LocalAssetMove Move(byte from,ushort slot,uint id,byte to,ushort dest,uint other=0)=>new(1,from,slot,id,1,to,dest,other,0,uint.MaxValue,0,0);
+        var aura=Asset(LocalSpecialItemKind.Avatar,8,401590070) with {Template=Template(LocalSpecialItemKind.Avatar,9,401590070)};
+        var active=aura with {InstanceId=Guid.NewGuid(),Location=3,Slot=9,Avatar=aura.Avatar! with {DetailId=Guid.NewGuid()}};
+        var profile=LocalGameplayProfile.Empty with {AuraSkinUnlocked=true,SpecialAssets=new([aura,active])};
+        var request=Move(1,8,401590070,3,11);
+        var next=LocalSpecialMoveRules.Plan(Account(profile),profile,request).Next;
+        Check.True(LocalSpecialAssetsRules.Same(aura with {Location=3,Slot=11},next.SpecialAssets.Items.Single(x=>x.Slot==11)));
+        Check.True(LocalSpecialAssetsRules.Same(active,next.SpecialAssets.Items.Single(x=>x.Slot==9)));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(profile),profile with {AuraSkinUnlocked=false},request));
+        Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.ValidateSpecialTransition(profile with {AuraSkinUnlocked=false},next with {AuraSkinUnlocked=false}));
+        foreach(var invalid in new[]{aura with {Attributes=aura.Attributes with {Locked=true}},aura with {Attributes=aura.Attributes with {ExpiresAt=1}},
+            aura with {Template=aura.Template with {WornSlot=0}},aura with {Template=aura.Template with {MinimumLevel=100}},
+            aura with {Template=aura.Template with {UsableJobs=2}}})
+        {var bad=profile with {SpecialAssets=new([invalid,active])};Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(bad),bad,request));}
+        var swapped=LocalSpecialMoveRules.Plan(Account(next),next,Move(3,9,401590070,3,11,401590070)).Next;
+        Check.True(LocalSpecialAssetsRules.Same(active with {Slot=11},swapped.SpecialAssets.Items.Single(x=>x.Slot==11)));
+        var removed=LocalSpecialMoveRules.Plan(Account(next),next with {AuraSkinUnlocked=false},Move(3,11,401590070,1,ushort.MaxValue));
+        Check.Equal((ushort)0,removed.Result.DestinationSlot);
+        Check.True(LocalSpecialAssetsRules.Same(aura with {Slot=0},removed.Next.SpecialAssets.Items.Single(x=>x.InstanceId==aura.InstanceId)));
+        var full=profile with {SpecialAssets=new(Enumerable.Range(0,120).Select(i=>aura with {InstanceId=Guid.NewGuid(),Slot=(ushort)i,
+            Avatar=aura.Avatar! with {DetailId=Guid.NewGuid()}}).Append(aura with {Location=3,Slot=11}).ToImmutableArray())};
+        Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(Account(full),full,Move(3,11,401590070,1,ushort.MaxValue)));
+        return Task.CompletedTask;
     }
     private static Task PetSkinMoves()
     {

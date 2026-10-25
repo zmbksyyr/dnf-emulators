@@ -40,6 +40,20 @@ internal static partial class GranForestTests
         Check.Throws<InvalidDataException>(()=>Awakening(terminal+layer));
         Check.Throws<InvalidDataException>(()=>Awakening(terminal+terminal));
         Check.Throws<InvalidDataException>(()=>Awakening(terminal.Replace("`[dummy]` ","",StringComparison.Ordinal)));
+        const string noireMaze="[maze info]\n[quest connection]\n0 3275 -1\n[size]\n6 1\n[greed]\n`BBBBBBBBBBEE`\n"
+            +"[map specification]\n`map` 0 0 70162 `boss` 5 0 70168 `layered` 5 0 70171\n[/map specification]\n"
+            +"[start map]\n0 0\n[/start map]\n[boss map]\n5 0\n[/boss map]\n";
+        const string noireBase="[monster]\n70150 1 0 274 248 0 1 1 `[fixed]` `[dummy]` `[boss]`\n[/monster]\n";
+        string noireLayer=noireBase.Replace("`[dummy]` ","",StringComparison.Ordinal)
+            +"[ai character]\n6517 1 2 0 `[character]` `[normal]` 0 0\n[/ai character]\n";
+        LocalDungeonDefinition Noire(string text)=>LocalDungeonCatalog.ParseDefinition(239,"[basis level]\n41\n"+noireMaze+noireMaze+noireMaze,
+            id=>id==70171?text:id==70168?noireBase:"",_=>true,2,true,_=>true)!;
+        var noire=Noire(noireLayer);Check.True(LocalNoireCinematic.SharedLayer(noire,noire.Rooms.Single(r=>r.MapId==70168)));
+        Check.True(noire.ResourceHash!=Noire(noireLayer+"\n").ResourceHash);
+        foreach(string bad in new[]{noireLayer.Replace("70150","70151",StringComparison.Ordinal),
+            noireLayer.Replace("6517","6518",StringComparison.Ordinal),noireLayer+noireBase,noireBase,
+            noireLayer.Replace("`[boss]`","`[dummy]` `[boss]`",StringComparison.Ordinal)})
+            Check.Throws<InvalidDataException>(()=>Noire(bad));
         var start=definition.Start with {CinematicLayer=scene with {PassiveObjectCodes=[403]}};
         var guarded=definition with {Start=start,Rooms=[start,definition.Rooms[1]]};
         Guid owner=Guid.NewGuid();var allocation=new LocalDungeonActorSpace(owner).Reserve(owner,guarded);
