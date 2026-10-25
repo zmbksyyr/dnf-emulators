@@ -53,6 +53,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Card gold rejects incomplete runs missing weights unsupported levels and wallet overflow",RejectedPlans);
         yield return("Card gold rule identity binds raw resources all rows and declared normal policy",Identity);
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
+        yield return("Free card dungeon basis selects both gold and equipment independently of character level",DungeonBasisLevel);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
         yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
         yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
@@ -125,6 +126,24 @@ internal static class LocalDungeonCardRewardCatalogTests
         return Task.CompletedTask;
     }
 
+    private static Task DungeonBasisLevel()
+    {
+        var catalog=EquipmentCatalog(EquipmentRow());
+        var original=Run() with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        var definition=original.Definition! with {BasisLevel=5,MinimumLevel=1};
+        var low=original with {Definition=definition,RewardLevel=1};
+        var high=low with {RewardLevel=100};
+        var plan=catalog.Plan(low,12);
+        Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(high,12)));
+        Check.True(plan.Gold is >=186 and <=241);
+        Check.Equal(10U,plan.Items.Single().Template.TemplateId);
+        Check.Equal((byte)100,high.RewardLevel);
+        Check.Throws<InvalidDataException>(()=>catalog.Plan(high with {Definition=definition with {BasisLevel=2}},12));
+        // An older definition without a PVF basis still uses its frozen input.
+        var legacy=high with {Definition=definition with {BasisLevel=0},RewardLevel=5};
+        Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(legacy,12)));
+        return Task.CompletedTask;
+    }
     private static Task NativeSelectors()
     {
         var catalog=LocalDungeonCardRewardCatalog.ParseNative(Common,NativeClear,CommonHash,ClearHash);
@@ -347,6 +366,10 @@ internal static class LocalDungeonCardRewardCatalogTests
         var items=new LocalPvfItemTemplates(provider);
         var native=new LocalDungeonCardRewardCatalog(provider,items);
         Check.Equal(200,native.Prepare());
+        var daily=Run(100) with {Definition=Run().Definition! with {BasisLevel=135}};
+        var dailyPlan=native.Plan(daily,12);
+        Check.True(dailyPlan.Gold is >=2488 and <=2981,"Actual PVF135 gold row must replace the character100 row");
+        Check.Equal(JsonSerializer.Serialize(dailyPlan),JsonSerializer.Serialize(native.Plan(daily with {RewardLevel=1},12)));
         Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(0,native.UnsupportedEquipmentCount);
         Check.True(items.Get(106020091) is {Kind:LocalItemKind.Weapon,RelativeLifetimeSeconds:0});
         Check.True(items.Get(100050231) is {TemplateId:100050231,RelativeLifetimeSeconds:0});

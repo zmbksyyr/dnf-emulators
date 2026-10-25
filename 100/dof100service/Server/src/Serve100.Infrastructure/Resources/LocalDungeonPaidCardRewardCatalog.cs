@@ -18,7 +18,7 @@ public sealed record LocalDungeonPaidCardPoolInfo(int Candidates,ulong CreationW
 public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRewardCatalog
 {
     public const string Policy="LocalNormalPaid/v1";
-    private const string Rules="normal-prepared-runs;default-profile;level1..100;pvf-grade-window-inclusive;no-wear-level-filter;"
+    private const string Rules="normal-prepared-runs;default-profile;pvf-level-domain;dungeon-basis-level/v1;zero-basis-legacy-input;pvf-grade-window-inclusive;no-wear-level-filter;"
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;paid-gold-zero-reference/v2;"
         +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
@@ -52,8 +52,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public ImmutableArray<uint> DropItemTypeProbabilities=>Current.ItemTypes;
     public ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles=>Current.Profiles;
     public ImmutableDictionary<string,string> PreservedSpecialRules=>Current.SpecialRules;
-    public uint Price(byte level)=>level is >=1 and <=100&&Current.Costs.TryGetValue(level,out uint price)
-        ?price:throw new InvalidDataException("Paid card price requires reward level1..100");
+    public uint Price(byte level)=>Current.Costs.TryGetValue(level,out uint price)
+        ?price:throw new InvalidDataException("Paid card price requires a prepared PVF reward level");
 
     public int Prepare(IEnumerable<LocalDungeonDefinition> definitions)
     {
@@ -105,8 +105,11 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
     {
         var snapshot=Current;
+        // The same standard level selects the probability, equipment window
+        // and commission in the older caller. Do not overwrite session state.
+        if(run.Definition is {BasisLevel:>0} source)run=run with {RewardLevel=source.BasisLevel};
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
-            ||run.RewardLevel is <1 or >100||run.Definition is not {} definition
+            ||!snapshot.Costs.ContainsKey(run.RewardLevel)||run.Definition is not {} definition
             ||definition.Difficulty>=snapshot.DifficultyItemBonuses.Length
             ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||!prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
@@ -175,9 +178,12 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         for(int at=0;at<rangeTokens.Length;at+=3)
             if(!windows.TryAdd(Level(rangeTokens[at]),new(Integer(rangeTokens[at+1],0,255),Integer(rangeTokens[at+2],0,255))))
                 throw new InvalidDataException("Repeated paid card window level");
-        for(byte level=1;level<=100;level++)
-            if(!gold.ContainsKey(level)||!costs.ContainsKey(level)||!windows.ContainsKey(level))
-                throw new InvalidDataException("Paid card level1..100 tables are incomplete");
+        int maximum=gold.Keys.Max();
+        if(maximum<100||costs.Count!=maximum||windows.Count!=maximum||gold.Count!=maximum)
+            throw new InvalidDataException("Paid card PVF level tables must share a complete domain including level1..100");
+        for(int level=1;level<=maximum;level++)
+            if(!gold.ContainsKey((byte)level)||!costs.ContainsKey((byte)level)||!windows.ContainsKey((byte)level))
+                throw new InvalidDataException("Paid card PVF level tables are incomplete");
         var rarity=LocalGameplayResourceText.Integers(LocalGameplayResourceText.Section(clear,"basis of rarity dicision"));
         if(rarity.Length!=8||rarity.Any(value=>value is <0 or >1000004)||!rarity.SequenceEqual(rarity.Order())||rarity[^1]<1000000)
             throw new InvalidDataException("Paid card rarity requires eight ordered cumulative thresholds");
@@ -186,6 +192,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             ||createRate is <0 or >1||createRate*10000!=decimal.Truncate(createRate*10000))
             throw new InvalidDataException("Paid card creation rate requires a supported exact probability");
         var profiles=ProbabilityProfiles(clear);
+        if(profiles["default"][^1].Maximum<maximum)
+            throw new InvalidDataException("Paid card profiles do not cover the prepared PVF level domain");
         string[] typeTokens=Tokens(clear,"drop item type prob");
         if(typeTokens.Length!=4||typeTokens.Any(value=>!uint.TryParse(value,NumberStyles.None,CultureInfo.InvariantCulture,out _)))
             throw new InvalidDataException("Paid card item types require four unsigned weights");
@@ -205,10 +213,10 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                     ||template.ResourceHash!=row.DefinitionHash))
                 throw new InvalidDataException("Paid card candidate metadata or ordinary qualification is invalid");
         var pools=ImmutableDictionary.CreateBuilder<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>();
-        for(byte level=1;level<=100;level++)
+        for(int level=1;level<=maximum;level++)
         {
-            var window=windows[level];
-            for(int r=0;r<8;r++)pools[(level,r)]=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r
+            var window=windows[(byte)level];
+            for(int r=0;r<8;r++)pools[((byte)level,r)]=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r
                 &&row.Grade>=Math.Max(1,level-window.Down)&&row.Grade<=level+window.Up).ToImmutableArray();
         }
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -234,7 +242,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             Append(JsonSerializer.Serialize(new {Acquisition=row.Id,Sealed=row.Template?.InitialSealed==true,row.RequiresMagicSeal}));
         foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
         {
-            definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
+            definition.Id,definition.MinimumLevel,definition.BasisLevel,definition.MazeIndex,definition.BossX,definition.BossY,
             definition.Difficulty,definition.SelectableDifficulties,definition.ChallengeStage,definition.ChallengeStages,
             StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
             QuestConnections=definition.QuestConnections.Order().ToArray(),

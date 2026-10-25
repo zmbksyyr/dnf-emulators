@@ -118,6 +118,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(uint value in itemType)identity.Append("T|").Append(value.ToString(CultureInfo.InvariantCulture)).Append('\n');
         if(native)identity.Append("free-item-type-fixed10000/v2;one-based;type2-conventional;other-types-empty-no-reroll;uncovered-type1;exclusive-upper-local;draw-domain5\n");
         if(native)identity.Append("normal-free-no-event-goldcard-blank/v1;source-rows-frozen-only\n");
+        if(native)identity.Append("ordinary-clear-dungeon-basis-level/v1;zero-basis-legacy-input;gold-and-equipment\n");
         var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
         if(native)identity.Append("free-difficulty-item-bonus/v1;add-after-exploration;clamp10000;pvf-five-slots\n");
         foreach(decimal bonus in itemBonuses)
@@ -158,6 +159,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
     {
         var snapshot=Current;
+        // The older clear caller uses the dungeon standard level for gold and
+        // item selection. Keep the session character level intact; normalize
+        // only this plan and its draws. Zero is the legacy definition sentinel.
+        if(run.Definition is {BasisLevel:>0} source)run=run with {RewardLevel=source.BasisLevel};
         // Other quest difficulties remain outside this reward owner. A guide
         // variant must have been explicitly admitted by its frozen resource rows.
         if(run.RunId==Guid.Empty || run.Phase!=LocalDungeonPhase.Ready || !run.DungeonCleared

@@ -85,6 +85,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
         yield return("Paid card PVF grade window includes both endpoints and preserves higher wear requirements",EquipmentWindow);
+        yield return("Paid card dungeon basis selects native high-level price profile and equipment window",DungeonBasisLevel);
     }
     private static LocalDungeonDefinition Definition(string hash=CommonHash)
     {
@@ -96,6 +97,32 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     private static LocalDungeonDropCandidate Candidate(uint id=10,string script=Equipment)=>LocalDungeonDropCatalog.ParseEquipment(id,script,CommonHash);
     private static LocalDungeonPaidCardRewardCatalog Catalog(LocalDungeonDefinition definition,IEnumerable<LocalDungeonDropCandidate> candidates,
         string common="",string clear="")=>LocalDungeonPaidCardRewardCatalog.Parse(common.Length==0?Common:common,clear.Length==0?Clear:clear,CommonHash,ClearHash,candidates,[definition]);
+    private static Task DungeonBasisLevel()
+    {
+        var definition=Definition() with {BasisLevel=135};
+        string common="[gold drop ref table]\n"+string.Join(' ',Enumerable.Range(1,135).Select(level=>$"{level} 100 0"));
+        string clear=Clear.Replace("`default` 1 200 10000 0","`default` 1 100 0 0 101 200 10000 0",StringComparison.Ordinal)
+            .Replace("[drop prob count]\n1","[drop prob count]\n2",StringComparison.Ordinal)
+            .Replace("`event` 1 200 9000 100","`event` 1 100 9000 100 101 200 9000 100",StringComparison.Ordinal)
+            .Replace(string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} {120*level-20}")),
+                string.Join(' ',Enumerable.Range(1,135).Select(level=>$"{level} {120*level-20}")),StringComparison.Ordinal)
+            .Replace(string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} 7 3")),
+                string.Join(' ',Enumerable.Range(1,135).Select(level=>$"{level} {(level==135?113:7)} 3")),StringComparison.Ordinal);
+        var catalog=Catalog(definition,[Candidate()],common,clear);
+        var low=Run(definition,1);var high=low with {RewardLevel=100};
+        var plan=catalog.Plan(low,12);
+        Check.True(plan.UnavailableReason is null);Check.Equal(16180U,plan.Cost);
+        Check.Equal(10U,plan.Items.Single().Template.TemplateId);
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(1,2,1,0),catalog.PoolInfo(135,0));
+        Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(high,12)));
+        Check.Equal((byte)100,high.RewardLevel);
+        Check.Throws<InvalidDataException>(()=>_ = catalog.Price(136));
+        var absent=clear.Replace("135 113 3","136 113 3",StringComparison.Ordinal);
+        Check.Throws<InvalidDataException>(()=>Catalog(definition,[Candidate()],common,absent));
+        Check.Throws<InvalidDataException>(()=>Catalog(definition,[Candidate()],common,
+            clear.Replace("101 200 10000 0","101 134 10000 0",StringComparison.Ordinal)));
+        return Task.CompletedTask;
+    }
     private static Task DifficultyBonus()
     {
         const string tag="[dungeon difficulty drop bonusrate]\n";
@@ -276,7 +303,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.Equal(8014,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(0,catalog.UnsupportedCount);
         Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
-        Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));
+        Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));Check.Equal(16180U,catalog.Price(135));Check.Equal(23980U,catalog.Price(200));
         // The level22 PVF grade interval15..25 includes sixty-five upper-edge
         // candidates per common rarity. Minimum wear level25 does not remove
         // them from acquisition; all prepared instances retain that restriction.
@@ -284,24 +311,28 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.Equal(new LocalDungeonPaidCardPoolInfo(195,94750,195,0),catalog.PoolInfo(22,1));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,136,0),catalog.PoolInfo(100,0));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,137,0),catalog.PoolInfo(100,1));
-        for(byte level=1;level<=100;level++){Check.Equal((uint)(120*level-20),catalog.Price(level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo(level,rarity);}
-        var definition=definitions.First(row=>row.Id==3&&row.QuestConnections.IsEmpty);
-        foreach(byte level in new byte[]{22,100})
+        for(int level=1;level<=200;level++){Check.Equal((uint)(120*level-20),catalog.Price((byte)level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo((byte)level,rarity);}
+        var ordinary=definitions.First(row=>row.Id==3&&row.QuestConnections.IsEmpty);
+        // The Gran-only resource fixture has no farming/quest owner. Verify
+        // the135 plan here only when that real definition is in the caller's
+        // prepared scope; the full-resource audit covers both real dungeons.
+        foreach(var definition in new[]{ordinary}.Concat(definitions.Where(row=>row.Id==100000002&&row.Difficulty==0).Take(1)))
         {
             bool granted=false,otherType=false;
             for(uint seed=0;seed<256;seed++)
             {
-                var run=Run(definition,level,seed);var plan=catalog.Plan(run,12);
+                var run=Run(definition,100,seed);var plan=catalog.Plan(run,12);
+                var normalized=run with {RewardLevel=definition.BasisLevel};
                 Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
-                if(ReferenceDraw(run,12,catalog.Hash,1,10000)>=9500)
+                if(ReferenceDraw(normalized,12,catalog.Hash,1,10000)>=9500)
                 {otherType=true;NoCharge(plan,"paid-card-unsupported-item-type:4");}
                 else Check.True(plan.UnavailableReason!="paid-card-unsupported-item-type:4");
                 if(plan.UnavailableReason is not null){Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty);continue;}
-                granted=true;Check.Equal(catalog.Price(level),plan.Cost);Check.Equal(1,plan.Items.Length);
+                granted=true;Check.Equal(catalog.Price(definition.BasisLevel),plan.Cost);Check.Equal(1,plan.Items.Length);
                 Check.Equal(0U,plan.Gold);
                 var item=plan.Items.Single();Check.Equal(119,item.Raw119.Length);Check.True(item.Detail.IsEmpty);Check.True(LocalItemRules.ValidTemplate(item.Template));
             }
-            Check.True(granted,"Actual high-level ordinary pool must produce a supported frozen reward");
+            Check.True(granted,"Actual prepared dungeon pool must produce a supported frozen reward");
             Check.True(otherType,"Actual PVF type4 weight must retain its unavailable, no-charge branch");
         }
         string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
