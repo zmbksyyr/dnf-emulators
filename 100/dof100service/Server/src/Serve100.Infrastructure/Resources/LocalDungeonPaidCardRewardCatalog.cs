@@ -22,7 +22,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         +"creation-rate-parts10000;rarity-domain1000000;retain-unsupported-weights;no-reroll-no-blank-bonus;"
         +"unavailable-no-charge;ordinary-free-no-random-detail;one-item;paid-gold-zero-reference/v2;"
         +"item-type-fixed10000/v2;one-based;type2-conventional;other-types-unavailable;uncovered-type1;exclusive-upper-local;"
-        +"difficulty-item-bonus/v1;add-after-creation;clamp10000;pvf-five-slots;"
+        +"difficulty-item-bonus/v2;truncate-creation-before-add;integer-threshold;clamp10000;pvf-five-slots;"
         +"sha256-run-seed-level-weight-rule";
     private const string CommonPath="etc/itemdropinfo_common.etc",ClearPath="etc/itemdropinfo_clearreward.etc";
     private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
@@ -119,9 +119,10 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         var random=new StableDraw(run,weightedKills,snapshot.Hash);
         // Explicit reconstructed-reference inference, not a recovered N9 roll.
         // Keep the existing draw domain and counter sequence; add the PVF
-        // difficulty points after creation scaling and saturate at certainty.
+        // difficulty points after truncating creation scaling and saturate at certainty.
         decimal bonus=Math.Min(10000m,snapshot.DifficultyItemBonuses[definition.Difficulty]);
-        decimal threshold=Math.Min(100000000m,(decimal)profile.Probability*snapshot.CreateRateParts+bonus*10000m);
+        decimal basis=decimal.Truncate((decimal)profile.Probability*snapshot.CreateRateParts/10000m);
+        decimal threshold=decimal.Truncate(Math.Min(10000m,basis+bonus))*10000m;
         if(random.Next(100000000)>=threshold)
             return Unavailable("paid-card-not-created");
         if(snapshot.ItemTypeWeight==0)return Unavailable("paid-card-empty-item-type-domain");

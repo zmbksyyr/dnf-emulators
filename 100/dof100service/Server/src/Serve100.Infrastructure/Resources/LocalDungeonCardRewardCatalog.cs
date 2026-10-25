@@ -166,7 +166,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(native)identity.Append("normal-free-no-event-goldcard-blank/v1;source-rows-frozen-only\n");
         if(native)identity.Append("ordinary-clear-dungeon-basis-level/v1;zero-basis-legacy-input;gold-and-equipment\n");
         var itemBonuses=native?LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(clear):[];
-        if(native)identity.Append("free-difficulty-item-bonus/v1;add-after-exploration;clamp10000;pvf-five-slots\n");
+        if(native)identity.Append("free-difficulty-item-bonus/v2;truncate-exploration-before-add;integer-threshold;clamp10000;pvf-five-slots\n");
         foreach(decimal bonus in itemBonuses)
             identity.Append("DI|").Append(bonus.ToString("G29",CultureInfo.InvariantCulture)).Append('\n');
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
@@ -371,11 +371,12 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         int roomCount=LocalDungeonNavigation.OrderedRooms(run.Definition!).Length;
         uint mapRate=snapshot.MapRates.TryGetValue(checked((byte)Math.Min(byte.MaxValue,roomCount)),out uint rate)?rate:10000;
         // Reconstructed-reference inference: difficulty adds probability points
-        // after exploration scaling. Clamp the bonus first to avoid overflow
+        // after truncating exploration scaling. Clamp the bonus first to avoid overflow
         // for valid large PVF decimals; no N9 random-function proof is claimed.
         decimal exploration=roomCount==0?0:Math.Min(1m,(decimal)run.Visited.Count/roomCount);
         decimal bonus=Math.Min(10000m,snapshot.DifficultyItemBonuses[run.Definition!.Difficulty]);
-        decimal chance=Math.Min(10000m,probability.Probability*mapRate/10000m*exploration+bonus);
+        decimal basis=decimal.Truncate(probability.Probability*mapRate/10000m*exploration);
+        decimal chance=decimal.Truncate(Math.Min(10000m,basis+bonus));
         if(chance<=0)return default;
         ulong sample=Sample(run,weightedKills,hash,0);
         if(sample%10000>=chance)return default;

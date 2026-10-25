@@ -81,6 +81,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         yield return("Paid card resources reject incomplete levels malformed prices profiles and candidate identities",Malformed);
         yield return("Paid card deterministic weighted plan creates one ordinary item without extra gold or event blank bonus",StablePlan);
         yield return("Paid card five PVF difficulty bonuses add after creation scaling without changing profiles or charging misses",DifficultyBonus);
+        yield return("Card creation truncation removes fractional paid-card chance without charging misses",CreationTruncation);
         yield return("Paid card fixed-10000 categories retain uncovered and excess probability without charge or reroll",ItemTypeSelection);
         yield return("Paid card unsupported empty and creation failures keep original weights and never charge or reroll",Unavailable);
         yield return("Paid card identity preserves all profiles special fields byte hashes and prepared run boundaries",Identity);
@@ -160,6 +161,32 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Check.Throws<InvalidDataException>(()=>With(source.Replace("0 600 1000 1400 1200",bad,StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>With(source.Replace(tag+"0 600 1000 1400 1200\n","",StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>catalog.Plan(Run(definition with {Difficulty=5}),12));
+        return Task.CompletedTask;
+    }
+    private static Task CreationTruncation()
+    {
+        var definition=Definition() with {SelectableDifficulties=[0,1]};
+        string source=Clear.Replace("`default` 1 200 10000 0","`default` 1 200 9999 0",StringComparison.Ordinal)
+            .Replace("[gold card create rate]\n1","[gold card create rate]\n0.5",StringComparison.Ordinal)
+            .Replace("[dungeon difficulty drop bonusrate]\n0 0 0 0 0","[dungeon difficulty drop bonusrate]\n0 1 0 0 0",StringComparison.Ordinal);
+        var catalog=Catalog(definition,[Candidate()],clear:source);var run=Run(definition);
+        // floor(9999 * .5)=4999 points: the half-point interval is a miss.
+        // Keep the existing composite draw domain; only the source threshold changes.
+        uint? boundarySeed=null;
+        for(uint seed=0;seed<500000;seed++)
+        {
+            ulong position=ReferenceDraw(run with {Seed=seed},12,catalog.Hash,0,100000000);
+            if(position>=49990000&&position<49995000){boundarySeed=seed;break;}
+        }
+        Check.True(boundarySeed is not null,"Independent fractional-boundary sample must exist");
+        var selected=run with {Seed=boundarySeed!.Value};var empty=catalog.Plan(selected,12);
+        Check.Equal("paid-card-not-created",empty.UnavailableReason!);Check.Equal(0U,empty.Cost);
+        Check.Equal(0U,empty.Gold);Check.True(empty.Items.IsDefaultOrEmpty);
+        LocalDungeonSettlementRules.ValidatePaidPlan(empty);
+        Check.Equal(JsonSerializer.Serialize(empty),JsonSerializer.Serialize(catalog.Plan(selected,12)));
+        var added=catalog.Plan(selected with {Definition=definition with {Difficulty=1}},12);
+        Check.True(added.UnavailableReason is null);Check.Equal(2620U,added.Cost);
+        Check.Equal(10U,added.Items.Single().Template.TemplateId);
         return Task.CompletedTask;
     }
     private static Task Malformed()

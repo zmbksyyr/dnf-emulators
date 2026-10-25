@@ -58,6 +58,7 @@ internal static class LocalDungeonCardRewardCatalogTests
         yield return("Native card selectors are frozen into the prepared identity",NativeSelectors);
         yield return("Free card dungeon basis selects both gold and equipment independently of character level",DungeonBasisLevel);
         yield return("Free card five PVF difficulty bonuses add after exploration and clamp before the item draw",DifficultyBonus);
+        yield return("Card creation truncation removes fractional free-card chance before difficulty points",CreationTruncation);
         yield return("Free card fixed-10000 categories preserve uncovered and excess probability without reroll",ItemTypeSelection);
         yield return("Free card misses and unsupported equipment cannot activate event gold-card blank rewards",UnsupportedEquipment);
         yield return("Free card identity binds equipment support and canonical candidate order",EquipmentIdentity);
@@ -284,6 +285,36 @@ internal static class LocalDungeonCardRewardCatalogTests
             Check.Throws<InvalidDataException>(()=>With(source.Replace("0 600 1000 1400 1200",bad,StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>With(source.Replace(tag+"0 600 1000 1400 1200\n","",StringComparison.Ordinal)));
         Check.Throws<InvalidDataException>(()=>catalog.Plan(run with {Definition=definition with {Difficulty=5}},12));
+        return Task.CompletedTask;
+    }
+    private static Task CreationTruncation()
+    {
+        var original=Run();var definition=original.Definition! with
+        {SelectableDifficulties=[0,1],Rooms=[original.Definition!.Start,new(1,0,101,[])]};
+        var run=original with {Definition=definition,Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
+        string source=EquipmentClear.Replace("`default` 1 200 10000 0","`default` 1 200 9999 0",StringComparison.Ordinal)
+            .Replace("[dungeon difficulty drop bonusrate]\n0 0 0 0 0","[dungeon difficulty drop bonusrate]\n0 1 0 0 0",StringComparison.Ordinal);
+        var catalog=LocalDungeonCardRewardCatalog.ParseNative(Common,source,CommonHash,ClearHash,[EquipmentRow()]);
+        // Hand-derived: floor(9999 * 1/2)=4999 points; difficulty1 adds1.
+        // Each difficulty has its own rule hash and independent sample domain.
+        for(byte difficulty=0;difficulty<=1;difficulty++)
+        {
+            var variant=run with {Definition=definition with {Difficulty=difficulty}};
+            string hash=catalog.Plan(variant,12).ResourceHash;var seen=new HashSet<ulong>();
+            for(uint seed=0;seed<500000&&seen.Count<3;seed++)
+            {
+                using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
+                {writer.Write(run.RunId.ToByteArray());writer.Write(seed);writer.Write(run.RewardLevel);writer.Write(12U);
+                    writer.Write(Convert.FromHexString(hash));writer.Write(0U);}
+                ulong position=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(bytes.ToArray()))%10000;
+                if(position is <4998 or >5000||!seen.Add(position))continue;
+                var selected=variant with {Seed=seed};var plan=catalog.Plan(selected,12);
+                Check.True((position<(difficulty==0?4999UL:5000UL))==!plan.Items.IsDefaultOrEmpty,
+                    $"Fractional exploration chance must be truncated; difficulty={difficulty}, position={position}");
+                Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(selected,12)));
+            }
+            Check.Equal(3,seen.Count);
+        }
         return Task.CompletedTask;
     }
     private static Task ItemTypeSelection()
