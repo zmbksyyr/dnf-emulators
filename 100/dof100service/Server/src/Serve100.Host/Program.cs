@@ -626,7 +626,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             // Gift, lottery and crafting acquisition can add items after the
             // merchant/old-inventory pass. Freeze sale values for those items too.
             foreach(uint id in items.PreparedTemplateIds)commerce.PreheatItem(id);
-            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items);
+            commerce.PrepareQualityBoxes(items.PreparedTemplateIds.Concat(existingIds),items,oculusEquipment);
             if(localStore is SqliteStateStore weaponStore)
             {weaponStore.BindWeaponTemplates(items);weaponStore.BindBattlePassDefinition(commerce.BattlePass);}
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
