@@ -110,6 +110,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Recipe channels exclude materials and throws while generic channels retain recipes without rerolls",RecipeChannels);
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
+        yield return ("Ordinary luck parameters preserve native upper bounds gap pairs and level100 absence without activation",LuckParameters);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
         yield return ("Solo Boss gold uses PVF condition tiers inclusive pile ranges and per-pile volume after a gold hit",BossGoldReference);
@@ -141,6 +142,11 @@ internal static partial class DungeonDropResourceTests
         Check.Equal(794,catalog.SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind.MonsterHell,100));
         Check.Equal(3059,catalog.SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind.Object,100));
         Check.True(catalog.NativeControlLoaded);
+        var luck=catalog.LuckParameters??throw new InvalidDataException("Actual ordinary luck parameters were not prepared");
+        Check.Equal(10,luck.PointsPerFatigue);Check.Equal(10,luck.PointsPerPlayInterval);Check.Equal(10,luck.PlayIntervalMinutes);
+        Check.Equal(8,luck.Bands.Length);Check.Equal(4,luck.RareDeduction.Length);
+        Check.Equal(3000,luck.LookupMultiplier(0));Check.Equal(40000,luck.LookupMultiplier(99999));
+        Check.Equal(5500,luck.LookupRareDeduction(99,0));Check.Equal(0,luck.LookupRareDeduction(100,0));
         Check.Equal(64,catalog.Hash.Length);
         foreach(uint id in new uint[]{6001,6002,6003,10090091})
         {

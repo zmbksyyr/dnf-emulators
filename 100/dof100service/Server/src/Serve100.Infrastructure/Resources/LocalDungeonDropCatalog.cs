@@ -97,6 +97,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalAreaMonsterCardGroupingCatalog? AreaMonsterCards {get;init;}
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
+        internal LocalDungeonLuckParameters? LuckParameters {get;init;}
         internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
         internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,int Channel),
             ImmutableArray<LocalDungeonDropCandidate>> SecondaryPools {get;init;}=
@@ -120,6 +121,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int IndependentCardEntryCount=>Current.IndependentCards?.EntryCount??0;
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
+    public LocalDungeonLuckParameters? LuckParameters=>Current.LuckParameters;
     public int SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind kind,byte level)
         =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level)
             .SelectMany(row=>row.Value).DistinctBy(row=>row.Id).Count();
@@ -253,6 +255,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 // Older synthetic fixtures predate the secondary resources.
             }
             snapshot=WithMonsterTemplates(snapshot,LocalMonsterTemplateDropCatalog.Prepare(_resources,_items));
+            // Freeze the real ordinary luck tables, without applying an
+            // assumed zero-point rarity multiplier. Accrual and deduction must
+            // share the character/death transaction before sampling is enabled.
+            snapshot=snapshot with {LuckParameters=LocalDungeonLuckParameters.Prepare(_resources)};
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
