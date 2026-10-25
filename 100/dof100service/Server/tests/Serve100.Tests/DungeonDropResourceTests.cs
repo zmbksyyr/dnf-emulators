@@ -111,6 +111,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Recipe channels exclude materials and throws while generic channels retain recipes without rerolls",RecipeChannels);
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
+        yield return ("Monster resource restrictions separate native item gold and exp bits and gate all random item sources without luck debit",ResourceDropRestrictions);
         yield return ("Object equipment generation preserves extra policy and unsupported weights",ObjectEquipmentGeneration);
         yield return ("Initial equipment durability reads PVF percentage and preserves reference truncation boundaries",InitialDurabilityParameters);
         yield return ("Initial equipment durability reaches independent drops through the production ground owner",IndependentInitialDurability);

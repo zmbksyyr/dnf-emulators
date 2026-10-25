@@ -15,14 +15,17 @@ public sealed class LocalMonsterTemplateDropCatalog
     // RVA 056F5ADD/056F5A65/056F558E/056F59AC. Per-row /10000 sampling,
     // quantity one and adding the matching rank pool are inferred from PVF,
     // not a recovered original server random function.
-    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime;resource-action-sources/v3";
+    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime;resource-action-sources;native-item-gold-restriction-mask/v4";
     public const uint Denominator=10_000;
     private sealed record Row(uint Item,uint Probability);
     private sealed record MonsterPools(ImmutableArray<Row> Ordinary,ImmutableArray<Row> Champion,
-        ImmutableArray<Row> SuperChampion,ImmutableArray<Row> Boss,bool RestrictItems);
+        ImmutableArray<Row> SuperChampion,ImmutableArray<Row> Boss,byte Restrictions);
     private readonly ImmutableDictionary<uint,MonsterPools> _monsters;
     private readonly ImmutableDictionary<uint,LocalItemTemplate> _templates;
     public string Hash {get;}
+    public byte RestrictionMask(uint monster)=>_monsters.TryGetValue(monster,out var pools)?pools.Restrictions:(byte)0;
+    public bool RestrictsItems(uint monster)=>(RestrictionMask(monster)&4)!=0;
+    public bool RestrictsGold(uint monster)=>(RestrictionMask(monster)&1)!=0;
     public int MonsterCount=>_monsters.Values.Count(p=>!p.Ordinary.IsEmpty||!p.Champion.IsEmpty||!p.SuperChampion.IsEmpty||!p.Boss.IsEmpty);
     public int RowCount=>_monsters.Values.Sum(p=>Rows(p).Count());
     public int TemplateCount=>_templates.Count;
@@ -70,7 +73,7 @@ public sealed class LocalMonsterTemplateDropCatalog
                 throw new InvalidDataException("Monster-local drop source identity or size is invalid");
             var pools=new MonsterPools(Pool(text,"item"),Pool(text,"common champion drop item"),
                 Pool(text,"super champion drop item"),Pool(text,"boss drop item"),Restricted(text));
-            if(Rows(pools).Any()||pools.RestrictItems)result.Add(monster,pools);
+            if(Rows(pools).Any()||pools.Restrictions!=0)result.Add(monster,pools);
         }
         return result.ToImmutable();
     }
@@ -100,8 +103,23 @@ public sealed class LocalMonsterTemplateDropCatalog
         }
         return result;
     }
-    private static bool Restricted(string text)
-        =>Regex.IsMatch(LocalGameplayResourceText.Section(text,"drop restriction"),@"\bitem\b",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+    private static byte Restricted(string text)
+    {
+        byte mask=0;
+        // Native0576FA90 ORs each recognized literal into the same resource
+        // byte; another declaration does not clear an earlier restriction.
+        foreach(Match start in Regex.Matches(text,@"(?im)^[ \t]*\[drop restriction\][ \t]*",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
+        {
+            int first=start.Index+start.Length;
+            var next=Regex.Match(text[first..],@"(?m)^[ \t]*\[",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            string body=text.Substring(first,next.Success?next.Index:text.Length-first);
+            var words=Regex.Matches(body,@"`([^`]*)`",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
+            if(!string.IsNullOrWhiteSpace(Regex.Replace(body,@"`[^`]*`","",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1))))
+                throw new InvalidDataException("Monster drop restrictions require literal names");
+            foreach(Match word in words)mask|=word.Groups[1].Value switch {"gold"=>(byte)1,"exp"=>(byte)2,"item"=>(byte)4,_=>(byte)0};
+        }
+        return mask;
+    }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
@@ -110,7 +128,7 @@ public sealed class LocalMonsterTemplateDropCatalog
         if(index<0||index>=room.Monsters.Length||room.Monsters[index]!=monster)
             throw new InvalidDataException("Monster-local drop actor does not match this room");
         if(!definition.AllowsOrdinaryMonsterDrops||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null
-            ||!_monsters.TryGetValue(monster.Code,out var pools)||pools.RestrictItems)return [];
+            ||!_monsters.TryGetValue(monster.Code,out var pools)||(pools.Restrictions&4)!=0)return [];
         var rank=monster.Type switch {1=>pools.Champion,2=>pools.SuperChampion,3=>pools.Boss,_=>ImmutableArray<Row>.Empty};
         var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();

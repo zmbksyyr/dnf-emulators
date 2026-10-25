@@ -272,6 +272,17 @@ internal static partial class MainlineDungeonResourceTests
         Check.True(drops.PreparedLevels.Contains(100));
         AssertOrdinaryBossDrops(drops,pvfRewards,definitions);
         ActualApcSources(drops,definitions);
+        var restricted=definitions.SelectMany(d=>d.Rooms.SelectMany(room=>room.Monsters
+            .Where(m=>m.Code==109011603&&m.BlocksRoom).Select(m=>(d,room,m)))).ToArray();
+        Check.Equal(8,restricted.Length);
+        foreach(var (definition,room,monster) in restricted)
+        {
+            Check.True(drops.RestrictsItems(monster));
+            var current=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,184,[definition.Id],definition)
+                {RunId=Guid.Parse("e1b176cd-f51d-4209-b69c-3a5d16d276b9"),Room=room,ActorFirst=402};
+            ushort sourceActor=checked((ushort)(LocalDungeonNavigation.ActorBase(current)+room.Monsters.IndexOf(monster)));
+            for(uint seed=0;seed<64;seed++)Check.True(drops.Roll(current with {Seed=seed},sourceActor,monster).IsEmpty);
+        }
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
         LocalDungeonPaidCardRewardCatalogTests.ActualChallengeResources(resources,items,definitions,paid);
         GhentActual(resources,catalog,drops,paid);

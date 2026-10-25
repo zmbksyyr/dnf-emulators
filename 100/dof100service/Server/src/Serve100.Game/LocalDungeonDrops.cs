@@ -43,6 +43,12 @@ public interface ILocalDungeonDropCatalog
     LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
         =>new(Roll(run,actor,monster));
 }
+// Additional item-producing ground sources share the prepared monster's
+// restriction. This does not govern quest grants or clear/card entitlements.
+public interface ILocalDungeonItemDropRestrictionCatalog
+{
+    bool RestrictsItems(LocalDungeonMonster monster);
+}
 /// <summary>PVF object-drop channel.  It is separate from monster drops so a
 /// passive-object report cannot be mistaken for a generated monster actor.
 /// Implementations must return an empty array when the frozen room has no
