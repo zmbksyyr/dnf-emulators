@@ -52,8 +52,12 @@ public static class LocalPvfGiftItemTemplates
         }
         catch(InvalidDataException) when(equipment || tokens is null && !LocalPvfItemTemplates.HasQualificationField(definition)){/* Only previously unsupported intact gift items enter the fallback. */}
         bool emblem=script.Section("stackable type")=="`[avatar emblem]` 0";
-        if(emblem && script.Section("avatar emblem target type") is not ("`[A socket]`" or "`[B socket]`"
-            or "`[C socket]`" or "`[D socket]`" or "`[S socket]`" or "`[M socket]`"))
+        // Matched N9 resource parsing consumes each token and ORs its socket mask
+        // at052EBF20..052EBF50; multi-color emblems declare several targets.
+        // These are resource permissions, not per-instance acquisition detail.
+        var emblemTargets=script.Fields.Where(field=>field.Name=="avatar emblem target type").ToArray();
+        if(emblem && (emblemTargets.Length==0||emblemTargets.Any(field=>!Regex.IsMatch(field.Value,
+            @"^`\[[ABCDSM] socket\]`(?:\s+`\[[ABCDSM] socket\]`)*$",RegexOptions.CultureInvariant))))
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
@@ -124,7 +128,7 @@ public static class LocalPvfGiftItemTemplates
             // Native kind45 carries its coupon group in the resource, but acquires
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
-            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
+            var match=Regex.Match(type,monsterTemplateSource?@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|5|6|8|10)$":@"^`\[([^\]]+)\]`\s+(0|1|2|3|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool throwable=match.Groups[1].Value=="throw"&&match.Groups[2].Value is "1" or "2" or "3";
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
@@ -132,10 +136,13 @@ public static class LocalPvfGiftItemTemplates
             // Old .mob item declarations still reference ordinary material,
             // profession-material and consumable source classes. Acquire their
             // intact standard core only; do not claim their use effects work.
-            // In particular material8 epic pieces keep their separate owner.
+            // Material8 includes ordinary seal/cube resources. N9 stores the
+            // material class separately from that parameter and constructs it
+            // through035B53A0 -> ordinary03B038E0. Epic-piece identity belongs
+            // to epicpieceinfo.etc, not the material subtype number.
             bool monsterOrdinary=monsterTemplateSource&&(match.Groups[1].Value switch
             {
-                "material"=>match.Groups[2].Value is "2" or "3" or "4" or "10",
+                "material"=>match.Groups[2].Value is "2" or "3" or "4" or "8" or "10",
                 "material expert job"=>match.Groups[2].Value=="1",
                 "waste"=>match.Groups[2].Value is "1" or "3" or "4" or "5",
                 _=>false

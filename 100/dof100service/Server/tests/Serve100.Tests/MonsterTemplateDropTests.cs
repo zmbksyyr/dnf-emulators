@@ -25,7 +25,7 @@ internal static class MonsterTemplateDropTests
         yield return ("Monster-local per-row thresholds match independent draws and preserve misses",Thresholds);
         yield return ("Monster-local rank pools select the matching rank and reject invalid actors",Ranks);
         yield return ("Monster-local malformed data is refused and source changes bind hash",Malformed);
-        yield return ("Monster-local old ordinary sources acquire complete cores without admitting epic-piece owners",Acquisition);
+        yield return ("Monster-local old ordinary sources acquire complete cores with explicit subtype ownership",Acquisition);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return ("Actual PVF monster-local pools load independent materials and native repeated rank sections",Actual);}
@@ -104,7 +104,7 @@ internal static class MonsterTemplateDropTests
     private static Task Acquisition()
     {
         string Script(string kind,int subtype)=>$"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stack limit]\n100\n[stackable type]\n`[{kind}]` {subtype}\n";
-        foreach(var (kind,subtype,first) in new[]{("material",2,121),("material",3,121),("material",4,121),("material",10,121),("waste",1,65),("waste",3,65),("waste",4,65),("waste",5,65),("material expert job",1,233)})
+        foreach(var (kind,subtype,first) in new[]{("material",2,121),("material",3,121),("material",4,121),("material",8,121),("material",10,121),("waste",1,65),("waste",3,65),("waste",4,65),("waste",5,65),("material expert job",1,233)})
         {
             string script=Script(kind,subtype);
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(123,false,script,Hash));
@@ -112,7 +112,7 @@ internal static class MonsterTemplateDropTests
             Check.Equal((ushort)first,template.FirstBagSlot);Check.True(template.PvfGiftItem&&LocalItemRules.ValidTemplate(template));
             LocalDungeonDropRules.ValidateReward(new(0,template){StackCount=1,PvfDungeonReward=true});
         }
-        foreach(var (kind,subtype) in new[]{("material",8),("waste",2),("material",9),("quest",3)})
+        foreach(var (kind,subtype) in new[]{("waste",2),("material",9),("quest",3),("avatar emblem",8)})
             Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(123,false,Script(kind,subtype),Hash,monsterTemplateSource:true));
         var timed=LocalPvfGiftItemTemplates.Parse(123,false,Script("waste",1)+"[usable period]\n14\n",Hash,monsterTemplateSource:true);
         var catalog=LocalMonsterTemplateDropCatalog.Parse([(1U,Pool("item","123 10000"))],[timed]);

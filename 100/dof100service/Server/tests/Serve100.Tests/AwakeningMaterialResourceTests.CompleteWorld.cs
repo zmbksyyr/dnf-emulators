@@ -9,16 +9,33 @@ internal static partial class AwakeningMaterialResourceTests
         ushort.MaxValue,100,0,1,ushort.MaxValue,new('A',64)){PvfGiftItem=true};
     internal static void ActualWorldSources(LocalPvfItemTemplates items,LocalAwakeningMaterialDropCatalog world)
     {
-        foreach(var (id,first) in new (uint,ushort)[]{(3019,121),(3027,121),(3030,121),(2600065,65),(2500051,289)})
+        foreach(var (id,first) in new (uint,ushort)[]{(3019,121),(3027,121),(3030,121),(2600065,65),(2500051,289),(3053,121),(2550116,289),(2550119,289),(2550120,289)})
         {
             Check.True(world.HasPreparedItem(id),"Missing actual world source: "+id);
             var template=items.Get(id)!;Check.True(LocalAwakeningMaterialDropRules.IsMaterialTemplate(template));
             Check.Equal(first,template.FirstBagSlot);
         }
-        Check.True(!world.HasPreparedItem(3053));Check.True(!world.HasPreparedItem(2683441));
+        foreach(uint id in new uint[]{7454,2683441,2749933})Check.True(!world.HasPreparedItem(id));
     }
     private static Task CompleteWorldSources()
     {
+        const string core="[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade delete]`\n[stack limit]\n100\n[stackable type]\n`[avatar emblem]` 0\n";
+        string hash=new('A',64);
+        foreach(string targets in new[]{"`[A socket]`","`[B socket]` `[D socket]`","`[A socket]` `[B socket]` `[C socket]` `[D socket]`",
+            "`[S socket]`\n`[M socket]`","`[A socket]` `[A socket]`"})
+        {
+            string source=core+"[avatar emblem target type]\n"+targets+"\n[/avatar emblem target type]\n";
+            var template=LocalPvfGiftItemTemplates.Parse(2550116,false,source,hash,monsterTemplateSource:true);
+            Check.Equal((ushort)289,template.FirstBagSlot);Check.Equal((ushort)360,template.LastBagSlot);
+            Check.Equal(100U,template.StackLimit);Check.Equal(hash,template.ResourceHash);Check.True(template.PvfGiftItem);
+            LocalDungeonDropRules.ValidateReward(new(0,template){StackCount=1,PvfDungeonReward=true});
+        }
+        foreach(string targets in new[]{"","`[Z socket]`","`[A socket]` `[Z socket]`","`[A socket]` trailing","[A socket]"})
+            Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(2550116,false,
+                core+"[avatar emblem target type]\n"+targets+"\n[/avatar emblem target type]\n",hash,monsterTemplateSource:true));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(2550116,false,core,hash,monsterTemplateSource:true));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(2550116,false,core+
+            "[avatar emblem target type]\n`[Z socket]`\n[/avatar emblem target type]\n[avatar emblem target type]\n`[A socket]`\n[/avatar emblem target type]\n",hash,monsterTemplateSource:true));
         LocalItemTemplate Seal(uint id)=>new(id,LocalItemKind.Stackable,121,176,ushort.MaxValue,uint.MaxValue,0,1,ushort.MaxValue,new('B',64));
         foreach(var (first,last) in new (ushort,ushort)[]{(65,120),(121,176),(289,360)})
         {
