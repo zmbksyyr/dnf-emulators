@@ -7,6 +7,10 @@ namespace Serve100.Game;
 public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Template=null,uint QualitySeed=0,ushort Durability=0)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalSpecialTemplate? Artifact {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsGold=>Template is null&&Artifact is null;
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalMythologyState? Mythology {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? ExpiresAt {get;init;}
@@ -57,6 +61,7 @@ public sealed record LocalDungeonPickupOutcome(LocalDungeonPickupStatus Result,L
 {
     public string Status=>Result.ToString();
     public ImmutableArray<LocalAssetGrantResult> GrantedRows {get;init;}=[];
+    public LocalSpecialAsset? SpecialGranted {get;init;}
     public ImmutableArray<IModuleState> StateChanges=>Apply&&Assets is not null?[Account,Assets,Run]:[];
 }
 public sealed record LocalDungeonPickupReceiptInput(string Version,string Account,Guid OwnerGuid,long Epoch,
@@ -77,6 +82,16 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Artifact is {} artifact)
+        {
+            if(artifact.Kind!=LocalSpecialItemKind.PetArtifact||!LocalSpecialAssetsRules.ValidTemplate(artifact)
+                ||artifact.ResourceExpiration is not null||artifact.RelativeLifetimeSeconds!=0||artifact.DailyDeletion||artifact.WeeklyDeletionDay is not null
+                ||reward.Template is not null||reward.Gold!=0||reward.StackCount!=0||reward.PvfDungeonReward
+                ||reward.Mythology is not null||reward.ExpiresAt is not null||reward.Durability!=artifact.MaximumDurability
+                ||reward.QualitySeed is 0 or >=999999999)
+                throw new InvalidDataException("Ground artifact lacks its complete permanent acquisition shape");
+            return;
+        }
         if(reward.Template is {} timed&&HasLifetime(timed)&&!TimedSource(reward))
             throw new InvalidDataException("Timed ground item requires the complete supported acquisition policy");
         if(reward.ExpiresAt is {} expiry&&(expiry is <=0 or >int.MaxValue
@@ -203,6 +218,23 @@ public static class LocalDungeonDropRules
         catch(JsonException error){throw new InvalidDataException("Pickup receipt result is malformed",error);}
         if(result.Drop!=drop || receipt.Result!=JsonSerializer.Serialize(result) || receipt.Grants.IsDefault)
             throw new InvalidDataException("Pickup receipt differs from the frozen ground reward");
+        if(drop.Reward.Artifact is {} artifact)
+        {
+            if(!receipt.Grants.IsEmpty||receipt.SpecialGrants.IsDefault||receipt.SpecialGrants.Length!=1)
+                throw new InvalidDataException("Artifact pickup receipt lacks its special grant");
+            var actual=receipt.SpecialGrants[0];
+            LocalSpecialAssetsRules.Validate(new(receipt.SpecialGrants));
+            var expected=LocalGiftSpecialRewards.Artifact(artifact,DateTimeOffset.UnixEpoch,drop.Reward.QualitySeed);
+            var pending=new LocalSpecialAsset(Guid.Empty,artifact,7,result.DestinationSlot,expected.Attributes,
+                expected.Core153,Artifact:expected.Artifact);
+            if(actual.Template!=artifact||actual.Location!=7||actual.Slot!=result.DestinationSlot
+                ||actual.Slot is <160 or >215||actual.Attributes.QualitySeed!=drop.Reward.QualitySeed
+                ||actual.Attributes.Durability!=drop.Reward.Durability||actual.Attributes.ExpiresAt is not null
+                ||actual.Attributes.Binding!=(artifact.InitialSealed?1:0)||!LocalSpecialReceiptRules.Matches([pending],receipt.SpecialGrants))
+                throw new InvalidDataException("Artifact pickup receipt differs from its frozen ground source");
+            return null;
+        }
+        if(!receipt.SpecialGrants.IsDefault)throw new InvalidDataException("Ordinary pickup contains a special grant");
         if(drop.Reward.Template is null)
         {
             if(result.DestinationSlot!=0 || !receipt.Grants.IsEmpty)
@@ -262,7 +294,8 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                     return Reject("The published ground object conflicts with its committed source");
                 // Historical grants only describe the original result; publish no old snapshot or new asset increment.
                 return new("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Replay,
-                    account,assets,run,drop,granted){GrantedRows=prior.Grants});
+                    account,assets,run,drop,granted){GrantedRows=prior.Grants,
+                        SpecialGranted=prior.SpecialGrants.IsDefault?null:prior.SpecialGrants.Single()});
             }
             if(!run.GroundDrops.TryGetValue(pickup.ObjectKey,out var current) || current!=drop)
                 return Reject("The current ground object is absent or differs from its permanent death receipt");
@@ -281,17 +314,28 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                     raw)]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
+            ImmutableArray<LocalSpecialAsset> special=default;
+            var nextCharacter=character;
+            if(drop.Reward.Artifact is {} artifact)
+            {
+                var gift=LocalGiftSpecialRewards.Artifact(artifact,_time.GetUtcNow(),drop.Reward.QualitySeed);
+                var profile=LocalSpecialAssetsRules.PlanGrant(character.Gameplay,[gift]);
+                special=profile.SpecialAssets.Items.Where(row=>row.InstanceId==Guid.Empty).ToImmutableArray();
+                if(special.Length!=1)throw new InvalidDataException("Artifact pickup must create exactly one complete instance");
+                slot=special[0].Slot;nextCharacter=character with {Gameplay=profile};
+            }
             string result=JsonSerializer.Serialize(new LocalDungeonPickupReceiptResult(drop,slot));
-            next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new(key,input,result));
+            next=LocalAssetMutations.PlanChange(account,next,[],[],new(),new LocalRewardReceipt(key,input,result){SpecialGrants=special});
             var nextRun=run with {GroundDrops=run.GroundDrops.Remove(pickup.ObjectKey)};
-            var write=await store.PrepareGameplayChangeAsync(account,assets,character,next,token);
+            var write=await store.PrepareGameplayChangeAsync(account,assets,nextCharacter,next,token);
             try
             {
-                LocalPreparedGameplayProof.Validate(write,account,assets,character,next);
+                LocalPreparedGameplayProof.Validate(write,account,assets,nextCharacter,next);
                 var granted=LocalDungeonDropRules.ReadPickupReceipt(write.ProposedAssets.Receipts[key],key,input,drop,write.ProposedAssets.Revision);
                 var success=new CommandEffect("LocalDungeonPickup",new LocalDungeonPickupOutcome(LocalDungeonPickupStatus.Accepted,
                     write.ProposedAccount,write.ProposedAssets,nextRun,drop,granted,true)
-                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants});
+                    {GrantedRows=write.ProposedAssets.Receipts[key].Grants,
+                        SpecialGranted=write.ProposedAssets.Receipts[key].SpecialGrants.IsDefault?null:write.ProposedAssets.Receipts[key].SpecialGrants.Single()});
                 return new("LocalDungeonPickup",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Pickup commit rolled back")));
             }
             catch{write.Dispose();throw;}

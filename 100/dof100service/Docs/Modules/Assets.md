@@ -4,6 +4,8 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
+副本神器拾取的永久收据通过可选`SpecialGrants`保存完整特殊实例。规划只提供空身份、完整核心/detail及目标容器槽；现有SQLite资产事务完成UID/detail分配后核对规划并写入实际实例。旧收据省略此字段，已有普通奖励收据的字节和发放政策保持不变。prepared proof同时核对收据与提交角色中的实际特殊身份；重放读取历史领取事实，仅按当前特殊背包投影，不重新分配或把已移动的实例写回历史槽。该扩展不新建库存owner或独立事务。
+
 普通装备在副本通关后可通过原C19在背包list0与穿戴list3之间穿脱、交换。仅当当前owner/run的通关事实已发布，角色存活，处于已加载且已清理的实际房间、没有场景恢复或剧情层切换时开放；复用通关后德利拉业务的房间资格核验。未通关、加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放。职业、等级、技能、锁、期限、槽位和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中Dungeon cleared equipment用例覆盖正式死亡/结算提交后的穿脱TCP、重复、SQL回滚、冷读取与旧owner拒绝；客户端通关后穿戴显示待用户验收。
 ## 神话装备变体
 

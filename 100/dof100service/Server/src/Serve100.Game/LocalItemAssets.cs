@@ -62,6 +62,10 @@ public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
 public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
+    // Opt-in complete special acquisition proof. Pending identities are replaced
+    // only by the shared asset transaction; old receipts retain their JSON shape.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<LocalSpecialAsset> SpecialGrants {get;init;}
 }
 public sealed record LocalAssetGrantResult(Guid InstanceId,uint TemplateId,byte Location,ushort Slot,uint Granted);
 
@@ -202,7 +206,8 @@ public static class LocalItemRules
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
-        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
+        && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants)
+        && LocalSpecialReceiptRules.Same(a.SpecialGrants,b.SpecialGrants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
         =>ReferenceEquals(a,b) || JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)

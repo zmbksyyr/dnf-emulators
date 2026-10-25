@@ -35,7 +35,8 @@ public static class LocalDungeonDropPackets
     // NOTI0/38 reader33E8E00: actor/count U16 at33E8EC7/33E8ED0, object U32
     // at33E9215, item core at33E9385, final row U16s at33E9583/33E958F.
     // The matched SceneCompat ItemRaw119 stub changes the native153-byte core
-    // to119. Special templates with the conditional33E9577 U32 are excluded.
+    // to119. Conditional33E9577 U32 applies only when03AC9DA0 finds equipment
+    // subtype<=11 (avatars). Creature artifacts27..29 use the existing row.
     public static byte[] DeathNotice(ushort actor,IReadOnlyList<LocalDungeonWireDrop> drops,ushort ownerActorKey)
     {
         RequireActor(actor);

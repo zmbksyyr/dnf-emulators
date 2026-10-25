@@ -106,6 +106,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
+        yield return ("Creature artifact channels retain generic equipment eligibility and extra precedence without luck debit",ArtifactChannels);
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Recipe channels exclude materials and throws while generic channels retain recipes without rerolls",RecipeChannels);
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
@@ -168,12 +169,15 @@ internal static partial class DungeonDropResourceTests
                 var rewards=catalog.Roll(run,actor,room.Monsters[index]);
                 Check.True(rewards.SequenceEqual(catalog.Roll(run,actor,room.Monsters[index])));
                 foreach(var reward in rewards)
+                {
+                    LocalDungeonDropRules.ValidateReward(reward);
                     Check.True(reward.PvfDungeonReward
                         ?reward.Gold==0&&reward.Template is {Kind:LocalItemKind.Stackable} pvf
                             &&LocalItemRules.ValidTemplate(pvf)&&reward.StackCount is >0 and <=16
-                        :reward.Gold>0&&reward.Template is null || reward.Gold==0&&reward.Template is {} template
+                        :reward.Artifact is not null||reward.Gold>0&&reward.Template is null || reward.Gold==0&&reward.Template is {} template
                             &&LocalItemRules.ValidTemplate(template)&&template.Kind!=LocalItemKind.Stackable
                             &&reward.Durability==template.MaximumDurability);
+                }
             }
         }
     }
@@ -614,7 +618,9 @@ internal static partial class DungeonDropResourceTests
         Check.Equal(level==21?2:3,expanded.PoolCount);Check.Equal(level==21?1:2,expanded.UnsupportedCount);
         Check.Equal(level,expanded.PreparedLevels.Single());
         int supported=0,empty=0;
-        for(uint seed=0;seed<256;seed++)
+        // Rule-hash changes move deterministic SHA samples. Search a bounded
+        // range for both rare branches instead of assuming the first256 hit both.
+        for(uint seed=0;seed<4096&&(seed<256||supported==0||empty==0);seed++)
         {
             var oldRun=Run(oldDefinition,seed);
             if(ReferenceDraw(oldRun,legacy.Hash,0,100) is >=35 and <43)

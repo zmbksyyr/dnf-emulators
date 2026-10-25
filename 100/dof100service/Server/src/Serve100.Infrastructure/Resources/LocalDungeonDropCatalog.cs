@@ -15,6 +15,10 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
     public bool RequiresMagicSeal {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Recipe {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Creature {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalSpecialTemplate? Artifact {get;init;}
 }
 
 /// <summary>
@@ -26,7 +30,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v21;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v22;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -308,12 +312,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             or LocalDungeonSecondaryDropSource.SourceKind.MonsterHell or LocalDungeonSecondaryDropSource.SourceKind.Object))
             foreach(var window in source.ItemDropWindows)
                 for(int rarity=0;rarity<8;rarity++)
-                    for(int channel=1;channel<=3;channel++)
+                    for(int channel=1;channel<=4;channel++)
                     {
                         var key=(Minimum:Math.Max(1,window.Level-window.Down),Maximum:window.Level+window.Up,Rarity:rarity,Channel:channel);
                         if(!windows.TryGetValue(key,out var pool))
                         {
-                            pool=groups.TryGetValue((rarity,channel==2),out var rows)
+                            pool=groups.TryGetValue((rarity,channel is 2 or 4),out var rows)
                                 ?rows.Where(row=>MatchesChannel(row,channel)&&row.Grade>=key.Minimum&&row.Grade<=key.Maximum).ToImmutableArray():[];
                             windows.Add(key,pool);
                         }
@@ -339,7 +343,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         IReadOnlyList<LocalItemRequirementToken>? tokens=null)
     {
         int grade=Scalar(script,"grade"),rarity=Scalar(script,"rarity"),weight=Scalar(script,"creation rate");
-        int minimum=Scalar(script,"minimum level");
+        string type=LocalGameplayResourceText.Section(script,"equipment type").Trim();
+        bool creature=Regex.IsMatch(type,@"^`\[(?:creature|artifact red|artifact blue|artifact green)\]`(?:\s|$)");
+        int minimum=creature&&string.IsNullOrWhiteSpace(LocalGameplayResourceText.Section(script,"minimum level"))
+            ?1:Scalar(script,"minimum level");
+        // Artifacts declare creature minimum level, not character minimum level.
+        // Their grade still selects the native drop window.
         if(id==0 || grade is <1 or >255 || minimum is <1 or >255 || rarity is <0 or >7 || weight<0 || !HashValid(definitionHash))
             throw new InvalidDataException("Equipment drop metadata is invalid");
         // The native reward builder excludes a top-level [disable random drop]
@@ -347,17 +356,29 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // exclusion, rather than an unsupported item detail whose creation
         // weight should be retained for a later failed selection.
         RejectDisabledRandomDrop(script);
-        LocalItemTemplate? template;bool magicSeal=false;
+        LocalItemTemplate? template=null;LocalSpecialTemplate? artifact=null;bool magicSeal=false;
         try
         {
             var acquisition=RequireOrdinaryDrop(script,equipment:true);
             magicSeal=acquisition.MagicSeal;
+            if(creature)
+            {
+                var special=LocalPvfSpecialTemplates.ParseGift(id,script,definitionHash,out long period);
+                if(special.Kind!=LocalSpecialItemKind.PetArtifact||magicSeal||period!=0
+                    ||special.ResourceExpiration is not null||special.RelativeLifetimeSeconds!=0||special.DailyDeletion||special.WeeklyDeletionDay is not null)
+                    throw new InvalidDataException("Creature ground acquisition requires an artifact without random detail");
+                artifact=special with {InitialSealed=acquisition.Sealed};
+            }
+            else
+            {
             if(magicSeal&&rarity is not (2 or 3))throw new InvalidDataException("Magic-seal acquisition requires a supported rarity");
             template=LocalPvfItemTemplates.Parse(id,true,script,definitionHash,tokens);
             if(acquisition.Sealed)template=template with {PvfGiftItem=true,InitialSealed=true};
+            }
         }
         catch(InvalidDataException){template=null;}
-        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template){RequiresMagicSeal=magicSeal};
+        return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template)
+            {RequiresMagicSeal=magicSeal,Creature=creature,Artifact=artifact};
     }
 
     // All three acquisition channels share the ordinary template owner and
@@ -404,7 +425,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     // in type 1. N9's stackable parser independently maps [recipe] to enum 3.
     // The category selection is a reference reconstruction, not proof of N9 RNG.
     private static bool MatchesChannel(LocalDungeonDropCandidate row,int channel)
-        =>channel switch {1=>!row.Equipment,2=>row.Equipment,3=>!row.Equipment&&row.Recipe,_=>false};
+        =>channel switch {1=>!row.Equipment,2=>row.Equipment,3=>!row.Equipment&&row.Recipe,4=>row.Equipment&&row.Creature,_=>false};
 
     private static void RejectDisabledRandomDrop(string script)
     {
@@ -596,7 +617,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         foreach(var row in rows)
         {
             if(row.Id==0 || row.Grade is <1 or >255 || row.MinimumLevel is <1 or >255 || row.Rarity is <0 or >7
-                || row.Equipment&&row.Recipe || !HashValid(row.DefinitionHash) || row.Template is {} template &&
+                || row.Equipment&&row.Recipe || row.Creature&&!row.Equipment
+                || row.Artifact is {} artifact&&(!row.Creature||row.Template is not null
+                    ||artifact.Kind!=LocalSpecialItemKind.PetArtifact||!LocalSpecialAssetsRules.ValidTemplate(artifact)
+                    ||artifact.TemplateId!=row.Id||artifact.ResourceHash!=row.DefinitionHash)
+                || !HashValid(row.DefinitionHash) || row.Template is {} template &&
                     (template.TemplateId!=row.Id || !LocalItemRules.ValidTemplate(template)
                         || (row.Equipment?template.Kind==LocalItemKind.Stackable:template.Kind!=LocalItemKind.Stackable)
                         || template.ResourceHash!=row.DefinitionHash))
@@ -608,7 +633,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             if(!gold.ContainsKey(level) || !windows.TryGetValue(level,out var window))
                 throw new InvalidDataException("Supported monster level is missing its drop table rows");
             for(int r=0;r<8;r++)
-                for(int channel=1;channel<=3;channel++)
+                for(int channel=1;channel<=4;channel++)
                     pools[(level,r,channel)]=rows.Where(row=>MatchesChannel(row,channel)&&row.CreationWeight>0 && row.Rarity==r
                         && row.Grade>=Math.Max(1,level-window.Down)
                         && (nativeMode?row.Grade<=level+window.Up:row.Grade<level+window.Up)
@@ -645,7 +670,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // sparse and this avoids a native-PVF process memory spike while
         // preserving the same identity and variant checks below.
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
-            definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null),null)
+            definitions,levels,eligible.Length,eligible.Count(row=>row.Template is null&&row.Artifact is null),null)
             {LegacyCompatibility=!nativeMode,AllCandidates=rows};
     }
 
@@ -863,7 +888,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 if(value>0)rewards.Add(new(value));
             }
         }
-        for(int channel=1;channel<=3;channel++)
+        for(int channel=1;channel<=4;channel++)
         {
             decimal multiplier=Bonus(source.DifficultyBonus,5,channel)*
                 (source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[channel*4+party]:1)*
@@ -900,6 +925,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // its complete local acquisition is unsupported. Do not transfer that
         // weight into a reroll or the ordinary fallback table.
         itemSelected=selected is not null;
+        if(selected?.Artifact is {} artifact)
+            return [new(0,null,checked((uint)draw.Next(999_999_998)+1),artifact.MaximumDurability){Artifact=artifact}];
         if(selected?.Template is not {} template)return [];
         luck?.Deduct(selected);
         return channel==2
@@ -1007,16 +1034,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
             if(extraSelected)return ApplyControls(rewards.ToImmutable(),monster.Level);
-            for(int channel=1;channel<=3;channel++)
+            for(int channel=1;channel<=4;channel++)
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind],
                     channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1);
                 if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
-                // Retain the current channel/profile mapping. The older
-                // reconstruction also loops over channel4; its N9 pool and
-                // ownership remain pending, rather than a proven reserved path.
+                // Older sampler: creature equipment remains in channel2 and
+                // also has its own channel4. N9 subtype/containers are verified;
+                // sampling order is an explicit older-reference reconstruction.
                 int profile=channel-1,profileRarity=profile*8;
                 while(profileRarity<profile*8+8&&rarityRoll>=(luck?.Threshold(native.RarityThresholds,profile,profileRarity-profile*8,channel)??native.RarityThresholds[profileRarity]))profileRarity++;
                 if(profileRarity>=profile*8+8)continue;
@@ -1028,6 +1055,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 {
                     if(channelWeighted<candidate.CreationWeight){selected=candidate;break;}
                     channelWeighted-=candidate.CreationWeight;
+                }
+                if(selected?.Artifact is {} artifact)
+                {
+                    rewards.Add(new(0,null,checked((uint)random.Next(999_999_998)+1),artifact.MaximumDurability){Artifact=artifact});
+                    continue; // Native inventory type6 does not consume equipment type1 luck.
                 }
                 if(selected?.Template is not {} template)continue;
                 luck?.Deduct(selected);
