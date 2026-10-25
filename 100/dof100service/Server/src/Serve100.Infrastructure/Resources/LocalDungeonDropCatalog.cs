@@ -14,6 +14,8 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool RequiresMagicSeal {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanRandomUpgrade {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Recipe {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Creature {get;init;}
@@ -30,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v22;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v23;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -102,6 +104,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
         internal LocalDungeonLuckParameters? LuckParameters {get;init;}
+        internal LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
         internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,int Channel),
             ImmutableArray<LocalDungeonDropCandidate>> SecondaryPools {get;init;}=
@@ -127,6 +130,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
     public LocalDungeonLuckParameters? LuckParameters=>Current.LuckParameters;
     public ILocalDungeonLuckPolicy? LuckPolicy=>LuckParameters;
+    public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration=>Current.EquipmentGeneration;
     public int SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind kind,byte level)
         =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level)
             .SelectMany(row=>row.Value).DistinctBy(row=>row.Id).Count();
@@ -261,6 +265,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             }
             snapshot=WithMonsterTemplates(snapshot,LocalMonsterTemplateDropCatalog.Prepare(_resources,_items));
             snapshot=WithLuck(snapshot,LocalDungeonLuckParameters.Prepare(_resources));
+            snapshot=WithEquipmentGeneration(snapshot,LocalDungeonEquipmentGenerationParameters.Prepare(_resources));
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -270,7 +275,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
         LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null,
         LocalMonsterTemplateDropCatalog? monsterTemplates=null,LocalIndependentDropCatalog? independentDrops=null,
-        LocalDungeonLuckParameters? luck=null,LocalIndependentCardDropCatalog? independentCards=null)
+        LocalDungeonLuckParameters? luck=null,LocalIndependentCardDropCatalog? independentCards=null,
+        LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
@@ -280,8 +286,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(independentDrops is not null)snapshot=WithIndependentDrops(snapshot,independentDrops);
         if(independentCards is not null)snapshot=WithIndependentCards(snapshot,independentCards);
         if(luck is not null)snapshot=WithLuck(snapshot,luck);
+        if(equipmentGeneration is not null)snapshot=WithEquipmentGeneration(snapshot,equipmentGeneration);
         return new(WithFarming(snapshot,farmingBosses));
     }
+    private static Snapshot WithEquipmentGeneration(Snapshot snapshot,LocalDungeonEquipmentGenerationParameters generation)=>snapshot with
+        {EquipmentGeneration=generation,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+generation.Hash)))};
+
     private static Snapshot WithLuck(Snapshot snapshot,LocalDungeonLuckParameters luck)=>snapshot with
         {LuckParameters=luck,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+LocalDungeonLuckRules.Version+"\n"+luck.Hash)))};
 
@@ -379,7 +389,19 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         catch(InvalidDataException){template=null;}
         return new(id,grade,minimum,rarity,checked((uint)weight),definitionHash,template)
-            {RequiresMagicSeal=magicSeal,Creature=creature,Artifact=artifact};
+            {RequiresMagicSeal=magicSeal,Creature=creature,Artifact=artifact,
+                CanRandomUpgrade=template is not null&&RandomUpgradeAllowed(script,type)};
+    }
+
+    private static bool RandomUpgradeAllowed(string script,string type)
+    {
+        // Current typed ordinary containers extend the older weapon/armor/
+        // accessory/support predicate to the native earring slot. Titles,
+        // avatars, medals and creature items are never randomly reinforced.
+        var match=Regex.Match(type,@"^`\[(weapon|coat|shoulder|pants|shoes|waist|amulet|wrist|ring|support|magic stone|earring)\]`(?:\s+\d+)?$");
+        if(!match.Success||Regex.IsMatch(script,@"(?im)^[ \t]*\[(?:upgrade impossible|cannot upgrade|no upgrade)\]"))return false;
+        return !Regex.Matches(LocalGameplayResourceText.Section(script,"impossible contents"),@"`([^`]+)`")
+            .Any(m=>m.Groups[1].Value.Equals("upgrade",StringComparison.OrdinalIgnoreCase));
     }
 
     // All three acquisition channels share the ordinary template owner and
@@ -619,6 +641,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             if(row.Id==0 || row.Grade is <1 or >255 || row.MinimumLevel is <1 or >255 || row.Rarity is <0 or >7
                 || row.Equipment&&row.Recipe || row.Creature&&!row.Equipment
+                ||row.CanRandomUpgrade&&(!row.Equipment||row.Creature)
                 || row.Artifact is {} artifact&&(!row.Creature||row.Template is not null
                     ||artifact.Kind!=LocalSpecialItemKind.PetArtifact||!LocalSpecialAssetsRules.ValidTemplate(artifact)
                     ||artifact.TemplateId!=row.Id||artifact.ResourceHash!=row.DefinitionHash)
@@ -1067,7 +1090,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 if(!equipment)
                     rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
                 else
-                    rewards.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
+                {
+                    // Only the main ordinary channel has a matching older
+                    // generated-upgrade caller. Independent/extra/object/card
+                    // equipment retain their own acquisition policy.
+                    uint quality=checked((uint)random.Next(999999998)+1);
+                    byte upgrade=selected.CanRandomUpgrade&&snapshot.EquipmentGeneration is {} generation
+                        ?generation.Roll(selected.Rarity,monster.Level-selected.Grade,
+                            new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash).Next):(byte)0;
+                    rewards.Add(new(0,template,quality,template.MaximumDurability){Reinforcement=upgrade});
+                }
             }
             return ApplyControls(rewards.ToImmutable(),monster.Level);
         }

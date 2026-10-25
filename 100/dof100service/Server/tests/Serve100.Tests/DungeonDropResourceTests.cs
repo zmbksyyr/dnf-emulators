@@ -111,6 +111,9 @@ internal static partial class DungeonDropResourceTests
         yield return ("Recipe channels exclude materials and throws while generic channels retain recipes without rerolls",RecipeChannels);
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
+        yield return ("Ordinary generated upgrade reads PVF rarity weights and first-row gap factor with inclusive boundaries",GeneratedUpgradeParameters);
+        yield return ("Generated upgrade qualification preserves forge-only restrictions and legacy zero-field receipts",GeneratedUpgradeEligibility);
+        yield return ("Main ordinary equipment freezes PVF upgrade without leaking to extra sources or disabled candidates",GeneratedUpgradeSampling);
         yield return ("Ordinary luck parameters preserve native upper bounds gap pairs and level100 absence without activation",LuckParameters);
         yield return ("Ordinary and extra equipment sampling consumes the character luck band and freezes rare debit once",LuckSampling);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
@@ -150,6 +153,9 @@ internal static partial class DungeonDropResourceTests
         Check.Equal(3000,luck.LookupMultiplier(0));Check.Equal(40000,luck.LookupMultiplier(99999));
         Check.Equal(5500,luck.LookupRareDeduction(99,0));Check.Equal(0,luck.LookupRareDeduction(100,0));
         Check.Equal(64,catalog.Hash.Length);
+        var generation=catalog.EquipmentGeneration??throw new InvalidDataException("Actual PVF upgrade weights were not prepared");
+        Check.Equal(11,generation.Rarities[2].Length);Check.Equal(926,generation.Rarities[2].Sum(row=>row.Weight));
+        Check.Equal(.4f,generation.LookupFactor(8));Check.Equal(1.225f,generation.LookupFactor(-3));
         foreach(uint id in new uint[]{6001,6002,6003,10090091})
         {
             var consumable=items.Get(id);

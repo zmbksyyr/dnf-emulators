@@ -1,8 +1,10 @@
 # 通用资产、容器与共同事务
 
-普通物品、装备与原有武器复用同一资产快照和 `GameSession` owner。当前支持按模板类别放入背包、堆叠与拆分、普通授予/扣除、角色金币与复活币、账号 CERA，以及背包和个人仓库/账号仓库之间的移动。普通武器、护甲、首饰和辅助装备支持已证实原生槽的穿脱交换、资格检查、完整实例保存与外观投影。typed装扮、宠物和神器详情使用同一角色profile和prepared事务保存，专用业务和协议由特殊资产模块组织。强化/增幅/附魔等创建或打造规则尚未接入，不能从保存字段或协议投影推断这些玩法已完成。
+普通物品、装备与原有武器复用同一资产快照和 `GameSession` owner。当前支持按模板类别放入背包、堆叠与拆分、普通授予/扣除、角色金币与复活币、账号 CERA，以及背包和个人仓库/账号仓库之间的移动。普通武器、护甲、首饰和辅助装备支持已证实原生槽的穿脱交换、资格检查、完整实例保存与外观投影。typed装扮、宠物和神器详情使用同一角色profile和prepared事务保存，专用业务和协议由特殊资产模块组织。装备打造按[装备模块](Equipment.md)的已接入范围执行；各奖励来源仍需自己的创建资格，不能从保存字段或协议投影推断其他玩法已完成。
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
+
+普通武器及已确认原生槽的普通装备允许从既有资产获取入口创建带0～31强化的完整实例，typed强化与Raw119核心offset10必须一致；原有PVF礼盒资格继续兼容。此项只扩展完整普通核心的可表示属性，不放宽增幅、锻造、附魔、不明detail或其他字段。普通怪物随机强化的PVF来源及抽样边界见[副本模块](Dungeon.md)。
 
 副本神器拾取的永久收据通过可选`SpecialGrants`保存完整特殊实例。规划只提供空身份、完整核心/detail及目标容器槽；现有SQLite资产事务完成UID/detail分配后核对规划并写入实际实例。旧收据省略此字段，已有普通奖励收据的字节和发放政策保持不变。prepared proof同时核对收据与提交角色中的实际特殊身份；重放读取历史领取事实，仅按当前特殊背包投影，不重新分配或把已移动的实例写回历史槽。该扩展不新建库存owner或独立事务。
 

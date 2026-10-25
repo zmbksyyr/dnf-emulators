@@ -8,6 +8,7 @@ public sealed record LocalDungeonWireDrop(uint ObjectKey,ushort SceneSlot,uint I
 {
     public bool IsStackable {get;init;}
     public byte Binding {get;init;}
+    public byte Reinforcement {get;init;}
     public int? ExpiresAt {get;init;}
 }
 
@@ -51,7 +52,7 @@ public static class LocalDungeonDropPackets
             if(!objectKeys.Add(drop.ObjectKey) || !slots.Add(drop.SceneSlot))
                 throw new ProtocolException("Ground drop rows contain duplicate object keys or slots");
             w.U32(drop.ObjectKey).U16(drop.SceneSlot).U32(drop.ItemId)
-                .U32(drop.IsGold||drop.IsStackable?drop.Amount:drop.QualitySeed).U8(0).U16(drop.Durability).U8(drop.Binding)
+                .U32(drop.IsGold||drop.IsStackable?drop.Amount:drop.QualitySeed).U8(drop.Reinforcement).U16(drop.Durability).U8(drop.Binding)
                 .Raw(new byte[42]).U32(checked((uint)(drop.ExpiresAt??0))).Raw(new byte[59]).U16(ushort.MaxValue).U16(ownerActorKey);
         }
         return w.Raw([0,0,255,0]).Bytes();
@@ -89,6 +90,8 @@ public static class LocalDungeonDropPackets
     {
         if(drop.ObjectKey==0 || drop.SceneSlot is 0 or ushort.MaxValue)
             throw new ProtocolException("Ground row requires a nonzero object and ordinary scene slot");
+        if(drop.Reinforcement>31||drop.Reinforcement!=0&&(drop.IsGold||drop.IsStackable))
+            throw new ProtocolException("Ground reinforcement requires an ordinary equipment row");
         if(drop.Binding>1||drop.Binding!=0&&(drop.IsGold||drop.IsStackable))
             throw new ProtocolException("Ground binding requires a supported equipment acquisition state");
         if(drop.ExpiresAt is {} expiry&&(expiry<=0||drop.IsGold||!drop.IsStackable))

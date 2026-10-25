@@ -217,9 +217,12 @@ public static class LocalItemRules
         var left=Totals(a);var right=Totals(b);return left.Count==right.Count&&left.All(pair=>right.TryGetValue(pair.Key,out long count)&&count==pair.Value);
     }
     // The native core packs the upgrade into the low five bits of byte10.
-    // This admits only a complete ordinary PVF gift core with that one typed change.
-    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || UpgradedGiftNew(row) || LocalMythologyRules.SupportedNew(row);
-    private static bool UpgradedGiftNew(LocalItemAsset row)=>row.Template.PvfGiftItem
+    // Complete ordinary weapon/native-equipment and existing PVF gift cores
+    // may carry this frozen generated attribute; every other field retains
+    // the ordinary-new restrictions, including unsupported detail rejection.
+    public static bool SupportedNew(LocalItemAsset row)=>OrdinaryNew(row) || ReinforcedOrdinaryNew(row) || LocalMythologyRules.SupportedNew(row);
+    private static bool ReinforcedOrdinaryNew(LocalItemAsset row)=>(row.Template.PvfGiftItem
+        ||row.Template.Kind==LocalItemKind.Weapon||row.Template.WornSlotIsNative)
         && row.Template.Kind!=LocalItemKind.Stackable && row.Attributes.Reinforcement is >0 and <=31
         && row.Raw119.Length==119 && row.Raw119[10]==row.Attributes.Reinforcement
         && OrdinaryNew(row with {Attributes=row.Attributes with {Reinforcement=0},Raw119=row.Raw119.SetItem(10,0)});

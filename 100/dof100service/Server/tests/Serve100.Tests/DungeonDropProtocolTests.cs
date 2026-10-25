@@ -106,6 +106,11 @@ internal static class DungeonDropProtocolTests
         byte[] expected=[..Convert.FromHexString("92010200"),..equipmentRow,..goldRow,0,0,255,0];
         byte[] actual=LocalDungeonDropPackets.DeathNotice(402,[equipment,gold],0x1234);
         var sealedExpected=expected.ToArray();sealedExpected[21]=1;
+        var reinforced=(byte[])sealedExpected.Clone();reinforced[18]=31;
+        Check.Bytes(reinforced,LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=1,Reinforcement=31},gold],0x1234));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[equipment with {Reinforcement=32}],0x1234));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold with {Reinforcement=1}],0x1234));
+        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[new(1,1,3051,1,false){IsStackable=true,Reinforcement=1}],0x1234));
         Check.Bytes(sealedExpected,LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=1},gold],0x1234));
         Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=2}],0x1234));
         Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold with {Binding=1}],0x1234));

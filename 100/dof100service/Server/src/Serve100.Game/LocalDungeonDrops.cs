@@ -8,6 +8,8 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalSpecialTemplate? Artifact {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public byte Reinforcement {get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsGold=>Template is null&&Artifact is null;
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -82,6 +84,9 @@ public static class LocalDungeonDropRules
     public static void ValidateReward(LocalDungeonDropReward reward)
     {
         if(reward is null)throw new InvalidDataException("Ground reward is absent");
+        if(reward.Reinforcement>31||reward.Reinforcement!=0&&(reward.Artifact is not null
+            ||reward.Template?.Kind is not (LocalItemKind.Weapon or LocalItemKind.Equipment)))
+            throw new InvalidDataException("Ground reinforcement requires a supported ordinary equipment core");
         if(reward.Artifact is {} artifact)
         {
             if(artifact.Kind!=LocalSpecialItemKind.PetArtifact||!LocalSpecialAssetsRules.ValidTemplate(artifact)
@@ -308,8 +313,10 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             }
             if(drop.Reward.Template?.InitialSealed==true)
                 raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(13,1);
+            if(drop.Reward.Reinforcement!=0)
+                raw=(raw.IsDefault?ImmutableArray.CreateRange(new byte[119]):raw).SetItem(10,drop.Reward.Reinforcement);
             ImmutableArray<LocalAssetGrant> grants=drop.Reward.Template is {} template
-                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,
+                ?[new(template,drop.Reward.ItemCount,new(drop.Reward.QualitySeed,drop.Reward.Durability,Reinforcement:drop.Reward.Reinforcement,
                     Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology},
                     raw)]:[];
             var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
