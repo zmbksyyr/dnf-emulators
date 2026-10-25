@@ -296,6 +296,14 @@ public static class LocalQuestsRules
     }
     public static void RequireCompletedDungeonObjective(LocalCharacter c,LocalAssetsSnapshot assets,LocalQuestDefinition q,ILocalQuestCatalog catalog,LocalDungeonState? run=null,LocalAccountSnapshot? account=null)
     {
+        if(q.Id==3275)
+        {
+            if(account is null)throw new InvalidDataException("Noire completion requires its current owner");
+            var completed=RequireCompletedNoire(c,assets,q,catalog,account);
+            if(run is not null&&(run.RunId!=completed||!run.Current(account)))
+                throw new InvalidDataException("Noire completion belongs to another run");
+            return;
+        }
         if(q.Kind==LocalQuestKind.Cinematic&&q.DungeonCinematicTarget is not null)
         {LocalQuestCinematic.RequireCompleted(c,assets,q,run,account);return;}
         if(q.Kind==LocalQuestKind.Seeking&&run is not null)
@@ -461,6 +469,24 @@ public static class LocalQuestsRules
             }
         }
         throw new InvalidDataException("Town parent claim has no permanent terminal room completion source");
+    }
+    public static Guid RequireCompletedNoire(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
+        ILocalQuestCatalog catalog,LocalAccountSnapshot account)
+    {
+        if(!LocalNoireCinematic.Quest(quest)||!assets.Current(account)||Remaining(character,assets,quest,catalog)!=0)
+            throw new InvalidDataException("Noire claim has no completed current objective");
+        foreach(string key in character.Gameplay.Quests.Active[quest.Id].Receipts)
+        {
+            if(!assets.Receipts.TryGetValue(key,out var receipt))continue;
+            LocalDungeonDeathReceiptInput? input;
+            try{input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input);}
+            catch(JsonException error){throw new InvalidDataException("Noire source is malformed",error);}
+            if(input?.ScriptTerminal?.QuestId!=3275)continue;
+            LocalNoireCinematic.ValidateSource(input);
+            var proof=HistoricalDeath(key,receipt,assets,account,character,quest,input.RunId,2,5,0,70168);
+            if(proof.Result.RoomCleared&&proof.Result.DungeonCleared)return input.RunId;
+        }
+        throw new InvalidDataException("Noire claim lacks its permanent final movie destruction");
     }
     public static Guid RequireCompletedScriptTerminal(LocalCharacter character,LocalAssetsSnapshot assets,LocalQuestDefinition quest,
         ILocalQuestCatalog catalog,LocalAccountSnapshot account)
@@ -875,6 +901,8 @@ public sealed class LocalQuestsExecutor(ILocalAssetsStore store,ILocalQuestCatal
                     if(LocalQuestsRules.Remaining(selected,before,q,quests)!=0)throw new InvalidDataException("Quest objective is not complete");
                     completionRun=LocalQuestsRules.RequireCompletedTownPassive(selected,before,q,quests,account);
                 }
+                else if(q.Id==3275)
+                    completionRun=LocalQuestsRules.RequireCompletedNoire(selected,before,q,quests,account);
                 else if(q.Id is 12301 or 6413 or 6422 or 3213)
                     completionRun=LocalQuestsRules.RequireCompletedScriptTerminal(selected,before,q,quests,account);
                 else

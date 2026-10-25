@@ -76,7 +76,7 @@ public static class LocalAuraSkinModule
                 bodies.Add((0,2,LocalActorProjection.Mode1(context,view,true)));
                 if(dto is null)bodies.Add((1,857,Accepted()));
                 bodies.Add((0,13,LocalAssetsModule.BagPacket(assets)));
-                foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets))
+                foreach(var projection in LocalSpecialAssetsModule.BuildProjection(character,assets,context.PetNames))
                     bodies.Add((0,projection.Opcode,projection.Body));
                 bodies.Add((0,2,LocalActorProjection.Mode0(context,view)));
             }

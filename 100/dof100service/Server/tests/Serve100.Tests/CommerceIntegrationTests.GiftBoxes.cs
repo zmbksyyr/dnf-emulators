@@ -25,6 +25,8 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift box independent native160 request and ordinary result vectors",GiftBoxWire);
         yield return("Gift box real TCP160 ACK before inventory wrong choice full bag and reconnect",GiftBoxTcp);
         yield return("Gift special complete eight-piece clone aura weapon choices and pet artifact details",GiftSpecialModels);
+        yield return("Gift aura omitted cash models retain base sockets lifetime and reject malformed or non-aura fallback",GiftAuraModels);
+        yield return("Gift aura timed row days bounded expiry and identical attachment declarations remain exact",TimedAuraModels);
         yield return("Gift special resource mixed sockets absolute and resolved relative core153 lifetimes",GiftSpecialResources);
         yield return("Gift special SQLite mixed sockets lifetime full detail and pet serial rollback restoration",GiftSpecialStorage);
         yield return("Gift box fixed SQLite all rewards rollback immediate replay and reconnect facts",()=>GiftBoxStorage(-1));

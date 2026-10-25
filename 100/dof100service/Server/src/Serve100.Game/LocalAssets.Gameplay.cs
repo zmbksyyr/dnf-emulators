@@ -72,7 +72,7 @@ public static partial class LocalAssetsRules
         // in the SOURCE container (03B2C1DA..03B2C276), then always writes stack0.
         // Validate that hint against the same snapshot, but use the real target
         // for compatibility/capacity. It cannot authorize an unrelated swap.
-        uint sourceSlotHint=request.SourceList==0 && destination==1?1u:
+        uint sourceSlotHint=request.SourceList==0 && destination is 1 or 2?destination:
             rows.SingleOrDefault(x=>x.Location==request.SourceList&&x.Slot==destination)?.Template.TemplateId??0;
         bool cargoHint=request.Count>0 && request.SourceList!=request.DestinationList
             && request.SourceList is 0 or 2 or 12 && request.DestinationList is 0 or 2 or 12

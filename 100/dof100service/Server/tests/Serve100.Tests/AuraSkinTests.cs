@@ -150,13 +150,19 @@ internal static class AuraSkinTests
         BinaryPrimitives.WriteInt32LittleEndian(row.AsSpan(24),-1);
         Check.True(body.AsSpan().IndexOf(row)>=129,"Unlock actor must recreate the existing equipped pet, not clear all slots");
     }
-    private static async Task ReadUnlockProjection(Socket socket,ushort sequence,LocalSpecialAssetsState before,bool skin)
+    private static async Task ReadUnlockProjection(Socket socket,ushort sequence,LocalSpecialAssetsState before,bool skin,bool clearDefaultNames=false)
     {
         await LocalEntryTests.ReadExpected(socket,0,13,sequence); // avatar bag
         var bag=(await LocalEntryTests.ReadExpected(socket,0,13,sequence)).Body;
         Check.Equal((byte)7,bag[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(1)));
         Check.Equal(201u,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(5)));
         var creatures=(await LocalEntryTests.ReadExpected(socket,0,105,sequence)).Body;Check.Equal((byte)2,creatures[0]);
+        if(clearDefaultNames)
+        {
+            var reader=new PacketReader(creatures);Check.Equal((byte)2,reader.U8());
+            for(int i=0;i<2;i++){reader.Raw(5);Check.Equal((byte)0,reader.U8());reader.Raw(5);Check.Equal(0,reader.Block(29).Length);reader.U8();}
+            reader.End();
+        }
         await LocalEntryTests.ReadExpected(socket,0,14,sequence); // artifacts
         var worn=(await LocalEntryTests.ReadExpected(socket,0,14,sequence)).Body;
         Check.Equal((ushort)(skin?2:1),BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(1)));
@@ -273,13 +279,15 @@ internal static class AuraSkinTests
     private sealed class Bootstrap(QuestCinematicTests.Fixture f,ICommandExecutor inner):ICommandExecutor
     {public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
         =>command is ObserveFrameCommand {Name:"AuraBoot"}?ValueTask.FromResult(new CommandEffect("AuraBoot",new Boot(f))):inner.ExecuteAsync(command,context,token);}
+    private sealed class UnlockPetNames:ILocalPetNameCatalog
+    {public string? DefaultName(uint id,string hash)=>id is 200 or 201?"PET":null;}
     private static async Task Tcp()
     {
         var(f,c)=await Create();var special=await SeedWorn(f);using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25));
         await using var owner=new GameSession(8,new Bootstrap(f,new LocalAuraSkinExecutor(f.Store,c,new LocalSpecialAssetsExecutor(f.Store,new FoundationExecutor()))));
         await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("AuraBoot"));
         var routes=LocalAuraSkinModule.Routes(()=>{}).Append(new KeyValuePair<RouteKey,IFrameHandler>(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new UnexpectedPetUse()));
-        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalSpecialAssetsModule.Routes(routes)),new MemorySink(),NullLogger.Instance,()=>owner);
+        await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},new RouteRegistry(LocalSpecialAssetsModule.Routes(routes)),new MemorySink(),NullLogger.Instance,()=>owner,petNames:new UnlockPetNames());
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};
         using var cancel=deadline.Token.Register(socket.Dispose);await socket.ConnectAsync(IPAddress.Loopback,server.GamePort,deadline.Token);
         string before=f.Facts();await LocalEntryTests.Send(socket,857,Convert.FromHexString("FFFF0B00"),856);
@@ -289,7 +297,7 @@ internal static class AuraSkinTests
         CheckUnlockActor((await LocalEntryTests.ReadExpected(socket,0,2,857)).Body,8,special);
         Check.Bytes(Convert.FromHexString("010B00"),(await LocalEntryTests.ReadExpected(socket,1,857,857)).Body);
         await LocalEntryTests.ReadExpected(socket,0,13,857);
-        await ReadUnlockProjection(socket,857,special,false);
+        await ReadUnlockProjection(socket,857,special,false,true);
         Check.True(owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.AuraSkinUnlocked);
         Check.Equal(1,owner.Snapshot.Get<LocalAssetsSnapshot>()!.Items.Length);
         Check.True(LocalSpecialAssetsRules.SameState(special,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.SpecialAssets));
@@ -338,6 +346,8 @@ internal static class AuraSkinTests
         if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var c=new LocalAuraSkinCatalog(provider);c.Prepare();Check.True(c.Source is {TemplateId:490700411,FirstBagSlot:121,LastBagSlot:176,StackLimit:1});
+        var templates=new LocalPvfSpecialTemplates(provider);templates.Prepare([401590070]);
+        Check.True(templates.Get(401590070) is {Kind:LocalSpecialItemKind.Avatar,WornSlot:9});
         return Task.CompletedTask;
     }
 }

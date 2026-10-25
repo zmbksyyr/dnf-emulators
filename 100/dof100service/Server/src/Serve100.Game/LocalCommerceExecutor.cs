@@ -47,6 +47,7 @@ public sealed record LocalCommerceOutcome(LocalCommerceStatus Result,LocalAccoun
 {
     public string Status=>Result.ToString();
     public bool RefreshSkillStyles {get;init;}
+    public bool RefreshCharacterSlots {get;init;}
     public bool RefreshPets { get; init; }
     public bool RefreshCommonInventory {get;init;}
     public bool RefreshPersonalCargo { get; init; }
@@ -308,7 +309,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                         throw new InvalidDataException("Avatar coupon purchase requires its own verified product qualification");
                     var couponDebits=LocalCashCouponRules.Debits(account,before,ordinaryLines,cashOffers,purchaseTime);
                     foreach(var cashOffer in cashOffers)LocalCashOwnedItems.RequirePurchase(before,cashOffer);
-                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null))
+                    if(cashOffers.Any(offer=>offer.Premium is not null||offer.BattlePass is not null||offer.CharacterSlot is not null))
                         premiumPurchase=new(cashLines,purchaseTime);
                     if(cashOffers.Any(offer=>offer.TargetAvatarExpansion!=0))
                     {
@@ -462,6 +463,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                 .Select(r=>new LocalAssetGrantResult(r.InstanceId,r.Template.TemplateId,r.Location,r.Slot,r.Count-prior.GetValueOrDefault(r.InstanceId))).OrderBy(r=>r.Slot).ToImmutableArray();
             var result=new LocalCommerceOutcome(status,account,assets,grants,claims,mailId,true)
                 {RefreshSkillStyles=beforeAccount.Selected!.Gameplay.SkillStyles is null&&account.Selected!.Gameplay.SkillStyles is not null,
+                    RefreshCharacterSlots=before.Premium.CharacterSlotExpansion!=assets.Premium.CharacterSlotExpansion,
                     ExchangeCounts=seria is null?[]:LocalNpcPurchaseExecutor.Counts(catalog,account.Selected!,assets,2,seria.PurchasedAt),
                     RefreshPets=refreshPets,RefreshPersonalCargo=assets.PersonalCargoCapacity!=before.PersonalCargoCapacity,
                     RefreshAccountCargo=assets.AccountCargoCapacity!=before.AccountCargoCapacity,

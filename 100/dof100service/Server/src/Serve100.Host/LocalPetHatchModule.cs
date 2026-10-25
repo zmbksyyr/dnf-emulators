@@ -28,7 +28,7 @@ public static class LocalPetHatchModule
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,13,packet.Sequence,
                     LocalSpecialAssetsModule.PetBagPacket(character,result.Assets??throw new ProtocolException("Pet hatch omitted its complete inventory"))));
                 frames.Add(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,105,packet.Sequence,
-                    LocalSpecialAssetsPackets.Creatures(rows.Where(x=>x.Pet is not null).Select(x=>LocalSpecialAssetsModule.CreatureView(x)).ToArray())));
+                    LocalSpecialAssetsPackets.Creatures(rows.Where(x=>x.Pet is not null).Select(x=>LocalSpecialAssetsModule.CreatureView(x,names:context.PetNames)).ToArray())));
             }
             foreach(var frame in frames)await context.SendAsync(frame,token);
             await context.RecordResultAsync("LocalPetHatch"+result.Result,System.Text.Json.JsonSerializer.Serialize(new

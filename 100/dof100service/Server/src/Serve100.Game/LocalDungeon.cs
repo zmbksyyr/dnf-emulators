@@ -183,7 +183,7 @@ public static class LocalDungeonNavigation
         // room's actors onto a previously allocated network key.
         var scenes=Scenes(rooms).ToArray();
         if(rooms.Any(r=>r.CinematicLayer is {} layer&&(layer.CinematicLayer is not null||layer.X!=r.X||layer.Y!=r.Y
-                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)
+                ||layer.MapId==r.MapId||!layer.Monsters.IsEmpty&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(definition,r)&&!LocalNoireCinematic.SharedLayer(definition,r)
                 ||layer.Companions.Any(c=>c.CreditsPlayerKills))))
             throw new InvalidDataException("Cinematic layer must be a distinct noncombat scene in the same room");
         if(rooms.Length>256 || scenes.Any(r=>r.Monsters.Length+r.Companions.Length>byte.MaxValue
@@ -223,6 +223,7 @@ public static class LocalDungeonNavigation
     }
     public static ushort SceneActorBase(LocalDungeonState run)=>checked((ushort)(ActorBase(run)
         +(run.InCinematicLayer&&!LocalDungeonScriptTerminal.SharedAwakeningLayer(run.Definition,run.Room??run.Definition!.Start)
+            &&!LocalNoireCinematic.SharedLayer(run.Definition,run.Room??run.Definition!.Start)
             ?((run.Room??run.Definition!.Start).Monsters.Length+(run.Room??run.Definition!.Start).Companions.Length):0)));
 }
 

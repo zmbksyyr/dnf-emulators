@@ -64,6 +64,9 @@ public static class LocalEquipmentCraftRules
             || row.Attributes.Reinforcement>31 || row.Attributes.Forge>8)return false;
         var raw=row.Raw119.ToArray();raw[10]=0;raw[19]=0;raw[20]=0;raw[21]=0;raw[0x57]=0;
         raw.AsSpan(14,5).Clear();
+        // Native sockets belong to their owner: crafting only validates the
+        // surrounding ordinary fields and never rewrites the socket block.
+        raw.AsSpan(60,9).Clear();
         return row.Raw119[10]==row.Attributes.Reinforcement && row.Raw119[0x57]==row.Attributes.Forge
             && row.Raw119[19]==row.Attributes.AmplificationType
             && BinaryPrimitives.ReadUInt16LittleEndian(row.Raw119.AsSpan(20,2))==row.Attributes.AmplificationValue
@@ -104,7 +107,8 @@ public static class LocalEquipmentCraftRules
             bead=LocalItemRules.All(before).SingleOrDefault(row=>row.Location==0 && row.Slot==command.SourceSlot)
                 ??throw new InvalidDataException("Enchanting bead slot is empty");
             enchant=catalog.FindEnchant(bead.Template.TemplateId)??throw new InvalidDataException("Enchanting bead resource is unavailable");
-            if(bead.Raw119.Length!=119 || bead.Detail.IsDefault || bead.Count==0 || bead.Template.Kind!=LocalItemKind.Stackable || bead.Attributes.Locked || bead.Attributes.ExpiresAt is not null
+            if(bead.Raw119.Length!=119 || bead.Detail.IsDefault || bead.Count==0 || bead.Template.Kind!=LocalItemKind.Stackable || bead.Attributes.Locked
+                || bead.Attributes.ExpiresAt is {} beadExpiry && beadExpiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()
                 || bead.Template.ResourceHash!=enchant.ResourceHash || !bead.Detail.IsEmpty
                 || bead.Attributes.EnchantUpgradeCount!=bead.Raw119[18]
                 || !LocalItemRules.OrdinaryNew(bead with {Attributes=bead.Attributes with {EnchantUpgradeCount=0},Raw119=bead.Raw119.SetItem(18,0)})

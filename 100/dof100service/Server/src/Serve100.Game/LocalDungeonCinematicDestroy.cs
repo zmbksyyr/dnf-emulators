@@ -16,7 +16,7 @@ public static class LocalDungeonCinematicDestroy
     public static void ValidateQuest(LocalQuestDefinition quest,ushort id,string hash,uint dungeon)
     {
         if(quest.Id!=id||quest.Hash!=hash||hash.Length!=64||!hash.All(Uri.IsHexDigit)
-            ||!quest.DestinationDungeons.Contains(checked((int)dungeon)))
+            ||!quest.DestinationDungeons.Contains(checked((int)dungeon))||id==3275&&!LocalNoireCinematic.Quest(quest))
             throw new InvalidDataException("Cinematic destruction has no matching frozen accepted quest");
     }
     public static LocalScriptTerminalProof Prepare(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run,
@@ -25,6 +25,8 @@ public static class LocalDungeonCinematicDestroy
         var definition=run.Definition??throw new InvalidDataException("Cinematic destruction has no dungeon");
         int index=actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
         var rule=Rule(room,index)??throw new InvalidDataException("No frozen cinematic DESTROY for this generated actor");
+        if(LocalNoireCinematic.SharedLayer(definition,room)&&!LocalNoireCinematic.Loaded(run))
+            throw new InvalidDataException("Noire destruction requires its loaded final movie layer");
         if(!Matches(report)||report.ActorKey!=actor||!run.Current(account)||!assets.Current(account)
             ||run.Phase!=LocalDungeonPhase.Ready||run.Death is not null||!run.InitializedRooms.Contains((room.X,room.Y))
             ||account.Selected is not {Gameplay.Initialized:true} character||character.Gameplay.Progression.Hp==0)
@@ -34,6 +36,9 @@ public static class LocalDungeonCinematicDestroy
             &&character.Gameplay.Quests.Cleared.GetValueOrDefault(q.Id)==0&&LocalQuestsRules.IsCurrentDungeonCandidate(character,q,quests))
             ??throw new InvalidDataException("Cinematic destruction requires an accepted current quest maze");
         ValidateQuest(quest,quest.Id,quest.Hash,definition.Id);
+        if(LocalNoireCinematic.SharedLayer(definition,room)&&(!LocalNoireCinematic.Quest(quest)
+            ||rule is not {Index:0,Movie:426,TriggerIndex:null}))
+            throw new InvalidDataException("Noire destruction requires quest3275 and movie426");
         ImmutableArray<ushort> actors=[];
         if(rule.TriggerIndex is {} trigger)
         {
@@ -52,6 +57,7 @@ public static class LocalDungeonCinematicDestroy
     {
         var proof=input.ScriptTerminal??throw new InvalidDataException("Missing cinematic proof");
         var rule=proof.Cinematic??throw new InvalidDataException("Missing cinematic binding");
+        if(input is {Dungeon:239,MazeIndex:2,MapId:70168})LocalNoireCinematic.ValidateSource(input);
         var body=Convert.FromBase64String(input.Body).ToImmutableArray();
         var report=new LocalDungeonDeathCommand(input.Actor,ushort.MaxValue,body);
         if(input.Source!=LocalDungeonCombatRules.Source||input.Version!=Version||input.Class!=1||input.Opcode!=39

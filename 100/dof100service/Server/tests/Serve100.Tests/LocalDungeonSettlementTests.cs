@@ -64,6 +64,8 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
         yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
         yield return("Dungeon cinematic DESTROY retains zero rewards rollback trigger dependencies source fences and cold replay",CinematicStorage);
+        yield return("Noire final movie layer guards early kills and persists exact quest rollback replay and cold claim",NoireStorage);
+        yield return("Noire real TCP layer projects shared boss and final movie completes quest3275",NoireTcp);
         yield return("Dungeon cinematic real TCP early hidden boss removals drain after real boss and enter settlement",()=>CinematicTcp(false));
         yield return("Aganzo spice terminal real TCP commits quest projection before pending boss confirmation and settlement",AganzoSpiceTcp);
         yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));

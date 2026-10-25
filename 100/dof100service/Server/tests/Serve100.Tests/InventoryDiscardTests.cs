@@ -49,6 +49,9 @@ internal static class InventoryDiscardTests
     {
         var template=new Items().Get(20)!;const string plain="[attach type]\n`[free]`\n";
         Check.Equal(new LocalInventoryDiscardDefinition(20,template.ResourceHash),LocalPvfInventoryDiscard.Parse(template,plain)!);
+        Check.Equal(new LocalInventoryDiscardDefinition(20,template.ResourceHash),LocalPvfInventoryDiscard.Parse(template,plain+plain)!);
+        Check.True(LocalPvfInventoryDiscard.Parse(template,plain.Replace("[free]","[trade]")+plain.Replace("[free]","[trade]")) is null);
+        Check.Throws<InvalidDataException>(()=>LocalPvfInventoryDiscard.Parse(template,plain+plain.Replace("[free]","[account]")));
         foreach(string restriction in new[]{"[cant delete]\n1","[drop permission]\n0","[quest]\n1","[lock]\n1","[usable period]\n1"})
             Check.True(LocalPvfInventoryDiscard.Parse(template,plain+restriction) is null);
         Check.True(LocalPvfInventoryDiscard.Parse(template,"[attach type]\n`[sealing]`\n") is null);

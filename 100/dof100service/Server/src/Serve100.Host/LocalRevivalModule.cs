@@ -54,7 +54,7 @@ public static class LocalRevivalModule
             (ushort Opcode,byte[] Body)[] bodies=[(2,LocalActorProjection.Mode0(context,actor)),(2,LocalActorProjection.Mode1(context,actor)),
                 ..(removeSoloParty?new (ushort,byte[])[]{(9,LocalActorProjection.ActorDisplayRemove(context,actor,true))}:[]),
                 ..LocalAssetsModule.GameplayPackets(assets,context.CashPurchaseLimits,outcome.Account.Selected,context.CharacterCashPurchaseLimits,context.CashPurchasePolicies,context.CharacterCashPurchasePolicies),(2,LocalActorProjection.Mode1(context,actor,true)),
-                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets),
+                ..LocalSpecialAssetsModule.BuildProjection(outcome.Account.Selected!,assets,context.PetNames),
                 ..LocalCommerceModule.MailboxProjection(outcome.Account,announceUnread:false),
                 (19,LocalSkillsModule.SkillsBody(outcome.Account.Selected!)),
                 ..(quests is null?Array.Empty<(ushort,byte[])>():LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,assets,quests)),

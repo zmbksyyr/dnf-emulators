@@ -169,7 +169,8 @@ internal static partial class SqliteSchemaMigrations
              new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
              new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync),
              Sql(27,"保存账号神器装扮升级能量","ALTER TABLE local_entry_accounts ADD COLUMN unique_avatar_gauge INTEGER NOT NULL DEFAULT 0 CHECK(unique_avatar_gauge BETWEEN 0 AND 1000);"),
-             new(28, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync)])
+             new(28, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync),
+             new(29, "保存账号角色栏扩展并开放原生角色容量", UpgradeCharacterSlotsAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

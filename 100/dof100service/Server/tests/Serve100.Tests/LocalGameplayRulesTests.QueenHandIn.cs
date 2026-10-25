@@ -13,12 +13,15 @@ internal static partial class LocalGameplayRulesTests
     {
         using var p=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),
             Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610]);
+        var catalog=new LocalQuestCatalog(p);catalog.Prepare([3249,3609,3610,3286,3613,3614]);
         var parent=catalog.Get(3249)!;
         Check.True(LocalQuestTownHandInParent.Supported(parent,catalog));
         Check.Equal((byte)35,parent.MinimumLevel);
         Check.True(parent.Required.Single().SequenceEqual(new ushort[]{3248}));
         Check.True(catalog.All.All(q=>q.UnsupportedReason is null));
+        var snow=catalog.Get(3286)!;Check.True(LocalQuestTownHandInParent.Supported(snow,catalog));
+        Check.Equal((byte)40,snow.MinimumLevel);Check.True(snow.Required.Single().SequenceEqual(new ushort[]{3285}));
+        Check.True(catalog.Get(3613)!.Data.SequenceEqual(new[]{41}));Check.True(catalog.Get(3614)!.Data.SequenceEqual(new[]{40}));
         return Task.CompletedTask;
     }
 
