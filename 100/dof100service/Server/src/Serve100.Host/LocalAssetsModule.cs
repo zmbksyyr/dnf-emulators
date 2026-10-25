@@ -19,20 +19,20 @@ public static class LocalAssetsModule
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalInventorySortPackets.Read(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalInventorySortCommand(dto.Category,dto.Order),token);
+            var result=await context.Session.SubmitAsync(new LocalInventorySortCommand(dto.Category,dto.Order){List=dto.List},token);
             var outcome=result.Outcome as LocalAssetsOutcome??throw new ProtocolException("Inventory sort omitted its result");
             await context.RecordResultAsync("LocalInventorySort"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {dto.List,dto.Category,dto.Order,outcome.Reason,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Inventory sort owner is retired");
             if(outcome.Result==LocalAssetsStatus.Sorted&&outcome.Assets is {} assets)
             {
-                var bag=BagPacket(assets);var ack=LocalInventorySortPackets.Accepted();
+                var bag=dto.List==2?CargoPacket(assets,2):BagPacket(assets);var ack=LocalInventorySortPackets.Accepted(dto.List);
                 // Native ACK20 releases pending and refreshes the UI; make the committed bag visible first.
                 await Notice(context,packet.Sequence,13,bag,token);
                 await Reply(ack);
             }
             else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
-                await Reply(LocalInventorySortPackets.Rejected());
+                await Reply(LocalInventorySortPackets.Rejected(dto.List));
             else throw new ProtocolException("Unexpected inventory sort outcome");
             return new("LocalInventorySort"+outcome.Result,outcome.Reason);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);

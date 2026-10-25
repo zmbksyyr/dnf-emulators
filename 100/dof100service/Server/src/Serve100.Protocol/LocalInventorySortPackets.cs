@@ -4,7 +4,7 @@ namespace Serve100.Protocol;
 
 public sealed record LocalInventorySortRequest(uint List,uint Category,uint Order);
 
-/// <summary>Native100 SORT_ITEM command20; only the ordinary inventory is admitted.</summary>
+/// <summary>Native100 SORT_ITEM command20 for the ordinary bag and personal cargo.</summary>
 public static class LocalInventorySortPackets
 {
     public static LocalInventorySortRequest Read(ReadOnlySpan<byte> body)
@@ -13,7 +13,7 @@ public static class LocalInventorySortPackets
             throw new ProtocolException("Inventory sort protobuf length is invalid");
         int at=4;
         uint list=Field(body,ref at,0x10),category=Field(body,ref at,0x18),order=Field(body,ref at,0x20);
-        if(at!=body.Length || list!=0)throw new ProtocolException("Inventory sort inventory or protobuf fields are unsupported");
+        if(at!=body.Length || list is not (0 or 2))throw new ProtocolException("Inventory sort inventory or protobuf fields are unsupported");
         return new(list,category,order);
     }
 
@@ -32,17 +32,21 @@ public static class LocalInventorySortPackets
         throw new ProtocolException("Inventory sort protobuf value is invalid");
     }
 
-    public static byte[] Accepted()
+    public static byte[] Accepted()=>Accepted(0);
+    public static byte[] Accepted(uint list)
     {
-        byte[] payload=new LocalGameplayProto().UInt(1,0).UInt(2,0).Bytes();
+        ValidateList(list);byte[] payload=new LocalGameplayProto().UInt(1,list).UInt(2,0).Bytes();
         return new PacketWriter().U8(1).U32((uint)payload.Length).Raw(payload).Bytes();
     }
 
-    public static byte[] Rejected()
+    public static byte[] Rejected()=>Rejected(0);
+    public static byte[] Rejected(uint list)
     {
         // ACK20 always reads U32 length + protobuf, including on failure. Field1 selects
         // the inventory whose pending sort is released; field2=0 takes the generic rejection.
-        byte[] payload=new LocalGameplayProto().UInt(1,0).UInt(2,0).Bytes();
+        ValidateList(list);byte[] payload=new LocalGameplayProto().UInt(1,list).UInt(2,0).Bytes();
         return new PacketWriter().U8(0).U16(0).U32((uint)payload.Length).Raw(payload).Bytes();
     }
+    private static void ValidateList(uint list)
+    {if(list is not (0 or 2))throw new ProtocolException("Unsupported sort acknowledgement inventory");}
 }
