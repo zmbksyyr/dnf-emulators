@@ -3,19 +3,19 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>Read-only ordinary-drop luck parameters. Loading this snapshot does
-/// not enable a rarity multiplier before the character's durable luck owner exists.</summary>
+/// <summary>Read-only parameters for the character-owned ordinary luck policy.</summary>
 public sealed record LocalDungeonLuckParameters(string Hash,int PointsPerFatigue,
     int PointsPerPlayInterval,int PlayIntervalMinutes,ImmutableArray<LocalDungeonLuckParameters.Band> Bands,
     ImmutableArray<LocalDungeonLuckParameters.DeductionBand> RareDeduction,
     ImmutableArray<LocalDungeonLuckParameters.DeductionBand> UniqueDeduction,
-    ImmutableArray<int> GapPairs)
+    ImmutableArray<int> GapPairs) : ILocalDungeonLuckPolicy
 {
     public const string Path="etc/(r)serverparameter.etc";
-    public const string Policy="PVFLuckParameters/v1;native-upper-bound-rows;three-gap-lower-bounds;no-level-extrapolation;event-points-excluded;not-yet-activated";
+    public const string Policy="PVFLuckParameters/v1;native-upper-bound-rows;three-gap-lower-bounds;no-level-extrapolation;event-points-excluded";
     public sealed record Band(int Minimum,int Maximum,int PartsPer10000);
     public sealed record DeductionBand(int MinimumLevel,int MaximumLevel,ImmutableArray<int> PartsPer10000);
     private static readonly string[] Tags=["point per fatigue","point per play time","luck point",

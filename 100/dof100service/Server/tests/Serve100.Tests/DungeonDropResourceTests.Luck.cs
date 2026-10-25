@@ -1,4 +1,6 @@
 using Serve100.Infrastructure.Resources;
+using Serve100.Game;
+using System.Collections.Immutable;
 
 namespace Serve100.Tests;
 
@@ -57,6 +59,39 @@ internal static partial class DungeonDropResourceTests
         Check.Throws<InvalidDataException>(()=>p.LookupMultiplier(-1));
         Check.Throws<InvalidDataException>(()=>p.LookupRareDeduction(0,0));
         Check.Throws<InvalidDataException>(()=>p.LookupRareDeduction(100,-1));
+        return Task.CompletedTask;
+    }
+    private static Task LuckSampling()
+    {
+        var policy=LocalDungeonLuckParameters.Parse(LuckSource,new('A',64));
+        string equipment=NativeGround.Replace("\r\n","\n").Replace("1 5 10000 10000 10000 10000 0","1 5 0 0 10000 0 0")
+            .Replace("\n0 1000000 1000000 1000000 1000001 1000002 1000003 1000004\n",
+                "\n500000 900000 1000000 1000000 1000001 1000002 1000003 1000004\n")
+            .Replace("[item drop ref table]\n5 0 3", "[item drop ref table]\n1 0 0 2 0 0 3 0 0 4 0 0 5 0 3");
+        var candidates=Enumerable.Range(0,3).Select(r=>Candidate((uint)(120+r),Equipment.Replace("\r\n","\n").Replace("[rarity]\n0","[rarity]\n"+r))).ToArray();
+        var definition=Definition();
+        var character=new LocalCharacter(1,0,"Luck",0,50,0,0,new(ImmutableDictionary<string,long>.Empty),0,0,0,0,0,0,DefinitionHash)
+            {Gameplay=LocalGameplayProfile.Empty with {Progression=LocalProgressionState.Empty with {LuckPoints=100000}}};
+        foreach(bool extra in new[]{false,true})
+        {
+            var catalog=LocalDungeonDropCatalog.Parse(Common,extra?equipment.Replace("1 5 0 0 10000 0 0","1 5 0 0 0 0 0"):equipment,
+                candidates,[definition],secondary:extra?LocalDungeonSecondaryDropSource.Parse([("etc/itemdropinfo_monseter_extra.etc",equipment,DefinitionHash)]):null,luck:policy);
+            Check.Equal(policy.Hash,catalog.LuckPolicy!.Hash);
+            for(uint seed=0;seed<32;seed++)
+            {
+                var run=Run(definition,seed);var plan=catalog.Plan(run,402,definition.Start.Monsters[0],character);
+                Check.Equal(122U,plan.Rewards.Single().Template!.TemplateId);
+                Check.Equal(70000,plan.Luck!.After);Check.Equal(100000,plan.Luck.Before);
+                Check.Equal(3000,plan.Luck.Debits.Single().Percent);
+                Check.Equal(100000,character.Gameplay.Progression.LuckPoints);
+                LocalDungeonLuckRules.ValidateProof(plan.Luck);
+                Check.Equal(System.Text.Json.JsonSerializer.Serialize(plan),System.Text.Json.JsonSerializer.Serialize(catalog.Plan(run,402,definition.Start.Monsters[0],character)));
+                var high=character with {Level=100};var highPlan=catalog.Plan(run,402,definition.Start.Monsters[0],high);
+                Check.Equal(0,highPlan.Luck!.Debits.Single().Percent);Check.Equal(99999,highPlan.Luck.After);
+            }
+            Check.True(catalog.Plan(Run(definition) with {PartyMemberCount=2},402,definition.Start.Monsters[0],character).Luck is null);
+            Check.Throws<InvalidDataException>(()=>catalog.Plan(Run(definition),402,definition.Start.Monsters[0],character with {Id=2}));
+        }
         return Task.CompletedTask;
     }
 }

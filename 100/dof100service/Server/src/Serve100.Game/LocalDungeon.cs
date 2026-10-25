@@ -260,7 +260,7 @@ public static class LocalDungeonNavigation
 /// entry and first room visits charge fatigue through the shared prepared asset transaction.</summary>
 public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoutes towns,
     ILocalDungeonCatalog catalog, ICommandExecutor entry,ILocalAssetsStore? assetsStore=null,
-    ILocalQuestCatalog? quests=null,bool clientDelegatedCombat=false) : ICommandExecutor
+    ILocalQuestCatalog? quests=null,bool clientDelegatedCombat=false,ILocalDungeonLuckPolicy? luck=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command, CommandContext context, CancellationToken token)
     {
@@ -382,7 +382,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             progress=LocalProgressionRules.RefreshFatigue(progress,now);
                             if(progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
-                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost);
+                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost,
+                                luck:definition.AllowsOrdinaryMonsterDrops?luck:null);
                         }
                     }
                     catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
@@ -434,7 +435,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 {
                     var assets=context.Snapshot.Get<LocalAssetsSnapshot>();
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
-                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:run.Definition.RoomFatigueCost);
+                    var progress=LocalProgressionRules.ChargeFatigue(character.Gameplay.Progression,DateTimeOffset.UtcNow,false,cost:run.Definition.RoomFatigueCost,
+                        luck:run.Definition.AllowsOrdinaryMonsterDrops?luck:null);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,next,assets,token);
                     try{LocalPreparedGameplayProof.Validate(write,account,assets,next,assets);return new("LocalDungeon",Prepared:new EntryPrepared(write,changed,LocalDungeonStatus.RoomStarted,account,assets,run));}catch{write.Dispose();throw;}

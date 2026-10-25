@@ -122,6 +122,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public int IndependentCardAreaReferenceCount=>Current.IndependentCards?.AreaReferenceCount??0;
     public int SecondarySourceCount=>Current.Secondary?.Sources.Length??0;
     public LocalDungeonLuckParameters? LuckParameters=>Current.LuckParameters;
+    public ILocalDungeonLuckPolicy? LuckPolicy=>LuckParameters;
     public int SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind kind,byte level)
         =>Current.SecondaryPools.Where(row=>row.Key.Kind==kind&&row.Key.Level==level)
             .SelectMany(row=>row.Value).DistinctBy(row=>row.Id).Count();
@@ -255,10 +256,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 // Older synthetic fixtures predate the secondary resources.
             }
             snapshot=WithMonsterTemplates(snapshot,LocalMonsterTemplateDropCatalog.Prepare(_resources,_items));
-            // Freeze the real ordinary luck tables, without applying an
-            // assumed zero-point rarity multiplier. Accrual and deduction must
-            // share the character/death transaction before sampling is enabled.
-            snapshot=snapshot with {LuckParameters=LocalDungeonLuckParameters.Prepare(_resources)};
+            snapshot=WithLuck(snapshot,LocalDungeonLuckParameters.Prepare(_resources));
             _snapshot=snapshot;
             return _snapshot.Candidates;
         }
@@ -267,7 +265,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public static LocalDungeonDropCatalog Parse(string common,string ground,
         IEnumerable<LocalDungeonDropCandidate> candidates,IEnumerable<LocalDungeonDefinition> definitions,
         LocalFarmingBossDropCatalog? farmingBosses=null,LocalDungeonSecondaryDropSource? secondary=null,
-        LocalMonsterTemplateDropCatalog? monsterTemplates=null,LocalIndependentDropCatalog? independentDrops=null)
+        LocalMonsterTemplateDropCatalog? monsterTemplates=null,LocalIndependentDropCatalog? independentDrops=null,
+        LocalDungeonLuckParameters? luck=null)
     {
         bool native=HasNativeGroundSections(ground);
         var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
@@ -275,8 +274,11 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
         if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
         if(independentDrops is not null)snapshot=WithIndependentDrops(snapshot,independentDrops);
+        if(luck is not null)snapshot=WithLuck(snapshot,luck);
         return new(WithFarming(snapshot,farmingBosses));
     }
+    private static Snapshot WithLuck(Snapshot snapshot,LocalDungeonLuckParameters luck)=>snapshot with
+        {LuckParameters=luck,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+LocalDungeonLuckRules.Version+"\n"+luck.Hash)))};
 
     private static Snapshot WithFarming(Snapshot snapshot,LocalFarmingBossDropCatalog? bosses)=>bosses is null?snapshot:
         snapshot with {FarmingBosses=bosses,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+bosses.Hash)))};
@@ -723,8 +725,37 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             &&text.Contains("[monster type drop bonusrate]",StringComparison.Ordinal);
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+        =>Roll(run,actor,monster,null);
+    public LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
     {
-        var ordinary=RollOrdinary(run,actor,monster);
+        if(run.CharacterId!=character.Id)throw new InvalidDataException("Luck owner differs from the dungeon character");
+        if(Current.LuckParameters is not {} policy||Current.Native is null||run.PartyMemberCount!=1
+            ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)
+            return new(Roll(run,actor,monster));
+        LocalDungeonLuckRules.Validate(character.Gameplay.Progression);
+        var luck=new LuckDraw(policy,character.Level,character.Gameplay.Progression.LuckPoints);
+        var rewards=Roll(run,actor,monster,luck);
+        return new(rewards,luck.Proof());
+    }
+    private sealed class LuckDraw(LocalDungeonLuckParameters policy,byte level,int before)
+    {
+        private readonly int _before=before;
+        private int _points=before;
+        private readonly ImmutableArray<LocalDungeonLuckDebit>.Builder _debits=ImmutableArray.CreateBuilder<LocalDungeonLuckDebit>();
+        public long Threshold(ImmutableArray<uint> table,int profile,int rarity,int channel)=>channel==2
+            ?LocalDungeonLuckRules.Threshold(table,profile,rarity,policy.LookupMultiplier(_points)):table[profile*8+rarity];
+        public void Deduct(LocalDungeonDropCandidate item)
+        {
+            if(!item.Equipment||item.Rarity!=2)return;
+            int percent=policy.LookupRareDeduction(level,Math.Abs(item.Grade-level));
+            int after=LocalDungeonLuckRules.Deduct(_points,percent);
+            _debits.Add(new(item.Id,item.Grade,percent,_points,after));_points=after;
+        }
+        public LocalDungeonLuckProof Proof()=>new(LocalDungeonLuckRules.Version,policy.Hash,level,_before,_points,_debits.ToImmutable());
+    }
+    private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck)
+    {
+        var ordinary=RollOrdinary(run,actor,monster,luck);
         if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:{} reward}&&monster.HellPhase==3)
         {
             if(run.PartyMemberCount!=1)throw new InvalidDataException("Wisdom direct material source is prepared for solo entry");
@@ -768,7 +799,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var synthetic=new LocalDungeonMonster(objectCode,level,0,BlocksRoom:false);
         return RollSecondaryChannels(run,checked((ushort)objectCode),synthetic,source,objectMode:true,out _);
     }
-    private ImmutableArray<LocalDungeonDropReward> RollSecondaryMonster(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,out bool itemSelected)
+    private ImmutableArray<LocalDungeonDropReward> RollSecondaryMonster(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,out bool itemSelected,LuckDraw? luck=null)
     {
         itemSelected=false;
         var secondary=Current.Secondary;
@@ -780,10 +811,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // Special hell phases retain their existing dedicated reward owners.
         // A generic hell sampler still needs a proven encounter/actor owner.
         var source=secondary.Sources.SingleOrDefault(row=>row.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra);
-        return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false,out itemSelected);
+        return source is null?[]:RollSecondaryChannels(run,actor,monster,source,objectMode:false,out itemSelected,luck);
     }
     private ImmutableArray<LocalDungeonDropReward> RollSecondaryChannels(LocalDungeonState run,ushort actor,
-        LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode,out bool itemSelected)
+        LocalDungeonMonster monster,LocalDungeonSecondaryDropSource.Snapshot source,bool objectMode,out bool itemSelected,LuckDraw? luck=null)
     {
         itemSelected=false;
         var snapshot=Current;
@@ -841,7 +872,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
-            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel,out bool selected);
+            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel,out bool selected,luck);
             itemSelected|=selected;
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
@@ -849,12 +880,12 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
-        LocalDungeonMonster monster,int profile,int channel,out bool itemSelected)
+        LocalDungeonMonster monster,int profile,int channel,out bool itemSelected,LuckDraw? luck=null)
     {
         itemSelected=false;
         if(source.RarityThresholds.Length<8*(profile+1))return [];
         uint roll=checked((uint)draw.Next(1_000_000));int rarity=profile*8;
-        while(rarity<profile*8+8&&roll>=source.RarityThresholds[rarity])rarity++;
+        while(rarity<profile*8+8&&roll>=(luck?.Threshold(source.RarityThresholds,profile,rarity-profile*8,channel)??source.RarityThresholds[rarity]))rarity++;
         if(rarity>=profile*8+8)return [];
         var pool=SecondaryPool(snapshot,source,monster.Level,rarity-profile*8,channel);
         if(pool.IsEmpty)return [];
@@ -870,6 +901,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         // weight into a reroll or the ordinary fallback table.
         itemSelected=selected is not null;
         if(selected?.Template is not {} template)return [];
+        luck?.Deduct(selected);
         return channel==2
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
             :[new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
@@ -938,7 +970,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     private static byte MonsterProbabilityLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
         =>definition.BasisLevel!=0?definition.BasisLevel:monster.Level;
 
-    private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
+    private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck)
     {
         var snapshot=Current;
         if(run.RunId==Guid.Empty || run.Definition is not {} definition)
@@ -961,7 +993,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // Older CMonsterDrop::generateRandomItem runs the extra source
             // before the main source. Any selected extra item sets done;
             // main gold precedes that guard, but its item channels do not.
-            var extra=RollSecondaryMonster(run,actor,monster,out bool extraSelected);
+            var extra=RollSecondaryMonster(run,actor,monster,out bool extraSelected,luck);
             var row=native.ForLevel(MonsterProbabilityLevel(definition,monster));
             if(row is null)return extra;
             int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
@@ -986,7 +1018,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 // reconstruction also loops over channel4; its N9 pool and
                 // ownership remain pending, rather than a proven reserved path.
                 int profile=channel-1,profileRarity=profile*8;
-                while(profileRarity<profile*8+8&&rarityRoll>=native.RarityThresholds[profileRarity])profileRarity++;
+                while(profileRarity<profile*8+8&&rarityRoll>=(luck?.Threshold(native.RarityThresholds,profile,profileRarity-profile*8,channel)??native.RarityThresholds[profileRarity]))profileRarity++;
                 if(profileRarity>=profile*8+8)continue;
                 bool equipment=channel==2;
                 if(!snapshot.Pools.TryGetValue((monster.Level,profileRarity-profile*8,channel),out var channelPool)||channelPool.IsEmpty)continue;
@@ -998,6 +1030,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                     channelWeighted-=candidate.CreationWeight;
                 }
                 if(selected?.Template is not {} template)continue;
+                luck?.Deduct(selected);
                 if(!equipment)
                     rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
                 else

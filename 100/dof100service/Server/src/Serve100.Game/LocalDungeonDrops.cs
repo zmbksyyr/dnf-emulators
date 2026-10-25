@@ -28,7 +28,10 @@ public sealed record LocalDungeonDropReward(uint Gold,LocalItemTemplate? Templat
 public interface ILocalDungeonDropCatalog
 {
     string Hash { get; }
+    ILocalDungeonLuckPolicy? LuckPolicy=>null;
     ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
+    LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
+        =>new(Roll(run,actor,monster));
 }
 /// <summary>PVF object-drop channel.  It is separate from monster drops so a
 /// passive-object report cannot be mistaken for a generated monster actor.

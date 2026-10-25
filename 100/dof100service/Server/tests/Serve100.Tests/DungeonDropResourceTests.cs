@@ -111,6 +111,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
         yield return ("Ordinary luck parameters preserve native upper bounds gap pairs and level100 absence without activation",LuckParameters);
+        yield return ("Ordinary and extra equipment sampling consumes the character luck band and freezes rare debit once",LuckSampling);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
         yield return ("Solo Boss gold uses PVF condition tiers inclusive pile ranges and per-pile volume after a gold hit",BossGoldReference);

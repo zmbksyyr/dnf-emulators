@@ -48,6 +48,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     public LocalAwakeningMaterialDropProof? MaterialPolicy {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalOculusBossDropProof? OculusBossPolicy {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonLuckProof? Luck {get;init;}
     // Only the validated receipt reader supplies this provenance. Keep the
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
@@ -82,6 +84,14 @@ public static partial class LocalDungeonCombatRules
 {
     public static void RequireActorRewardShape(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
+        LocalDungeonLuckRules.ValidateProof(result.Luck);
+        if(result.Luck is not null&&(result.DropRuleHash.Length!=64||input.ScriptTerminal is not null
+            ||input.CleanupBossActor!=0||input.Version==UnattributedVersion||input.AiScriptIndex is not null||input.Dummy))
+            throw new InvalidDataException("Luck requires a credited monster drop source");
+        if(result.Luck is {} luck)
+            foreach(var items in luck.Debits.GroupBy(row=>row.Item))
+                if(result.Drops.Count(row=>row.Reward.Template is {Kind:LocalItemKind.Weapon or LocalItemKind.Equipment} item
+                    &&item.TemplateId==items.Key)<items.Count())throw new InvalidDataException("Luck debit lacks its generated equipment");
         if(input.Version==UnattributedVersion)
         {
             var body=Convert.FromBase64String(input.Body).ToImmutableArray();
@@ -584,7 +594,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&materialDrops is not null&&LocalAwakeningMaterialDropRules.Eligible(run,monster);
         if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared awakening material provenance is unavailable");
-        ImmutableArray<LocalDungeonDropReward> rewards=noDrops?[]:drops?.Roll(run,actor,monster)??[];
+        LocalDungeonDropPlan dropPlan=noDrops||drops is null?new([]):drops.Plan(run,actor,monster,character);
+        LocalDungeonLuckRules.ValidateProof(dropPlan.Luck);
+        if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
+        ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
         LocalAwakeningMaterialDropProof? materialProof=null;
         if(materialEligible)
         {
@@ -635,6 +649,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         var change=removal?new LocalProgressionChange(character.Level,character.Stats,character.Gameplay.Progression)
             :LocalProgressionRules.AddExperience(character.Job,character.Level,character.Stats,character.Gameplay.Progression,award,progression);
         uint actual=checked((uint)(change.Progression.Experience-character.Gameplay.Progression.Experience));
+        if(dropPlan.Luck is {} luck)change=change with {Progression=change.Progression with {LuckPoints=luck.After}};
         var totals=nextRun.MonsterExperienceTotals.ToArray();
         int kind=Math.Min(monster.Type,(byte)3);totals[kind]=(uint)Math.Min(uint.MaxValue,(ulong)totals[kind]+actual);
         nextRun=nextRun with {MonsterExperienceTotals=totals.ToImmutableArray()};
@@ -649,7 +664,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
-            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof});
+            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck});
         LocalAssetsSnapshot nextAssets;
         try
         {

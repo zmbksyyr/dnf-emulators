@@ -75,7 +75,15 @@ public sealed record LocalEntryOutcome(LocalEntryStatus Status, LocalAccountSnap
             or LocalEntryStatus.Returned or LocalEntryStatus.Exited or LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
             ? Status is LocalEntryStatus.TownAreaChanged or LocalEntryStatus.RoomReturned
                 ?[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty,LocalDuelTrainingSkills.Empty,LocalDuelAutoAllocation.Empty,LocalQuestTicketReplay.Empty,LocalLevel100CapsuleReplay.Empty]:[State,LocalDungeonState.Empty,LocalFateState.Empty,LocalArcadeState.Empty,LocalDuelTrainingSkills.Empty,LocalDuelAutoAllocation.Empty,LocalTownRecovery.Empty,LocalQuestAcceptReplay.Empty,LocalQuestTicketReplay.Empty,LocalLevel100CapsuleReplay.Empty] : [State];
-    public ImmutableArray<IModuleState> StateChanges=>Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
+    public ImmutableArray<IModuleState> StateChanges
+    {
+        get
+        {
+            var changes=Channel is {} channel?AccountChanges.Add(channel):AccountChanges;
+            return ApplyState&&Status is LocalEntryStatus.LoggedIn or LocalEntryStatus.List or LocalEntryStatus.Selected
+                or LocalEntryStatus.Returned or LocalEntryStatus.Exited?changes.Add(LocalDungeonLuckClock.Empty):changes;
+        }
+    }
 }
 public sealed record LocalLoginCommand(LocalChannelKind Channel=LocalChannelKind.Town) : SessionCommand;
 public sealed record LocalListCommand : SessionCommand;
