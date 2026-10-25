@@ -42,6 +42,7 @@ internal static partial class GameplayFullFlowTests
         yield return("Gameplay mixed SP TP training TCP rollback reset and reconnect",TpSkillsTcp);
         yield return("Gameplay native483 reset then automatic29 preserves SP rollback order repeat and reconnect",SkillAutoResetTcp);
         yield return("Gameplay duel lobby automatic skills TCP loading guards rollback repeat and town reconnect",DuelSkillAutoTcp);
+        yield return("Gameplay attack conversion native439 reselect reconnect ready376 and repeat",AttackTypePersistenceTcp);
         yield return("Gameplay skill command lock native439 TCP normal duel isolation rollback unlock and reconnect376",SkillCommandLocksTcp);
         yield return("Level100 real TCP high EXP kill rollback retry replay and owner reconnect preserve native64 state",HighExperienceTcp);
         yield return("Class change native1880 real TCP publishes committed branch skills before ACK and restores once",ClassChangeTcp);
@@ -595,6 +596,16 @@ internal static partial class GameplayFullFlowTests
         AssertCleared(initialized.Single(p=>p.Opcode==356),f.Character.Gameplay.Quests.Cleared.ContainsKey(FirstQuest),expectedCleared);
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);
         var actor=LocalEntryTests.WalkActor((await LocalEntryTests.ReadExpected(socket,0,2,seq)).Body,3);Check.Equal(id,actor.Id);
+        if(f.Character.Gameplay.CommandLocks is {} configuration
+            && LocalSkillsPackets.HasAttackTypeOverride(configuration.AsSpan()))
+        {
+            // The second native configuration must follow the final Mode3,
+            // not merely precede N19 on the first loading synchronization.
+            var restored=await LocalEntryTests.ReadExpected(socket,0,376,seq);
+            byte[] expected=new byte[516];expected[1]=2;configuration.CopyTo(expected,4);
+            Check.Bytes(expected,restored.Body);
+            Check.Equal((ushort)376,LauncherCompatibility.ReceiveView(restored).NativeOpcode);
+        }
         Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);
         return initialized;
     }

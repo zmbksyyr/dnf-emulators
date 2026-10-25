@@ -24,6 +24,15 @@ public static class LocalSkillsPackets
         if(configuration.Length!=512)throw new ProtocolException("Invalid skill command lock projection");
         return new PacketWriter(516).U32(512).Raw(configuration).Bytes();
     }
+    // Configuration words 0/1 are the native per-style attack conversion.
+    // FF/unknown words remain opaque; only explicit physical/magical overrides
+    // need reapplication after the compatibility actor header resets them.
+    public static bool HasAttackTypeOverride(ReadOnlySpan<byte> configuration)
+    {
+        if(configuration.Length!=512)throw new ProtocolException("Invalid skill configuration");
+        return BinaryPrimitives.ReadUInt16LittleEndian(configuration) is 1 or 2
+            || BinaryPrimitives.ReadUInt16LittleEndian(configuration[2..]) is 1 or 2;
+    }
     public static LocalSkillResetDto ReadReset(ReadOnlySpan<byte> body)
     {
         if(body.Length!=2)throw new ProtocolException("Native skill reset body must contain two bytes");

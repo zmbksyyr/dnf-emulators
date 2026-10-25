@@ -14,6 +14,8 @@ internal static partial class GameplayFullFlowTests
         // The first half contains native options as well as skill-specific bits;
         // preserve it byte-for-byte instead of synthesizing only the lock list.
         normal[42]=0x5a;duel[43]=0xa5;
+        normal[0]=1;normal[1]=0;normal[2]=normal[3]=0;
+        duel[0]=2;duel[1]=0;duel[2]=duel[3]=0;
         using(var socket=await f.Open())
         {
             await LocalEntryTests.List(socket);id=await LocalEntryTests.Create(socket,"LOCKWIRE",2);
@@ -69,6 +71,14 @@ internal static partial class GameplayFullFlowTests
             foreach(ushort op in new ushort[]{561,21,356,376,19})
                 packets.Add(await LocalEntryTests.ReadExpected(socket,0,op,op==356?(ushort)0:sequence));
             AssertRestore(packets,expected);
+            await LocalEntryTests.Send(socket,120,[],++sequence);
+            await LocalEntryTests.ReadExpected(socket,1,120,sequence);
+            await LocalEntryTests.ReadExpected(socket,0,2,sequence);
+            if(LocalSkillsPackets.HasAttackTypeOverride(expected))
+            {
+                byte[] body=new byte[516];body[1]=2;expected.CopyTo(body,4);
+                Check.Bytes(body,(await LocalEntryTests.ReadExpected(socket,0,376,sequence)).Body);
+            }
         }
         static void AssertRestore(List<WirePacket> packets,byte[] configuration)
         {
