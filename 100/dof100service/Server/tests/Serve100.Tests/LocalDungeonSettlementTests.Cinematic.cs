@@ -13,7 +13,59 @@ namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> CinematicFullCases()
-    {yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));}
+    {
+        yield return("Dungeon cinematic actual PVF all prepared graphs bind unique movie destroys and quest3171 real TCP reaches settlement",()=>CinematicTcp(true));
+        yield return("First-awakening actual PVF movie5108 destruction rollback replay and eight actors unlock room57791",AwakeningEntryCinematic);
+    }
+    private static async Task AwakeningEntryCinematic()
+    {
+        using var config=EffectiveConfiguration.Load(Program.Root);
+        using var resources=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
+        var quests=new LocalQuestCatalog(resources);quests.Prepare();
+        var quest=quests.Get(3370)!;const byte grow=3;
+        var character=TownRouteCatalogTests.Character(100,quest.Required.SelectMany(g=>g).ToArray()) with {Job=0};
+        character=character with {Gameplay=character.Gameplay with {Initialized=true,
+            Progression=character.Gameplay.Progression with {GrowType=grow},
+            Quests=character.Gameplay.Quests with {Active=ImmutableDictionary<ushort,LocalActiveQuest>.Empty.Add(quest.Id,new(quest.Hash,[1],ImmutableHashSet<string>.Empty))}}};
+        var definition=new LocalDungeonCatalog(resources,quests).GetForCharacter(7,7123,character,quest.Id,[quest.Id])
+            ??throw new InvalidDataException("Berserker quest3370 maze was not selected");
+        var room=definition.Rooms.Single(r=>r.MapId==57791);
+        Check.Equal(8,room.Monsters.Length);Check.Equal(1,room.CinematicDestroys.Length);
+        Check.True(room.CinematicDestroys.Select(r=>r.Index).SequenceEqual(new byte[]{2}));
+        Check.True(room.CinematicDestroys.All(r=>r.Movie==5108&&r.TriggerIndex is null&&r.Hash.Length==64));
+        var fixtureQuests=new LocalGameplayRulesTests.QuestCatalog(new[]{quest}.Concat(quest.Required.SelectMany(g=>g).Distinct().Select(id=>quests.Get(id)!)).ToArray());
+        var f=await Seed("awakening-movie5108",room,quests:fixtureQuests);
+        var selected=f.Account.Selected! with {Level=character.Level,Job=character.Job,
+            Gameplay=f.Account.Selected!.Gameplay with {Progression=f.Account.Selected.Gameplay.Progression with {GrowType=grow},Quests=character.Gameplay.Quests}};
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,selected,f.Assets,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        f.Run=f.Run with {Definition=definition,Room=room,Gate=7,RewardLevel=100,
+            InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
+        // Reproduce the observed ordering: script removes index2, then seven deaths arrive.
+        var report=CinematicReport(f,2);
+        Sql(f.Path,"CREATE TRIGGER awakening_movie_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'awakening movie rollback'); END");
+        CombatRejected(await Combat(f,report),"Failed cinematic write cannot remove the blocker");
+        Check.True(f.Run.DeadActors.IsEmpty);
+        Sql(f.Path,"DROP TRIGGER awakening_movie_fail");
+        var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;
+        Check.True(result.Result==LocalDungeonCombatStatus.Accepted,result.Reason??result.Status);Check.Equal(0U,result.ExperienceAward);Check.True(result.Drops.IsEmpty);
+        long revision=f.Assets.Revision;
+        Check.Equal(LocalDungeonCombatStatus.Replay,((LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!).Result);
+        Check.Equal(revision,f.Assets.Revision);
+        CombatRejected(await Combat(f,report with {CompleteBody=report.CompleteBody.SetItem(73,1)}),"Changed cinematic replay");
+        ushort first=LocalDungeonNavigation.ActorBase(f.Run);
+        foreach(int index in new[]{0,1,3,4,5,6,7})
+        {
+            Check.True(!f.Run.ClearedRooms.Contains((room.X,room.Y)));
+            var death=index<2?Death((uint)(first+index),ushort.MaxValue):Death((uint)(first+index),f.Account.Selected!.Id);
+            var committed=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,death)).Outcome!;
+            Check.True(committed.Result==LocalDungeonCombatStatus.Accepted,committed.Reason??committed.Status);
+        }
+        Check.True(f.Run.ClearedRooms.Contains((room.X,room.Y)));Check.True(!f.Run.DungeonCleared);
+        var cold=await new SqliteStateStore(f.Path).ReadAssetsAsync(f.Account,default);
+        Check.Equal(8,cold.Receipts.Count);
+        Check.True(LocalDungeonCombatRules.ReadCommittedDeath(f.Account,cold,f.Run,room,(ushort)(first+2)).ScriptedRemoval);
+    }
     private static LocalDungeonDeathCommand CinematicReport(Fixture f,int index)
     {
         var report=Death(checked((ushort)(LocalDungeonNavigation.ActorBase(f.Run)+index)),ushort.MaxValue);
