@@ -36,7 +36,9 @@ internal static class IndependentDropTests
     {
         yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
-        yield return("Independent drops ignore disabled PVF flag0 placeholder rows",DisabledRowsAreIgnored);
+        yield return("Independent drops retain zero-count direct rows without producing items",DisabledRowsAreIgnored);
+        yield return("Independent direct drops sample solo attempts and cap without difficulty quantity substitution",DirectSoloSampling);
+        yield return("Independent direct drops separate monster APC and existing seal ownership",DirectOwnership);
         yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
         yield return("Independent drops enforce separate lower upper and difficulty eligibility",IndependentBounds);
         yield return("Independent drops replace ordinary rows only with an eligible challenge record",ReplacementEligibility);
@@ -84,7 +86,7 @@ internal static class IndependentDropTests
     private static Task DisabledRowsAreIgnored()
     {
         string source="[independent drop]\n"
-            // The native PVF keeps disabled placeholders with zero quantities.
+            // A direct record with zero attempts/cap remains inactive.
             +"0 700 100140510 300000 500000 700000 700000 700000 0 0 0 0 0 0 0 -1 0\n"
             // Active thresholds above the selected scale must not disappear.
             +"0 700 0 4000000 4000000 4000000 4000000 4000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140510 1\n[/list]\n"
@@ -93,8 +95,65 @@ internal static class IndependentDropTests
         var catalog=LocalIndependentDropCatalog.Parse(source,[External]);
         var run=Run(Definition(900));
         Check.Equal(3,catalog.RecordCount);
-        Check.Equal(2,catalog.SupportedRecordCount);
+        Check.Equal(3,catalog.SupportedRecordCount);
         Check.Equal(2,catalog.Roll(run,402,run.Definition!.Start.Monsters[0]).Length);
+        return Task.CompletedTask;
+    }
+
+    private static LocalItemTemplate Material(uint id)=>LocalPvfGiftItemTemplates.Parse(id,false,
+        "[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stack limit]\n100\n[stackable type]\n`[material]` 3\n",new('E',64),monsterTemplateSource:true);
+
+    private static Task DirectSoloSampling()
+    {
+        var item=Material(6001);
+        // Seven solo attempts, irrelevant 2/3/4-player slots and cap three.
+        var catalog=LocalIndependentDropCatalog.Parse(Wrap("0 700 6001 500000 500000 500000 500000 500000 7 0 99 65536 3 0 0 -1 0\n"),[item]);
+        var counts=new HashSet<uint>();
+        for(uint seed=0;seed<128;seed++)
+        foreach(byte difficulty in new byte[]{0,4})
+        {
+            var run=RunAt(100,difficulty) with {Seed=seed};
+            uint expected=Math.Min(3U,(uint)Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,1_000_000)<500000));
+            var actual=catalog.Roll(run,402,run.Room!.Monsters[0]);counts.Add(expected);
+            Check.Equal(expected==0?0:1,actual.Length);
+            if(expected!=0){Check.Equal(expected,actual[0].StackCount);Check.Equal(item,actual[0].Template);Check.True(actual[0].PvfDungeonReward);}
+            Check.True(actual.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
+        }
+        Check.True(counts.SetEquals(new uint[]{0,1,2,3}));
+        foreach(string row in new[]{"0 700 6001 0 0 0 0 0 1 1 1 1 1 0 0 -1 0\n",
+            "0 700 6001 1000000 1000000 1000000 1000000 1000000 0 1 1 1 1 0 0 -1 0\n",
+            "0 700 6001 1000000 1000000 1000000 1000000 1000000 1 1 1 1 0 0 0 -1 0\n"})
+        {
+            var inactive=LocalIndependentDropCatalog.Parse(Wrap(row),[item]);var run=RunAt(100,4);
+            Check.True(inactive.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
+        }
+        return Task.CompletedTask;
+    }
+
+    private static Task DirectOwnership()
+    {
+        var item=Material(6001);
+        var seal=LocalPvfItemTemplates.Parse(3051,false,"[minimum level]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[free]`\n[stackable type]\n`[material]` 10\n[item group name]\n`cloth stuff`\n",new('F',64));
+        const string direct="0 700 6001 1000000 1000000 1000000 1000000 1000000 2 2 2 2 2 0 0 -1 0\n";
+        string rows=direct+direct.Replace("0 700 6001","1 700 6001",StringComparison.Ordinal)
+            +direct.Replace("6001","3051",StringComparison.Ordinal)
+            +"1 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140510 1\n[/list]\n";
+        var catalog=LocalIndependentDropCatalog.Parse(Wrap(rows),[item,seal,External]);
+        Check.Equal(4,catalog.RecordCount);Check.Equal(2,catalog.SupportedRecordCount);
+        var normal=RunAt(100);var rewards=catalog.Roll(normal,402,normal.Room!.Monsters[0]);
+        Check.Equal(1,rewards.Length);Check.Equal(6001U,rewards[0].Template!.TemplateId);Check.Equal(2U,rewards[0].StackCount);
+        foreach(var monster in new[]{normal.Room.Monsters[0] with {Dummy=true},normal.Room.Monsters[0] with {BlocksRoom=false},
+            normal.Room.Monsters[0] with {AiScriptIndex=0},normal.Room.Monsters[0] with {HellPhase=3}})
+        {
+            var room=normal.Room with {Monsters=[monster]};
+            Check.True(catalog.Roll(normal with {Room=room},402,monster).IsEmpty);
+        }
+        Check.True(catalog.Roll(normal with {PartyMemberCount=2},402,normal.Room.Monsters[0]).IsEmpty);
+        Check.True(catalog.Roll(normal with {Definition=normal.Definition! with {DisableDrops=true}},402,normal.Room.Monsters[0]).IsEmpty);
+        // Challenge replacement suppresses flag1, never the unrelated direct source.
+        var mixed=LocalIndependentDropCatalog.Parse(Source.Replace("[/independent drop]",direct+"[/independent drop]",StringComparison.Ordinal),[Inline,Replacement,External,item]);
+        var hard=RunAt(100,4);var result=mixed.Roll(hard,402,hard.Room!.Monsters[0]);
+        Check.Equal(3,result.Length);Check.Equal(2U,result.Single(r=>r.Template!.TemplateId==6001).StackCount);
         return Task.CompletedTask;
     }
 
@@ -293,9 +352,26 @@ internal static class IndependentDropTests
         using var configuration=Serve100.Host.EffectiveConfiguration.Load(Program.Root);
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
-        Check.Equal(2000,catalog.RecordCount);Check.Equal(685,catalog.SupportedRecordCount);
+        Check.Equal(2000,catalog.RecordCount);Check.Equal(1747,catalog.SupportedRecordCount);
         foreach(uint monster in new uint[]{120141,120121,120122})Check.True(catalog.HasSupportedEntries(monster));
         Check.True(catalog.TemplateCount>=2994);
+        // Ordinary-source rows actually present in the paired PVF. No modified
+        // thresholds or replacement PVF are used for this acquisition check.
+        var obtained=new HashSet<uint>();
+        foreach(var (code,level) in new (uint,byte)[]{(63525,25),(63024,80),(61458,71),(56022,69),(66311,77),(66482,95)})
+        {
+            var room=new LocalDungeonRoom(0,0,100,[new(code,level,3)]);
+            var current=Run(Definition(900) with {Start=room,Rooms=[room]});
+            for(uint seed=0;seed<256;seed++)
+            foreach(var result in catalog.Roll(current with {Seed=seed},402,room.Monsters[0]))
+            {
+                Check.True(result.Template?.TemplateId!=2749469,"Event-owned life fragments must not be activated by direct rows");
+                if(result.Template is {} template)obtained.Add(template.TemplateId);
+                LocalDungeonDropRules.ValidateReward(result);
+            }
+        }
+        foreach(uint id in new uint[]{3229,3300,3309,3324,3330,3331,10305820,10305821})
+            Check.True(obtained.Contains(id),$"Actual direct material {id} was never acquired");
         var run=Run(Definition(900));
         foreach(var (id,slot) in new (uint,ushort)[]{(7256,65),(7945,65),(10001802,121),(10313442,65),(10319594,65),(490019260,233)})
         {

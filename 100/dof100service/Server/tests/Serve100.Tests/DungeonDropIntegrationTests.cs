@@ -169,20 +169,20 @@ internal static partial class DungeonDropIntegrationTests
         foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
             (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
             (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),
-            (6009U,"`[only effect]` 0",7)})
+            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8)})
         {
             int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
                 +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
             if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";
-            if(sourceKind>=4)script+=MonsterSourceAcquisitionTests.SourceFields(sourceKind-4);
+            if(sourceKind is >=4 and <=7)script+=MonsterSourceAcquisitionTests.SourceFields(sourceKind-4);
             var row=LocalDungeonDropCatalog.ParseStackable(templateId,script,Hash);
             if(sourceKind>=2)row=row with {Template=LocalPvfGiftItemTemplates.Parse(templateId,false,script,Hash,monsterTemplateSource:true)};
             var definition=new DungeonCatalog().Get(2,3,1)!;
             var local=sourceKind==1?LocalMonsterTemplateDropCatalog.Parse(
                 definition.Start.Monsters.Select(m=>(m.Code,$"[item]\n{templateId} 10000\n[/item]\n")),[row.Template!]):null;
             var independent=sourceKind>=2?LocalIndependentDropCatalog.Parse("[independent drop]\n"
-                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {templateId} 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n"))
+                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {templateId} {(sourceKind==8?"1000000 1000000 1000000 1000000 1000000":"100000000 100000000 100000000 100000000 100000000")} 1 1 1 1 1 0 0 -1 {(sourceKind==8?0:2)}\n"))
                 +"[/independent drop]",[row.Template!]):null;
             var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",
                 sourceKind!=0?ground.Replace("1 5 0 10000 0 0 0","1 5 0 0 0 0 0",StringComparison.Ordinal):ground,
