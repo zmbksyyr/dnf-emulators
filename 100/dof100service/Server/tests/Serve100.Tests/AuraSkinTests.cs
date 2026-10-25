@@ -41,6 +41,7 @@ internal static class AuraSkinTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Aura skin857 independent vectors exact ticket qualification and native mask preserving equipment quests",Rules);
+        yield return("Aura native type9 appearance slot11 preserves full instances swap and cold restore",AppearanceMoves);
         yield return("Aura skin857 atomic ticket and permanent flag rollback forgery stale owner repeat and cold restore",Storage);
         yield return("Aura skin857 TCP committed mask before native ACK inventory and replay rejection",Tcp);
         yield return("Aura skin857 uncertain commit retires owner and restores only actual saved facts",Unknown);
@@ -144,7 +145,7 @@ internal static class AuraSkinTests
             var view=LocalEntryModule.View(character);Check.Equal((byte)(mask|8),view.EquipmentSlotMask);
             Check.Equal((byte)(mask|8),LocalEntryPackets.Mode1(view)[127]);Check.Equal((byte)(mask|8),LocalEntryPackets.Mode3(view)[119]);
         }
-        var aura=SpecialAssetsTests.Asset(LocalSpecialItemKind.Avatar) with {Template=SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,11)};
+        var aura=SpecialAssetsTests.Asset(LocalSpecialItemKind.Avatar) with {Template=SpecialAssetsTests.Template(LocalSpecialItemKind.Avatar,9)};
         var closed=f.Account.Selected!.Gameplay with {SpecialAssets=f.Account.Selected.Gameplay.SpecialAssets with {Items=[aura]}};
         var move=new LocalAssetMove(19,1,0,100,1,3,11,0,0,uint.MaxValue,0,0);
         Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,closed,move));
@@ -169,6 +170,57 @@ internal static class AuraSkinTests
             Check.Throws<InvalidDataException>(()=>LocalAuraSkinRules.Plan(f.Account,assets,Request(source.Slot),c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
         }
         Check.Throws<InvalidDataException>(()=>LocalAuraSkinRules.Plan(f.Account,f.Assets,Request() with {Target=33},c,DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+    }
+    private static async Task AppearanceMoves()
+    {
+        var(f,c)=await Create();var unlock=Plan(f,c);
+        using(var saved=await f.Store.PrepareAuraSkinAsync(f.Account,f.Assets,unlock,default))
+        {saved.Commit();f.Account=saved.ProposedAccount;f.Assets=saved.ProposedAssets;}
+        var template=LocalPvfSpecialTemplates.Parse(401590137,"[equipment type]\n`[aurora avatar]`\n[usable job]\n`[all]`\n",new('A',64));
+        Check.Equal((ushort)9,template.WornSlot);
+        var grant=new LocalSpecialAssetGrant(template,new(1234567,45),new byte[153].ToImmutableArray(),new(Guid.Empty,[],[],0));
+        var seed=LocalSpecialAssetsRules.PlanGrant(f.Account.Selected!.Gameplay,[grant,grant,grant]);
+        using(var saved=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected with {Gameplay=seed},f.Assets,default))
+        {saved.Commit();f.Account=saved.ProposedAccount;f.Assets=saved.ProposedAssets;}
+        var originals=f.Account.Selected!.Gameplay.SpecialAssets.Items.OrderBy(r=>r.Slot).ToArray();
+        var stats=f.Account.Selected.Stats;
+        LocalAssetMove Move(byte from,ushort slot,uint id,byte to,ushort dest,uint other=0)=>new(19,from,slot,id,1,to,dest,other,0,uint.MaxValue,0,0);
+        async Task Apply(LocalAssetMove request)
+        {
+            var next=LocalSpecialMoveRules.Plan(f.Account,f.Account.Selected!.Gameplay,request).Next;
+            using var saved=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected with {Gameplay=next},f.Assets,default);
+            saved.Commit();f.Account=saved.ProposedAccount;f.Assets=saved.ProposedAssets;
+        }
+        await Apply(Move(1,0,template.TemplateId,3,9));
+        await Apply(Move(1,1,template.TemplateId,3,11));
+        await f.Reconnect(Guid.NewGuid());
+        var profile=f.Account.Selected!.Gameplay;
+        Check.True(LocalSpecialAssetsRules.Same(originals[0] with {Location=3,Slot=9},profile.SpecialAssets.Items.Single(r=>r.Slot==9&&r.Location==3)));
+        Check.True(LocalSpecialAssetsRules.Same(originals[1] with {Location=3,Slot=11},profile.SpecialAssets.Items.Single(r=>r.Slot==11&&r.Location==3)));
+        Check.True(stats.Values.OrderBy(x=>x.Key).SequenceEqual(f.Account.Selected.Stats.Values.OrderBy(x=>x.Key)));
+        var view=LocalEntryModule.View(f.Account.Selected);
+        Check.Equal(1,view.Worn.Count(r=>r.Slot==9));Check.Equal(1,view.Worn.Count(r=>r.Slot==11));
+        Check.True(LocalEntryPackets.Mode1(view).Length>0);Check.True(LocalEntryPackets.Mode3(view).Length>0);
+        Check.True(LocalSpecialAssetsModule.BuildProjection(f.Account.Selected,f.Assets).Last().Body.Length>0);
+        foreach(ushort wrongType in new ushort[]{0,8,10})
+        {
+            var wrong=originals[2] with {Template=template with {WornSlot=wrongType}};
+            var invalid=profile with {SpecialAssets=profile.SpecialAssets with {Items=profile.SpecialAssets.Items.Select(r=>r.InstanceId==wrong.InstanceId?wrong:r).ToImmutableArray()}};
+            Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,invalid,Move(1,2,template.TemplateId,3,11,template.TemplateId)));
+            Check.Throws<InvalidDataException>(()=>LocalSpecialAssetsRules.Validate(new([wrong with {Location=3,Slot=11}])));
+        }
+        foreach(var attributes in new[]{originals[2].Attributes with {Locked=true},originals[2].Attributes with {ExpiresAt=1}})
+        {
+            var bad=profile with {SpecialAssets=profile.SpecialAssets with {Items=profile.SpecialAssets.Items.Select(r=>r.InstanceId==originals[2].InstanceId?r with {Attributes=attributes}:r).ToImmutableArray()}};
+            Check.Throws<InvalidDataException>(()=>LocalSpecialMoveRules.Plan(f.Account,bad,Move(1,2,template.TemplateId,3,11,template.TemplateId)));
+        }
+        await Apply(Move(1,2,template.TemplateId,3,11,template.TemplateId));
+        Check.True(LocalSpecialAssetsRules.Same(originals[2] with {Location=3,Slot=11},f.Account.Selected!.Gameplay.SpecialAssets.Items.Single(r=>r.Location==3&&r.Slot==11)));
+        Check.True(LocalSpecialAssetsRules.Same(originals[1] with {Slot=2},f.Account.Selected.Gameplay.SpecialAssets.Items.Single(r=>r.Location==1&&r.Slot==2)));
+        await Apply(Move(3,11,template.TemplateId,1,ushort.MaxValue));
+        await f.Reconnect(Guid.NewGuid());
+        Check.True(f.Account.Selected!.Gameplay.SpecialAssets.Items.All(r=>r.Location!=3||r.Slot!=11));
+        Check.True(LocalSpecialAssetsRules.Same(originals[2] with {Slot=0},f.Account.Selected.Gameplay.SpecialAssets.Items.Single(r=>r.InstanceId==originals[2].InstanceId)));
     }
     private static async Task Storage()
     {
@@ -236,7 +288,11 @@ internal static class AuraSkinTests
         if(string.IsNullOrWhiteSpace(Program.ExternalFixtures))throw new InvalidDataException("Explicit read-only PVF evidence is required");
         using var provider=new PvfResourceProvider(Path.Combine(Program.ExternalFixtures,"Script.pvf"),Path.Combine(Program.ExternalFixtures,"Client100Profile.json"));
         var c=new LocalAuraSkinCatalog(provider);c.Prepare();Check.True(c.Source is {TemplateId:490700411,FirstBagSlot:121,LastBagSlot:176,StackLimit:1});
-        var templates=new LocalPvfSpecialTemplates(provider);templates.Prepare([401590070]);
+        var templates=new LocalPvfSpecialTemplates(provider);templates.Prepare([401590137,401590070]);
+        var actual=templates.Get(401590137)??throw new InvalidDataException("Actual aura template is absent");
+        Check.Equal(LocalSpecialItemKind.Avatar,actual.Kind);Check.Equal((ushort)9,actual.WornSlot);
+        Check.True(LocalSpecialAssetsRules.FitsWornSlot(actual,9));Check.True(LocalSpecialAssetsRules.FitsWornSlot(actual,11));
+        Check.True(!LocalSpecialAssetsRules.FitsWornSlot(actual,10));
         Check.True(templates.Get(401590070) is {Kind:LocalSpecialItemKind.Avatar,WornSlot:9});
         return Task.CompletedTask;
     }
