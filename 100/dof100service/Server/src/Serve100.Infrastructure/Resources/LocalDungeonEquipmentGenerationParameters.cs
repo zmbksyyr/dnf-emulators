@@ -9,7 +9,10 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Frozen PVF ordinary-equipment generation weights, not an independent-drop chance.</summary>
 public sealed class LocalDungeonEquipmentGenerationParameters
 {
-    public const string Policy="PVFOrdinaryEquipmentUpgrade/v1;older-main-monster-caller;first-weight-f32-gap-factor;inclusive-weighted-reference;no-secondary-or-card-upgrade";
+    public const string Policy="PVFOrdinaryEquipmentUpgrade/v2;older-five-quality-seeds-and-main-monster-caller;first-weight-f32-gap-factor;inclusive-weighted-reference;no-secondary-or-card-upgrade";
+    // Older generateEquipGrade returns representative opaque seeds, not
+    // quality percentages or rarity IDs. Their N9 visual bins are unproven.
+    private static readonly ImmutableArray<uint> QualitySeeds=[0x5aa7,0xfa6,0x6a23,0x5df0,0x7270];
     public sealed record UpgradeWeight(byte Level,int Weight);
     public sealed record GapRate(int Gap,float Factor);
     public string Hash {get;}
@@ -65,6 +68,12 @@ public sealed class LocalDungeonEquipmentGenerationParameters
                 ||!float.IsFinite(factor)||factor<0||previous is {} prior&&gap>=prior)throw Invalid("gap rate order or value");
             rates.Add(new(gap,factor));previous=gap;
         }
+        foreach(var rate in rates)
+        {
+            float first=1000f*rate.Factor;
+            if(!float.IsFinite(first)||first>=2147483648f||(long)first+4000>int.MaxValue)
+                throw Invalid("unrepresentable quality pool");
+        }
         foreach(var weights in rarities.Values.Where(row=>!row.IsEmpty))
             foreach(var rate in rates)
             {
@@ -74,7 +83,7 @@ public sealed class LocalDungeonEquipmentGenerationParameters
                     throw Invalid("unrepresentable scaled pool");
             }
         // Missing legacy sections are inactive, not a server-owned replacement pool.
-        string identity=Policy+"\n"+sourceHash.ToUpperInvariant()+"\n"+string.Join("\n",rarities.OrderBy(r=>r.Key)
+        string identity=Policy+"\n"+sourceHash.ToUpperInvariant()+"\n"+string.Join(' ',QualitySeeds)+"\n"+string.Join("\n",rarities.OrderBy(r=>r.Key)
             .Select(r=>r.Key+":"+string.Join(' ',r.Value.Select(w=>w.Level+":"+w.Weight))))
             +"\n"+string.Join(' ',rates.Select(r=>r.Gap+":"+r.Factor.ToString("R",CultureInfo.InvariantCulture)));
         return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))),rarities.ToImmutable(),rates.ToImmutable());
@@ -87,6 +96,24 @@ public sealed class LocalDungeonEquipmentGenerationParameters
         if(gap<Rates[^1].Gap)return Rates[^1].Factor;
         foreach(var row in Rates)if(row.Gap==gap)return row.Factor;
         return 1; // The reconstructed caller does not interpolate missing interior keys.
+    }
+
+    public uint RollQuality(int gap,Func<ulong,ulong> draw)
+    {
+        // The older caller returns the first seed without drawing when the
+        // level-gap vector is absent. Its five base weights are code-level
+        // defaults (1000 each), not a newly invented PVF probability section.
+        if(Rates.IsEmpty)return QualitySeeds[0];
+        int first=(int)(1000f*LookupFactor(gap));
+        ulong bound=checked((ulong)first+4001),roll=draw(bound);
+        if(roll>=bound)throw Invalid("quality draw outside frozen weighted domain");
+        ulong cumulative=checked((ulong)first);
+        for(int at=0;at<QualitySeeds.Length;at++)
+        {
+            if(roll<=cumulative)return QualitySeeds[at];
+            cumulative+=1000;
+        }
+        throw Invalid("quality weighted result missing");
     }
 
     public byte Roll(int rarity,int gap,Func<ulong,ulong> draw)

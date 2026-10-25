@@ -112,6 +112,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Extra selection suppresses ordinary item channels without adding gold or rerolling unsupported items",ExtraSelection);
         yield return ("Ordinary generated upgrade reads PVF rarity weights and first-row gap factor with inclusive boundaries",GeneratedUpgradeParameters);
+        yield return ("Ordinary generated quality preserves five opaque seeds level-gap endpoints and absent-rate fallback",GeneratedQualityParameters);
         yield return ("Generated upgrade qualification preserves forge-only restrictions and legacy zero-field receipts",GeneratedUpgradeEligibility);
         yield return ("Main ordinary equipment freezes PVF upgrade without leaking to extra sources or disabled candidates",GeneratedUpgradeSampling);
         yield return ("Ordinary luck parameters preserve native upper bounds gap pairs and level100 absence without activation",LuckParameters);

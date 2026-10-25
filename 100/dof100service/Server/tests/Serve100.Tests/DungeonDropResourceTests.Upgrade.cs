@@ -53,6 +53,24 @@ internal static partial class DungeonDropResourceTests
         return Task.CompletedTask;
     }
 
+    private static Task GeneratedQualityParameters()
+    {
+        var p=LocalDungeonEquipmentGenerationParameters.Parse(UpgradeSource,DefinitionHash);
+        (ulong Roll,uint Seed)[] normal=[(0,0x5aa7),(1000,0x5aa7),(1001,0xfa6),(2000,0xfa6),
+            (2001,0x6a23),(3000,0x6a23),(3001,0x5df0),(4000,0x5df0),(4001,0x7270),(5000,0x7270)];
+        foreach(var (roll,seed) in normal)
+            Check.Equal(seed,p.RollQuality(0,bound=>{Check.Equal(5001UL,bound);return roll;}));
+        Check.Equal(0x5aa7U,p.RollQuality(8,bound=>{Check.Equal(4401UL,bound);return 400;}));
+        Check.Equal(0xfa6U,p.RollQuality(99,_=>401));
+        Check.Equal(0x5aa7U,p.RollQuality(-99,bound=>{Check.Equal(5226UL,bound);return 1225;}));
+        Check.Equal(0xfa6U,p.RollQuality(-3,_=>1226));
+        var absent=LocalDungeonEquipmentGenerationParameters.Parse("",DefinitionHash);
+        Check.Equal(0x5aa7U,absent.RollQuality(999,_=>throw new Exception("Absent gap rates must not consume quality RNG")));
+        Check.Throws<InvalidDataException>(()=>p.RollQuality(0,bound=>bound));
+        Check.Throws<InvalidDataException>(()=>LocalDungeonEquipmentGenerationParameters.Parse(UpgradeSource.Replace("8 .4","8 3000000"),DefinitionHash));
+        return Task.CompletedTask;
+    }
+
     private static Task GeneratedUpgradeEligibility()
     {
         string source=Equipment.Replace("\r\n","\n").Replace("[rarity]\n0","[rarity]\n2");
@@ -89,12 +107,24 @@ internal static partial class DungeonDropResourceTests
         {
             var run=Run(definition,seed);var monster=definition.Start.Monsters[0];
             var reward=ordinary.Roll(run,402,monster).Single();Check.Equal((byte)7,reward.Reinforcement);
+            Check.Equal(0x5aa7U,reward.QualitySeed); // No gap vector: the old quality fallback does not draw.
             LocalDungeonDropRules.ValidateReward(reward);
             Check.Equal(JsonSerializer.Serialize(reward),JsonSerializer.Serialize(ordinary.Roll(run,402,monster).Single()));
             Check.Equal((byte)0,inactive.Roll(run,402,monster).Single().Reinforcement);
             Check.Equal((byte)0,denied.Roll(run,402,monster).Single().Reinforcement);
             Check.Equal((byte)0,extra.Roll(run,402,monster).Single().Reinforcement);
         }
+        var withRates=LocalDungeonEquipmentGenerationParameters.Parse(
+            "[drop upgrade rarity]\n`[rare]` 7 1 `[/rare]`\n[/drop upgrade rarity]\n[drop bonus of dungeon level increase]\n0 1\n",DefinitionHash);
+        var weighted=LocalDungeonDropCatalog.Parse(Common,ground,[candidate],[definition],equipmentGeneration:withRates);
+        Check.True(weighted.Hash!=ordinary.Hash);var observed=new HashSet<uint>();
+        for(uint seed=0;seed<64;seed++)
+        {
+            var reward=weighted.Roll(Run(definition,seed),402,definition.Start.Monsters[0]).Single();
+            Check.True(new uint[]{0x5aa7,0xfa6,0x6a23,0x5df0,0x7270}.Contains(reward.QualitySeed));
+            Check.Equal((byte)7,reward.Reinforcement);observed.Add(reward.QualitySeed);
+        }
+        Check.Equal(5,observed.Count);
         return Task.CompletedTask;
     }
 }

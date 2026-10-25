@@ -1094,10 +1094,15 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                     // Only the main ordinary channel has a matching older
                     // generated-upgrade caller. Independent/extra/object/card
                     // equipment retain their own acquisition policy.
-                    uint quality=checked((uint)random.Next(999999998)+1);
-                    byte upgrade=selected.CanRandomUpgrade&&snapshot.EquipmentGeneration is {} generation
-                        ?generation.Roll(selected.Rarity,monster.Level-selected.Grade,
-                            new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash).Next):(byte)0;
+                    var generation=snapshot.EquipmentGeneration;
+                    var generatedRandom=generation is null?null:new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash);
+                    int gap=monster.Level-selected.Grade;
+                    // The old generated-equipment owner draws quality first,
+                    // then eligible reinforcement from its same random stream.
+                    uint quality=generation is not null?generation.RollQuality(gap,generatedRandom!.Next)
+                        :checked((uint)random.Next(999999998)+1);
+                    byte upgrade=selected.CanRandomUpgrade&&generation is not null
+                        ?generation.Roll(selected.Rarity,gap,generatedRandom!.Next):(byte)0;
                     rewards.Add(new(0,template,quality,template.MaximumDurability){Reinforcement=upgrade});
                 }
             }
