@@ -17,11 +17,12 @@ internal static class DungeonAdvancementTests
     {
         const string trigger="[ON START MAP]\n[LIMIT]\n1\n[WHICH]\n[CHARACTER]\n[DO BEHAVIOR]\n[CHECKUP OBJECT]\n0\n";
         Check.Equal((int?)0,LocalDungeonCinematicBindings.FirstAwakeningEntryBehavior(57791,trigger));
+        Check.Equal((int?)0,LocalDungeonCinematicBindings.FirstAwakeningEntryBehavior(57792,trigger));
         foreach(string invalid in new[]{trigger.Replace("[CHARACTER]","[MONSTER]",StringComparison.Ordinal),
             trigger.Replace("[CHECKUP OBJECT]","[ME]",StringComparison.Ordinal),trigger.Replace("\n1\n","\n2\n",StringComparison.Ordinal),
             trigger+"[DO BEHAVIOR]\n[ME]\n1",trigger.Replace("\n0\n","\n2147483648\n",StringComparison.Ordinal)})
             Check.True(LocalDungeonCinematicBindings.FirstAwakeningEntryBehavior(57791,invalid) is null);
-        Check.True(LocalDungeonCinematicBindings.FirstAwakeningEntryBehavior(57792,trigger) is null);
+        Check.True(LocalDungeonCinematicBindings.FirstAwakeningEntryBehavior(57793,trigger) is null);
         return Task.CompletedTask;
     }
     private static Task ApcProjection()

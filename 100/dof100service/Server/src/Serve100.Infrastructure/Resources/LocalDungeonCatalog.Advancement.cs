@@ -51,6 +51,7 @@ public sealed partial class LocalDungeonCatalog
                     throw new InvalidDataException("Advancement maze no longer matches its target or reward restrictions");
                 definition=definition with {UsesOrdinaryRewards=false};
                 if(id is 7123 or 100000194 or 100000325)definition=AwakeningActors(definition,maps);
+                if(id==7123)definition=FirstAwakeningTransfer(definition,maps);
                 foreach(var quest in candidates)
                 {
                     // The second-awakening maze has no local [quest connection].

@@ -17,7 +17,7 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
     private static string Hash(string text)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     internal static int? FirstAwakeningEntryBehavior(uint map,string text)
     {
-        if(map!=57791)return null;
+        if(map is not (57791 or 57792))return null;
         var match=All(text,@"\A\s*\[ON START MAP\]\s*\[LIMIT\]\s*1\s*\[WHICH\]\s*\[CHARACTER\]\s*\[DO BEHAVIOR\]\s*\[CHECKUP OBJECT\]\s*(\d+)\s*\z");
         return match.Count==1&&int.TryParse(match[0].Groups[1].Value,out int behavior)?behavior:null;
     }
@@ -33,7 +33,7 @@ internal sealed class LocalDungeonCinematicBindings(PvfResourceProvider resource
                     throw new InvalidDataException("Noire layer lacks its final movie426 destruction");
                 return room with {CinematicDestroys=noireBindings};
             }
-            if(room.Monsters.IsEmpty||!room.MapAliases.IsEmpty||room.CinematicLayer is not null
+            if(room.Monsters.IsEmpty||!room.MapAliases.IsEmpty||room.CinematicLayer is not null&&room.ScriptTransfer is null
                 ||room.Monsters.Any(m=>m.Code==107000909))return room;
             bool upperTerminal=definition.Id==100000175&&definition.MazeIndex==1
                 &&definition.QuestConnections.SetEquals([6413])&&room.MapId==100000443&&room.X==0&&room.Y==0;
