@@ -102,7 +102,7 @@ internal static partial class TownTransitionTests
             }
             await Check.Eventually(() => f.Server.ActiveConnections == 0);
             using var reconnected = await OpenRange(f); await EnterRange(reconnected, id, 1200);
-            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision, f.State.Selected!.Revision); Check.True(Arrival(f.State.Selected));
+            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+2, f.State.Selected!.Revision); Check.True(Arrival(f.State.Selected));
             await LocalEntryTests.Send(reconnected, 35, LocalEntryTests.Position(1200, 219, 8, 100), 403); await Heartbeat(reconnected, 404);
             Check.Equal(0, f.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Opcode == 33 && Sequence(t.Raw) == 403));
             gameplay = RangeGameplay(file); revision = f.State.Selected!.Revision;
@@ -110,7 +110,7 @@ internal static partial class TownTransitionTests
         await using (var restarted = await RangeFixture.Create(file))
         {
             using var client = await OpenRange(restarted); await EnterRange(client, id, 1200);
-            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision, restarted.State.Selected!.Revision); Check.True(Arrival(restarted.State.Selected));
+            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+2, restarted.State.Selected!.Revision); Check.True(Arrival(restarted.State.Selected));
             await LocalEntryTests.Send(client, 623, MotionBody(1200, 219, 8, 100), 405); await Heartbeat(client, 406);
             Check.Equal(0, restarted.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Opcode == 33 && Sequence(t.Raw) == 405));
             await ClaimRange(client, 407); await Heartbeat(client, 408);
@@ -192,7 +192,10 @@ internal static partial class TownTransitionTests
         }
         finally { f.Boundary.Release.TrySetResult(); }
         await LocalEntryTests.ReadLogin(replacement, f.Server.GamePort); await EnterRange(replacement, id, 859);
-        Check.True(f.State.Epoch > previous.Epoch); Check.Equal(before, RangeFacts(f.File)); Check.True(!Arrival(f.State.Selected!));
+        var loginFacts=JsonSerializer.Deserialize<JsonElement[][]>(before)!;
+        loginFacts[0][7]=JsonSerializer.SerializeToElement(previous.Selected!.Revision+2);
+        Check.True(f.State.Epoch > previous.Epoch);Check.Equal(JsonSerializer.Serialize(loginFacts),RangeFacts(f.File));Check.True(!Arrival(f.State.Selected!));
+        Check.Equal(previous.Selected.RoomReturnPoint,f.State.Selected!.RoomReturnPoint);
         Check.Equal(0, f.Boundary.ArrivalCommits); Check.Equal(1, f.Boundary.DisposedArrivals);
         Check.Equal(0, f.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Opcode == 33 && Sequence(t.Raw) == 430));
         await LocalEntryTests.Send(replacement, 35, LocalEntryTests.Position(1101, 219, 8, 100), 431); await ReadRangeArrival(replacement, 431); await Heartbeat(replacement, 432);
@@ -210,7 +213,10 @@ internal static partial class TownTransitionTests
     private static async Task<System.Net.Sockets.Socket> OpenRange(RangeFixture f)
     { var client = await Client(f.Server.GamePort); await LocalEntryTests.ReadLogin(client, f.Server.GamePort); return client; }
     private static async Task EnterRange(System.Net.Sockets.Socket client, ushort id, ushort x)
-    { await LocalEntryTests.List(client); await EnterTown(client, 2, id, 40, 3, x, 219, state: 0); }
+    {
+        await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+        await LocalEntryTests.Send(client,1418,[],378);await ReadRoomReturn(client,378,id,x,219,town:40,area:3);
+    }
     private static async Task ClaimRange(System.Net.Sockets.Socket client, ushort sequence)
     {
         await LocalEntryTests.Send(client, 34, RangeClaim(), sequence);

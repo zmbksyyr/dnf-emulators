@@ -563,11 +563,14 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
     public LocalTownPoint? RoomEntry(LocalCharacter character)
     {
         var snapshot = Current(); var source = new AreaKey(character.Town, character.Area);
-        if (!snapshot.Areas.TryGetValue(source, out var outdoor) || character.Level < outdoor.Permission.Level
-            || !Position(snapshot, Home, character.Level, snapshot.RoomPoint.X, snapshot.RoomPoint.Y, character)) return null;
-        if (source.Town == 38 && source.Area is 0 or 2 or 3) return snapshot.RoomPoint;
-        return Position(snapshot, source, character.Level, character.X, character.Y, character)
-            && RoomReturnSource(snapshot, source) && Road(snapshot, source, Home, character.Level, character) ? snapshot.RoomPoint : null;
+        // Selection is a login placement policy, not a town36 road traversal.
+        // The saved outdoor point supplies the regional context for the shared
+        // Seria room and is committed with the room position by LocalEntry.
+        // Keep road/menu and level-only resource queries independent of it.
+        return character.Direction<=7
+            && Position(snapshot, source, character.Level, character.X, character.Y, character)
+            && Position(snapshot, Home, character.Level, snapshot.RoomPoint.X, snapshot.RoomPoint.Y, character)
+                ? snapshot.RoomPoint : null;
     }
     public LocalTownPoint? RoomExit(ushort town, ushort area, byte level)
     {
