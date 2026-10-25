@@ -169,7 +169,7 @@ internal static partial class DungeonDropIntegrationTests
         foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
             (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
             (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),
-            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8)})
+            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9)})
         {
             int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
             string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
@@ -181,8 +181,12 @@ internal static partial class DungeonDropIntegrationTests
             var definition=new DungeonCatalog().Get(2,3,1)!;
             var local=sourceKind==1?LocalMonsterTemplateDropCatalog.Parse(
                 definition.Start.Monsters.Select(m=>(m.Code,$"[item]\n{templateId} 10000\n[/item]\n")),[row.Template!]):null;
+            int independentFlag=sourceKind==8?0:sourceKind==9?1:2;
+            uint threshold=sourceKind>=8?1_000_000U:100_000_000U,quantity=sourceKind==9?3U:1U;
+            string counts=sourceKind==9?"7 14 21 28 3":"1 1 1 1 1";
             var independent=sourceKind>=2?LocalIndependentDropCatalog.Parse("[independent drop]\n"
-                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {templateId} {(sourceKind==8?"1000000 1000000 1000000 1000000 1000000":"100000000 100000000 100000000 100000000 100000000")} 1 1 1 1 1 0 0 -1 {(sourceKind==8?0:2)}\n"))
+                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {(independentFlag==1?0:templateId)} {string.Join(' ',Enumerable.Repeat(threshold,5))} {counts} 0 0 -1 {independentFlag}\n"
+                    +(independentFlag==1?$"[list]\n{templateId} 1\n[/list]\n":"")))
                 +"[/independent drop]",[row.Template!]):null;
             var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",
                 sourceKind!=0?ground.Replace("1 5 0 10000 0 0 0","1 5 0 0 0 0 0",StringComparison.Ordinal):ground,
@@ -190,7 +194,7 @@ internal static partial class DungeonDropIntegrationTests
             await using var f=await Fixture.Create(definition:definition,dropCatalog:drops);using var socket=await f.Open();
             await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CONSUME",2);
             await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
-            AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,templateId,expiry);
+            AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,templateId,expiry,quantity);
             var drop=f.Run.GroundDrops[0x01920001];Check.True(drop.Reward.PvfDungeonReward);
             var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[drop.DeathKey].Result)!;
             Check.Equal(drops.Hash,frozen.DropRuleHash);Check.Equal(row.Template,frozen.Drops.Single().Reward.Template);
@@ -201,22 +205,22 @@ internal static partial class DungeonDropIntegrationTests
             await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
             Check.True((await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.IsEmpty);SealFailure(f,false);
             ushort firstSlot=row.Template!.FirstBagSlot;
-            var picked=await PickupSeal(socket,ItemPickup,24,id,firstSlot,templateId,1,expiry:expiry);var item=f.Assets.Items.Single();
+            var picked=await PickupSeal(socket,ItemPickup,24,id,firstSlot,templateId,quantity,expiry:expiry);var item=f.Assets.Items.Single();
             Guid uid=item.InstanceId;Check.True(uid!=Guid.Empty);Check.Equal(row.Template,item.Template);Check.Equal(119,item.Raw119.Length);
             Check.Equal((byte)0,item.Attributes.Reinforcement);Check.Equal(0U,item.Attributes.Enchantment);Check.True(item.Detail.IsDefaultOrEmpty);
             revision=f.Character.Revision;
-            var replay=await PickupSeal(socket,ItemPickup,26,id,firstSlot,templateId,1,replay:true,expiry:expiry);
+            var replay=await PickupSeal(socket,ItemPickup,26,id,firstSlot,templateId,quantity,replay:true,expiry:expiry);
             Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);
             Check.Equal(uid,f.Assets.Items.Single().InstanceId);
-            AssertSealGround(await Kill(socket,Death(403,id),28,20),403,id,0x01930001,2,templateId,expiry);
-            await PickupSeal(socket,GoldPickup,30,id,firstSlot,templateId,2,expiry:expiry);
+            AssertSealGround(await Kill(socket,Death(403,id),28,20),403,id,0x01930001,2,templateId,expiry,quantity);
+            await PickupSeal(socket,GoldPickup,30,id,firstSlot,templateId,quantity*2,expiry:expiry);
             var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
-            Check.Equal(2U,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);Check.Equal(4,durable.Receipts.Count);
+            Check.Equal(quantity*2,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);Check.Equal(4,durable.Receipts.Count);
             Check.Equal(row.Template,durable.Items.Single().Template);
             Check.Equal((long)expiry,durable.Items.Single().Attributes.ExpiresAt??0);
             socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
             using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,40);
-            Check.Equal(2U,f.Assets.Items.Single().Count);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+            Check.Equal(quantity*2,f.Assets.Items.Single().Count);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
             Check.Equal(row.Template,f.Assets.Items.Single().Template);Check.Equal(4,f.Assets.Receipts.Count);
             Check.Equal((long)expiry,f.Assets.Items.Single().Attributes.ExpiresAt??0);
             Check.Bytes(durable.Items.Single().Raw119.ToArray(),f.Assets.Items.Single().Raw119.ToArray());

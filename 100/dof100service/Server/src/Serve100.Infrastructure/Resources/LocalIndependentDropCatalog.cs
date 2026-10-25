@@ -23,11 +23,11 @@ public sealed class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/flag0-solo-direct-attempts-and-cap;monster-owner-only;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;legacy-list-quantity-per-difficulty/v8";
+    public const string Policy="PVFIndependentDrops/solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;monster-owner-only;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement/v9";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(byte OwnerKind,uint Monster,uint DirectItem,
-        ImmutableArray<uint> Probabilities,ImmutableArray<uint> Quantities,
+        ImmutableArray<uint> Probabilities,ImmutableArray<uint> AttemptsByPartySize,uint ResultLimit,
         byte LevelMin,byte LevelMax,sbyte Difficulty,byte Flag,
         ImmutableArray<Candidate> Main,ImmutableHashSet<uint> DungeonConditions,
         ImmutableArray<Candidate> Replacement);
@@ -186,7 +186,7 @@ public sealed class LocalIndependentDropCatalog
             {
                 if(header[16]==2&&main.IsEmpty&&header[2]==0)throw new InvalidDataException("Independent-drop external entry has no item or list");
                 rows.Add(new((byte)header[0],(uint)header[1],(uint)header[2],header.Skip(3).Take(5).Select(value=>(uint)value).ToImmutableArray(),
-                    header.Skip(8).Take(5).Select(value=>(uint)value).ToImmutableArray(),(byte)header[13],(byte)header[14],(sbyte)header[15],flag,
+                    header.Skip(8).Take(4).Select(value=>(uint)value).ToImmutableArray(),(uint)header[12],(byte)header[13],(byte)header[14],(sbyte)header[15],flag,
                     main,conditions,replacement));
             }
         }
@@ -198,7 +198,7 @@ public sealed class LocalIndependentDropCatalog
     {
         if(!_entries.TryGetValue(monster.Code,out var entries))return [];
         var definition=run.Definition??throw new InvalidDataException("Independent-drop roll requires a dungeon definition");
-        if(monster.AiScriptIndex is not null)return [];
+        if(monster.AiScriptIndex is not null||run.PartyMemberCount!=1)return [];
         var room=run.Room??definition.Start;int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(run.RunId==Guid.Empty||offset<0||offset>=room.Monsters.Length||room.Monsters[offset]!=monster)
             throw new InvalidDataException("Independent-drop actor does not match the current generated room");
@@ -215,48 +215,54 @@ public sealed class LocalIndependentDropCatalog
             if(entry.Flag==1&&replacement)continue;
             if(entry.Flag==5&&(!replacement||!entry.DungeonConditions.Contains(definition.Id)))continue;
             if(!Eligible(entry))continue;
+            if(entry.Flag==0&&(!definition.AllowsOrdinaryMonsterDrops||definition.TowerOfGrief
+                ||!monster.BlocksRoom||monster.Dummy||monster.HellPhase!=0
+                ||!_allowedDirectItems.Contains(entry.DirectItem)))continue;
+            // The older-server caller passes party size separately from the
+            // probability difficulty. Roll all solo attempts before capping
+            // successes and selecting one weighted outcome for each success.
+            // An eligible zero-result replacement still suppresses flag1.
+            uint attempts=entry.AttemptsByPartySize[0],cap=entry.ResultLimit,probability=entry.Probabilities[difficulty];
+            if(attempts==0||cap==0||attempts>ushort.MaxValue||cap>ushort.MaxValue||probability==0)continue;
+            uint denominator=entry.Flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator;
+            uint hits=0;
+            for(uint attempt=0;attempt<attempts;attempt++)
+                if(random.Next(denominator)<probability)hits++;
+            uint count=Math.Min(hits,cap);
+            if(count==0)continue;
             if(entry.Flag==0)
             {
-                // Older-server caller/sampler evidence: the first count is
-                // the solo attempt count, the fifth is a successful-item cap.
-                // Each attempt rolls the current difficulty's probability.
-                // Do not activate events, APCs, multiplayer or special phases.
-                if(run.PartyMemberCount!=1||!definition.AllowsOrdinaryMonsterDrops||definition.TowerOfGrief
-                    ||!monster.BlocksRoom||monster.Dummy||monster.HellPhase!=0
-                    ||!_allowedDirectItems.Contains(entry.DirectItem))continue;
-                uint attempts=entry.Quantities[0],cap=entry.Quantities[4],chance=entry.Probabilities[difficulty];
-                if(attempts==0||cap==0||attempts>ushort.MaxValue||cap>ushort.MaxValue||chance==0)continue;
-                uint hits=0;
-                for(uint attempt=0;attempt<attempts;attempt++)
-                    if(random.Next(InlineProbabilityDenominator)<chance)hits++;
-                uint count=Math.Min(hits,cap);
-                if(count==0||!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
+                if(!_templates.TryGetValue(entry.DirectItem,out var direct))continue;
                 if(direct.Kind==LocalItemKind.Stackable)
                     result.Add(new(0,direct){StackCount=count,PvfDungeonReward=direct.PvfGiftItem});
                 else for(uint item=0;item<count;item++)
                     result.Add(new(0,direct,checked((uint)random.Next(999999998)+1),direct.MaximumDurability));
                 continue;
             }
-            uint probability=entry.Probabilities[difficulty],quantity=entry.Quantities[difficulty];
-            // An inactive or unsupported quantity in another difficulty must
-            // not discard this row or re-enable a second compatibility pool.
-            // An eligible replacement with zero chance/quantity still replaces
-            // flag1: eligibility is distinct from whether its draw produces an item.
-            if(probability==0||quantity==0||quantity>ushort.MaxValue)continue;
-            uint denominator=entry.Flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator;
-            if(random.Next(denominator)>=probability)continue;
             var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;
             if(pool.IsEmpty&&entry.DirectItem!=0)pool=[new(entry.DirectItem,1)];
             if(pool.IsEmpty)continue;
             ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.Weight);
-            ulong draw=random.Next(total);uint selected=0;
-            foreach(var candidate in pool)
-            {if(draw<candidate.Weight){selected=candidate.Item;break;}draw-=candidate.Weight;}
-            if(selected==0||!_templates.TryGetValue(selected,out var template))continue;
-            if(template.Kind==LocalItemKind.Stackable)
-            {result.Add(new(0,template){StackCount=quantity,PvfDungeonReward=template.PvfGiftItem});continue;}
-            for(uint count=0;count<quantity;count++)
-                result.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
+            var stackIndices=new Dictionary<uint,int>();
+            for(uint item=0;item<count;item++)
+            {
+                ulong draw=random.Next(total);uint selected=0;
+                foreach(var candidate in pool)
+                {if(draw<candidate.Weight){selected=candidate.Item;break;}draw-=candidate.Weight;}
+                // Missing templates consume their selected outcome. Never
+                // reroll or remove their weight from subsequent selections.
+                if(selected==0||!_templates.TryGetValue(selected,out var template))continue;
+                if(template.Kind==LocalItemKind.Stackable)
+                {
+                    // Preserve individual draws, then coalesce identical
+                    // stacks within this record only for the ground transport.
+                    if(stackIndices.TryGetValue(selected,out int index))
+                        result[index]=result[index] with {StackCount=result[index].StackCount+1};
+                    else
+                    {stackIndices.Add(selected,result.Count);result.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});}
+                }
+                else result.Add(new(0,template,checked((uint)random.Next(999999998)+1),template.MaximumDurability));
+            }
         }
         return result.ToImmutable();
     }

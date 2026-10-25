@@ -205,10 +205,10 @@ internal static partial class DungeonDropIntegrationTests
     private static void SealFailure(Fixture f,bool enabled)=>Sql(f.Database,enabled?
         "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
         "DROP TRIGGER seal_transaction_failure");
-    private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template,int expiry=0)
+    private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template,int expiry=0,uint quantity=1)
     {
         var expected=new byte[135];BinaryPrimitives.WriteUInt16LittleEndian(expected,actor);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(2),1);
-        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);Core(slot,template,1,0).CopyTo(expected,8);
+        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),key);Core(slot,template,quantity,0).CopyTo(expected,8);
         BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(64),expiry);
         BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
         Check.Bytes(expected,body);

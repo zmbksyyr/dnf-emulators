@@ -42,7 +42,8 @@ internal static class IndependentDropTests
         yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
         yield return("Independent drops enforce separate lower upper and difficulty eligibility",IndependentBounds);
         yield return("Independent drops replace ordinary rows only with an eligible challenge record",ReplacementEligibility);
-        yield return("Independent drops retain other difficulty columns when one quantity is zero or unsupported",DifficultyQuantities);
+        yield return("Independent lists use solo attempts and result cap with difficulty-specific thresholds",SoloListCounts);
+        yield return("Independent lists draw each capped success after all trials without rerolling unavailable outcomes",RepeatedListSampling);
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
         yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
@@ -234,22 +235,67 @@ internal static class IndependentDropTests
         }
         return Task.CompletedTask;
     }
-    private static Task DifficultyQuantities()
+    private static Task SoloListCounts()
     {
-        foreach(int flag in new[]{1,2})
+        foreach(int flag in new[]{1,2,5})
         {
-            uint denominator=flag==1?1_000_000U:100_000_000U;
-            string row=$"0 700 {(flag==1?0:External.TemplateId)} {string.Join(' ',Enumerable.Repeat(denominator,5))} 0 1 2 65536 3 0 0 -1 {flag}\n"
-                +(flag==1?"[list]\n100140512 1\n[/list]\n":"");
-            var catalog=LocalIndependentDropCatalog.Parse(Wrap(row),[flag==1?Inline:External]);
+            uint denominator=flag==2?100_000_000U:1_000_000U;
+            string row=$"0 700 {(flag==2?External.TemplateId:0)} 0 {denominator/4} {denominator/2} {denominator} {denominator} 7 0 99 65536 3 0 0 -1 {flag}\n"
+                +(flag!=2?"[list]\n100140512 1\n[/list]\n":"");
+            if(flag==5)row+="[replace list]\n[dungeon condition]\n1 901 1 2\n100140512 1\n[/replace list]\n";
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(row),[flag==2?External:Inline]);
             Check.Equal(1,catalog.SupportedRecordCount);Check.True(catalog.HasSupportedEntries(700));
+            for(uint seed=0;seed<32;seed++)
             foreach(byte difficulty in new byte[]{0,1,2,3,4})
             {
-                var run=RunAt(100,difficulty);var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
-                Check.Equal(new[]{0,1,2,0,3}[difficulty],result.Length);
-                Check.True(result.All(r=>r.Template!.TemplateId==(flag==1?Inline.TemplateId:External.TemplateId)));
+                var run=RunAt(100,difficulty) with {Seed=seed};var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
+                uint chance=new[]{0U,denominator/4,denominator/2,denominator,denominator}[difficulty];
+                int expected=flag==5&&difficulty!=4?0:Math.Min(3,Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,denominator)<chance));
+                Check.Equal(expected,result.Length);
+                Check.True(result.All(r=>r.Template!.TemplateId==(flag==2?External.TemplateId:Inline.TemplateId)));
+                Check.Equal(result.Length,result.Select(r=>r.QualitySeed).Distinct().Count());
+                Check.True(result.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
+            }
+            foreach(string counts in new[]{"0 1 1 1 3","7 1 1 1 0","65536 1 1 1 3","7 1 1 1 65536"})
+            {
+                var inactive=LocalIndependentDropCatalog.Parse(Wrap(row.Replace("7 0 99 65536 3",counts,StringComparison.Ordinal)),[flag==2?External:Inline]);
+                var run=RunAt(100,4);Check.True(inactive.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
             }
         }
+        return Task.CompletedTask;
+    }
+    private static Task RepeatedListSampling()
+    {
+        var first=Material(6001);var second=Material(6002);bool mixed=false,missing=false;
+        foreach(int flag in new[]{1,5})
+        {
+            string row=$"0 700 0 500000 500000 500000 500000 500000 7 0 99 65536 3 0 0 -1 {flag}\n[list]\n6001 1 999 2 6002 1\n[/list]\n";
+            if(flag==5)row+="[replace list]\n[dungeon condition]\n1 901 1 2\n6001 1 999 2 6002 1\n[/replace list]\n";
+            var catalog=LocalIndependentDropCatalog.Parse(Wrap(row),[first,second]);
+            for(uint seed=0;seed<128;seed++)
+            {
+                var run=RunAt(100,flag==5?(byte)4:(byte)0) with {Seed=seed};
+                int hits=Math.Min(3,Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,1_000_000)<500000));
+                var expected=new Dictionary<uint,uint>();
+                for(uint hit=0;hit<hits;hit++)
+                {
+                    ulong draw=Choice(run,catalog.Hash,7+hit,4);uint selected=draw==0?6001U:draw==3?6002U:0;
+                    if(selected==0){missing=true;continue;}
+                    expected[selected]=expected.GetValueOrDefault(selected)+1;
+                }
+                var actual=catalog.Roll(run,402,run.Room!.Monsters[0]);mixed|=expected.Count==2;
+                Check.Equal(expected.Count,actual.Length);
+                Check.True(actual.Select(r=>r.Template!.TemplateId).SequenceEqual(expected.Keys));
+                foreach(var reward in actual)
+                {Check.Equal(expected[reward.Template!.TemplateId],reward.StackCount);LocalDungeonDropRules.ValidateReward(reward);}
+                Check.True(actual.SequenceEqual(catalog.Roll(run,402,run.Room.Monsters[0])));
+            }
+        }
+        Check.True(mixed&&missing);
+        string duplicate="0 700 0 1000000 1000000 1000000 1000000 1000000 2 2 2 2 2 0 0 -1 1\n[list]\n6001 1\n[/list]\n";
+        var repeated=LocalIndependentDropCatalog.Parse(Wrap(duplicate+duplicate),[first]);var current=RunAt(100);
+        var separate=repeated.Roll(current,402,current.Room!.Monsters[0]);
+        Check.Equal(2,separate.Length);Check.True(separate.All(r=>r.StackCount==2));
         return Task.CompletedTask;
     }
     private static Task UnavailableWeights()
