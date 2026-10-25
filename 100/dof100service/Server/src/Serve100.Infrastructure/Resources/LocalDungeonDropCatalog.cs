@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v23;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v24;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -897,7 +897,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
             // be skipped merely because the source came from the Hell table.
-            return ApplyControls(PickSecondaryItem(snapshot,source,run,draw,monster,0,channel:2,out itemSelected),monster.Level);
+            return ApplyControls(PickSecondaryItem(snapshot,source,run,actor,draw,monster,0,channel:2,out itemSelected),monster.Level);
         }
         // The older special-monster sampler starts at channel1; its copied
         // gold column is not a second gold roll. Objects have their own gold
@@ -921,14 +921,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
-            var reward=PickSecondaryItem(snapshot,source,run,draw,monster,profile,channel,out bool selected,luck);
+            var reward=PickSecondaryItem(snapshot,source,run,actor,draw,monster,profile,channel,out bool selected,luck);
             itemSelected|=selected;
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
         return ApplyControls(rewards.ToImmutable(),monster.Level);
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
-        LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,StableDraw draw,
+        LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,ushort actor,StableDraw draw,
         LocalDungeonMonster monster,int profile,int channel,out bool itemSelected,LuckDraw? luck=null)
     {
         itemSelected=false;
@@ -953,6 +953,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             return [new(0,null,checked((uint)draw.Next(999_999_998)+1),artifact.MaximumDurability){Artifact=artifact}];
         if(selected?.Template is not {} template)return [];
         luck?.Deduct(selected);
+        // The older CObjectDrop wrapper inherits the main generated-equipment
+        // caller. Extra/hell sources retain their own acquisition policy.
+        if(channel==2&&source.Kind==LocalDungeonSecondaryDropSource.SourceKind.Object)
+            return [GeneratedEquipment(snapshot,selected,run,actor,monster,draw)];
         return channel==2
             ?[new(0,template,checked((uint)draw.Next(999_999_998)+1),template.MaximumDurability)]
             :[new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem}];
@@ -960,6 +964,22 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     private static ImmutableArray<LocalDungeonDropCandidate> SecondaryPool(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,byte level,int rarity,int channel)
         =>snapshot.SecondaryPools.GetValueOrDefault((source.Kind,level,rarity,channel),[]);
+    private static LocalDungeonDropReward GeneratedEquipment(Snapshot snapshot,LocalDungeonDropCandidate selected,
+        LocalDungeonState run,ushort actor,LocalDungeonMonster monster,StableDraw fallbackDraw)
+    {
+        var template=selected.Template??throw new InvalidDataException("Generated equipment requires a supported complete template");
+        var generation=snapshot.EquipmentGeneration;
+        var generatedRandom=generation is null?null:new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash);
+        int gap=monster.Level-selected.Grade;
+        // Matching older main/object callers draw quality first, then eligible
+        // reinforcement from the same frozen generation stream. This is an
+        // authorized reference reconstruction, not a recovered N9 random stream.
+        uint quality=generation is not null?generation.RollQuality(gap,generatedRandom!.Next)
+            :checked((uint)fallbackDraw.Next(999999998)+1);
+        byte upgrade=selected.CanRandomUpgrade&&generation is not null
+            ?generation.Roll(selected.Rarity,gap,generatedRandom!.Next):(byte)0;
+        return new(0,template,quality,template.MaximumDurability){Reinforcement=upgrade};
+    }
     private static uint RollGoldAmount(GoldRow gold,decimal multiplier,StableDraw random)
     {
         if(multiplier<=0)return 0;
@@ -1090,21 +1110,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
                 if(!equipment)
                     rewards.Add(new(0,template){StackCount=1,PvfDungeonReward=template.PvfGiftItem});
                 else
-                {
-                    // Only the main ordinary channel has a matching older
-                    // generated-upgrade caller. Independent/extra/object/card
-                    // equipment retain their own acquisition policy.
-                    var generation=snapshot.EquipmentGeneration;
-                    var generatedRandom=generation is null?null:new StableDraw(run.Seed,run.RunId,actor,monster,generation.Hash);
-                    int gap=monster.Level-selected.Grade;
-                    // The old generated-equipment owner draws quality first,
-                    // then eligible reinforcement from its same random stream.
-                    uint quality=generation is not null?generation.RollQuality(gap,generatedRandom!.Next)
-                        :checked((uint)random.Next(999999998)+1);
-                    byte upgrade=selected.CanRandomUpgrade&&generation is not null
-                        ?generation.Roll(selected.Rarity,gap,generatedRandom!.Next):(byte)0;
-                    rewards.Add(new(0,template,quality,template.MaximumDurability){Reinforcement=upgrade});
-                }
+                    rewards.Add(GeneratedEquipment(snapshot,selected,run,actor,monster,random));
             }
             return ApplyControls(rewards.ToImmutable(),monster.Level);
         }

@@ -29,6 +29,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
         yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
         yield return("Native scalar skill weapon TCP pickup preserves full permission through rollback replay and reconnect",QualifiedWeaponDrops);
+        yield return("Object equipment generation resource-to-passive TCP preserves core pickup and reconnect",GeneratedObjectEquipmentTcp);
         yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
         yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
         yield return("Artifact TCP ground and pickup use native item fields and replace pet bag without replaying increments",ArtifactDrops);

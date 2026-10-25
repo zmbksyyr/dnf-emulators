@@ -9,7 +9,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>Frozen PVF ordinary-equipment generation weights, not an independent-drop chance.</summary>
 public sealed class LocalDungeonEquipmentGenerationParameters
 {
-    public const string Policy="PVFOrdinaryEquipmentUpgrade/v2;older-five-quality-seeds-and-main-monster-caller;first-weight-f32-gap-factor;inclusive-weighted-reference;no-secondary-or-card-upgrade";
+    public const string Policy="PVFOrdinaryEquipmentUpgrade/v3;older-five-quality-seeds-and-main-monster-object-callers;first-weight-f32-gap-factor;inclusive-weighted-reference;no-extra-hell-or-card-upgrade";
     // Older generateEquipGrade returns representative opaque seeds, not
     // quality percentages or rarity IDs. Their N9 visual bins are unproven.
     private static readonly ImmutableArray<uint> QualitySeeds=[0x5aa7,0xfa6,0x6a23,0x5df0,0x7270];
