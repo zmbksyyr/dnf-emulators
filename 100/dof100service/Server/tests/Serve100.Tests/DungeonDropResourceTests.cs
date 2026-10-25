@@ -7,7 +7,7 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static class DungeonDropResourceTests
+internal static partial class DungeonDropResourceTests
 {
     private const string Common="""
         [gold drop ref table]
@@ -108,6 +108,7 @@ internal static class DungeonDropResourceTests
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
+        yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
         yield return ("PVF control composes equipment multipliers before capping and zero gold removes only gold",NativeControlBoundaries);
         yield return ("Native monster auxiliary vectors are frozen without becoming an unproven extra roll",NativeAuxiliaryVectors);
         yield return ("Native monster drops reject disabled friendly dummy and scripted actors",NativeEligibility);
@@ -314,7 +315,7 @@ internal static class DungeonDropResourceTests
         Check.Equal(100U,Gold(Definition(),1));
         Check.Equal(300U,Gold(Definition() with {Difficulty=2},1));
         Check.Equal(400U,Gold(Definition(),4));
-        Check.Equal(400U,Gold(Definition(type:3),1));
+        Check.Equal(100U,Gold(Definition(type:3),1));
         // Native bonus tables may contain a zero slot.  It disables that
         // multiplier without making the complete itemdropinfo snapshot invalid.
         var zeroParty=NativeGround.Replace(
@@ -702,11 +703,11 @@ internal static class DungeonDropResourceTests
     // Independent BinaryWriter encoding of the documented 60-byte SHA input.
     // This checks the stable algorithm and trigger boundaries, not a statistical
     // guarantee from a small sample or a production-created expected reward.
-    private static ulong ReferenceDraw(LocalDungeonState run,string ruleHash,uint counter,ulong maximum)
+    private static ulong ReferenceDraw(LocalDungeonState run,string ruleHash,uint counter,ulong maximum,ushort actor=402)
     {
         using var stream=new MemoryStream();using(var writer=new BinaryWriter(stream,Encoding.UTF8,true))
         {
-            writer.Write(run.Seed);writer.Write(run.RunId.ToByteArray());writer.Write((ushort)402);
+            writer.Write(run.Seed);writer.Write(run.RunId.ToByteArray());writer.Write(actor);
             var monster=run.Definition!.Start.Monsters[0];writer.Write(monster.Code);writer.Write(monster.Level);writer.Write(monster.Type);
             writer.Write(Convert.FromHexString(ruleHash));
         }
