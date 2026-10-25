@@ -108,6 +108,7 @@ internal static partial class DungeonDropResourceTests
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
         yield return ("Recipe channels exclude materials and throws while generic channels retain recipes without rerolls",RecipeChannels);
+        yield return ("Ordinary and extra probability rows use dungeon basis while gold amounts and pools retain monster level",DungeonBasisProbability);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
         yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
         yield return ("Solo Boss gold uses PVF condition tiers inclusive pile ranges and per-pile volume after a gold hit",BossGoldReference);

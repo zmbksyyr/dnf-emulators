@@ -65,6 +65,7 @@ internal static partial class DungeonCombatTests
         var reads=new List<uint>();
         var definition=LocalDungeonCatalog.ParseDefinition(3,Dungeon,id=>{reads.Add(id);return id==102?Map:"";},id=>id is 1 or 2)!;
         Check.True(reads.SequenceEqual(new uint[]{100,102}));Check.Equal(1.25m,definition.ExperienceMultiplier);
+        Check.Equal((byte)5,definition.BasisLevel);Check.Equal((byte)1,definition.MinimumLevel);
         var boss=definition.Rooms.Single(room=>room.X==1);
         Check.Equal(102U,boss.MapId);Check.True(boss.MapAliases.SetEquals(new uint[]{101,76126}));
         Check.True(boss.Monsters[0].BlocksRoom);Check.True(!boss.Monsters[1].BlocksRoom);

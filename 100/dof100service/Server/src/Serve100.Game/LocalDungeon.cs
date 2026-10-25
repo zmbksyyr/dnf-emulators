@@ -36,6 +36,10 @@ public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray
 }
 public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte MazeIndex, byte BossX, byte BossY, LocalDungeonRoom Start)
 {
+    // PVF dungeon basis, separate from admission, player and generated monster
+    // levels. Zero retains compatibility for definitions without this source.
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public byte BasisLevel { get; init; }
     public ImmutableArray<LocalDungeonRoom> Rooms { get; init; }=[];
     public decimal ExperienceMultiplier { get; init; }=1;
     public string ResourceHash { get; init; }="";

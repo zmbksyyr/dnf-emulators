@@ -26,7 +26,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog
 {
-    public const string Policy="PVFMonsterDrops/v19;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v20;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;boss-independent-pvf-fallback;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-inclusive;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -622,7 +622,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         foreach(var row in rows)Append(JsonSerializer.Serialize(row));
         foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
         {
-            definition.Id,definition.MinimumLevel,definition.MazeIndex,definition.BossX,definition.BossY,
+            definition.Id,definition.MinimumLevel,definition.BasisLevel,definition.MazeIndex,definition.BossX,definition.BossY,
             StartX=definition.Start.X,StartY=definition.Start.Y,definition.ExperienceMultiplier,definition.ResourceHash,
             definition.DisableDrops,definition.UsesOrdinaryMonsterDrops,definition.AllowsOrdinaryMonsterDrops,
             definition.HellDungeon,definition.TowerOfGrief,
@@ -783,7 +783,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             ||!objectMode&&source.Kind is not (LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
                 or LocalDungeonSecondaryDropSource.SourceKind.MonsterHell))return [];
         if(source.ProbabilityRows.IsDefaultOrEmpty||run.Definition is not {} definition)return [];
-        var row=source.ProbabilityRows.FirstOrDefault(candidate=>monster.Level>=candidate.MinimumLevel&&monster.Level<=candidate.MaximumLevel);
+        byte probabilityLevel=source.Kind==LocalDungeonSecondaryDropSource.SourceKind.MonsterExtra
+            ?MonsterProbabilityLevel(definition,monster):monster.Level;
+        var row=source.ProbabilityRows.FirstOrDefault(candidate=>probabilityLevel>=candidate.MinimumLevel&&probabilityLevel<=candidate.MaximumLevel);
         if(row is null||row.Values.Length<5)return [];
         var draw=new StableDraw(run.Seed,run.RunId,actor,monster,source.Hash);
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
@@ -912,6 +914,14 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(row is null||row.Rates.Length<5)return 1;
         return row.Rates[Math.Clamp(difficulty,0,4)]/1000m;
     }
+    // The older battle-field caller supplies dungeon standard level to both
+    // ordinary probability tables and monster level to their item/gold pools.
+    // N9 parses [basis level] independently; its server sampler is unproven.
+    // Only legacy/synthetic definitions without a frozen basis retain the old
+    // monster-level choice. A present but unmatched basis never falls back.
+    private static byte MonsterProbabilityLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
+        =>definition.BasisLevel!=0?definition.BasisLevel:monster.Level;
+
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var snapshot=Current;
@@ -932,7 +942,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         var random=new StableDraw(run.Seed,run.RunId,actor,monster,snapshot.Hash);
         if(snapshot.Native is {} native)
         {
-            var row=native.ForLevel(monster.Level);
+            var row=native.ForLevel(MonsterProbabilityLevel(definition,monster));
             if(row is null)return [];
             int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
             int party=Math.Clamp((int)run.PartyMemberCount,1,4)-1;

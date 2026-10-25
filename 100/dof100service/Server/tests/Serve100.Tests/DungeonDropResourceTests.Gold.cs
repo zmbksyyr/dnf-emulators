@@ -49,9 +49,15 @@ internal static partial class DungeonDropResourceTests
                 Check.True(result[0].Template is null);Check.Equal(allowed[step],result[0].Gold);amounts.Add(result[0].Gold);
                 Check.True(result.SequenceEqual(objectSource?catalog.RollObject(run,room,500):catalog.Roll(run,402,room.Monsters[0])));
             }
-            if(vector.Threshold==10000)Check.Equal(512,hits);
+            if(vector.Threshold==10000)
+            {
+                Check.Equal(512,hits);Check.Equal(3,amounts.Count);
+            }
             if(vector.Threshold==0)Check.Equal(0,hits);
-            if(vector.Threshold>0)Check.True(hits>0&&amounts.Count>1);
+            // A rare trigger need not visit multiple quantities in 512 seeds.
+            // Every hit is checked against the independent amount oracle;
+            // the guaranteed-hit vector above covers all three amount steps.
+            if(vector.Threshold>0)Check.True(hits>0);
         }
         return Task.CompletedTask;
     }
