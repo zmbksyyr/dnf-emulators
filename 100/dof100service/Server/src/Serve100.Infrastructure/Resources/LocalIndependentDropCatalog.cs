@@ -19,7 +19,7 @@ namespace Serve100.Infrastructure.Resources;
 /// that replacement interpretation is separate from the confirmed denominator.
 /// The PVF remains the source of rows, quantities, conditions and list weights.
 /// </summary>
-public sealed class LocalIndependentDropCatalog
+public sealed partial class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
@@ -59,7 +59,8 @@ public sealed class LocalIndependentDropCatalog
     public static LocalIndependentDropCatalog Prepare(PvfResourceProvider resources,LocalPvfItemTemplates items)
     {
         string source=resources.ReadText("etc/independent_drop.etc",1024*1024);
-        var resource=Read(source);
+        var external=new ExternalListReader(resources);
+        var resource=Read(source,external.Resolve);
         var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item))
             .Concat(resource.Entries.Where(entry=>entry.Flag is 0 or 2&&entry.Main.IsEmpty).Select(entry=>entry.DirectItem))
             .Where(id=>id>0).Distinct().Order().ToArray();
@@ -79,9 +80,11 @@ public sealed class LocalIndependentDropCatalog
         return Create(resource,templates,allowedDirect);
     }
 
-    public static LocalIndependentDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates)
+    public static LocalIndependentDropCatalog Parse(string source,IEnumerable<LocalItemTemplate> templates,
+        IReadOnlyDictionary<uint,(string Text,string Hash)>? externalLists=null)
     {
-        var resource=Read(source);
+        var resource=Read(source,id=>externalLists is not null&&externalLists.TryGetValue(id,out var list)?list
+            :throw new InvalidDataException("Independent-drop external list is absent: "+id));
         var catalog=templates.ToImmutableDictionary(template=>template.TemplateId);
         var ids=resource.Entries.SelectMany(entry=>entry.Main.Concat(entry.Replacement).Select(row=>row.Item))
             .Concat(resource.Entries.Where(entry=>entry.Flag is 0 or 2&&entry.Main.IsEmpty).Select(entry=>entry.DirectItem))
@@ -117,13 +120,15 @@ public sealed class LocalIndependentDropCatalog
             byMonster,templates,allowedDirectItems);
     }
 
-    private static Resource Read(string source)
+    private static Resource Read(string source,Func<uint,(string Text,string Hash)> resolveExternal)
     {
         if(source.Length>1024*1024)throw new InvalidDataException("Independent-drop resource exceeds its bounded parser");
         var matches=Regex.Matches(source,@"\G\s*(\[[^\]\r\n]+\]|-?\d+)",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1));
         int consumed=matches.Count==0?0:matches[^1].Index+matches[^1].Length;
         if(!string.IsNullOrWhiteSpace(source[consumed..]))throw new InvalidDataException("Independent-drop token is malformed");
         string[] tokens=matches.Select(match=>match.Groups[1].Value).ToArray();int cursor=0,records=0;
+        var externalIdentity=new StringBuilder();
+        var externalLists=new Dictionary<uint,(ImmutableArray<Candidate> Entries,string Identity)>();
         string Peek()=>cursor<tokens.Length?tokens[cursor]:throw new InvalidDataException("Independent-drop resource is truncated");
         void Tag(string expected){if(Peek()!=expected)throw new InvalidDataException("Independent-drop tag mismatch: "+expected);cursor++;}
         int Number()
@@ -171,7 +176,28 @@ public sealed class LocalIndependentDropCatalog
             if(header[16] is 1 or 5)
             {Tag("[list]");main=Pool("[/list]");}
             else if(header[16]==2 && Peek()=="[list]")
-            {Tag("[list]");main=Pool("[/list]");}
+            {
+                // Native05B08CC5 reads reference IDs, then scans external
+                // records. It does not consume item/weight pairs here.
+                Tag("[list]");var expanded=ImmutableArray.CreateBuilder<Candidate>();int references=0;
+                while(Peek()!="[/list]")
+                {
+                    int id=Number();if(id<0||++references>256)throw new InvalidDataException("Independent-drop external references exceed bounds");
+                    if(!externalLists.TryGetValue((uint)id,out var list))
+                    {
+                        var file=resolveExternal((uint)id);
+                        list=(ReadExternalList(file.Text,file.Hash),file.Hash+"|"
+                            +Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Text))));
+                        externalLists.Add((uint)id,list);
+                    }
+                    var entries=list.Entries;
+                    if(expanded.Count+entries.Length>4096)throw new InvalidDataException("Independent-drop expanded list exceeds capacity");
+                    expanded.AddRange(entries);
+                    externalIdentity.Append(id).Append('|').Append(list.Identity).Append('\n');
+                }
+                Tag("[/list]");if(references==0)throw new InvalidDataException("Independent-drop external reference list is empty");
+                main=expanded.ToImmutable();
+            }
             var conditions=ImmutableHashSet<uint>.Empty;
             if(header[16]==5)
             {
@@ -191,7 +217,10 @@ public sealed class LocalIndependentDropCatalog
             }
         }
         Tag("[/independent drop]");if(cursor!=tokens.Length)throw new InvalidDataException("Independent-drop trailing data");
-        return new(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))),records,rows.ToImmutableArray());
+        string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source)));
+        if(externalIdentity.Length!=0)hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            "IndependentExternalLists/v1;native-reference-id-expansion;ordered-repeated-references;retained-weights\n"+hash+"\n"+externalIdentity)));
+        return new(hash,records,rows.ToImmutableArray());
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
@@ -261,6 +290,7 @@ public sealed class LocalIndependentDropCatalog
             }
             if(pool.IsEmpty)continue;
             ulong total=0;foreach(var candidate in pool)total=checked(total+candidate.Weight);
+            if(total==0)continue; // A resolved external pool disabled by zero weights stays empty.
             var stackIndices=new Dictionary<uint,int>();
             for(uint item=0;item<count;item++)
             {

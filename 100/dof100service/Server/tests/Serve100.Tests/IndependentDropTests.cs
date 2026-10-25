@@ -48,6 +48,11 @@ internal static partial class IndependentDropTests
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
         yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
+        yield return("Independent flag2 expands ordered repeated external references before capped weighted draws",ExternalReferences);
+        yield return("Independent flag2 binds external source identity and never rerolls unavailable or zero-weight pools",ExternalSourceIdentity);
+        yield return("Independent flag2 rejects missing external sources and malformed bounded references",ExternalMalformed);
+        yield return("Independent flag2 native index resolves raw paths and rejects duplicate or escaping references",ExternalNativeIndex);
+        yield return("Independent flag2 formal preparation joins indexed files intact templates and frozen source identity",ExternalPreparation);
         yield return("Independent drops retain complete ordinary-source stack qualification and reject special acquisition metadata",IntactAcquisition);
     }
 
@@ -343,7 +348,8 @@ internal static partial class IndependentDropTests
     private static Task UnavailableExternalList()
     {
         const string direct="0 700 100140510 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n";
-        var catalog=LocalIndependentDropCatalog.Parse(Wrap(direct+"[list]\n999 1\n[/list]\n"+direct),[External]);
+        var catalog=LocalIndependentDropCatalog.Parse(Wrap(direct+"[list]\n7\n[/list]\n"+direct),[External],
+            new Dictionary<uint,(string Text,string Hash)>{[7]=ExternalFile("999 1")});
         var run=Run(Definition(900));var rewards=catalog.Roll(run,402,run.Room!.Monsters[0]);
         Check.Equal(2,catalog.SupportedRecordCount);Check.Equal(1,rewards.Length);
         Check.Equal(External.TemplateId,rewards.Single().Template!.TemplateId);
@@ -405,6 +411,7 @@ internal static partial class IndependentDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalIndependentDropCatalog.Prepare(resources,items);
         Check.Equal(2000,catalog.RecordCount);Check.Equal(1747,catalog.SupportedRecordCount);
+        Check.Equal(0,resources.ReadIndependentDropIndex().Entries.Count); // This paired PVF has no external lists.
         foreach(uint monster in new uint[]{120141,120121,120122})Check.True(catalog.HasSupportedEntries(monster));
         Check.True(catalog.TemplateCount>=2994);
         // Ordinary-source rows actually present in the paired PVF. No modified

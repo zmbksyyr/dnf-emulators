@@ -8,15 +8,16 @@ internal static partial class DungeonDropIntegrationTests
 {
     private static async Task GeneratedObjectEquipmentTcp()
     {
-        foreach(bool passive in new[]{true,false})
+        foreach(int source in new[]{0,1,2})
         {
+        bool passive=source==0;
         byte upgrade=passive?(byte)7:(byte)0;
         var room=new LocalDungeonRoom(0,0,100,[new(101,5,0)]){PassiveObjectCodes=[13099]};
         var definition=new LocalDungeonDefinition(3,1,0,0,0,room){Rooms=[room],ResourceHash=Hash};
         var generation=LocalDungeonEquipmentGenerationParameters.Parse("[drop upgrade rarity]\n`[rare]` 7 1 `[/rare]`\n[/drop upgrade rarity]\n[damaged equipment ratio]\n50\n",Hash);
         var candidate=new LocalDungeonDropCandidate(120,5,1,2,1,Hash,Equipment){CanRandomUpgrade=true};
         var catalog=passive?DungeonDropResourceTests.ObjectGenerationCatalog(definition,[candidate],generation)
-            :DungeonDropResourceTests.IndependentGenerationCatalog(definition,Equipment,generation);
+            :DungeonDropResourceTests.IndependentGenerationCatalog(definition,Equipment,generation,externalList:source==2);
         await using var f=await Fixture.Create(definition:definition,dropCatalog:catalog);using var socket=await f.Open();
         await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"OBJGENERATED",2);
         await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);

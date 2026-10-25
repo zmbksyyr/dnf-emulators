@@ -30,7 +30,7 @@ internal static partial class AwakeningMaterialResourceTests
         Check.True(repeated.Rows.Select(row=>row.RawValue).SequenceEqual(new uint[]{25000,25000,50000}));
         Check.True(LocalAwakeningMaterialDropCatalog.Parse("[world drop]\n[/world drop]").AllRows.All(row=>row.Columns.Length==2));
         var independent=LocalAwakeningMaterialDropCatalog.ParseIndependent(IndependentSource(
-            "0 999 3051 0 0 0 0 0 1 1 1 1 1 0 0 -1 2\n"+Direct(3051,"0 500000 0 0 1000000")));
+            "0 999 3051 0 0 0 0 0 1 1 1 1 1 0 0 -1 2\n[list]\n0 7 0\n[/list]\n"+Direct(3051,"0 500000 0 0 1000000")));
         Check.Equal(2,independent.RecordCount);Check.Equal(1,independent.Seals.Length);
         Check.Equal(500000,independent.Seals.Single().Probabilities[1]);
         Check.True(LocalAwakeningMaterialDropCatalog.Sample(world,independent,56107,200,0,1).IsEmpty);

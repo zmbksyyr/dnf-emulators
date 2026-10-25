@@ -32,13 +32,19 @@ internal static partial class DungeonDropResourceTests
         return Task.CompletedTask;
     }
     internal static LocalDungeonDropCatalog IndependentGenerationCatalog(LocalDungeonDefinition definition,LocalItemTemplate template,
-        LocalDungeonEquipmentGenerationParameters generation,byte count=1)
+        LocalDungeonEquipmentGenerationParameters generation,byte count=1,bool externalList=false)
     {
         string independent=$"[independent drop]\n0 {definition.Start.Monsters[0].Code} 0 1000000 1000000 1000000 1000000 1000000 {count} {count} {count} {count} {count} 0 0 -1 1\n[list]\n{template.TemplateId} 1\n[/list]\n[/independent drop]";
+        IReadOnlyDictionary<uint,(string Text,string Hash)>? lists=null;
+        if(externalList)
+        {
+            independent=$"[independent drop]\n0 {definition.Start.Monsters[0].Code} 0 100000000 100000000 100000000 100000000 100000000 {count} {count} {count} {count} {count} 0 0 -1 2\n[list]\n7\n[/list]\n[/independent drop]";
+            lists=new Dictionary<uint,(string,string)>{[7]=($"[list]\n{template.TemplateId} 1\n[/list]",DefinitionHash)};
+        }
         var candidate=new LocalDungeonDropCandidate(template.TemplateId,definition.Start.Monsters[0].Level,
             template.MinimumLevel,0,1,template.ResourceHash,template);
         return LocalDungeonDropCatalog.Parse(Common,NativeGround.Replace("10000 10000 10000 10000 0","0 0 0 0 0"),[candidate],[definition],
-            independentDrops:LocalIndependentDropCatalog.Parse(independent,[template]),equipmentGeneration:generation);
+            independentDrops:LocalIndependentDropCatalog.Parse(independent,[template],lists),equipmentGeneration:generation);
     }
     private static Task IndependentInitialDurability()
     {

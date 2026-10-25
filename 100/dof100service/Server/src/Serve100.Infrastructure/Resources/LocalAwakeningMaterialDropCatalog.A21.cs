@@ -78,6 +78,15 @@ public sealed partial class LocalAwakeningMaterialDropCatalog
                 Tag("[list]");var items=Pairs("[/list]");
                 if(row[16]==1)inline.Add(new(row.ToImmutableArray(),items));
             }
+            if(row[16]==2&&Peek()=="[list]")
+            {
+                // This owner does not award external-list outcomes, but must
+                // consume their reference IDs before parsing the next row.
+                Tag("[list]");int count=0;
+                while(Peek()!="[/list]")
+                    if(Number()<0||++count>256)throw new InvalidDataException("External independent-list references are invalid");
+                Tag("[/list]");if(count==0)throw new InvalidDataException("External independent-list references are empty");
+            }
             if(row[16]==5)
             {
                 replacements++;Tag("[replace list]");Tag("[dungeon condition]");
