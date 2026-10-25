@@ -162,7 +162,11 @@ internal static partial class CommerceIntegrationTests
         string path=Path.Combine(folder,"commerce.db");await Seed(path);Sql(path,"UPDATE local_entry_accounts SET cargo_capacity=1;UPDATE local_entry_characters SET gold=3000000");
         await using(var f=await Fixture.Create(folder,commerce:new CashAccountCargoTests.Catalog(),items:new CashAccountCargoTests.NoPhysicalItems()))
         {
-            using var socket=await f.Open();await Enter(socket,accountCargoCapacity:1);
+            using var socket=await f.Open();
+            await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[0,0],10);await Until(socket,0,1378);
+            await Send(socket,143,Convert.FromHexString("002400000001"),11);await Until(socket,0,13);await Expected(socket,0,14,11);await Expected(socket,0,53,11);await Expected(socket,0,13,11);
+            Check.Bytes(Convert.FromHexString("0C0100000000000000"),(await Expected(socket,0,13,11)).Body);
+            await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);
             async Task Transferred(ushort opcode,ushort seq,byte[] amount,long gold,long bank)
             {
                 await Send(socket,opcode,amount,seq);
