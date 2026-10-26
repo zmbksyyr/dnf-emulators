@@ -75,6 +75,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Premium delegation preserves normal production owner and fixed material source through ordinary and challenge misses",PremiumDelegation);
         yield return("Paid card luck propagates through the production wrapper and retains specific and unsupported categories",PaidCardLuck);
         foreach(var row in FarmingPremiumCases())yield return row;
         yield return("Ghent premium source exact chance boundary booster weights prepared variants and legacy fallback",GhentPremiumPlan);
@@ -386,6 +387,17 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     {
         var challenge=new LocalGhentPremiumCardRewardCatalog(provider,items,catalog,challengeOnly:true);
         Check.True(challenge.Prepare(definitions)>0,"Challenge premium card source must prepare its PVF reward containers");
+        var ordinaryIds=new HashSet<uint>();
+        foreach(var definition in definitions.Where(row=>row.Difficulty==0&&LocalDungeonSpecialRewardRules.Supported(row.Id)
+            &&!LocalFarmingDungeonRules.Challenge(row.Id)).DistinctBy(row=>row.Id))
+        {
+            var run=Run(definition,100,17);
+            Check.Equal(JsonSerializer.Serialize(catalog.Plan(run,12)),JsonSerializer.Serialize(challenge.Plan(run,12)));
+            ordinaryIds.Add(definition.Id);
+        }
+        foreach(uint id in new[]{LocalDungeonSpecialRewardRules.Ghent,LocalDungeonSpecialRewardRules.MemoryLand,
+            LocalDungeonSpecialRewardRules.MineOfAbyss,LocalDungeonSpecialRewardRules.CryptOfPain,LocalDungeonSpecialRewardRules.DarkTemple})
+            Check.True(ordinaryIds.Contains(id),"The production owner must delegate every prepared ordinary farming dungeon");
         foreach(uint dungeon in LocalFarmingDungeonRules.ChallengeIds)
         {
             var baseDefinition=definitions.First(definition=>definition.Id==dungeon);

@@ -18,6 +18,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Premium delegation ordinary and challenge fixed material SQL rollback stack merge cold receipt and source replacement preserve one claim",PremiumDelegationAtomic);
+        yield return("Premium delegation production challenge-only owner completes ordinary Ghent result and paid material claim over real TCP",PremiumDelegationTcp);
         yield return("Card luck free and paid claim orders debit only awarded core equipment atomically and replay cold without deduction",CardLuckClaims);
         yield return("Card luck SQL rollback capacity price and unknown COMMIT preserve one item payment and debit",CardLuckFailures);
         yield return("Card luck preview rollback freezes both plans across a later character luck update",CardLuckPreviewRetry);

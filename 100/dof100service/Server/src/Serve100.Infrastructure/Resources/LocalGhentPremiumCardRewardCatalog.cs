@@ -135,8 +135,15 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
     private LocalDungeonPaidCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,LocalCharacter? character,ILocalDungeonLuckPolicy? luck)
     {
         LocalDungeonPaidCardRewardPlan Ordinary()=>character is null?ordinary.Plan(run,weightedKills):ordinary.Plan(run,weightedKills,character,luck);
-        if(challengeOnly&&run.Definition is {} challenge&&LocalFarmingDungeonRules.Challenge(challenge.Id))
-            return PlanChallenge(run,weightedKills,challenge,Ordinary);
+        if(challengeOnly)
+        {
+            if(run.Definition is {} challenge&&LocalFarmingDungeonRules.Challenge(challenge.Id))
+                return PlanChallenge(run,weightedKills,challenge,Ordinary);
+            // This owner prepared challenge sources only. Nonchallenge clears
+            // use the ordinary catalog; do not consult an unprepared premium
+            // map or silently enable the event-gated ordinary premium branch.
+            return Ordinary();
+        }
         if(run.Definition is not {} current||!LocalDungeonSpecialRewardRules.Supported(current.Id))return Ordinary();
         string policy=PolicyFor(current.Id);
         var source=_snapshots.GetValueOrDefault(current.Id)??throw new InvalidOperationException("Dungeon premium cards must be prepared before listening");

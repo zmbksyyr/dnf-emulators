@@ -411,6 +411,29 @@ public static class LocalDungeonSettlementRules
     public static bool PremiumDungeonMatches(uint dungeon,LocalDungeonPaidCardRewardPlan reward)
         =>LocalFarmingDungeonRules.Challenge(dungeon)?PremiumDungeon(reward)==dungeon:
             LocalDungeonSpecialRewardRules.CounterDungeon(dungeon)==PremiumDungeon(reward);
+    private static bool SpecificPaidSource(string policy)
+    {
+        const string marker=";ordinary=";
+        // Preserve the full frozen policy/hash. Only the decorators emitted
+        // by our prepared premium owners may retain an inner [item] source.
+        // Every iteration shortens the already bounded (512-character) policy.
+        while(true)
+        {
+            int at=policy.IndexOf(marker,StringComparison.Ordinal);
+            if(at<0)return policy==SpecificPaidPolicy;
+            string outer=policy[..at];
+            bool known=outer is "LocalGhentResourcePremium/v1" or "LocalMemoryLandResourcePremium/v1"
+                or "LocalMineOfAbyssResourcePremium/v1" or "LocalCryptOfPainResourcePremium/v1" or "LocalDarkTempleResourcePremium/v1";
+            if(!known&&outer.StartsWith(ChallengePremiumPolicyPrefix+"/",StringComparison.Ordinal))
+            {
+                var parts=outer[(ChallengePremiumPolicyPrefix.Length+1)..].Split('/');
+                known=parts.Length==2&&uint.TryParse(parts[0],out uint dungeon)&&LocalFarmingDungeonRules.Challenge(dungeon)
+                    &&parts[0]==dungeon.ToString(System.Globalization.CultureInfo.InvariantCulture)&&parts[1] is "1" or "2" or "3" or "4" or "5";
+            }
+            if(!known)return false;
+            policy=policy[(at+marker.Length)..];
+        }
+    }
     public static void ValidatePaidPlan(LocalDungeonPaidCardRewardPlan reward)
     {
         if(string.IsNullOrWhiteSpace(reward.Policy) || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64}
@@ -422,7 +445,7 @@ public static class LocalDungeonSettlementRules
         if(reward.Items.Any(item=>item is null||item.Template is null))
             throw new InvalidDataException("Paid-card item qualification is absent");
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
-        bool specific=reward.Policy==SpecificPaidPolicy;
+        bool specific=SpecificPaidSource(reward.Policy);
         if(specific&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
             ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
             ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
