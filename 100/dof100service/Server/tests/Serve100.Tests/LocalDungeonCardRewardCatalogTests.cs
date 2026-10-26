@@ -49,6 +49,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Free card luck uses shared PVF rarity arithmetic without preview debit and preserves neutral and specific pools",FreeCardLuck);
+        yield return("Native free zero gold preserves empty and equipment outcomes and rejects malformed or legacy zero sources",ZeroGoldResults);
         yield return("Card gold strict level rows and normal multiplier reject malformed resources",Malformed);
         yield return("Card gold independent gold rounding and SHA variance vectors remain stable on retry",StablePlan);
         yield return("Card gold reference stages preserve base and half truncation before float weights",GoldStages);

@@ -40,6 +40,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         public LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         public LocalDungeonSpecificCardSource? SpecificItems {get;init;}
         public string GuideHash {get;init;}="";
+        public bool AllowZeroGold {get;init;}
         public ImmutableArray<ProbabilityRow> Probabilities {get;init;}=[];
         public ImmutableArray<uint> Rarity {get;init;}=[];
         public ImmutableDictionary<byte,Window> Windows {get;init;}=ImmutableDictionary<byte,Window>.Empty;
@@ -140,7 +141,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         for(int at=0;at<values.Length;at+=3)
         {
             if(!byte.TryParse(values[at],NumberStyles.None,CultureInfo.InvariantCulture,out byte level) || level==0
-                || !uint.TryParse(values[at+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint amount) || amount==0
+                || !uint.TryParse(values[at+1],NumberStyles.None,CultureInfo.InvariantCulture,out uint amount) || !native&&amount==0
                 || !int.TryParse(values[at+2],NumberStyles.None,CultureInfo.InvariantCulture,out int variance) || variance is <0 or >99
                 || !levels.TryAdd(level,new(amount,variance)))
                 throw new InvalidDataException("Card gold table has invalid or repeated level rows");
@@ -149,9 +150,9 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(rates.Length!=5)throw new InvalidDataException("Card gold resource requires the matching five difficulty multipliers");
         var multipliers=new decimal[5];
         for(int index=0;index<rates.Length;index++)
-            if(!decimal.TryParse(rates[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multipliers[index]) || multipliers[index]<=0)
+            if(!decimal.TryParse(rates[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out multipliers[index]) || (native?multipliers[index]<0:multipliers[index]<=0))
                 throw new InvalidDataException("Card gold difficulty multiplier is invalid");
-        decimal soloPartyRate=ParseSoloPartyRate(clear);
+        decimal soloPartyRate=ParseSoloPartyRate(clear,native);
         var identity=new StringBuilder().Append(Policy).Append('\n').Append(Rules).Append('\n')
             .Append(CommonPath).Append('|').Append(commonHash.ToUpperInvariant()).Append('\n')
             .Append(ClearPath).Append('|').Append(clearHash.ToUpperInvariant()).Append('\n');
@@ -211,7 +212,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             DropItemTypeProbabilities=itemType,DifficultyRates=multipliers.ToImmutableArray(),DifficultyItemBonuses=itemBonuses,
             GuideHash=GuideHash(hash),
             Probabilities=probabilities,Rarity=rarity,Windows=windows,MapRates=mapRates,SoloPartyRate=soloPartyRate,Rank=rank,
-            Equipment=equipment,EquipmentGeneration=equipmentGeneration,SpecificItems=specificItems};
+            Equipment=equipment,EquipmentGeneration=equipmentGeneration,SpecificItems=specificItems,AllowZeroGold=native};
     }
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>Plan(run,weightedKills,0);
@@ -245,11 +246,16 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             float weight=((float)snapshot.SoloPartyRate*(float)snapshot.DifficultyRates[run.Definition.Difficulty])*(1f+(float)rankBonus);
             ulong basis=(ulong)row.Amount*175/1000;
             ulong half=basis*weightedKills/2;
-            uint group=GoldAmount((float)half*weight);
-            uint piece=GoldAmount(((float)group/2f)*weight);
+            uint group=GoldAmount((float)half*weight,snapshot.AllowZeroGold);
+            uint piece=GoldAmount(((float)group/2f)*weight,snapshot.AllowZeroGold);
             int variance=Variance(run,weightedKills,hash,row.Variance);
             ulong gold=(ulong)piece*(uint)(100+variance)/100;
-            if(gold==0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
+            if(gold==0&&!snapshot.AllowZeroGold || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
+            // A native zero amount is a completed result, not a broken source.
+            // Only this newly admitted result gets a new identity; existing
+            // positive plans and their draw domains remain byte-for-byte stable.
+            bool zeroGold=gold==0;
+            if(zeroGold)hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash+"\n"+LocalDungeonSettlementRules.ZeroGoldFreePolicy)));
             // gold-card blank items belong to an event-gated paid-card
             // branch in the reference caller, not normal free-card misses.
             int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;
@@ -260,18 +266,18 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
                 var row=snapshot.Equipment.FirstOrDefault(row=>row.Id==template.TemplateId);
                 return row is null?null:new(template.TemplateId,row.Grade,row.Rarity);
             }):null;
-            return new(items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items){Luck=proof};
+            return new(zeroGold?LocalDungeonSettlementRules.ZeroGoldFreePolicy:items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items){Luck=proof};
         }
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
     }
 
-    private static uint GoldAmount(float value)
+    private static uint GoldAmount(float value,bool allowZero)
     {
-        if(!float.IsFinite(value)||value<1||(double)value>uint.MaxValue)
+        if(!float.IsFinite(value)||value<0||!allowZero&&value<1||(double)value>uint.MaxValue)
             throw new InvalidDataException("Card gold stage is zero or exceeds native wallet width");
         return checked((uint)value);
     }
-    private static decimal ParseSoloPartyRate(string clear)
+    private static decimal ParseSoloPartyRate(string clear,bool native)
     {
         if(!clear.Contains("[party member drop bonusrate]",StringComparison.Ordinal))return 1;
         string body=LocalGameplayResourceText.Section(clear,"party member drop bonusrate");
@@ -283,8 +289,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
                 throw new InvalidDataException("Card party rate row is malformed");
             for(int index=1;index<5;index++)
             {
-                if(!decimal.TryParse(values[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value)||value<=0)
-                    throw new InvalidDataException("Card party rate must be positive");
+                if(!decimal.TryParse(values[index],NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out decimal value)||(native?value<0:value<=0))
+                    throw new InvalidDataException("Card party rate must be nonnegative in the native owner");
                 if(type==-1&&index==1)result=value;
             }
         }

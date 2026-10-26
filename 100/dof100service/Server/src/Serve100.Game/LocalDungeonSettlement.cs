@@ -339,9 +339,12 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Free-card special rewards lack their jointly committed daily ordinal");
         return true;
     }
+    public const string ZeroGoldFreePolicy="PVFFreeZeroGold/v1";
+
     public static void ValidateFreePlan(LocalDungeonCardRewardPlan reward)
     {
-        if(reward is null||reward.Gold==0||string.IsNullOrWhiteSpace(reward.Policy)||reward.Policy.Length>512
+        if(reward is null||reward.Gold==0&&reward.Policy!=ZeroGoldFreePolicy
+            ||reward is {Policy:ZeroGoldFreePolicy,Gold:>0}||string.IsNullOrWhiteSpace(reward.Policy)||reward.Policy.Length>512
             ||reward.ResourceHash is not {Length:64}||reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)))
             throw new InvalidDataException("Frozen free-card reward is invalid");
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
