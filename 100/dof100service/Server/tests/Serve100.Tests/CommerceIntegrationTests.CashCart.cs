@@ -181,7 +181,7 @@ internal static partial class CommerceIntegrationTests
             SELECT json_array((SELECT cera FROM local_entry_accounts),(SELECT asset_revision FROM local_entry_accounts),
                 (SELECT revision FROM local_entry_characters),(SELECT gold FROM local_entry_characters),
                 (SELECT coin FROM local_entry_characters),(SELECT bag_expansion FROM local_entry_characters),
-                (SELECT gameplay_json FROM local_entry_characters),(SELECT receipts_json FROM local_entry_characters),
+                (SELECT gameplay_json FROM local_entry_characters),(SELECT receipts_json FROM local_character_receipts),
                 (SELECT group_concat(instance_id||':'||count||':'||location||':'||slot||':'||hex(raw119)) FROM
                     (SELECT * FROM local_item_assets ORDER BY location,slot)));
             """;return (string)command.ExecuteScalar()!;

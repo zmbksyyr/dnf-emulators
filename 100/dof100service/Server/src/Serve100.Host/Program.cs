@@ -156,7 +156,8 @@ public static class Program
                 builder.Services.AddSingleton(sp=>new LocalFateRewardBoxCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalFateRewardBoxCatalog>(sp=>sp.GetRequiredService<LocalFateRewardBoxCatalog>());
                 builder.Services.AddSingleton<ILocalTownRoutes>(sp=>new LocalFateTownRoutes(sp.GetRequiredService<LocalTownRoutes>(),sp.GetRequiredService<ILocalFateCatalog>()));
-                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>()));
+                builder.Services.AddSingleton<ILocalDungeonCatalog>(sp=>new LocalDungeonCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<ILocalQuestCatalog>(),
+                    gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<ILocalWisdomEquipmentCatalog>():null,sp.GetRequiredService<LocalPvfItemTemplates>()));
                 builder.Services.AddSingleton(sp=>new LocalOculusCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                 builder.Services.AddSingleton<ILocalOculusCatalog>(sp=>sp.GetRequiredService<LocalOculusCatalog>());
                 builder.Services.AddSingleton(sp=>new LocalOculusRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -169,10 +170,13 @@ public static class Program
                     builder.Services.AddSingleton(sp=>new LocalDungeonExperienceCatalog(sp.GetRequiredService<PvfResourceProvider>(),gameplay.ExperienceMultiplier));
                     builder.Services.AddSingleton<ILocalDungeonExperienceCatalog>(sp=>sp.GetRequiredService<LocalDungeonExperienceCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),
-                        sp.GetRequiredService<LocalPvfItemTemplates>()));
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<ILocalWisdomEquipmentCatalog>()));
                     builder.Services.AddSingleton<ILocalDungeonDropCatalog>(sp=>sp.GetRequiredService<LocalDungeonDropCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalAwakeningMaterialDropCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
                     builder.Services.AddSingleton<ILocalAwakeningMaterialDropCatalog>(sp=>sp.GetRequiredService<LocalAwakeningMaterialDropCatalog>());
+                    builder.Services.AddSingleton(sp=>new LocalWisdomEquipmentCatalog(sp.GetRequiredService<PvfResourceProvider>(),
+                        sp.GetRequiredService<LocalPvfItemTemplates>(),sp.GetRequiredService<LocalOculusBossEquipmentCatalog>(),gameplay.WisdomPillarTest403030));
+                    builder.Services.AddSingleton<ILocalWisdomEquipmentCatalog>(sp=>sp.GetRequiredService<LocalWisdomEquipmentCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>()));
                     builder.Services.AddSingleton<ILocalDungeonCardRewardCatalog>(sp=>sp.GetRequiredService<LocalDungeonCardRewardCatalog>());
                     builder.Services.AddSingleton(sp=>new LocalDungeonPaidCardRewardCatalog(sp.GetRequiredService<PvfResourceProvider>(),sp.GetRequiredService<LocalPvfItemTemplates>()));
@@ -238,7 +242,8 @@ public static class Program
                 disguises:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalDisguiseCatalog>() : null,
                 containerCoupons:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfContainerCouponCatalog>() : null,
                 cargoStageGifts:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCargoStageGiftCatalog>() : null,
-                characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null));
+                characterRenames:gameplay.LocalAccountEnabled ? sp.GetRequiredService<LocalPvfCharacterRenameCatalog>() : null,
+                wisdomEquipment:gameplay.ClientDelegatedCombatEnabled?sp.GetRequiredService<LocalWisdomEquipmentCatalog>():null));
             if(gameplay.LocalAccountEnabled)builder.Services.AddSingleton<IHostedService>(sp=>sp.GetRequiredService<LocalGmOperatorService>());
             var host=builder.Build();Exception? primaryFailure=null;
             try
@@ -336,8 +341,9 @@ public static class Program
         routes=LocalDisguiseModule.Routes(routes);
         routes=new LocalExperienceItemModule(services.GetRequiredService<LocalPvfItemTemplates>(),quests).Routes(routes);
         routes=routes.Concat(new LocalLevelTicketModule(quests).Routes());
-        if(delegatedCombat)routes=LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests))));
+        if(delegatedCombat)routes=LocalRubyTreasureModule.Routes(LocalTournamentModule.Routes(LocalDungeonSettlementModule.Routes(LocalDungeonDropsModule.Routes(LocalDungeonCombatModule.Routes(routes,quests)))));
         if(delegatedCombat)routes=LocalDungeonSpecialRewardsModule.Routes(routes);
+        if(delegatedCombat)routes=LocalAbaddonModule.Routes(routes);
         routes=LocalRevivalModule.Routes(routes,quests,services.GetRequiredService<ILocalOculusCatalog>()).Concat(new LocalGmModule(services.GetRequiredService<LocalGmPolicy>(),
             quests,services.GetRequiredService<LocalPvfItemTemplates>(),services.GetRequiredService<LocalPlayerMailPolicy>(),
             services.GetRequiredService<LocalCommerceCatalog>(),services.GetRequiredService<LocalCashAvatarCatalog>(),services.GetRequiredService<LocalGmApcCatalog>()).Routes());
@@ -435,6 +441,8 @@ public static class Program
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());
+        if(delegatedCombat)executor=new LocalRubyTreasureExecutor(assets,services.GetRequiredService<ILocalDungeonCatalog>(),services.GetRequiredService<ILocalItemTemplates>(),
+            services.GetRequiredService<ILocalTownRoutes>(),executor);
         executor=new LocalGmExecutor(assets,quests,services.GetRequiredService<LocalPvfItemTemplates>().GetGm,
             services.GetRequiredService<LocalGmPolicy>(),executor,services.GetRequiredService<LocalCommerceCatalog>().FindGmSpecialItem,
             services.GetRequiredService<LocalGmApcCatalog>().Get,delegatedCombat);
@@ -444,6 +452,7 @@ public static class Program
         executor=new LocalFateExchangeExecutor(assets,services.GetRequiredService<ILocalFateExchangeCatalog>(),executor);
         executor=new LocalArcadeExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalArcadeCatalog>(),executor,delegatedCombat,services.GetRequiredService<ILocalQuestCatalog>());
         executor=new LocalOculusExecutor(services.GetRequiredService<ILocalEntryStore>(),services.GetRequiredService<ILocalOculusCatalog>(),executor,delegatedCombat,assetsStore:assets);
+        if(delegatedCombat)executor=new LocalAbaddonMechanicsExecutor(assets,executor);
         return new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(executor));
     }
 }
@@ -461,7 +470,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
     LocalOculusRewardCatalog? oculusRewards=null,LocalOculusBossEquipmentCatalog? oculusEquipment=null,bool localGmCommands=false,
     LocalPvfRandomBoxCatalog? randomBoxes=null,LocalPvfAncientHeroLuckyBoxCatalog? ancientHeroLuckyBoxes=null,LocalDisguiseCatalog? disguises=null,
     LocalPvfCharacterRenameCatalog? characterRenames=null,LocalPvfContainerCouponCatalog? containerCoupons=null,
-    LocalPvfCargoStageGiftCatalog? cargoStageGifts=null) : IHostedService
+    LocalPvfCargoStageGiftCatalog? cargoStageGifts=null,LocalWisdomEquipmentCatalog? wisdomEquipment=null) : IHostedService
 {
     private readonly CancellationTokenSource _watchStop=new();
     private Task _watch=Task.CompletedTask;
@@ -496,6 +505,12 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                         oculusEquipment.Prepare(),LocalOculusBossEquipmentRules.Policy,oculusEquipment.Hash);
                 if(oculusRewards is not null)
                     log.LogInformation("LocalOculusRewardResourcesPrepared Templates={Templates} Period=RAW Consumption=PENDING ClientUI=NOT_OBSERVED",oculusRewards.Prepare(oculus.Modes));
+            }
+            if(wisdomEquipment is not null)
+            {
+                log.LogInformation("LocalWisdomResourcesPrepared Templates={Templates} RewardsAvailable={RewardsAvailable} Policy={Policy} NativeTriggerRates=UNCONFIRMED ClientUI=NOT_OBSERVED",
+                    wisdomEquipment.Prepare(),wisdomEquipment.RewardsAvailable,LocalWisdomRules.Policy);
+                if(!wisdomEquipment.RewardsAvailable)log.LogWarning("WisdomEntryDisabled Reason={Reason}",LocalWisdomRules.RewardsUnavailable);
             }
             int dungeonCount=dungeons is LocalDungeonCatalog preparedCatalog
                 ?preparedCatalog.PreparedDefinitions().Length:dungeons!.Available(2,byte.MaxValue).Length;
@@ -566,7 +581,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
                 log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
-            int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds),items);
+            int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
             commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
@@ -575,7 +590,8 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             commerce.PetGrowth.Prepare();
             commerce.PreparePetRenames(existingIds);
             log.LogInformation("LocalGiftBoxesReady Boxes={Boxes} Templates={Templates} ClientUI=NOT_OBSERVED",giftBoxes,commerce.GiftTemplateIds.Count());
-            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates));
+            int itemCount=items!.Prepare(quests.RewardTemplateIds.Concat(quests.MaterialTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds).Concat(LocalDungeonCatalog.TournamentRewardTemplates)
+                .Concat(dungeons?.RubyResources?.TreasureIds??[]));
             if(ghentSpecial is not null)
             {
                 if(dungeons is not LocalDungeonCatalog nativeGhent)throw new InvalidOperationException("Ghent special rewards require prepared dungeon definitions");

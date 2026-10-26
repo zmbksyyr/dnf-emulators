@@ -12,7 +12,7 @@ public sealed record LocalBagItemView(ushort Slot,uint TemplateId,uint CountOrQu
 /// <summary>Matched launcher inventory119 grammar; actor equipment continues using its independent56 grammar.</summary>
 public static class LocalAssetsPackets
 {
-    private static readonly ushort[] OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,25,32];
+    private static readonly ushort[] OrdinaryWearSlots=[12,13,14,15,16,17,18,19,20,21,22,23,24,25,32];
     private static readonly uint[] SharedMaterialTemplates=[3033,3034,3035,3036,3037,3262,10100115,10100116,10099773,10099774,10099775,10158124];
     private static bool BagPosition(LocalBagItemView row)=>row.Slot is >=3 and <=344
         ||row.Slot is >=345 and <=360&&!row.Equipment&&(row.Emblem||row.TemplateId is >=2500000 and <=2500004 or >=2510000 and <=2510004 or >=2520000 and <=2520004 or >=2530000 and <=2530004)
@@ -75,13 +75,13 @@ public static class LocalAssetsPackets
         }
         return body;
     }
-    public static byte[] Cargo(byte list,ushort capacity,IReadOnlyList<LocalBagItemView> items)
+    public static byte[] Cargo(byte list,ushort capacity,IReadOnlyList<LocalBagItemView> items,uint gold=0)
     {
-        if(list is not (2 or 12) || capacity>(list==2?264:256) || items.Count>capacity
+        if(list==2 && gold!=0 || gold>int.MaxValue || list is not (2 or 12) || capacity>(list==2?264:256) || items.Count>capacity
             || items.Any(x=>x.Slot>=capacity) || items.Select(x=>x.Slot).Distinct().Count()!=items.Count)
             throw new ProtocolException("Cargo capacity or slot mismatch");
         var writer=new PacketWriter(9+items.Count*119).U8(list).U16(capacity);
-        if(list==12)writer.U32(0);writer.U16(checked((ushort)items.Count));
+        if(list==12)writer.U32(gold);writer.U16(checked((ushort)items.Count));
         foreach(var item in items.OrderBy(x=>x.Slot))writer.Raw(ItemRow(item));return list==2?writer.U8(0).Bytes():writer.Bytes();
     }
     public static byte[] OrdinaryWorn(LocalBagItemView? weapon)

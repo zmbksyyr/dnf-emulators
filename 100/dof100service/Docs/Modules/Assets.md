@@ -4,7 +4,7 @@
 
 入口：[资产领域](../../Server/src/Serve100.Game/LocalAssets.cs)、[通用规则](../../Server/src/Serve100.Game/LocalItemAssets.cs)、[完整计划校验](../../Server/src/Serve100.Game/LocalAssets.Validation.cs)、[SQLite共同事务](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalAssets.cs)、[行更新](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.AssetRows.cs)、[协议](../../Server/src/Serve100.Protocol/LocalAssetsPackets.cs)、[Host](../../Server/src/Serve100.Host/LocalAssetsModule.cs)。
 
-普通装备在副本通关后可通过原C19在背包list0与穿戴list3之间穿脱、交换。仅当当前owner/run的通关事实已发布，角色存活，处于已加载且已清理的实际房间、没有场景恢复或剧情层切换时开放；复用通关后德利拉业务的房间资格核验。未通关、加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放。职业、等级、技能、锁、期限、槽位和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中Dungeon cleared equipment用例覆盖正式死亡/结算提交后的穿脱TCP、重复、SQL回滚、冷读取与旧owner拒绝；客户端通关后穿戴显示待用户验收。
+普通装备在副本内可通过原C19在背包list0与穿戴list3之间穿脱、交换。当前owner/run有效、角色存活且已初始化，处于Ready及已加载的声明房间、没有场景恢复或剧情层切换时开放；房间仍有怪物或副本尚未通关不阻止换装。加载中、死亡和回城过渡仍拒绝，仓库及其他城镇业务不因此开放；德利拉交易和魔法封印解除的资格规则不由此放宽。职业、等级、技能、锁、期限、槽位、实际容量和完整实例规则继续执行，原资产事务保存UID/core/detail及角色revision，不改通关、翻牌资格或奖励收据。包格式沿用ACK19、背包、穿戴和角色投影；武器同时刷新外观。`LocalDungeonSettlementTests`中副本装备移动用例覆盖有怪未通关与正式结算后的穿脱、占用槽交换、重复、SQL回滚、冷读取与旧owner拒绝；客户端实际穿戴显示待用户验收。
 ## 神话装备变体
 
 洞察Boss获取的100级神话另保存EQU有序词条的实际变体键，来源见[洞察奖励](Dungeon.md#洞察之眼资源与接入边界)。模板冻结词条来源hash及3／4个有效位置，typed实例保存完整五字节，Raw119的114～118与之严格一致；未知、丢失或冲突状态拒绝创建／读取，不丢弃词条冒充普通装备。新UID仍在原拾取事务内分配，移动、保存及重连保留完整状态。旧模板没有新字段时不重新解释或重算旧资产；本次只生成本版PVF声明的词条，不接入词条重洗功能。实际客户端显示仍待用户验收。
@@ -70,7 +70,7 @@ list0 的 3～8 是六个原生物品快捷格，与普通背包共用真实实�
 
 位置变化以UPDATE保留行身份。交换时只在同一未提交事务内部使用location255暂存避开UNIQUE，提交前逐行重读并确认不存在该位置；失败完整回滚。只有实际消耗的UID删除，新增实例INSERT；不用REPLACE或删除重插模拟移动。存储检查跨武器/普通物品的UID唯一，以及账号共享格唯一。
 
-普通Equipment模板只有 `WornSlotIsNative=true` 才能穿戴；已有未标记模板继续保留在背包/仓库，不把旧Serve100内部槽或第一阶段未核证槽静默解释为原生槽。type24尚无完整资源/旧业务映射，明确拒绝。`LocalCharacter.Worn`同事务读取全部普通穿戴行，武器旧字段保持兼容。穿脱不改变UID、质量、耐久、冻结属性、Raw119/detail，也不重新计算已保存基础Stats：来源InventoryMoves只保存Inventory/Equipment；CharacterStatCatalog只拥有职业/等级基础属性，没有已核证的装备战斗加成汇总规则。
+普通Equipment模板只有 `WornSlotIsNative=true` 才能穿戴；已有未标记模板继续保留在背包/仓库，不把旧Serve100内部槽或第一阶段未核证槽静默解释为原生槽。副武器槽24仅按[流浪武士副武器合同](Equipment.md#流浪武士副武器槽24)接入已证实光剑，普通Equipment模板仍不能将24作为护甲槽。`LocalCharacter.Worn`同事务读取全部普通穿戴行，武器旧字段保持兼容。穿脱不改变UID、质量、耐久、冻结属性、Raw119/detail，也不重新计算已保存基础Stats：来源InventoryMoves只保存Inventory/Equipment；CharacterStatCatalog只拥有职业/等级基础属性，没有已核证的装备战斗加成汇总规则。
 
 任务3198的四种技能限制武器按配套PVF精确声明开放普通资产获取：101040193要求职业0/9的技能33或职业11的技能95；102030225要求职业1/7的技能34；106040148要求职业3/8/10的技能91；109040035要求职业6的技能83。初始任务3145的402030091、106040494、409040106分别沿用拳套技能34、扫把技能91、苦无技能83及对应职业限制。资源目录分别核对3198武器的25级、3145武器的5级，以及各自武器类型、耐久、自由交易及完整技能字段，只豁免这些已核对模板的技能标签，不放开其他特殊详情或任意带技能标签的物品。获取、背包及仓库移动不检查穿戴技能；移动进入穿戴位（包括交换的另一端）按当前保存技能等级大于0检查，并保留原有职业及等级限制。此为本服按PVF接入的穿戴政策，未新增客户端协议；不会因技能变化在读取时改写旧装备或重算属性。
 
@@ -110,7 +110,7 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 ## 请求与投影
 
-请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady，当前副本Loading/Ready拒绝。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。
+请求19严格读取28字节：`sourceList U8 / sourceSlot U16 / sourceTemplate U32 / count U32 / destinationList U8 / destinationSlot U16 / destinationTemplate U32 / destinationStack U32 / actorIndex U32 / state0 U8 / state1 U8`。actorIndex须FFFFFFFF、两个state须0；两端模板、目标数量、类别/槽/容量必须匹配完整当前快照，空槽模板为0。count0整实例交换；普通穿脱count1也保留完整实例，原生卸下允许空list0包格在source、非空list3原生穿戴格在destination，回复仍为count1。该反向规则仅适用于普通穿戴装备，不把空背包/仓库来源当作堆叠扣除；其余count>0仍要求非空source，堆叠支持部分移动、拆分和容量内合并。目标槽FFFF自动选择当前容器首个空格，不代表允许模板FFFFFFFF。移动须TownReady；副本Loading时拒绝，Ready时仅在上述已加载且存活的房间资格下允许背包与穿戴栏互换。武器与其他普通装备统一核对完整实例、锁/期限、槽类别及职业/等级，不因背包是否含其他物品而选择不同权限规则。
 
 跨普通背包/个人金库/账号金库的count>0请求另按原生发送器校验：RVA03B2B900在03B2C1DA..03B2C276从**源容器的destinationSlot**取destinationTemplate，03B2C2B7..03B2C2B9固定写destinationStack=0。该提示可与实际目标容器不同；服务端先核对源同号格提示。若鼠标目标被不相容物品占用，保留原占位实例，按来源物品的合法类别与容量另找兼容堆叠或空槽，再校验实际落点；没有空间整笔拒绝。该路径不能交换异物：AF044客户端03B24E30在03B2513F..03B25147对不兼容目标退出，后续只执行加减数量。目标提示不作为真实目标模板，绑定/期限不同或锁定的无关占位品也不被搬动。跨list0/2/12、count>0的可堆叠物品，即使请求指定空槽，也先填充目标容器中完整兼容的现有堆叠（明确指向的兼容堆叠优先，其余按槽序），余量才放入指定空格或其他合法空格；容量不足整笔拒绝。同一容器内部的整理、拆分保留明确槽位，不自动消除用户分堆。部分移动保留来源UID，合并保留目标UID，完整来源有溢出时由余量保留来源UID。ACK19只描述首个实际改变目标及其增量，随后两侧N13发布完整最终数量。规则复用100交接源码ContainerMoves及ChainRepair-20261003中已记录的跨空槽合并修复，并以AF044客户端033B21E0→033B28D2→03B24E30复核实际ACK槽/数量消费者；不是从空槽字段推导禁止自动合并。
 
@@ -122,7 +122,7 @@ prepared取消、释放或确定prepare/commit失败均不发布资产。COMMIT5
 
 首次选角的Selected→TownLoading转换追加一次完整bag/worn/CERA和已支持容量的仓库快照；入口120/143、重复同步和副本同步边界沿用原合同。`OrdinaryBag`发送Gold槽0、Coin槽1及所有普通list0资产；购买、奖励、领取和移动不得用仅武器列表覆盖完整库存。客户端gold checkout按signed32读余额，因此仅wire视图上限int.MaxValue，存储uint32金币不丢失。`GameplayPackets`在第一次发送前构造所有body，回城全部Encode后在投影门内逐帧连续发送；现有SendAsync接口只接受单帧。`ProjectGameplayAsync`发送同一完整集合。actor/技能/任务投影由所属模块组织。
 
-119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送14个原生槽，空槽FFFFFFFF清除旧对象。
+119字节库存行clone Raw119，只覆盖已证实槽U16@0、模板U32@2、数量或质量U32@6。装备另覆盖强化byte10、耐久U16@11、绑定byte13、增幅类型byte19/值U16@20、锻造byte0x57，来自当前冻结typed事实；其余字节保留。Expiry/Enchantment尚无已证实wire字段，保存并用于规则，不能自行选择wire偏移。NOTI14完整普通wear发送15个原生槽（包含副武器24），空槽FFFFFFFF清除旧对象。
 
 Actor Mode1/3使用 `LocalEquipmentView` 与独立 `LocalEquipmentPackets.ActorRow`逐字段构造；普通空向量行56字节，非空记录/插槽/选中列/晚段blob产生可变长度。记录和DWORD向量最多2、索引列最多3，晚段blob上限4/8/5；装扮socket/color上限30/4，光环借用详情有独立条件。依据源NativeEquipmentFields100与匹配33EDC30消费者，不能将Raw119截断成56字节。Mode0保留固定0..13摘要，Roster与Mode1/3使用完整wear；宠物槽26由特殊专尾读取，不能放入一般装备行。
 
@@ -151,3 +151,11 @@ count1反向卸下覆盖全部普通槽、纯武器及混合背包的完整UID/t
 个人仓库C20使用list2／category20／order0，沿同一owner与资产prepared事务，将已开放的0..容量-1格按原槽序压紧；装备与普通道具共同排列，锁定行保持原格，完整UID、数量、属性、核心与detail不变，不合并、拆分或重新创建。背包、账号仓库、共享材料、穿戴、钱包和容量不参与，角色revision仅在实际变化时增加，账号revision不因个人仓库整理增加。成功先发list2的N13完整仓库，再发field1=2的ACK20；合法容器的未知分类或参数回失败，SQL回滚不发布排列，空仓库及重复整理无写入。真实TCP回归包含失败后同连接继续整理与冷重连。
 
 跨仓库移动的目标模板沿前述原生源容器提示规则核对；普通背包保留索引1和2分别返回提示编号1和2，不能将它们与真实仓库同号格模板混同。2026-10-25第三个仓库格（索引2）实际请求携带提示2，旧服务端只兼容提示1而误拒绝。现在仅在原有count>0、跨list0/2/12、destinationStack0路径按相同源槽身份接受提示2；实际来源、数量、目标兼容性、锁、期限、容量和完整资产守恒继续校验，伪造提示或无空间不覆盖原物品。规则、SQL回滚与TCP用例分别覆盖第二／第三格提示及个人仓库整理。用户于2026-10-25反馈第三格存入与个人仓库整理游戏内测试通过；该验收来自用户实际操作，自动测试仍仅证明其覆盖边界。
+
+## 账号金库金币
+
+原生C307存入、C308取出均接收U32金额。金币归属分别为角色Gold与账号AccountCargoGold；所有角色读取同一个账号余额，不以物品槽或会话临时值保存。金库须已开通，金额为1..int.MaxValue，存入不得超过角色现有金币及AccountCargo.etc当前容量档的GoldLimit；取出不得超过共享余额或角色当前金币携带上限。已有超限角色仍可存入减持，降低资源上限不会清空旧余额。
+
+LocalAccountCargoGoldRules只规划完整、守恒的双钱包变化；专用storage入口按冻结资源复验。共同事务核对owner、epoch、角色revision、AccountRevision及完整旧资产，角色与账号余额一起提交，各推进一次版本。通用物品移动、玩法写入、登录和位置保存不得单独修改账号金库金币。失败回滚不发布；未知COMMIT停止原owner，重连读取实际保存结果。
+
+同一连接最近一次相同请求（序号、方向、金额、场景与两个版本均匹配）复用既有commerce replay；新序号是新的独立转账，帧序号不构成永久幂等凭据。ACK307/308先发送实际转移金额，然后N13普通背包与list12金库发送已提交绝对余额，避免原生ACK增减金币后再次产生显示偏差。登录、重连、换角及仓库刷新继续投影保存余额，零余额也发送。协议依据见[账号金库金币307/308](../Protocol.md#账号金库金币307308)。用户于2026-10-25确认本地账号金库金币修复游戏内测试通过；该验收来自用户实际操作，不扩大为所有金额边界与异常场景均已手工验收。

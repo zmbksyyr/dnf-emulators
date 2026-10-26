@@ -138,7 +138,7 @@ internal static class QuestTicketTransactionTests
     private static async Task UpperScroll()
     {
         var f=await Fixture.Create(upper:true);var before=f.F.Assets;string original=f.F.Facts();
-        f.F.Sql("CREATE TRIGGER reject_upper_scroll BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'upper scroll rollback'); END");
+        f.F.Sql("CREATE TRIGGER reject_upper_scroll BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'upper scroll rollback'); END");
         try{await f.Use(LocalQuestTicketStatus.PersistenceFailure);await f.Unchanged(original,before);}
         finally{f.F.Sql("DROP TRIGGER reject_upper_scroll");}
         await f.Use(LocalQuestTicketStatus.Used);
@@ -186,13 +186,13 @@ internal static class QuestTicketTransactionTests
         var gold=await Fixture.Create(LocalQuestTicketKind.Quest);string original=gold.F.Facts();var before=gold.F.Assets;
         Check.Equal(LocalQuestTicketStatus.Preview,((LocalQuestTicketOutcome)await gold.Apply(new LocalQuestTicketPreviewCommand(TicketId))).Result);
         await gold.Unchanged(original,before);Check.Equal(0,gold.Faults.Calls);Check.Equal(2u,gold.SourceCount);
-        gold.F.Sql("CREATE TRIGGER reject_ticket_gold BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'ticket gold rollback'); END");
+        gold.F.Sql("CREATE TRIGGER reject_ticket_gold BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'ticket gold rollback'); END");
         try{await gold.Use(LocalQuestTicketStatus.PersistenceFailure);await gold.Unchanged(original,before);}
         finally{gold.F.Sql("DROP TRIGGER reject_ticket_gold");}
         await gold.Use(LocalQuestTicketStatus.Used);Check.Equal(before.Gold+75,gold.F.Assets.Gold);Check.Equal(1u,gold.SourceCount);
         Check.Equal((byte)1,gold.F.Account.Selected!.Gameplay.Quests.Cleared[QuestId]);
         var title=await Fixture.Create(LocalQuestTicketKind.Achievement);before=title.F.Assets;
-        original=title.F.Facts();title.F.Sql("CREATE TRIGGER reject_ticket_title BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'ticket title rollback'); END");
+        original=title.F.Facts();title.F.Sql("CREATE TRIGGER reject_ticket_title BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'ticket title rollback'); END");
         try{await title.Use(LocalQuestTicketStatus.PersistenceFailure);await title.Unchanged(original,before);}
         finally{title.F.Sql("DROP TRIGGER reject_ticket_title");}
         await title.Use(LocalQuestTicketStatus.Used);Check.Equal(before.Gold,title.F.Assets.Gold);Check.Equal(1u,title.SourceCount);

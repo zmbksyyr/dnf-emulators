@@ -18,6 +18,7 @@ public static partial class LocalAssetsRules
         if(freePurchase is not null)LocalCashFreePurchaseRules.Validate(account,before,character,next,freePurchase,
             freeCatalog??throw new InvalidDataException("Free checkout catalog is absent"),
             freeTemplates??throw new InvalidDataException("Free checkout templates are absent"));
+        if(next.AccountCargoGold!=before.AccountCargoGold)throw new InvalidDataException("Account cargo gold requires its dedicated transfer proof");
         if(next.UniqueAvatarGauge!=before.UniqueAvatarGauge)throw new InvalidDataException("Unique avatar gauge requires its dedicated proof");
         var previous=account.Selected!;
         LocalCrystalContractRules.RequireUnchanged(previous.Gameplay,character.Gameplay);
@@ -190,12 +191,12 @@ public static partial class LocalAssetsRules
             if(index<0)return false;candidates.RemoveAt(index);
         }
         if(candidates.Count!=0 || actual.Revision!=checked(before.Revision+1) || actual.Owner!=planned.Owner || actual.Epoch!=planned.Epoch
-            || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
+            || actual.CharacterId!=planned.CharacterId || actual.Gold!=planned.Gold || actual.AccountCargoGold!=planned.AccountCargoGold || actual.Coin!=planned.Coin || actual.Cera!=planned.Cera
             || actual.PersonalCargoCapacity!=planned.PersonalCargoCapacity || actual.AccountCargoCapacity!=planned.AccountCargoCapacity
             || actual.UniqueAvatarGauge!=planned.UniqueAvatarGauge || actual.BagExpansion!=planned.BagExpansion || !LocalItemRules.SameCashPurchases(actual,planned)
             || !LocalOculusGuideBindingRules.Same(actual,planned)
             || actual.Receipts.Count!=planned.Receipts.Count || actual.LastMove!=planned.LastMove || actual.Premium!=planned.Premium || actual.TreasureGauge!=planned.TreasureGauge)return false;
-        bool shared=before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
+        bool shared=before.AccountCargoGold!=planned.AccountCargoGold || before.UniqueAvatarGauge!=planned.UniqueAvatarGauge || before.Cera!=planned.Cera || before.Premium!=planned.Premium || before.TreasureGauge!=planned.TreasureGauge || before.AccountCargoCapacity!=planned.AccountCargoCapacity
             || !LocalItemRules.SameCashPurchases(before,planned) || !LocalOculusGuideBindingRules.Same(before,planned)
             || !Cargo(before).SequenceEqual(Cargo(planned));
         if(actual.AccountRevision!=before.AccountRevision+(shared?1:0))return false;

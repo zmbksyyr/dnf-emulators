@@ -124,7 +124,7 @@ internal static class MainlineCinematicTests
         Check.Throws<InvalidDataException>(()=>LocalQuestCinematic.RequireCompleted(f.Account.Selected!,durable,q,null,f.Account));
         await Apply(callback,null,LocalGameplayStatus.Rejected);
         saved=f.Facts();
-        f.Sql("CREATE TRIGGER movie_claim_failure BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'movie claim failure'); END");
+        f.Sql("CREATE TRIGGER movie_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'movie claim failure'); END");
         try{await Apply(new LocalQuestCompleteCommand(3272),null,LocalGameplayStatus.PersistenceFailure);}finally{f.Sql("DROP TRIGGER movie_claim_failure");}
         Check.Equal(saved,f.Facts());
         await Apply(new LocalQuestCompleteCommand(3272),null,LocalGameplayStatus.Completed);Check.Equal(2,f.Assets.Receipts.Count);

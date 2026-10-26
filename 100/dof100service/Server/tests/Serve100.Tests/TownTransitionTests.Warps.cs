@@ -48,8 +48,8 @@ internal static partial class TownTransitionTests
             await Check.Eventually(()=>fixture.Server.ActiveConnections==0);
             using(var client=await Open(fixture))
             {
-                await LocalEntryTests.List(client);await EnterTown(client,2,id,row.Town,row.Area,row.X,row.Y,state:0);
-                AssertCharacter(fixture,row.Town,row.Area,row.X,row.Y,5,revision);
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+                AssertCharacter(fixture,38,1,450,234,5,revision+1);AssertReturnPoint(fixture,new(row.Town,row.Area,row.X,row.Y,5));
                 await Heartbeat(client,708);
             }
         }

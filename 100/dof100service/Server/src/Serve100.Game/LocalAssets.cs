@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Serve100.Game;
 
-/// <summary>A single ordinary weapon instance; list0 bag or native list3/slot12 wear.</summary>
+/// <summary>A complete ordinary weapon instance in a bag, cargo, or native main/offhand worn slot.</summary>
 public sealed record LocalWeaponAsset(LocalEquippedWeapon Weapon, byte Location, ushort Slot, ImmutableArray<byte> Raw119,
     LocalItemAttributes? Attributes=null, ImmutableArray<byte> Detail=default)
 {
@@ -20,6 +20,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
 {
     public ImmutableArray<LocalItemAsset> Items { get; init; } = [];
     public long Gold { get; init; }
+    public long AccountCargoGold { get; init; }
     public long Coin { get; init; }
     public long Cera { get; init; }
     public LocalAccountPremium Premium { get; init; } = LocalAccountPremium.Empty;
@@ -39,7 +40,7 @@ public sealed record LocalAssetsSnapshot(Guid Owner, long Epoch, ushort Characte
     public LocalFateExchangeInput? PendingExchange { get; init; }
     public bool Current(LocalAccountSnapshot account)=>account.Selected is {} character
         && Owner==account.OwnerGuid && Epoch==account.Epoch && CharacterId==character.Id && Revision==character.Revision;
-    public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3)?.Weapon;
+    public LocalEquippedWeapon? Equipped=>Weapons.SingleOrDefault(w=>w.Location==3&&w.Slot==12)?.Weapon;
     public ImmutableArray<LocalItemAsset> Worn=>LocalItemRules.All(this).Where(row=>row.Location==3).OrderBy(row=>row.Slot).ToImmutableArray();
 }
 public enum LocalAssetsStatus { Projected, Moved, Replayed, Rejected, LeaseLost, PersistenceFailure, Sorted }
@@ -81,6 +82,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Avatar conversion storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar disassembly storage unavailable");
+    Task<ImmutableArray<LocalAbaddonHistory>> ReadAbaddonHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)
+        =>throw new NotSupportedException("Abaddon requires account-wide admission history");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
         =>throw new NotSupportedException("Lucky-box rewards and account gauge require one atomic transaction");
@@ -172,6 +175,9 @@ public interface ILocalAssetsStore
         LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,LocalCashFreePurchaseProof proof,
         ILocalCommerceCatalog catalog,ILocalItemTemplates templates,CancellationToken token)
         =>throw new NotSupportedException("This store does not support catalog-revalidated free cash purchases");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAccountCargoGoldAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalAssetsSnapshot next,LocalAccountCargoGoldCommand command,ILocalCommerceCatalog catalog,CancellationToken token)
+        =>throw new NotSupportedException("Account cargo gold requires its exact shared wallet transfer proof");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAccountCargoUpgradeAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAssetsSnapshot next,bool open,ILocalCommerceCatalog catalog,CancellationToken token)
         =>throw new NotSupportedException("This store does not support account cargo opening and resource-paid upgrades");
@@ -192,10 +198,18 @@ public static partial class LocalAssetsRules
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
-        =>CanMove(account,run,recovery)
-            || ((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
-                && run is {InCinematicLayer:false}
-                && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
+    {
+        if(CanMove(account,run,recovery))return true;
+        // Equipment changes do not depend on the clear-state merchant; keep other containers town-only.
+        if(!((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+            || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
+            || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty
+            || run.InCinematicLayer || run.Death is not null || !account.Selected!.Gameplay.Initialized
+            || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition
+            || string.IsNullOrWhiteSpace(definition.ResourceHash) || run.Room is not {} room
+            || !run.InitializedRooms.Contains((room.X,room.Y)))return false;
+        return LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y)==room;
+    }
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);
@@ -221,6 +235,9 @@ public static partial class LocalAssetsRules
                 || row.Attributes is {} attributes && (attributes.QualitySeed!=row.Weapon.QualitySeed || attributes.Durability!=row.Weapon.Durability)
                 || row.Location==3 && !row.Weapon.IsValidFor(selected.Job,byte.MaxValue))
                 throw new InvalidDataException("Invalid ordinary weapon instance or position");
+            if(row.Location==3&&row.Slot==LocalOffhandWeaponRules.Slot
+                &&!LocalOffhandWeaponRules.Allows(selected,LocalItemRules.FromWeapon(row).Template))
+                throw new InvalidDataException("Saved offhand weapon is incompatible with its wearer");
         }
         foreach(var row in assets.Items)
         {
@@ -230,6 +247,7 @@ public static partial class LocalAssetsRules
             if(!instances.Add(row.InstanceId)||!positions.Add((row.Location,row.Slot)))throw new InvalidDataException("Asset identity or position is duplicated");
         }
         if(assets.UniqueAvatarGauge is <0 or >1000 || assets.Gold is <0 or >uint.MaxValue || assets.Coin is <0 or >uint.MaxValue || assets.Cera is <0 or >int.MaxValue
+            || assets.AccountCargoGold is <0 or >int.MaxValue || assets.AccountCargoGold!=account.AccountCargoGold
             || assets.Cera!=account.Cera || assets.AccountRevision!=account.AssetRevision || assets.PersonalCargoCapacity>264
             || assets.AccountCargoCapacity>256 || assets.BagExpansion is not (0 or 8 or 16 or 24)
             || assets.TreasureGauge>int.MaxValue || assets.Items.IsDefault)throw new InvalidDataException("Asset wallet, gauge or capacity is invalid");
@@ -261,7 +279,12 @@ public static partial class LocalAssetsRules
             || !LocalFateExchangeRules.Same(left.Exchange,right.Exchange) || left.Characters.Length!=right.Characters.Length
             || (left.Selected is null)!=(right.Selected is null))return false;
         if(left.Selected is {} selected && !SameCharacter(selected,right.Selected!))return false;
-        return left.Characters.Zip(right.Characters).All(pair=>SameCharacter(pair.First,pair.Second));
+        return left.Characters.Zip(right.Characters).All(pair=>
+            // The exact selected objects were already compared above. Keep
+            // comparing separately materialized roster entries, even with the
+            // same ID, so an inconsistent selected/roster pair still rejects.
+            ReferenceEquals(pair.First,left.Selected)&&ReferenceEquals(pair.Second,right.Selected)
+                ||SameCharacter(pair.First,pair.Second));
         static bool SameCharacter(LocalCharacter left,LocalCharacter right)=>(left with {Stats=right.Stats,Gameplay=right.Gameplay,Worn=right.Worn})==right
             && left.Stats.Values.Count==right.Stats.Values.Count
             && left.Stats.Values.All(pair=>right.Stats.Values.TryGetValue(pair.Key,out long value) && value==pair.Value)
@@ -322,7 +345,7 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             }
             var request=((LocalAssetsMoveCommand)command).Move;
             if(!LocalAssetsRules.CanMoveEquipment(account,context.Snapshot.Get<LocalDungeonState>(),request,context.Snapshot.Get<LocalTownRecovery>()))
-                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a cleared dungeon room");
+                return Result(LocalAssetsStatus.Rejected,"Moves require a ready town or equipment exchange in a loaded dungeon room");
             // This module's bounded immediate retransmission policy: same sequence,
             // exact body and unchanged post-commit revision only. New sequences are new moves.
             if(before.LastMove is {} receipt && receipt.Request==request && receipt.Revision==before.Revision)

@@ -383,7 +383,7 @@ internal static partial class LocalGameplayRulesTests
         string Facts()
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
-            using var command=db.CreateCommand();command.CommandText="SELECT revision,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
+            using var command=db.CreateCommand();command.CommandText="SELECT revision,stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters";
             using var reader=command.ExecuteReader();Check.True(reader.Read());var facts=new object[reader.FieldCount];reader.GetValues(facts);return JsonSerializer.Serialize(facts);
         }
         void AssertSaved(ushort active,ushort other)
@@ -447,7 +447,7 @@ internal static partial class LocalGameplayRulesTests
         var unchanged=await store.ReadAssetsAsync(account,default);Check.Equal(2U,unchanged.Items.Single().Count);Check.True(account.Selected!.Gameplay.Quests.Active.ContainsKey(100));
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=seeded.File,Pooling=false}.ToString()))
         {
-            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
+            db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER synthetic_quest_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic receipt failure'); END;";sql.ExecuteNonQuery();
         }
         var failed=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets,acceptReplay),default);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)failed.Outcome!).Result);
         Check.True(((LocalGameplayOutcome)failed.Outcome!).StateChanges.IsEmpty);

@@ -203,7 +203,7 @@ internal static partial class DungeonDropIntegrationTests
     }
 
     private static void SealFailure(Fixture f,bool enabled)=>Sql(f.Database,enabled?
-        "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
+        "CREATE TRIGGER seal_transaction_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'seal rollback'); END;":
         "DROP TRIGGER seal_transaction_failure");
     private static void AssertSealGround(byte[] body,ushort actor,ushort owner,uint key,ushort slot,uint template)
     {

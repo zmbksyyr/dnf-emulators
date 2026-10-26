@@ -22,7 +22,7 @@ public static class LocalEquipmentPackets
     private static void Validate(LocalEquipmentView row,bool creature)
     {
         if(row.TemplateId is 0 or uint.MaxValue || (row.QualitySeed==0 || !creature && row.QualitySeed>=999999999)
-            || (creature?row.Slot is not (26 or 33):row.Slot is >32 or 24 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
+            || (creature?row.Slot is not (26 or 33):row.Slot is >32 or 26 or 30 or 31) || row.Raw119 is not {Length:119}
             || row.LinkedTemplateId==uint.MaxValue || row.LinkedRaw is null || row.LinkedRaw.Length>30
             || row.AvatarSockets is null || row.AvatarSockets.Length>30 || row.AvatarColors is null || row.AvatarColors.Length>4
             || row.Slot>11 && (row.AvatarSockets.Length!=0 || row.AvatarColors.Length!=0)

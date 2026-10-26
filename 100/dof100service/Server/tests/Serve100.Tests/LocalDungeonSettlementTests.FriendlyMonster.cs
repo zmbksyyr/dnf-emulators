@@ -60,7 +60,7 @@ internal static partial class LocalDungeonSettlementTests
         {
             var f=await FriendlyMonsterFixture("friend-death-"+follows,follows);var report=UnattributedReport(403,participant:402);
             var before=f.Account;var run=f.Run;
-            Sql(f.Path,"CREATE TRIGGER friend_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%CompanionActor%' BEGIN SELECT RAISE(ABORT,'friend rollback'); END");
+            Sql(f.Path,"CREATE TRIGGER friend_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%CompanionActor%' BEGIN SELECT RAISE(ABORT,'friend rollback'); END");
             CombatRejected(await Combat(f,report),"Friend death SQL rollback");Check.True(ReferenceEquals(run,f.Run));
             Check.True((await f.Store.ReadAssetsAsync(before,default)).Receipts.IsEmpty);Sql(f.Path,"DROP TRIGGER friend_fail");
             var result=(LocalDungeonCombatOutcome)f.Apply(await Combat(f,report)).Outcome!;

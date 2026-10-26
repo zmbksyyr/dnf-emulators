@@ -26,7 +26,7 @@ public static partial class LocalAssetsRules
             || next.Revision!=before.Revision && next.Revision!=checked(before.Revision+1))
             throw new InvalidDataException("Gameplay change does not retain the selected owner and revision");
         var selected=character with {Revision=checked(before.Revision+1),Weapon=next.Equipped,Worn=next.Worn};
-        return account with {Selected=selected,Cera=next.Cera,Exchange=next.Exchange,Premium=next.Premium,
+        return account with {Selected=selected,Cera=next.Cera,AccountCargoGold=next.AccountCargoGold,Exchange=next.Exchange,Premium=next.Premium,
             AssetRevision=next.AccountRevision,Characters=account.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
     }
     public static LocalAssetsSnapshot PlanGrant(LocalAccountSnapshot account,LocalAssetsSnapshot before,params LocalAssetGrant[] grants)
@@ -101,6 +101,7 @@ public static partial class LocalAssetsRules
                 || list==3 && (!LocalPremiumRules.AllowsLevel(account,row.Template.MinimumLevel,LocalPremiumRules.Eligible(row.Template),DateTimeOffset.FromUnixTimeSeconds(now),allowPremium)
                 || (row.Template.UsableJobs&(1<<account.Selected!.Job))==0
                 || row.Template.Kind==LocalItemKind.Weapon && !row.Template.WeaponQualification.Allows(account.Selected.Job,account.Selected.Gameplay.Skills)
+                || slot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(account.Selected!,row.Template)
                 || !LocalQuestRewardWeapons.CanEquip(row.Template.TemplateId,account.Selected)))throw new InvalidDataException("Asset does not fit destination category, capacity or wearer");
         }
         uint count=request.Count;

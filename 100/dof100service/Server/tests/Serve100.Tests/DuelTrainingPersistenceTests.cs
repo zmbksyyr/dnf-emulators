@@ -277,7 +277,7 @@ internal static partial class DuelTrainingPersistenceTests
         var expired=await f.Executor(new LocalDuelTrainingManualCommand()).ExecuteAsync(new LocalDuelTrainingManualCommand(),staleManual,default);
         Check.True(expired.Prepared is null);Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)expired.Outcome!).Result);await f.Unchanged(facts,assets);
         await f.Apply(new LocalDuelTrainingManualCommand(),LocalGameplayStatus.Progressed);await f.Unchanged(facts,assets);Check.Equal(1u,f.Manuals);
-        f.F.Sql("CREATE TRIGGER reject_duel_claim BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'training claim rollback'); END");
+        f.F.Sql("CREATE TRIGGER reject_duel_claim BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'training claim rollback'); END");
         try
         {
             await f.Apply(new LocalQuestCompleteCommand(2674),LocalGameplayStatus.PersistenceFailure);await f.Unchanged(facts,assets);

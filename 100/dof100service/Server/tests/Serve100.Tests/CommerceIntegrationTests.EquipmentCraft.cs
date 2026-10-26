@@ -74,7 +74,7 @@ internal static partial class CommerceIntegrationTests
     {
         var bag=(await Expected(socket,0,13,sequence)).Body;
         var worn=(await Expected(socket,0,14,sequence)).Body;Check.Equal((byte)3,worn[0]);
-        Check.Equal(3+119*LocalItemRules.OrdinaryWearSlots.Length,worn.Length);await Expected(socket,0,2,sequence);return bag;
+        Check.Equal(3+119*(LocalItemRules.OrdinaryWearSlots.Length+1),worn.Length);await Expected(socket,0,2,sequence);return bag;
     }
     private static byte[] CraftDeltaRow(byte[] body,uint id)
     {

@@ -122,8 +122,9 @@ internal static class EquipmentAssetsTests
         var malformed=(byte[])raw.Clone();malformed[0x27]=3;Check.Throws<ProtocolException>(()=>LocalEquipmentPackets.ActorRow(row with {Raw119=malformed}));
         malformed=(byte[])raw.Clone();malformed[0x47]=4;Check.Throws<ProtocolException>(()=>LocalEquipmentPackets.ActorRow(row with {Raw119=malformed}));
         var worn=LocalAssetsPackets.OrdinaryWornSet([new(14,500,123,45,new byte[119],true)]);
-        Check.Equal(3+14*119,worn.Length);Check.Equal((ushort)14,BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(1)));
-        for(int i=0;i<14;i++){ushort slot=LocalItemRules.OrdinaryWearSlots[i];Check.Equal(slot,BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(3+i*119)));
+        Check.Equal(3+15*119,worn.Length);Check.Equal((ushort)15,BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(1)));
+        ushort[] projectedSlots=[12,13,14,15,16,17,18,19,20,21,22,23,24,25,32];
+        for(int i=0;i<projectedSlots.Length;i++){ushort slot=projectedSlots[i];Check.Equal(slot,BinaryPrimitives.ReadUInt16LittleEndian(worn.AsSpan(3+i*119)));
             Check.Equal(slot==14?500U:uint.MaxValue,BinaryPrimitives.ReadUInt32LittleEndian(worn.AsSpan(5+i*119)));}
         return Task.CompletedTask;
     }
@@ -324,7 +325,7 @@ internal static class EquipmentAssetsTests
                 Check.Bytes(expected,bag.Body.AsSpan(5+2*119,119).ToArray());
             }
             var worn=await LocalEntryTests.ReadExpected(s,0,14,sequence);
-            Check.Equal(3+14*119,worn.Body.Length);Check.Equal(template,BinaryPrimitives.ReadUInt32LittleEndian(worn.Body.AsSpan(5+9*119)));await LocalEntryTests.ReadExpected(s,0,2,sequence);}
+            Check.Equal(3+15*119,worn.Body.Length);Check.Equal(template,BinaryPrimitives.ReadUInt32LittleEndian(worn.Body.AsSpan(5+9*119)));await LocalEntryTests.ReadExpected(s,0,2,sequence);}
         async Task<WirePacket> Until(Socket s,byte cls,ushort op){for(int i=0;i<25;i++){var p=await LocalEntryTests.Read(s);if(p.Class==cls&&p.Opcode==op)return p;}throw new IOException("Expected equipment frame absent");}
     }
 }

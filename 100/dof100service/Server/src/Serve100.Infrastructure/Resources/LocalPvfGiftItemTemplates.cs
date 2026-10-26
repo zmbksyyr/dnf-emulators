@@ -14,7 +14,7 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift virtual balance requires its wallet owner, not an ordinary inventory instance");
         // A known card's exact classification/first-trade contract must not be
         // weakened by the generic intact-gift fallback after a parse refusal.
-        if(!equipment&&LocalPvfItemTemplates.IsOculusMonsterCard(id))
+        if(!equipment&&(LocalPvfItemTemplates.IsOculusMonsterCard(id)||LocalPvfItemTemplates.IsRubyMonsterCard(id)))
             return LocalPvfItemTemplates.Parse(id,false,definition,hash,tokens);
         var script=new GiftResourceScript(definition);
         bool avatarSource=!equipment&&LocalPvfAvatarSourceAcquisition.RequireMetadata(script);
@@ -168,8 +168,15 @@ public static class LocalPvfGiftItemTemplates
             // The original resource hash remains the identity; no resource bytes are altered.
             string minimum=Default(script.Section("minimum level"),"1");
             if(questTicket&&minimum=="0")minimum="1";
+            string usableJobs=script.Section("usable job");
+            // The five Ruby containers and their16 guide-stone box children put the attachment label in
+            // the job block. Admit their intact, account-bound booster core
+            // for all jobs under this local compatibility rule only. Keep the
+            // original hash and every reward tuple; never generalize this label.
+            if(((LocalRubyTreasure.BoxIds.Contains(id)||id is 10319993 or 10319994 or 10319995 or 10319997)||id is >=10312935 and <=10312950)&&usableJobs=="`[account]`"&&attach=="`[account]`"
+                &&stackableType=="`[booster]` 0"&&minimum=="1")usableJobs="`[all]`";
             string plain="[minimum level]\n"+minimum
-                +"\n[usable job]\n"+script.Section("usable job")+"\n[/usable job]\n[stackable type]\n`["
+                +"\n[usable job]\n"+usableJobs+"\n[/usable job]\n[stackable type]\n`["
                 +storageType+"]` 0\n[stack limit]\n"+Default(script.Section("stack limit"),uint.MaxValue.ToString(CultureInfo.InvariantCulture))+"\n";
             result=LocalPvfItemTemplates.Parse(id,false,plain,hash);
         }

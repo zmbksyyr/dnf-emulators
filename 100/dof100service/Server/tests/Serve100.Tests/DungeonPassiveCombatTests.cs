@@ -143,7 +143,7 @@ internal static partial class DungeonPassiveCombatTests
     private static async Task Transaction()
     {
         var f=await Fixture.Create();long originalRevision=f.Account.Selected!.Revision;
-        Sql(f.File,"CREATE TRIGGER passive_prepare_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic passive receipt failure'); END;");
+        Sql(f.File,"CREATE TRIGGER passive_prepare_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic passive receipt failure'); END;");
         Rejected(await f.Execute(Report()));await f.AssertUnchanged(originalRevision);
         Sql(f.File,"DROP TRIGGER passive_prepare_failure");
         var abandoned=await f.Execute(Report());Check.True(abandoned.Prepared is not null);

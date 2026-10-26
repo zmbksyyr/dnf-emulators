@@ -9,7 +9,7 @@ public sealed record LocalAvatarSocketLayout(ushort First,ushort Second=0,ushort
 {
     public ushort At(int index)=>index switch {0=>First,1=>Second,2=>Third,3=>Fourth,4=>Fifth,_=>throw new ArgumentOutOfRangeException(nameof(index))};
 }
-// WornSlot always belongs to the pinned100 native actor space, including aura-skin11 and creature26.
+// PVF default worn type; an ordinary aura (9) also fits the native appearance endpoint (11).
 public sealed record LocalSpecialTemplate(uint TemplateId,LocalSpecialItemKind Kind,ushort WornSlot,
     ushort MaximumDurability,byte MinimumLevel,ushort UsableJobs,string ResourceHash)
 {
@@ -45,10 +45,13 @@ public sealed partial record LocalGameplayProfile
     public LocalSpecialAssetsState SpecialAssets {get;init;}=LocalSpecialAssetsState.Empty;
     // Called by the one actual prepared transaction. The native32 serial has its own durable allocator.
     public LocalGameplayProfile MaterializeSpecialAssets(Func<Guid> allocateIdentity,Func<uint> allocatePetSerial)
-        =>this with {SpecialAssets=SpecialAssets with {Items=SpecialAssets.Items.Select(row=>row.InstanceId!=Guid.Empty?row:row with
+    {
+        if(!SpecialAssets.Items.Any(row=>row.InstanceId==Guid.Empty))return this;
+        return this with {SpecialAssets=SpecialAssets with {Items=SpecialAssets.Items.Select(row=>row.InstanceId!=Guid.Empty?row:row with
         {InstanceId=allocateIdentity(),Avatar=row.Avatar is {} a?a with {DetailId=allocateIdentity()}:null,
             Pet=row.Pet is {} p?p with {DetailId=allocateIdentity(),NativeSerial=allocatePetSerial()}:null,
             Artifact=row.Artifact is {} r?r with {DetailId=allocateIdentity()}:null}).ToImmutableArray()}};
+    }
 }
 
 public static class LocalSpecialAssetsRules

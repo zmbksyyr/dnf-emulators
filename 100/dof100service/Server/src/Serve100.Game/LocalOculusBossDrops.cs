@@ -114,7 +114,7 @@ public static class LocalOculusBossDropRules
                 &&(result.MaterialPolicy is null||result.Drops.Any(drop=>!LocalAwakeningMaterialDropRules.IsSealReward(drop.Reward))))
                 throw new InvalidDataException("Oculus ground reward lacks its dedicated Boss qualification");
             if(result.Drops.Any(drop=>drop.Reward.Template?.TemplateId==TimeGuideStone))
-                throw new InvalidDataException("Time Guide Stone ground reward lacks its Boss qualification");
+                LocalWisdomRules.RequireTimeGuideStoneDrop(assets,run,room,input,result);
             return result;
         }
         if(!LocalOculusRewardRules.Supported(run.Definition!.Id)||room.X!=run.Definition.BossX||room.Y!=run.Definition.BossY
