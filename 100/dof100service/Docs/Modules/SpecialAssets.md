@@ -274,7 +274,7 @@ C507的action65按来源券自己的PVF `[change avatar]` 四元组读取输入/
 
 沿现有资产C20路由和LocalAssetsExecutor处理装扮list1/category8、宠物list7/category6，参数0按原槽序压紧。装扮使用120+AvatarExpansion容量，宠物仅0..159；锁定行原位、穿戴及宠物装备／消耗品区不变，不合并、删除、重建、解锁或重置实例。原UID、core153未知尾、装扮suffix及detail身份、宠物昵称／serial／成长／饱食等均保留。其他排序参数或分类返回业务失败，合法请求不因未接入业务断开。
 
-角色owner经ReadAssets及既有PrepareGameplayChange同一事务保存Gameplay.SpecialAssets，完整普通资产与钱包保持不变；确定COMMIT后发布新角色及资产版本，实际变化只增加角色revision。空栏、已压紧和重放免写，失败回滚，未知提交退休owner并读取真实持久事实。未引入schema、资源、配置、缓存或第二个在线owner；BUFF登记按UID的既有投影可在整理后解析新位置。协议及包序见[整理20](../Protocol.md#物品栏排列20)。
+角色owner经ReadAssets及既有PrepareGameplayChange同一事务保存Gameplay.SpecialAssets，完整普通资产与钱包保持不变；确定COMMIT后发布新角色及资产版本，实际变化只增加角色revision。空栏、已压紧和重放免写，失败回滚，未知提交退休owner并读取真实持久事实。未引入schema、资源、配置、缓存或第二个在线owner；整理保留原UID；若与BUFF登记修复共同启用，可由其既有投影重新关联位置，本功能不依赖该修复。协议及包序见[整理20](../Protocol.md#物品栏排列20)。
 
 当前护石list46/category19没有完整服务端资产与detail模型，本次只修复其合法整理请求被判为协议错误导致断线：回完整失败ACK20释放原生pending，再说明尚未接入护石整理，不发送伪造成功或空容器N13。护石物品的获取、穿戴、整理及持久化不因此成为已实现功能。
 
