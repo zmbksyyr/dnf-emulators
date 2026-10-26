@@ -377,7 +377,7 @@ public static class Program
             paidCardRewards:services.GetRequiredService<ILocalDungeonPaidCardRewardCatalog>(),
             services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),oculus:services.GetRequiredService<ILocalOculusCatalog>(),
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>(),
-            completionRewards:services.GetRequiredService<ILocalDungeonCompletionRewardCatalog>());
+            completionRewards:services.GetRequiredService<ILocalDungeonCompletionRewardCatalog>(),luck:luck);
         if(delegatedCombat)executor=new LocalTournamentExitExecutor(assets,new LocalTournamentExecutor(assets,services.GetRequiredService<ILocalItemTemplates>(),executor));
         if(delegatedCombat)executor=new LocalDungeonSpecialRewardCountExecutor(assets,services.GetRequiredService<ILocalDungeonSpecialRewardCatalog>(),executor,
             oculusRewards:services.GetRequiredService<ILocalOculusRewardCatalog>());

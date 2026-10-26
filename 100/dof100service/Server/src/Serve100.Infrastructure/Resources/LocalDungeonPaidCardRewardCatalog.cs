@@ -116,7 +116,10 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         return new(pool.Length,total,supported,unsupported);
     }
 
-    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
+    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>PlanCore(run,weightedKills,null,null);
+    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
+        =>PlanCore(run,weightedKills,character,luck);
+    private LocalDungeonPaidCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,LocalCharacter? character,ILocalDungeonLuckPolicy? luck)
     {
         var snapshot=Current;
         // The same standard level selects the probability, equipment window
@@ -127,7 +130,13 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             ||definition.Difficulty>=snapshot.DifficultyItemBonuses.Length
             ||!snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared)||!prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Paid card requires a cleared prepared normal run and committed kill weight");
-        LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>new(Policy,snapshot.Hash,0,0,[],reason);
+        LocalDungeonPaidCardRewardPlan WithLuck(LocalDungeonPaidCardRewardPlan plan,LocalDungeonDropCandidate? selected=null)
+        {
+            if(character is null||luck is null)return plan;
+            return plan with {Luck=LocalDungeonCardLuckRules.Freeze(character,luck,plan.Items,template=>
+                snapshot.SpecificItems?.LuckMetadata(template)??(selected is null?null:new(template.TemplateId,selected.Grade,selected.Rarity)))};
+        }
+        LocalDungeonPaidCardRewardPlan Unavailable(string reason)=>WithLuck(new(Policy,snapshot.Hash,0,0,[],reason));
         // The reference wrapper chooses random/specific before reading the
         // random branch's probability, type or special-group profile. Keep a
         // separate local draw domain so unchanged random plans retain their
@@ -139,8 +148,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             {
                 var specificTemplate=snapshot.SpecificItems?.Select(definition.Id,checked((uint)kind.Next(100)));
                 if(specificTemplate is null)return Unavailable("paid-card-specific-unavailable");
-                return new(LocalDungeonSettlementRules.SpecificPaidPolicy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,
-                    [CreateItem(snapshot,run,weightedKills,specificTemplate,kind)]);
+                return WithLuck(new(LocalDungeonSettlementRules.SpecificPaidPolicy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,
+                    [CreateItem(snapshot,run,weightedKills,specificTemplate,kind)]));
             }
         }
         var profile=snapshot.Profiles["default"].Single(row=>run.RewardLevel>=row.Minimum&&run.RewardLevel<=row.Maximum);
@@ -168,7 +177,9 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         // reroll or charge. This is not recovered N9 server selection code.
         if(itemType!=2)return Unavailable("paid-card-unsupported-item-type:"+itemType.ToString(CultureInfo.InvariantCulture));
         uint roll=checked((uint)random.Next(1000000));int rarity=0;
-        while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
+        int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;
+        while(rarity<snapshot.Rarity.Length&&roll>=(multiplier is int value
+            ?LocalDungeonLuckRules.Threshold(snapshot.Rarity,0,rarity,value):snapshot.Rarity[rarity]))rarity++;
         if(rarity>=snapshot.Rarity.Length||snapshot.Pools[(run.RewardLevel,rarity)].IsEmpty)
             return Unavailable("paid-card-empty-rarity-pool");
         var pool=snapshot.Pools[(run.RewardLevel,rarity)];ulong total=0;
@@ -182,7 +193,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         // The older normal clear caller clears goldCardItems[0]'s amount
         // before generating the paid item. Common gold belongs to the free
         // reward, not a rebate on this card. Existing receipts are unchanged.
-        return new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,[item]);
+        return WithLuck(new(Policy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,[item]),selected);
     }
 
     private static LocalDungeonPaidCardItemReward CreateItem(Snapshot snapshot,LocalDungeonState run,uint weightedKills,

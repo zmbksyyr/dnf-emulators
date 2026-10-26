@@ -129,11 +129,15 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
             {_challengeSnapshots=ImmutableDictionary<(uint,ushort),Snapshot>.Empty.Add((dungeon,stage),snapshot)};
     }
 
-    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
+    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>PlanCore(run,weightedKills,null,null);
+    public LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
+        =>PlanCore(run,weightedKills,character,luck);
+    private LocalDungeonPaidCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,LocalCharacter? character,ILocalDungeonLuckPolicy? luck)
     {
+        LocalDungeonPaidCardRewardPlan Ordinary()=>character is null?ordinary.Plan(run,weightedKills):ordinary.Plan(run,weightedKills,character,luck);
         if(challengeOnly&&run.Definition is {} challenge&&LocalFarmingDungeonRules.Challenge(challenge.Id))
-            return PlanChallenge(run,weightedKills,challenge);
-        if(run.Definition is not {} current||!LocalDungeonSpecialRewardRules.Supported(current.Id))return ordinary.Plan(run,weightedKills);
+            return PlanChallenge(run,weightedKills,challenge,Ordinary);
+        if(run.Definition is not {} current||!LocalDungeonSpecialRewardRules.Supported(current.Id))return Ordinary();
         string policy=PolicyFor(current.Id);
         var source=_snapshots.GetValueOrDefault(current.Id)??throw new InvalidOperationException("Dungeon premium cards must be prepared before listening");
         if(run.RunId==Guid.Empty||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||weightedKills==0
@@ -144,7 +148,7 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
         var random=new Draw(run,weightedKills,source.Hash);
         if(!Hit(random.Next(10000),source.Chance))
         {
-            var fallback=ordinary.Plan(run,weightedKills);
+            var fallback=Ordinary();
             // Even a miss must retain the rule which decided not to create the
             // premium card. The result receipt still freezes the ordinary items.
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.Hash+"\n"+fallback.ResourceHash)));
@@ -163,7 +167,7 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
         var plan=new LocalDungeonPaidCardRewardPlan(policy,source.Hash,source.Cost,0,[item]){Surprise=true};
         LocalDungeonSettlementRules.ValidatePaidPlan(plan);return plan;
     }
-    private LocalDungeonPaidCardRewardPlan PlanChallenge(LocalDungeonState run,uint weightedKills,LocalDungeonDefinition definition)
+    private LocalDungeonPaidCardRewardPlan PlanChallenge(LocalDungeonState run,uint weightedKills,LocalDungeonDefinition definition,Func<LocalDungeonPaidCardRewardPlan> ordinaryPlan)
     {
         var source=_challengeSnapshots.GetValueOrDefault((definition.Id,definition.ChallengeStage))
             ??throw new InvalidOperationException("Challenge premium cards must be prepared before listening");
@@ -176,7 +180,7 @@ public sealed class LocalGhentPremiumCardRewardCatalog(PvfResourceProvider? reso
         var random=new Draw(run,weightedKills,source.Hash);
         if(!Hit(random.Next(10000),source.Chance))
         {
-            var fallback=ordinary.Plan(run,weightedKills);
+            var fallback=ordinaryPlan();
             string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source.Hash+"\n"+fallback.ResourceHash)));
             return fallback with {Policy=policy+";ordinary="+fallback.Policy,ResourceHash=hash};
         }

@@ -18,6 +18,10 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Card luck free and paid claim orders debit only awarded core equipment atomically and replay cold without deduction",CardLuckClaims);
+        yield return("Card luck SQL rollback capacity price and unknown COMMIT preserve one item payment and debit",CardLuckFailures);
+        yield return("Card luck preview rollback freezes both plans across a later character luck update",CardLuckPreviewRetry);
+        yield return("Card luck native TCP free and paid grants preserve the committed character balance and duplicate fencing",CardLuckTcp);
         foreach(var row in FarmingCountCases())yield return row;
         foreach(var row in CardTimeoutCases())yield return row;
         yield return("Free-card PVF blank stack grants retain quantity and ordinary validation",FreeCardBlankStackValidation);
@@ -245,10 +249,10 @@ internal static partial class LocalDungeonSettlementTests
     private static async Task<LocalDungeonSettlementOutcome> Execute(Fixture f,SessionCommand command,ILocalAssetsStore? store=null,
         ILocalDungeonCardRewardCatalog? rewards=null,ILocalDungeonPaidCardRewardCatalog? paidRewards=null,
         ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
-        ILocalDungeonCompletionRewardCatalog? completionRewards=null)
+        ILocalDungeonCompletionRewardCatalog? completionRewards=null,ILocalDungeonLuckPolicy? luck=null)
     {
         var executor=new LocalDungeonSettlementExecutor(f.Store,store??f.Store,new LocalRevivalExecutor(f.Store,new FoundationExecutor()),
-            rewards,paidRewards,specialRewards,timeProvider,completionRewards:completionRewards);
+            rewards,paidRewards,specialRewards,timeProvider,completionRewards:completionRewards,luck:luck);
         var effect=await executor.ExecuteAsync(command,f.Context,default);
         return (LocalDungeonSettlementOutcome)f.Apply(effect).Outcome!;
     }

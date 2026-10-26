@@ -216,7 +216,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
 
     public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)=>Plan(run,weightedKills,0);
 
-    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)
+    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)=>PlanCore(run,weightedKills,rankPoint,null,null);
+    public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
+        =>PlanCore(run,weightedKills,rankPoint,character,luck);
+    private LocalDungeonCardRewardPlan PlanCore(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter? character,ILocalDungeonLuckPolicy? luck)
     {
         var snapshot=Current;
         // The older clear caller uses the dungeon standard level for gold and
@@ -249,8 +252,15 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             if(gold==0 || gold>uint.MaxValue)throw new InvalidDataException("Card gold result is zero or exceeds native wallet width");
             // gold-card blank items belong to an event-gated paid-card
             // branch in the reference caller, not normal free-card misses.
-            var items=SelectEquipment(snapshot,run,weightedKills,hash);
-            return new(items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items);
+            int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;
+            var items=SelectEquipment(snapshot,run,weightedKills,hash,multiplier);
+            var proof=character is not null&&luck is not null?LocalDungeonCardLuckRules.Freeze(character,luck,items,template=>
+            {
+                if(snapshot.SpecificItems?.LuckMetadata(template) is {} specific)return specific;
+                var row=snapshot.Equipment.FirstOrDefault(row=>row.Id==template.TemplateId);
+                return row is null?null:new(template.TemplateId,row.Grade,row.Rarity);
+            }):null;
+            return new(items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items){Luck=proof};
         }
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
     }
@@ -375,7 +385,7 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         return candidates.Where(row=>row.CreationWeight>0).ToImmutableArray();
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectEquipment(Snapshot snapshot,LocalDungeonState run,
-        uint weightedKills,string hash)
+        uint weightedKills,string hash,int? multiplier)
     {
         // The older wrapper compares only the first kind threshold against
         // a fixed10000 roll; its second value does not normalize the domain.
@@ -410,7 +420,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             return default;
         if(snapshot.Equipment.IsEmpty)return default;
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
-        while(rarity<snapshot.Rarity.Length&&roll>=snapshot.Rarity[rarity])rarity++;
+        while(rarity<snapshot.Rarity.Length&&roll>=(multiplier is int value
+            ?LocalDungeonLuckRules.Threshold(snapshot.Rarity,0,rarity,value):snapshot.Rarity[rarity]))rarity++;
         if(rarity>=4)return default;
         if(!snapshot.Windows.TryGetValue(run.RewardLevel,out var window))return default;
         // Use the same PVF grade interval as ordinary ground equipment. An

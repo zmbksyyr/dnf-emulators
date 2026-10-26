@@ -48,6 +48,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Free card luck uses shared PVF rarity arithmetic without preview debit and preserves neutral and specific pools",FreeCardLuck);
         yield return("Card gold strict level rows and normal multiplier reject malformed resources",Malformed);
         yield return("Card gold independent gold rounding and SHA variance vectors remain stable on retry",StablePlan);
         yield return("Card gold reference stages preserve base and half truncation before float weights",GoldStages);
@@ -526,6 +527,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         Check.True(native.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.True(LocalDungeonClearRewardSource.ParseDifficultyDropBonuses(provider.ReadText("etc/itemdropinfo_clearreward.etc",1024*1024))
             .SequenceEqual(new decimal[]{0,600,1000,1400,1200}));
+        var actualLuck=LocalDungeonLuckParameters.Prepare(provider);var luckyCharacter=LuckCharacter(99999);
         int ordinaryGrants=0,otherTypeDraws=0;
         for(byte difficulty=0;difficulty<5;difficulty++)
         for(uint seed=0;seed<128;seed++)
@@ -533,6 +535,10 @@ internal static partial class LocalDungeonCardRewardCatalogTests
             var selected=Run(5,seed) with {Visited=ImmutableHashSet.Create(((byte)0,(byte)0))};
             selected=selected with {Definition=selected.Definition! with {Difficulty=difficulty,SelectableDifficulties=[0,1,2,3,4]}};
             var reward=native.Plan(selected,12);
+            var lucky=native.Plan(selected,12,0,luckyCharacter,actualLuck);
+            LocalDungeonSettlementRules.ValidateFreePlan(lucky);
+            Check.Equal(JsonSerializer.Serialize(reward),JsonSerializer.Serialize(lucky with {Luck=null}));
+            Check.Equal(actualLuck.Hash,lucky.Luck!.Hash);Check.Equal(99999,lucky.Luck.Points);
             using var bytes=new MemoryStream();using(var writer=new BinaryWriter(bytes,System.Text.Encoding.UTF8,true))
             {writer.Write(selected.RunId.ToByteArray());writer.Write(seed);writer.Write(selected.RewardLevel);writer.Write(12U);
                 writer.Write(Convert.FromHexString(reward.ResourceHash));writer.Write(5U);}

@@ -75,6 +75,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Paid card luck propagates through the production wrapper and retains specific and unsupported categories",PaidCardLuck);
         foreach(var row in FarmingPremiumCases())yield return row;
         yield return("Ghent premium source exact chance boundary booster weights prepared variants and legacy fallback",GhentPremiumPlan);
         yield return("Ghent premium source rejects malformed price probability booster lifecycle and instance qualification",GhentPremiumMalformed);
@@ -365,6 +366,16 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             }
             Check.True(granted,"Actual prepared dungeon pool must produce a supported frozen reward");
             Check.True(otherType,"Actual PVF type4 weight must retain its unavailable, no-charge branch");
+        }
+        var actualLuck=LocalDungeonLuckParameters.Prepare(provider);
+        var luckyCharacter=LocalDungeonCardRewardCatalogTests.LuckCharacter(99999,100);
+        foreach(var definition in new[]{ordinary}.Concat(definitions.Where(row=>row.Id==100000002&&row.Difficulty==0).Take(1)))
+        for(uint seed=0;seed<64;seed++)
+        {
+            var run=Run(definition,100,seed);var plain=catalog.Plan(run,12);var lucky=catalog.Plan(run,12,luckyCharacter,actualLuck);
+            LocalDungeonSettlementRules.ValidatePaidPlan(lucky);
+            Check.Equal(JsonSerializer.Serialize(plain),JsonSerializer.Serialize(lucky with {Luck=null}));
+            Check.Equal(actualLuck.Hash,lucky.Luck!.Hash);Check.Equal(99999,lucky.Luck.Points);
         }
         string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
     }

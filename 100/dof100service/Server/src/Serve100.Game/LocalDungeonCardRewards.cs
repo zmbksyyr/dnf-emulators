@@ -5,13 +5,19 @@ namespace Serve100.Game;
 
 public sealed record LocalDungeonCardRewardPlan(string Policy,string ResourceHash,uint Gold,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<LocalDungeonPaidCardItemReward> Items=default);
+    ImmutableArray<LocalDungeonPaidCardItemReward> Items=default)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardLuckSnapshot? Luck {get;init;}
+}
 
 public interface ILocalDungeonCardRewardCatalog
 {
     string Hash { get; }
     LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills);
     LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint)=>Plan(run,weightedKills);
+    LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,byte rankPoint,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
+        =>Plan(run,weightedKills,rankPoint);
 }
 
 public sealed record LocalDungeonPaidCardItemReward(LocalItemTemplate Template,LocalItemAttributes Attributes,
@@ -27,9 +33,13 @@ public sealed record LocalDungeonPaidCardRewardPlan(string Policy,string Resourc
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     public bool Surprise { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardLuckSnapshot? Luck {get;init;}
 }
 public interface ILocalDungeonPaidCardRewardCatalog
 {
     string Hash { get; }
     LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills);
+    LocalDungeonPaidCardRewardPlan Plan(LocalDungeonState run,uint weightedKills,LocalCharacter character,ILocalDungeonLuckPolicy? luck)
+        =>Plan(run,weightedKills);
 }
