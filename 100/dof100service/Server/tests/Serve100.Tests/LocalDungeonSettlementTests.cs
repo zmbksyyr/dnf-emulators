@@ -18,6 +18,8 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Daily special counters retain ordinary equipment zero gold and artifact free grants across rollback and cold replay",SpecialCombinedClaims);
+        yield return("Daily special automatic free equipment TCP keeps count projection and connection alive",SpecialCombinedAutomaticTcp);
         yield return("Paid artifact card SQL fee rollback capacity frozen source and free order preserve one special grant",PaidArtifactAtomic);
         yield return("Paid artifact card unknown COMMIT retires owner and cold facts preserve one price and artifact",PaidArtifactUnknown);
         yield return("Paid artifact card real TCP paid before free preserves native tuples fee pet bag and replay",()=>PaidArtifactTcp(false));
@@ -1115,7 +1117,7 @@ internal static partial class LocalDungeonSettlementTests
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(205),checked(normal+champion+superChampion+boss));
         return body;
     }
-    private sealed class CardRewards(uint gold=37) : ILocalDungeonCardRewardCatalog
+    private sealed class CardRewards(uint gold=37,LocalDungeonCardRewardPlan? frozen=null) : ILocalDungeonCardRewardCatalog
     {
         public string Hash=>new('C',64);
         public List<(Guid Run,uint Weight)> Calls { get; }=[];
@@ -1125,7 +1127,7 @@ internal static partial class LocalDungeonSettlementTests
         public LocalDungeonCardRewardPlan Plan(LocalDungeonState run,uint weightedKills)
         {
             Calls.Add((run.RunId,weightedKills));
-            return new("SyntheticFreeGold/v1",Hash,gold);
+            return frozen??new("SyntheticFreeGold/v1",Hash,gold);
         }
     }
     private static LocalDungeonFreeCardCommand Free(bool automatic=false)

@@ -379,7 +379,7 @@ public static class LocalDungeonSettlementRules
                 throw new InvalidDataException("Free-card equipment qualification is invalid");
         }
     }
-    private static void ValidateFreeGrants(LocalDungeonCardRewardPlan free,LocalDungeonSpecialRewardPlan? special,
+    internal static void ValidateFreeGrants(LocalDungeonCardRewardPlan free,LocalDungeonSpecialRewardPlan? special,
         LocalDungeonCompletionRewardPlan? completion,ImmutableArray<LocalAssetGrantResult> grants)
     {
         ValidateFreePlan(free);if(grants.IsDefault)throw new InvalidDataException("Free-card actual grants are absent");
@@ -401,6 +401,7 @@ public static class LocalDungeonSettlementRules
         if(grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Granted==0||!expected.ContainsKey(grant.TemplateId)
                 ||!LocalDungeonCompletionRewardRules.GrantSlot(templates[grant.TemplateId],grant.Location,grant.Slot))
             ||grants.Select(grant=>grant.InstanceId).Distinct().Count()!=grants.Length
+            ||grants.Select(grant=>grant.TemplateId).Distinct().Count()!=expected.Count
             ||grants.GroupBy(grant=>grant.TemplateId).Any(group=>group.Sum(row=>(long)row.Granted)!=expected[group.Key]))
             throw new InvalidDataException("Free-card actual grants differ from its frozen item plan");
     }
