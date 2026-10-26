@@ -69,7 +69,9 @@ public static class LocalDungeonSettlementPackets
         // native033D3BDF counts only nonempty groups for04D402B0's completion
         // guard. Preserve the local member with the native item0/gold0 tuple
         // when its frozen reward is empty. This is UI data, never an asset grant.
-        bool goldRow=freeGold!=0||freeItems.Count==0;
+        // Native04D3ABF0/04D3AE07 renders item icons from vector index1;
+        // index0 is reserved for gold even when its amount is zero.
+        bool goldRow=true;
         int ownCount=(goldRow?1:0)+freeItems.Count;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
@@ -123,8 +125,14 @@ public static class LocalDungeonSettlementPackets
         // paid row has two U32 fields; template0 is gold and FFFFFFFF is special.
         if(rewards.Count>127 || rewards.Any(r=>r is null || r.TemplateId==uint.MaxValue || r.Quantity==0))
             throw new ProtocolException("Paid card requires at most127 ordinary rewards with positive amounts");
-        var w=new PacketWriter(33+8*rewards.Count).U8(1)
-            .U8(freeRevealed?(byte)0:(byte)255).U8(0).U8((byte)rewards.Count);
+        // Equipment-only cards still need the native index0 gold placeholder.
+        // This tuple is presentation only and must never create a grant.
+        bool goldPlaceholder=rewards.Count!=0&&rewards[0].TemplateId!=0;
+        int count=rewards.Count+(goldPlaceholder?1:0);
+        if(count>127)throw new ProtocolException("Paid card items plus the native gold row exceed127 rows");
+        var w=new PacketWriter(33+8*count).U8(1)
+            .U8(freeRevealed?(byte)0:(byte)255).U8(0).U8((byte)count);
+        if(goldPlaceholder)w.U32(0).U32(0);
         foreach(var reward in rewards)w.U32(reward.TemplateId).U32(reward.Quantity);
         w.U8(0);
         for(int i=1;i<8;i++)w.U8(255).U8(255).U8(0).U8(0);

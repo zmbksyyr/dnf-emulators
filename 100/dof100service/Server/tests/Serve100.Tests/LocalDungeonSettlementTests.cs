@@ -1708,11 +1708,11 @@ internal static partial class LocalDungeonSettlementTests
     }
     private static byte[] PaidCardVector(bool free,uint gold=7)
     {
-        // Independent native71 layout: optional gold and item811/count1,
+        // Independent native71 layout: reserved gold row and item811/count1,
         // then the member flag and seven complete unclaimed member groups.
-        bool hasGold=gold!=0;var body=new byte[hasGold?49:41];body[0]=1;body[1]=free?(byte)0:(byte)255;body[3]=hasGold?(byte)2:(byte)1;
-        if(hasGold)BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),gold);
-        int itemOffset=hasGold?12:4;
+        var body=new byte[49];body[0]=1;body[1]=free?(byte)0:(byte)255;body[3]=2;
+        BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(8),gold);
+        const int itemOffset=12;
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(itemOffset),811);
         BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(itemOffset+4),1);
         for(int member=1;member<8;member++){body[itemOffset+5+member*4]=255;body[itemOffset+6+member*4]=255;}

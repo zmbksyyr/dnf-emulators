@@ -47,7 +47,7 @@ internal static partial class LocalDungeonSettlementTests
                 Check.Bytes(PaidBagUpdateVector(137,false),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);seq++;
             }
             uint balance=freeFirst?117U:80U;byte[] vector=PaidCardVector(freeFirst,0);
-            BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(4),64501);
+            BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(12),64501);
             await LocalEntryTests.Send(client,71,[1,0],seq);Check.Bytes(vector,(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body);
             Check.Bytes(PaidBagUpdateVector(balance,false),(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body);
             var pet=(await LocalEntryTests.ReadExpected(client,0,13,seq)).Body;

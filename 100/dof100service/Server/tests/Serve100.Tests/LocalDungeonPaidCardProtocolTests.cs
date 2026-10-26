@@ -20,6 +20,7 @@ internal static class LocalDungeonPaidCardProtocolTests
     {
         yield return("Dungeon paid card cost preserves the complete native35 reward vectors and kind1/2 tail",Cost);
         yield return("Dungeon paid card independent gold item rows consume all eight native71 groups",RewardRows);
+        yield return("Dungeon zero-gold free and paid equipment retains the native gold slot before visible item index1",EquipmentDisplay);
         yield return("Dungeon paid card signed count sentinel quantity bounds retain empty and free vectors",Bounds);
         yield return("Dungeon paid card generic failure keeps status0 error0 and complete35B unclaimed owner tail",Rejected);
         yield return("Dungeon paid card independent CRC frame split merge and corruption",Codec);
@@ -85,7 +86,29 @@ internal static class LocalDungeonPaidCardProtocolTests
         Check.Throws<ProtocolException>(()=>LocalDungeonSettlementPackets.PaidCard(false,[new(0,0)]));
         Check.Throws<ProtocolException>(()=>LocalDungeonSettlementPackets.PaidCard(false,[new(0x12345678,0)]));
         Check.Throws<ProtocolException>(()=>LocalDungeonSettlementPackets.PaidCard(false,[null!]));
+        Check.Throws<ProtocolException>(()=>LocalDungeonSettlementPackets.PaidCard(false,
+            Enumerable.Repeat(new LocalDungeonCardRewardView(0x12345678,1),127).ToArray()));
         Check.Throws<ArgumentNullException>(()=>LocalDungeonSettlementPackets.PaidCard(false,null!));
+        return Task.CompletedTask;
+    }
+
+    private static Task EquipmentDisplay()
+    {
+        const uint equipment=0x12345678;
+        LocalDungeonCardRewardView[] reward=[new(equipment,1)];
+        byte[] free=LocalDungeonSettlementPackets.ClearReward(0,0,0,0,0,0,reward);
+        Check.Equal(277,free.Length);Check.Equal((byte)2,free[159]);
+        Check.Bytes(Convert.FromHexString("00000000000000007856341201000000"),free[160..176]);
+        foreach(bool revealed in new[]{false,true})
+        {
+            byte[] paid=LocalDungeonSettlementPackets.PaidCard(revealed,reward);
+            byte[] expected=Convert.FromHexString("01FF00020000000000000000785634120100000000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000FFFF0000");
+            expected[1]=revealed?(byte)0:(byte)255;Check.Bytes(expected,paid);
+            Consume(paid,revealed,[new(0,0),new(equipment,1)]);
+            // Native at(1), followed by the icon loop beginning at1. A single
+            // equipment tuple at0 is reserved as gold and never drawn as gear.
+            Check.Equal(equipment,BinaryPrimitives.ReadUInt32LittleEndian(paid.AsSpan(12)));
+        }
         return Task.CompletedTask;
     }
 
