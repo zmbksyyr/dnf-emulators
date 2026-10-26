@@ -48,6 +48,7 @@ public sealed record LocalCharacterView(ushort Id, string Name, byte Job, byte L
     public IReadOnlyList<LocalActorSkillView> Skills { get; init; } = [];
     public IReadOnlyList<LocalActorSkillView>? SecondSkills {get;init;}
     public byte SkillStyle {get;init;}=255;
+    public ushort BuffSkill {get;init;}
     public byte EquipmentSlotMask { get; init; }
     public bool RenamePending {get;init;}
     public bool PurchasedRename {get;init;}
@@ -416,9 +417,10 @@ public static class LocalEntryPackets
         Validate(character);var writer=new PacketWriter(8192).U8(1).U16(1).U8(character.ServerGroup).U8(character.Channel).Raw(new byte[16])
             .U16(character.Id).U64(character.Experience).U32(StatsBytes).Raw(character.Stats).U8(character.EquipmentSlotMask);
         EquipmentRows(writer,full?Equipment(character):[],full?character.Pet:null,full?character.PetSkin:null);
-        // Binding retains the existing actor; full creates the saved weapon.
+        // 0374CEE0 reads the selected BUFF skill and an equipment-row count here.
+        // This is not an actor binding ID; full only controls the worn rows above.
         // Native0374B1C0 is the slot30 NameTag endpoint, not a pet template/serial pair.
-        writer.U16(full?(ushort)0:character.Id).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle);
+        writer.U16(character.BuffSkill).U8(0).U32(character.NameTag?.TemplateId??0).U32(character.NameTag?.ExpiresAt??0).U8(character.SkillStyle);
         // Both native actor trees use their own learned set; shortcut slots are in the separate noti19 protobuf.
         for(int tree=0;tree<2;tree++)
         {var skills=tree==0?character.Skills:character.SecondSkills??character.Skills;
