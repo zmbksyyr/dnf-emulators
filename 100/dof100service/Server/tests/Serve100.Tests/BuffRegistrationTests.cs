@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Collections.Immutable;
 using Microsoft.Data.Sqlite;
 using Serve100.Game;
+using Serve100.Host;
 using Serve100.Infrastructure.Storage;
 using Serve100.Protocol;
 
@@ -12,6 +13,7 @@ internal static class BuffRegistrationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("BUFF registration independent native1421 1360 1361 bytes and UID source rules",Rules);
+        yield return("BUFF registration Mode1 full and lightweight preserve learned selection in native field",ActorSelection);
         yield return("BUFF registration SQLite repeat no writes rollback released preparation and retired owner",Transaction);
         yield return("BUFF registration unknown COMMIT retires owner and reads actual saved preference",Unknown);
     }
@@ -32,6 +34,24 @@ internal static class BuffRegistrationTests
             }
             Check.Equal(body.Length,at);
         }
+    }
+    private static async Task ActorSelection()
+    {
+        var f=await LocalGmGameTests.New("buff-actor-selection");var original=f.Account.Selected!;
+        var selected=original with {Gameplay=original.Gameplay with {BuffRegistration=new(12,ImmutableDictionary<byte,Guid>.Empty)}};
+        var view=LocalEntryModule.View(selected);Check.Equal((ushort)12,view.BuffSkill);Check.Equal(0,view.Worn.Count);
+        foreach(bool full in new[]{false,true})
+        {
+            byte[] body=LocalEntryPackets.Mode1(view,full),empty=LocalEntryPackets.Mode1(view with {BuffSkill=0},full);
+            // Native Mode1:21-byte header, actorId2, EXP8, stats block4+92,
+            // mask1, empty worn count1 and its U32 tail. Skill is U16@133.
+            Check.Bytes([12,0,0],body[133..136]);Check.Equal(body.Length,empty.Length);
+            Check.Equal((ushort)12,LocalEntryTests.WalkActor(body,1).BuffSkill);
+            body[133]=body[134]=0;Check.Bytes(empty,body);
+        }
+        Check.Equal((ushort)0,LocalEntryModule.View(original).BuffSkill);
+        Check.Equal((ushort)0,LocalEntryModule.View(selected with {Gameplay=selected.Gameplay with {Skills=[]}}).BuffSkill);
+        Check.True(original.Gameplay.BuffRegistration is null);Check.Equal(12,selected.Gameplay.BuffRegistration!.Skill);
     }
     private static async Task Rules()
     {

@@ -68,7 +68,14 @@ internal static partial class GameplayFullFlowTests
             await LocalEntryTests.Send(socket,19,body,sequence);
             Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(socket,1,19,sequence)).Body[0]);
             var packets=await Until(socket,sequence,1360);
-            Check.True(packets.Any(p=>p.Opcode==13));native.Items.Clear();native.Apply(1360,packets[^1].Body);
+            Check.True(packets.Any(p=>p.Opcode==13));
+            var actor=packets.Single(p=>p.Opcode==2&&p.Body[0]==1);
+            // The native actor consumer clears its old BUFF context before
+            // applying this field. N1360 cannot repair a zeroed selection.
+            native.Skill=LocalEntryTests.WalkActor(actor.Body,1).BuffSkill;
+            Check.Equal(f.Character.Gameplay.BuffRegistration!.Skill,native.Skill);
+            native.Items.Clear();native.Apply(1360,packets[^1].Body);
+            Check.Equal(f.Character.Gameplay.BuffRegistration.Skill,native.Skill);
         }
         static async Task Back(Socket socket,ushort sequence)
         {await LocalEntryTests.Send(socket,7,[],sequence);await LocalEntryTests.ReadExpected(socket,1,7,sequence);await LocalEntryTests.ReadExpected(socket,0,2,sequence);}
