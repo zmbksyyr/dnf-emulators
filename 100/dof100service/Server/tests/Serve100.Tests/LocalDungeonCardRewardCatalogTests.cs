@@ -48,6 +48,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Free card stackable and recipe categories retain overlapping source weights one-count cores and no equipment luck",FreeStackableSelection);
         yield return("Free card creature category retains both equipment memberships complete artifact source and unavailable weights",FreeArtifactSelection);
         yield return("Free card luck uses shared PVF rarity arithmetic without preview debit and preserves neutral and specific pools",FreeCardLuck);
         yield return("Native free zero gold preserves empty and equipment outcomes and rejects malformed or legacy zero sources",ZeroGoldResults);
@@ -501,7 +502,10 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         var items=new LocalPvfItemTemplates(provider);
         Check.Equal(0,LocalDungeonSpecificCardSource.Prepare(provider,items).DungeonCount);
         var native=new LocalDungeonCardRewardCatalog(provider,items);
-        Check.Equal(200,native.Prepare());
+        Check.Equal(200,native.Prepare());Check.Equal(0,native.StackableCandidateCount);
+        var stackables=LocalDungeonCardRewardCatalog.PrepareStackableCandidates(provider,new LocalPvfItemTemplates(provider));
+        Check.True(stackables.Length>0&&stackables.All(row=>!row.Equipment&&row.CreationWeight>0));
+        Check.Equal(56,stackables.Count(row=>row.Recipe));
         var daily=Run(100) with {Definition=Run().Definition! with {BasisLevel=135}};
         var dailyPlan=native.Plan(daily,12);
         Check.True(dailyPlan.Gold is >=1265 and <=1516,"Actual PVF135 gold row must replace the character100 row");

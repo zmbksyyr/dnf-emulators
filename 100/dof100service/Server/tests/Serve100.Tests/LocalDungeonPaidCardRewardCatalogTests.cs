@@ -75,6 +75,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Paid card stackable and recipe categories retain separate pools frozen source qualification and no-charge misses",PaidStackableSelection);
         yield return("Paid card creature selection preserves both weighted memberships complete special source and type4 luck isolation",PaidArtifactSelection);
         yield return("Premium delegation preserves normal production owner and fixed material source through ordinary and challenge misses",PremiumDelegation);
         yield return("Paid card luck propagates through the production wrapper and retains specific and unsupported categories",PaidCardLuck);

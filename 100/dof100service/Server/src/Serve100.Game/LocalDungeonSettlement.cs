@@ -341,6 +341,7 @@ public static class LocalDungeonSettlementRules
         return true;
     }
     public const string ZeroGoldFreePolicy="PVFFreeZeroGold/v1";
+    public const string RandomPaidStackablePolicy="PVFNormalPaidStackableCard/v1";
 
     public static void ValidateFreePlan(LocalDungeonCardRewardPlan reward)
     {
@@ -453,6 +454,11 @@ public static class LocalDungeonSettlementRules
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
         LocalDungeonCardArtifactRules.Validate(reward);
         bool specific=SpecificPaidSource(reward.Policy);
+        bool stackableSource=OrdinaryPaidSource(reward.Policy,RandomPaidStackablePolicy);
+        if(stackableSource&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind!=LocalItemKind.Stackable
+            ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
+            throw new InvalidDataException("Random paid stackable card requires one complete static source item");
         if(specific&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
             ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
             ||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)))
@@ -468,10 +474,10 @@ public static class LocalDungeonSettlementRules
             bool material=item.Template.Kind==LocalItemKind.Stackable;
             bool challengeItem=challengeSurprise&&item.Template.Kind==LocalItemKind.Equipment;
             if(!LocalItemRules.ValidTemplate(item.Template)
-                ||!reward.Surprise&&!specific&&material
+                ||!reward.Surprise&&!specific&&!stackableSource&&material
                 ||reward.Surprise&&!challengeSurprise&& !material
                 ||challengeItem&&item.StackCount is not null
-                ||material&&(reward.Surprise||specific)&&(item.StackCount is null||item.Count is 0 or >1000000
+                ||material&&(reward.Surprise||specific||stackableSource)&&(item.StackCount is null||item.Count is 0 or >1000000
                     ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0)
                 ||!material&&(item.StackCount is not null||item.Attributes.QualitySeed is 0 or >=999999999)
                 || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault || !item.Detail.IsEmpty

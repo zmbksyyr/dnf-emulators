@@ -5,9 +5,11 @@ using Serve100.Infrastructure.Storage;
 namespace Serve100.Tests;
 internal static partial class LocalDungeonSettlementTests
 {
-    private static async Task SpecificPaidCardAtomic()
+    private static Task SpecificPaidCardAtomic()=>PaidStackableAtomic(false);
+    private static Task RandomPaidStackableAtomic()=>PaidStackableAtomic(true);
+    private static async Task PaidStackableAtomic(bool randomSource)
     {
-        var f=await Seed("specific-paid-card");
+        var f=await Seed(randomSource?"random-paid-stackable":"specific-paid-card");
         const string hash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         string common="[gold drop ref table]\n"+string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} 40 0"));
         string clear="[drop kind prob]\n0 10000\n[drop prob count]\n1\n[drop prob]\n`default` 1 100 0 0\n[/drop prob]\n"
@@ -18,6 +20,15 @@ internal static partial class LocalDungeonSettlementTests
         LocalItemTemplate Template(uint id)=>new(id,LocalItemKind.Stackable,9,64,ushort.MaxValue,100,0,1,ushort.MaxValue,hash);
         LocalDungeonPaidCardRewardCatalog Catalog(uint id)
         {
+            if(randomSource)
+            {
+                string random=clear.Replace("[drop kind prob]\n0 10000","[drop kind prob]\n10000 0",StringComparison.Ordinal)
+                    .Replace("`default` 1 100 0 0","`default` 1 100 10000 0",StringComparison.Ordinal)
+                    .Replace("0 10000 0 0\n[dungeon difficulty","10000 0 0 0\n[dungeon difficulty",StringComparison.Ordinal)
+                    .Replace("[gold card create rate]\n0","[gold card create rate]\n1",StringComparison.Ordinal);
+                return LocalDungeonPaidCardRewardCatalog.ParseNative(common,random,hash,hash,
+                    [new(id,1,1,0,1,hash,Template(id),false)],[f.Run.Definition!]);
+            }
             var source=LocalDungeonSpecificCardSource.Parse([(f.Run.Definition!.Id,"[item]\n"+id+" 100\n[/item]",hash)],[Template(id)]);
             var equipment=PaidItem().Template;
             return LocalDungeonPaidCardRewardCatalog.ParseNative(common,clear,hash,hash,

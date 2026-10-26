@@ -92,9 +92,10 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
     private LocalDungeonCardRewardCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Dungeon card rewards must be prepared before listening");
     public string Hash=>Current.Hash;
-    public int EquipmentCandidateCount=>Current.Equipment.Length;
+    public int EquipmentCandidateCount=>Current.Equipment.Count(row=>row.Equipment);
+    public int StackableCandidateCount=>Current.Equipment.Count(row=>!row.Equipment);
     public int CreatureCandidateCount=>Current.Equipment.Count(row=>row.Creature);
-    public int UnsupportedEquipmentCount=>Current.Equipment.Count(row=>row.Template is null&&row.Artifact is null);
+    public int UnsupportedEquipmentCount=>Current.Equipment.Count(row=>row.Equipment&&row.Template is null&&row.Artifact is null);
     public ImmutableArray<uint> DropKindProbabilities=>Current.DropKindProbabilities;
     public ImmutableArray<uint> DropItemTypeProbabilities=>Current.DropItemTypeProbabilities;
 
@@ -107,7 +108,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
             string common=_resources.ReadText(CommonPath,Budget),clear=_resources.ReadText(ClearPath,Budget);
             string commonHash=_resources.Probe(CommonPath).Sha256,clearHash=_resources.Probe(ClearPath).Sha256;
             bool native=_items is not null;
-            var equipment=_items is null?ImmutableArray<LocalDungeonDropCandidate>.Empty:PrepareEquipment(_resources,_items);
+            var equipment=_items is null?ImmutableArray<LocalDungeonDropCandidate>.Empty:PrepareEquipment(_resources,_items,clear);
             string parameters=_resources.ReadText(ParameterPath,Budget),parameterHash=_resources.Probe(ParameterPath).Sha256;
             var rank=RankParameters.Parse(_resources.ReadText(RankPath,Budget),parameters,
                 _resources.Probe(RankPath).Sha256,parameterHash);
@@ -205,6 +206,8 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash)
                 .Append('|').Append(row.Template?.ResourceHash??"unsupported").Append('\n');
+        foreach(var row in equipment.Where(row=>!row.Equipment))
+            identity.Append("stackable-card/v1;type1-all-stackables;type3-recipes;one-item;no-equipment-luck|").Append(System.Text.Json.JsonSerializer.Serialize(row)).Append('\n');
         foreach(var row in equipment.Where(row=>row.Creature))
             identity.Append("creature-card/v1;type2-and-type4;type4-no-equipment-luck|").Append(System.Text.Json.JsonSerializer.Serialize(row)).Append('\n');
         foreach(var row in equipment.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
@@ -371,7 +374,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         }
         return result.ToImmutable();
     }
-    private static ImmutableArray<LocalDungeonDropCandidate> PrepareEquipment(PvfResourceProvider resources,LocalPvfItemTemplates items)
+    private static ImmutableArray<LocalDungeonDropCandidate> PrepareEquipment(PvfResourceProvider resources,LocalPvfItemTemplates items,string clear)
     {
         var index=resources.ReadCommerceIndex("equipment").Entries;
         var candidates=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>();
@@ -394,6 +397,8 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         }
         var known=candidates.Select(row=>row.Id).ToHashSet();
         candidates.AddRange(PrepareCreatureCandidates(resources).Where(row=>known.Add(row.Id)));
+        if(NeedsStackableCandidates(clear))
+            candidates.AddRange(PrepareStackableCandidates(resources,items).Where(row=>known.Add(row.Id)));
         return candidates.Where(row=>row.CreationWeight>0).ToImmutableArray();
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectEquipment(Snapshot snapshot,LocalDungeonState run,
@@ -427,7 +432,6 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         // creature items in type4. Keep both weighted memberships; an empty
         // or unsupported outcome never rerolls into ordinary equipment.
         int itemType=SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5));
-        if(itemType is not (2 or 4))return default;
         if(snapshot.Equipment.IsEmpty)return default;
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=(itemType==2&&multiplier is int value
@@ -437,7 +441,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         // Use the same PVF grade interval as ordinary ground equipment. An
         // acquired item's minimum level remains its wear restriction, not a
         // second chance filter. Missing resource rows cannot invent a window.
-        var pool=snapshot.Equipment.Where(row=>(itemType==2||row.Creature)&&row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
+        var pool=snapshot.Equipment.Where(row=>MatchesCardType(row,itemType)&&row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
             &&row.Grade<Math.Min(201,run.RewardLevel+window.Up)).ToArray();
         ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
         if(total==0)return default;
@@ -449,11 +453,12 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         if(chosen?.Artifact is {} special)
         {artifact=new(special,quality);return default;}
         if(chosen?.Template is not {} template)return default;
-        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
-        if(snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
+        bool stackable=template.Kind==LocalItemKind.Stackable;
+        var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,stackable?0:quality);
+        if(!stackable&&snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
             grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,
                 bound=>Sample(run,weightedKills,generation.BindInitialDurability(hash),6)%bound)}};
-        return [new(template,grant.Attributes,grant.Raw119,[])];
+        return [new(template,grant.Attributes,grant.Raw119,[]){StackCount=stackable?1u:null}];
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectSpecific(Snapshot snapshot,LocalDungeonState run,
         uint weightedKills,string hash)
