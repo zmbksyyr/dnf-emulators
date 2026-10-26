@@ -12,7 +12,7 @@ internal static partial class LocalDungeonSettlementTests
         var f=await Seed(randomSource?"random-paid-stackable":"specific-paid-card");
         const string hash="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         string common="[gold drop ref table]\n"+string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} 40 0"));
-        string clear="[drop kind prob]\n0 10000\n[drop prob count]\n1\n[drop prob]\n`default` 1 100 0 0\n[/drop prob]\n"
+        string clear="[drop kind prob]\n0 10000\n[drop prob count]\n1\n[drop prob]\n`default` 1 100 0 0 `event` 1 100 0 0\n[/drop prob]\n"
             +"[drop item type prob]\n0 10000 0 0\n[dungeon difficulty drop bonusrate]\n0 0 0 0 0\n"
             +"[basis of rarity dicision]\n1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004\n"
             +"[gold card create rate]\n0\n[gold card cost table]\n"+string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} 20"))
@@ -23,7 +23,7 @@ internal static partial class LocalDungeonSettlementTests
             if(randomSource)
             {
                 string random=clear.Replace("[drop kind prob]\n0 10000","[drop kind prob]\n10000 0",StringComparison.Ordinal)
-                    .Replace("`default` 1 100 0 0","`default` 1 100 10000 0",StringComparison.Ordinal)
+                    .Replace("`event` 1 100 0 0","`event` 1 100 10000 0",StringComparison.Ordinal)
                     .Replace("0 10000 0 0\n[dungeon difficulty","10000 0 0 0\n[dungeon difficulty",StringComparison.Ordinal)
                     .Replace("[gold card create rate]\n0","[gold card create rate]\n1",StringComparison.Ordinal);
                 return LocalDungeonPaidCardRewardCatalog.ParseNative(common,random,hash,hash,

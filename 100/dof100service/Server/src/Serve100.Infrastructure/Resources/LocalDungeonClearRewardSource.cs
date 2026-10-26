@@ -178,7 +178,7 @@ public sealed class LocalDungeonClearRewardSource
         return result.ToImmutable();
     }
 
-    private static ImmutableArray<SpecificGoldcardGroup> ParseSpecificGoldcardGroups(string body)
+    internal static ImmutableArray<SpecificGoldcardGroup> ParseSpecificGoldcardGroups(string body)
     {
         if(string.IsNullOrWhiteSpace(body))return [];
         var result=ImmutableArray.CreateBuilder<SpecificGoldcardGroup>();var seen=new HashSet<uint>();

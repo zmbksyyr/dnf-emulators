@@ -602,9 +602,13 @@ flag2的`[list]`现在读取外部列表编号，不再误当成物品／权重�
 
 ## 普通付费翻牌
 
-[付费目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardRewardCatalog.cs)已注册到生产Host。价格、活动profile、特殊group、装备创建权重等字段均从`itemdropinfo_clearreward.etc`读取；未闭合的原生细节继续按本地最大可能性策略处理，不修改PVF。
+[付费目录](../../Server/src/Serve100.Infrastructure/Resources/LocalDungeonPaidCardRewardCatalog.cs)已注册到生产Host。普通付费牌使用`itemdropinfo_clearreward.etc`的`event`档位，普通免费牌保留`default`。依据为固定旧服[CParty::clear_reward](https://github.com/LoyieKing/rednf/blob/695a6662738d7954d89a5c2b0c8bfac9885a1153/remake/source/DNFServer/GameServer/Game/CParty/clear_reward.inc)中普通免费／付费调用分别选择索引0／1，PC房间选择3／4；活动分支另有资格判断。档位名称`event`自身不表示开启活动。缺少付费档位时保持不可领取且不收费，不借用免费概率；所有已声明档位仍按原文冻结。此项沿用户接受的旧服参考算法修复，不声称取得100版原服完整随机流。
 
-装备候选、价格、活动profile、特殊group和创建权重在启动时冻结；生产按run/种子进行一次确定性抽样，保留不支持候选的原始权重，不重抽。
+普通付费档的第四列非零时，创建概率命中后按`[specific goldcard group]`对应组抽取，先于通用类别／稀有度池。组内按物品、权重、数量三元组的原始行顺序与权重和抽样；相同物品的不同数量行保留，不合并成额外独立抽取。当前普通档90～94级引用组100，权重合计12284，产物为时空石或精炼的时空石；12284是这些行之和，不是新增全局分母。第四列关联和组内抽样属于PVF结构与旧服调用相互印证的本地复原。
+
+组资格在监听前读取已准备副本的`[dungeon type]`并冻结。本轮仅准入无显式类型或显式normal的普通默认类型0；未知显式类型继续不可领取，不能凭副本编号、等级或名称猜成普雷、泰波尔斯、活动或PC房间上下文。其他专属档位和分组保留只读声明，不接通其触发。组内缺失或未支持的物品仍保留抽样权重，命中后不补抽、不收费；非零组缺失、类型不匹配同样不回退普通装备。
+
+成功的普通组使用`PVFNormalPaidGroupCard/v1`冻结完整物品和PVF数量，沿原领取事务共同提交费用、堆叠／分堆后的实际UID与收据。数量不受单个库存堆叠上限截断；容量仍须整体通过。已知回滚不扣费，重复或冷读使用原冻结结果，目录变化不重抽。新组计划需要配套新版二进制；旧计划与领取JSON保持原结果，不迁移历史奖励。装备候选、价格、档位、组资格和创建权重在启动时冻结；规划不再读取PVF，不改PVF概率或抽样分母。
 
 付费领取沿既有71请求，在同一资产事务提交价格、金币、完整装备及领取收据；不支持或未生成的结果不扣费、不重抽。自动验证覆盖实际资源、SQL回滚、未知COMMIT及真实TCP领取；这些验证不证明尚未确认的官方随机算法，客户端画面仍由用户验收。
 

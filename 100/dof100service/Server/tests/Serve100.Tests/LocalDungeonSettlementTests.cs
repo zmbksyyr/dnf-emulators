@@ -61,6 +61,7 @@ internal static partial class LocalDungeonSettlementTests
         yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
         yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
         yield return("Dungeon specific free-card production plan preserves SQL rollback frozen reward exact replay and cold UID",SpecificFreeCardAtomic);
+        yield return("Normal paid group quantity fee and split stacks commit atomically and preserve frozen cold replay",NormalPaidGroupAtomic);
         yield return("Random paid stackable source commits fee and merge atomically with rollback cold reload and frozen replay",RandomPaidStackableAtomic);
         yield return("Dungeon specific paid-card production material preserves price rollback stack merge frozen replay and cold UID",SpecificPaidCardAtomic);
         yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);

@@ -342,6 +342,7 @@ public static class LocalDungeonSettlementRules
     }
     public const string ZeroGoldFreePolicy="PVFFreeZeroGold/v1";
     public const string RandomPaidStackablePolicy="PVFNormalPaidStackableCard/v1";
+    public const string GroupPaidPolicy="PVFNormalPaidGroupCard/v1";
 
     public static void ValidateFreePlan(LocalDungeonCardRewardPlan reward)
     {
@@ -454,6 +455,12 @@ public static class LocalDungeonSettlementRules
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
         LocalDungeonCardArtifactRules.Validate(reward);
         bool specific=SpecificPaidSource(reward.Policy);
+        bool groupSource=OrdinaryPaidSource(reward.Policy,GroupPaidPolicy);
+        if(groupSource&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
+            ||reward.Items[0].Count is 0 or >1000000||LocalDungeonDropRules.HasLifetime(reward.Items[0].Template)
+            ||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
+            ||reward.Items[0].Template.Kind!=LocalItemKind.Stackable&&reward.Items[0].Count!=1))
+            throw new InvalidDataException("Paid group card requires one complete static weighted outcome");
         bool stackableSource=OrdinaryPaidSource(reward.Policy,RandomPaidStackablePolicy);
         if(stackableSource&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
             ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind!=LocalItemKind.Stackable
@@ -474,10 +481,10 @@ public static class LocalDungeonSettlementRules
             bool material=item.Template.Kind==LocalItemKind.Stackable;
             bool challengeItem=challengeSurprise&&item.Template.Kind==LocalItemKind.Equipment;
             if(!LocalItemRules.ValidTemplate(item.Template)
-                ||!reward.Surprise&&!specific&&!stackableSource&&material
+                ||!reward.Surprise&&!specific&&!stackableSource&&!groupSource&&material
                 ||reward.Surprise&&!challengeSurprise&& !material
                 ||challengeItem&&item.StackCount is not null
-                ||material&&(reward.Surprise||specific||stackableSource)&&(item.StackCount is null||item.Count is 0 or >1000000
+                ||material&&(reward.Surprise||specific||stackableSource||groupSource)&&(item.StackCount is null||item.Count is 0 or >1000000
                     ||item.Attributes.QualitySeed!=0||item.Attributes.Durability!=0)
                 ||!material&&(item.StackCount is not null||item.Attributes.QualitySeed is 0 or >=999999999)
                 || item.Raw119.IsDefault || item.Raw119.Length!=119 || item.Detail.IsDefault || !item.Detail.IsEmpty
@@ -512,7 +519,7 @@ public static class LocalDungeonSettlementRules
             throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
         LocalDungeonCardArtifactRules.ValidatePaidReceipt(result?.PaidCardReward,previous.SpecialGrants);
         var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;
-        if(result?.PaidCardReward is {Surprise:true} surprise)
+        if(result?.PaidCardReward is {} surprise&&(surprise.Surprise||OrdinaryPaidSource(surprise.Policy,GroupPaidPolicy)))
         {
             ValidatePaidPlan(surprise);var item=items.Single();
             if(previous.Grants.IsEmpty||previous.Grants.Any(grant=>grant.InstanceId==Guid.Empty||grant.Location!=0
@@ -520,7 +527,7 @@ public static class LocalDungeonSettlementRules
                     ||grant.Slot<item.Template.FirstBagSlot||grant.Slot>item.Template.LastBagSlot)
                 ||previous.Grants.Select(grant=>grant.InstanceId).Distinct().Count()!=previous.Grants.Length
                 ||previous.Grants.Sum(grant=>(long)grant.Granted)!=item.Count)
-                throw new InvalidDataException("Surprise-card actual material grants differ from its frozen quantity");
+                throw new InvalidDataException("Paid weighted-card actual grants differ from their frozen quantity");
             return true;
         }
         if(previous.Grants.Length!=items.Length || previous.Grants.Any(g=>g.InstanceId==Guid.Empty || g.Granted!=1 || g.Location!=0)

@@ -18,7 +18,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         [drop prob count]
         1
         [drop prob]
-        `default` 1 200 10000 0 `event` 1 200 9000 100
+        `event` 1 200 10000 0 `default` 1 200 9000 100
         [/drop prob]
         [drop item type prob]
         0 10000 0 0
@@ -75,6 +75,9 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Normal paid card uses profile1 without active events and preserves missing-profile no-charge behavior",NormalPaidProfile);
+        yield return("Normal paid goldcard group retains row weights repeated quantities and dungeon-type boundaries",NormalPaidGroups);
+        yield return("Normal paid group acquisition validates quantity source decorators and complete item cores",NormalPaidGroupQualification);
         yield return("Paid card stackable and recipe categories retain separate pools frozen source qualification and no-charge misses",PaidStackableSelection);
         yield return("Paid card creature selection preserves both weighted memberships complete special source and type4 luck isolation",PaidArtifactSelection);
         yield return("Premium delegation preserves normal production owner and fixed material source through ordinary and challenge misses",PremiumDelegation);
@@ -109,9 +112,9 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     {
         var definition=Definition() with {BasisLevel=135};
         string common="[gold drop ref table]\n"+string.Join(' ',Enumerable.Range(1,135).Select(level=>$"{level} 100 0"));
-        string clear=Clear.Replace("`default` 1 200 10000 0","`default` 1 100 0 0 101 200 10000 0",StringComparison.Ordinal)
+        string clear=Clear.Replace("`event` 1 200 10000 0","`event` 1 100 0 0 101 200 10000 0",StringComparison.Ordinal)
             .Replace("[drop prob count]\n1","[drop prob count]\n2",StringComparison.Ordinal)
-            .Replace("`event` 1 200 9000 100","`event` 1 100 9000 100 101 200 9000 100",StringComparison.Ordinal)
+            .Replace("`default` 1 200 9000 100","`default` 1 100 9000 100 101 200 9000 100",StringComparison.Ordinal)
             .Replace(string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} {120*level-20}")),
                 string.Join(' ',Enumerable.Range(1,135).Select(level=>$"{level} {120*level-20}")),StringComparison.Ordinal)
             .Replace(string.Join(' ',Enumerable.Range(1,100).Select(level=>$"{level} 7 3")),
@@ -136,7 +139,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         const string tag="[dungeon difficulty drop bonusrate]\n";
         var definition=Definition() with {SelectableDifficulties=[0,1,2,3,4]};
         string source=Clear.Replace(tag+"0 0 0 0 0",tag+"0 600 1000 1400 1200",StringComparison.Ordinal)
-            .Replace("`default` 1 200 10000 0","`default` 1 200 8000 0",StringComparison.Ordinal)
+            .Replace("`event` 1 200 10000 0","`event` 1 200 8000 0",StringComparison.Ordinal)
             .Replace("[gold card create rate]\n1","[gold card create rate]\n0.25",StringComparison.Ordinal);
         LocalDungeonPaidCardRewardCatalog With(string text)=>Catalog(definition,[Candidate()],clear:text);
         var catalog=With(source);
@@ -158,7 +161,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             }
             Check.True(granted>0&&empty>0);
         }
-        var zero=source.Replace("`default` 1 200 8000 0","`default` 1 200 0 0",StringComparison.Ordinal);
+        var zero=source.Replace("`event` 1 200 8000 0","`event` 1 200 0 0",StringComparison.Ordinal);
         var guaranteed=With(zero.Replace("0 600 1000 1400 1200","0 10000 1000 1400 1200",StringComparison.Ordinal));
         Check.True(guaranteed.Plan(Run(definition with {Difficulty=1}),12).UnavailableReason is null);
         var capped=With(source.Replace("0 600 1000 1400 1200","0 79228162514264337593543950335 1000 1400 1200",StringComparison.Ordinal));
@@ -173,7 +176,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     private static Task CreationTruncation()
     {
         var definition=Definition() with {SelectableDifficulties=[0,1]};
-        string source=Clear.Replace("`default` 1 200 10000 0","`default` 1 200 9999 0",StringComparison.Ordinal)
+        string source=Clear.Replace("`event` 1 200 10000 0","`event` 1 200 9999 0",StringComparison.Ordinal)
             .Replace("[gold card create rate]\n1","[gold card create rate]\n0.5",StringComparison.Ordinal)
             .Replace("[dungeon difficulty drop bonusrate]\n0 0 0 0 0","[dungeon difficulty drop bonusrate]\n0 1 0 0 0",StringComparison.Ordinal);
         var catalog=Catalog(definition,[Candidate()],clear:source);var run=Run(definition);
@@ -203,8 +206,8 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Common.Replace("22 100 0","22 100 100"),Common+"\n[gold drop ref table]\n22 100 0"})
             Check.Throws<InvalidDataException>(()=>Catalog(definition,[candidate],common:common));
         foreach(string clear in new[]{Clear.Replace("22 2620",""),Clear.Replace("22 2620","22 0"),Clear.Replace("22 2620","22 4294967296"),
-            Clear.Replace("`default` 1 200 10000 0","`default` 2 200 10000 0"),Clear.Replace("`event` 1 200 9000 100","`event` 1 99 9000 100"),
-            Clear.Replace("`event` 1 200 9000 100","`default` 1 200 9000 100"),Clear.Replace("1000000 1000000","1000000 1"),
+            Clear.Replace("`event` 1 200 10000 0","`event` 2 200 10000 0"),Clear.Replace("`default` 1 200 9000 100","`default` 1 99 9000 100"),
+            Clear.Replace("`default` 1 200 9000 100","`event` 1 200 9000 100"),Clear.Replace("1000000 1000000","1000000 1"),
             Clear.Replace("[gold card create rate]\n1","[gold card create rate]\n1.01"),Clear.Replace("[gold card create rate]\n1","[gold card create rate]\n0.00001"),
             Clear.Replace("1234 10000 1","1234 10000 0"),Clear+"\n[gold card cost table]\n22 2620"})
             Check.Throws<InvalidDataException>(()=>Catalog(definition,[candidate],clear:clear));
@@ -288,13 +291,13 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             known with {Rarity=1},known with {CreationWeight=0}})
             NoCharge(Catalog(definition,[excluded]).Plan(Run(definition),12),"paid-card-empty-rarity-pool");
         NoCharge(Catalog(definition,[known],clear:Clear.Replace("[gold card create rate]\n1","[gold card create rate]\n0")).Plan(Run(definition),12),"paid-card-not-created");
-        NoCharge(Catalog(definition,[known],clear:Clear.Replace("`default` 1 200 10000 0","`default` 1 200 10000 100")).Plan(Run(definition),12),"paid-card-special-group-unconfirmed");
+        NoCharge(Catalog(definition,[known],clear:Clear.Replace("`event` 1 200 10000 0","`event` 1 200 10000 100")).Plan(Run(definition),12),"paid-card-group-source-unavailable");
         return Task.CompletedTask;
     }
     private static Task Identity()
     {
         var definition=Definition();var candidate=Candidate();var catalog=Catalog(definition,[candidate]);
-        Check.Equal(100U,catalog.Profiles["event"].Single().SpecialGroup);
+        Check.Equal(100U,catalog.Profiles["default"].Single().SpecialGroup);
         Check.True(catalog.PreservedSpecialRules["cardslot specific reward table"].Contains("`fixture`"));
         foreach(string changed in new[]{Clear.Replace("9000 100","8999 100"),Clear.Replace("`fixture`","`other`"),
             Clear.Replace("[reward dungeon type list]\n0 8","[reward dungeon type list]\n0 9"),Clear+"\n[unused future rule]\n1"})
@@ -338,6 +341,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         Check.True(catalog.DropKindProbabilities.SequenceEqual(new uint[]{10000,0}));
         Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
+        Check.Equal(2,catalog.SpecificGroupCount);Check.Equal(2,catalog.SpecificGroupTemplateCount);
         Check.Equal(2620U,catalog.Price(22));Check.Equal(11980U,catalog.Price(100));Check.Equal(16180U,catalog.Price(135));Check.Equal(23980U,catalog.Price(200));
         // The pinned reference builds grade[15,25): exclude grade25 by its
         // source window, not by minimum wear level. Higher wear restrictions

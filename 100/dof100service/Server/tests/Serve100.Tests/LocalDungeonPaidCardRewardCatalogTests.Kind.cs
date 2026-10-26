@@ -18,7 +18,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     private static Task SpecificKind()
     {
         var run=Run(SpecificDefinition);var source=SpecificSource("222 100",[SpecificMaterial()]);
-        string blockedRandom=Clear.Replace("`default` 1 200 10000 0","`default` 1 200 0 100",StringComparison.Ordinal)
+        string blockedRandom=Clear.Replace("`event` 1 200 10000 0","`event` 1 200 0 100",StringComparison.Ordinal)
             .Replace("[gold card create rate]\n1","[gold card create rate]\n0",StringComparison.Ordinal)
             .Replace("0 10000 0 0","10000 0 0 0",StringComparison.Ordinal);
         foreach(string kinds in new[]{"0 10000","0 0","0 2500"})
