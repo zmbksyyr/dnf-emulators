@@ -70,7 +70,7 @@ internal static partial class CommerceTests
         Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Accepted(12));
         Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Rejected(uint.MaxValue));
         foreach(string hex in new[]{"","0600000010001801","05000000100018012000","0700000010001801200000",
-            "06000000100118012000","06000000100018011800","06000000100018012080",
+            "06000000102F18012000","06000000100018011800","06000000100018012080",
             "0A000000100018FFFFFFFF102000","0B0000001000188080808080002000"})
             Check.Throws<ProtocolException>(()=>LocalInventorySortPackets.Read(Convert.FromHexString(hex)));
     }

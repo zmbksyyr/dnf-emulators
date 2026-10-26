@@ -18,6 +18,10 @@ internal static partial class SpecialAssetsIntegrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Special sort independent native20 wire and full UID detail lock expansion partition rules",SortRules);
+        yield return("Special sort orders native20 avatar grade and part locked detail rollback repeat and reconnect",SortOrdersTcp);
+        yield return("Special sort native20 real TCP avatar pet rollback repeat unsupported talisman and reconnect",SortTcp);
+        yield return("Special sort unknown COMMIT retires owner and restores actual SQLite positions",SortUnknown);
         yield return("Pet hatch TCP commit rollback replay identities output and cold reconnect",HatchTcp);
         yield return("Pet worn TCP slot26 update replacement empty clear and cold reconnect",PetWornTcp);
         yield return("Pet nickname TCP default clear custom preservation movement and cold reconnect without saved mutation",PetNamesTcp);
@@ -138,12 +142,12 @@ internal static partial class SpecialAssetsIntegrationTests
     {
         public required SqliteStateStore Store {get;init;}public required TcpServer Server {get;init;}public required LocalEntryModule Entry {get;init;}public required JsonLinesDiagnosticSink Sink {get;init;}
         public List<GameSession> Sessions {get;}=[];public LocalAccountSnapshot Account=>Sessions.Last().Snapshot.Get<LocalAccountSnapshot>()!;
-        public static async Task<Fixture> Create(string folder,ILocalPetNameCatalog? petNames=null)
+        public static async Task<Fixture> Create(string folder,ILocalPetNameCatalog? petNames=null,ILocalInventorySortCatalog? sorting=null,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null)
         {
             var store=new SqliteStateStore(Path.Combine(folder,"special.db"));await store.InitializeLocalEntryAsync(default);var sink=new JsonLinesDiagnosticSink(Path.Combine(folder,"frames.jsonl"));TcpServer? server=null;Fixture? fixture=null;
             var entry=new LocalEntryModule(store,Encoding.UTF8.GetBytes("[server]\n0\n19 `#ch.19` 22 `synthetic-only`\n[/server]\n"),()=>server!.GamePort);
-            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalPetHatchModule.Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes()))),false),sink,NullLogger.Instance,
-                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(new LocalPetHatchExecutor(store,new HatchCatalog(),new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters())))))));fixture!.Sessions.Add(owner);return owner;},entry,petNames:petNames);
+            server=new(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(LocalPetHatchModule.Routes(LocalSpecialAssetsModule.Routes(LocalAssetsModule.Routes(entry.Routes(),prepareSort))),false),sink,NullLogger.Instance,
+                ()=>{var owner=new GameSession(8,new ChannelEntryExecutor(new LocalMailboxPresentationExecutor(new LocalPetHatchExecutor(store,new HatchCatalog(),new LocalSpecialAssetsExecutor(store,new LocalAssetsExecutor(store,new LocalEntryExecutor(store,new CommerceIntegrationTests.Characters()),sortCatalog:sorting))))));fixture!.Sessions.Add(owner);return owner;},entry,petNames:petNames);
             fixture=new(){Store=store,Server=server,Entry=entry,Sink=sink};await server.StartAsync();return fixture;
         }
         public async Task<Socket> Open(){var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp){NoDelay=true};await socket.ConnectAsync(IPAddress.Loopback,Server.GamePort);await Expected(socket,1,1,0);return socket;}
