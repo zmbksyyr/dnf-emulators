@@ -39,9 +39,12 @@ public interface ILocalDungeonDropCatalog
 {
     string Hash { get; }
     ILocalDungeonLuckPolicy? LuckPolicy=>null;
+    ILocalDungeonFirstHuntPolicy? FirstHuntPolicy=>null;
     ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster);
     LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
         =>new(Roll(run,actor,monster));
+    LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character,LocalDungeonFirstHuntProof? firstHunt)
+        =>Plan(run,actor,monster,character);
 }
 // Additional item-producing ground sources share the prepared monster's
 // restriction. This does not govern quest grants or clear/card entitlements.

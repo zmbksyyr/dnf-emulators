@@ -105,6 +105,11 @@ internal static partial class DungeonDropResourceTests
         yield return ("Synthetic ground resources reject malformed rows special detail and unprepared level expansion",InvalidSources);
         yield return ("Equipment effect scopes do not become instance expiration or character ownership",EquipmentEffectScopes);
         yield return ("Static equipment evolution recipes preserve source acquisition without granting their output",EquipmentEvolutionRecipe);
+        yield return ("Native named markers preserve default last-value and legacy-range precedence",NativeNamedClassification);
+        yield return ("First hunt keeps character monster difficulty history and excludes unsupported actors",FirstHuntHistory);
+        yield return ("First hunt legacy facts require unique difficulty and preserve unknown modern classification",FirstHuntLegacyHistory);
+        yield return ("First hunt rejects missing tampered or detached committed history",FirstHuntIntegrity);
+        yield return ("First hunt scales only main equipment and consumes qualification despite extra or restrictions",FirstHuntSampling);
         yield return ("Native monster drop channels independently produce gold stackables and equipment",NativeChannels);
         yield return ("Creature artifact channels retain generic equipment eligibility and extra precedence without luck debit",ArtifactChannels);
         yield return ("Native ground recipes and throwable consumables preserve acquisition and unsupported weights",GroundConsumables);
@@ -154,6 +159,11 @@ internal static partial class DungeonDropResourceTests
         Check.Equal(794,catalog.SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind.MonsterHell,100));
         Check.Equal(3059,catalog.SecondaryPoolCount(LocalDungeonSecondaryDropSource.SourceKind.Object,100));
         Check.True(catalog.NativeControlLoaded);
+        var firstHunt=catalog.FirstHuntPolicy??throw new InvalidDataException("Actual first-hunt source was not prepared");
+        Check.Equal(1U,firstHunt.BossMultiplier);Check.Equal(1U,firstHunt.NamedMultiplier);
+        Check.True(firstHunt.IsNamed(70142));Check.True(!firstHunt.IsNamed(109011603));Check.True(firstHunt.IsNamed(59101));
+        Check.True(!firstHunt.IsNamed(61457));
+        foreach(var definition in definitions)Check.True(firstHunt.Matches(definition));
         var luck=catalog.LuckParameters??throw new InvalidDataException("Actual ordinary luck parameters were not prepared");
         Check.Equal(10,luck.PointsPerFatigue);Check.Equal(10,luck.PointsPerPlayInterval);Check.Equal(10,luck.PlayIntervalMinutes);
         Check.Equal(8,luck.Bands.Length);Check.Equal(4,luck.RareDeduction.Length);

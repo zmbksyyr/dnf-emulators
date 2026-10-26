@@ -52,6 +52,8 @@ public sealed record LocalDungeonDeathReceiptResult(ushort Actor,uint Experience
     public LocalDungeonLuckProof? Luck {get;init;}
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonApcDropProof? ApcIndependentPolicy {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonFirstHuntProof? FirstHunt {get;init;}
     // Only the validated receipt reader supplies this provenance. Keep the
     // original durable result grammar stable for ordinary and cleanup deaths.
     [JsonIgnore]
@@ -87,6 +89,7 @@ public static partial class LocalDungeonCombatRules
     public static void RequireActorRewardShape(LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
     {
         LocalDungeonLuckRules.ValidateProof(result.Luck);
+        LocalDungeonFirstHuntRules.ValidateShape(input,result);
         LocalDungeonApcDropRules.ValidateShape(input,result);
         if(result.Luck is not null&&(result.DropRuleHash.Length!=64||input.ScriptTerminal is not null
             ||input.CleanupBossActor!=0||input.Version==UnattributedVersion||input.AiScriptIndex is not null||input.Dummy))
@@ -353,6 +356,7 @@ public static partial class LocalDungeonCombatRules
                 throw new InvalidDataException("Committed death violates the dungeon reward restrictions");
             LocalDungeonDropRules.ValidateDrops(run,room,actor,account.Selected!.Id,result.Drops);
             RequireActorRewardShape(input,result);
+            LocalDungeonFirstHuntRules.ValidateCommitted(assets,input,result,receipt);
             LocalAwakeningMaterialDropRules.ValidateCommitted(run,room.Monsters[index],input,ordinary);
             if(input.CleanupBossActor!=0&&result.QuestDrop is not null)throw new InvalidDataException("Boss cleanup cannot generate quest items");
             LocalQuestDrops.ValidateReceipt(result.QuestDrop,receipt,run,key,room.Monsters[index].Code,room.Monsters[index].AiScriptIndex is null?(byte)1:(byte)2);
@@ -600,8 +604,14 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             &&materialDrops is not null&&LocalAwakeningMaterialDropRules.Eligible(run,monster);
         if(materialEligible&&(materialDrops!.Hash.Length!=64||!materialDrops.Hash.All(Uri.IsHexDigit)))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Prepared awakening material provenance is unavailable");
-        LocalDungeonDropPlan dropPlan=noDrops||drops is null?new([]):drops.Plan(run,actor,monster,character);
-        LocalDungeonLuckRules.ValidateProof(dropPlan.Luck);
+        LocalDungeonDropPlan dropPlan;LocalDungeonFirstHuntProof? firstHunt;
+        try
+        {
+            firstHunt=LocalDungeonFirstHuntRules.Plan(account,assets,run,room,actor,monster,!removal,drops?.FirstHuntPolicy);
+            dropPlan=noDrops||drops is null?new([]):drops.Plan(run,actor,monster,character,firstHunt);
+            LocalDungeonLuckRules.ValidateProof(dropPlan.Luck);
+        }
+        catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         if(dropPlan.Luck is {} luckProof&&(luckProof.Before!=character.Gameplay.Progression.LuckPoints||luckProof.CharacterLevel!=character.Level))
             return Result(LocalDungeonCombatStatus.Rejected,actor,"Luck plan differs from the current character");
         ImmutableArray<LocalDungeonDropReward> rewards=dropPlan.Rewards;
@@ -670,12 +680,13 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             new($"dungeon-clear:{run.RunId:N}",checked((int)run.Definition.Id),LocalQuestDungeonEventKind.DungeonCleared,MapId:room.MapId,Difficulty:run.Definition.Difficulty),quests);
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
-            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
+            {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
         LocalAssetsSnapshot nextAssets;
         try
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);
             nextAssets=LocalOculusBossDropRules.Attach(nextAssets,key,bossDrop?.Proof);
+            nextAssets=LocalDungeonFirstHuntRules.Attach(nextAssets,key,firstHunt);
         }
         catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         IPreparedLocalAssetsWrite write;

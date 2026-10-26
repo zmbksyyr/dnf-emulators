@@ -45,6 +45,8 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
         yield return("A21 seals TCP multiple same-ID rewards ordinary boundaries zero wins and policy provenance",A21MultipleSeals);
         yield return("World complete material recipe and emblem TCP preserves additive sources rollback UID replay and reconnect",CompleteWorldTcp);
+        yield return("First hunt TCP commits source index together with death preserves rollback pickup replay and reconnect",FirstHuntTransactions);
+        yield return("First hunt TCP unknown COMMIT stops owner and reloads committed qualification without repeating first reward",FirstHuntUnknownCommit);
     }
     private static readonly string Hash=new('A',64);
     private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
@@ -317,12 +319,18 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);await LocalEntryTests.ReadExpected(socket,0,2,seq);
         Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);return packets;
     }
-    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq)
+    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq,bool atEntrance=false)
     {
         await LocalEntryTests.Send(socket,1418,[],seq);await LocalEntryTests.ReadExpected(socket,1,1418,seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);
-        Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
-        var gate=new PacketWriter(21).U32(38).U8(2).U16(1085).U16(249).U8(5).U32(38).U8(0).Raw(new byte[6]).Bytes();
-        await LocalEntryTests.Send(socket,36,gate,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        Check.Equal(atEntrance?(byte)2:(byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
+        // This alive reconnect returns directly to the saved entrance. There
+        // is no death recovery and no second area transition to acknowledge.
+        if(atEntrance)Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
+        if(!atEntrance)
+        {
+            var gate=new PacketWriter(21).U32(38).U8(2).U16(1085).U16(249).U8(5).U32(38).U8(0).Raw(new byte[6]).Bytes();
+            await LocalEntryTests.Send(socket,36,gate,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        }
         await LocalEntryTests.Send(socket,15,new byte[4],++seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
         var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[9]=255;enter[10]=255;

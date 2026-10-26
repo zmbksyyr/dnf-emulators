@@ -30,9 +30,9 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// eligible for the generic stackable channel as well as its own channel.
 /// Preparation borrows the shared provider; Roll uses only the immutable snapshot.
 /// </summary>
-public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog,ILocalDungeonApcDropCatalog,ILocalDungeonItemDropRestrictionCatalog
+public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog,ILocalDungeonApcDropCatalog,ILocalDungeonItemDropRestrictionCatalog
 {
-    public const string Policy="PVFMonsterDrops/v30;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v31;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -53,9 +53,15 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     {
         internal NativeDropProbability? ForLevel(byte level)
             =>Probabilities.FirstOrDefault(row=>level>=row.MinimumLevel&&level<=row.MaximumLevel);
-        internal ulong Scale(uint basis,decimal difficulty,decimal party,decimal monster,decimal control=1)
+        internal ulong Scale(uint basis,decimal difficulty,decimal party,decimal monster,decimal control=1,uint firstMultiplier=1)
         {
+            if(firstMultiplier==0)return 0;
             decimal value=basis*difficulty*party*monster*control;
+            if(firstMultiplier!=1)
+            {
+                try{value*=firstMultiplier;}
+                catch(OverflowException){return 10_000;} // No lowering factors remain after this positive integer multiplier.
+            }
             if(value<=0)return 0;
             // [drop prob] and the matching serverparameter rows are native
             // 0..10000 values. Keep that denominator through the predicate;
@@ -104,6 +110,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         internal LocalIndependentCardDropCatalog? IndependentCards {get;init;}
         internal LocalDungeonSecondaryDropSource? Secondary {get;init;}
         internal LocalDungeonLuckParameters? LuckParameters {get;init;}
+        internal ILocalDungeonFirstHuntPolicy? FirstHunts {get;init;}
         internal LocalDungeonEquipmentGenerationParameters? EquipmentGeneration {get;init;}
         internal ImmutableArray<LocalDungeonDropCandidate> AllCandidates {get;init;}=[];
         internal ImmutableDictionary<(LocalDungeonSecondaryDropSource.SourceKind Kind,byte Level,int Rarity,int Channel),
@@ -154,7 +161,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         {
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
-            var frozen=Definitions(definitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
+            var sourceDefinitions=FirstHuntDefinitions(definitions);
+            var frozen=Definitions(sourceDefinitions.Where(definition=>definition.AllowsOrdinaryMonsterDrops));
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
@@ -257,7 +265,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             snapshot=WithMonsterTemplates(snapshot,LocalMonsterTemplateDropCatalog.Prepare(_resources,_items));
             snapshot=WithLuck(snapshot,LocalDungeonLuckParameters.Prepare(_resources));
             snapshot=WithEquipmentGeneration(snapshot,LocalDungeonEquipmentGenerationParameters.Prepare(_resources));
-            _snapshot=snapshot;
+            _snapshot=WithFirstHunts(snapshot,sourceDefinitions);
             return _snapshot.Candidates;
         }
     }
@@ -270,7 +278,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
     {
         bool native=HasNativeGroundSections(ground);
-        var snapshot=Create(common,ground,candidates,Definitions(definitions),nativeMode:native);
+        var frozen=Definitions(definitions);
+        var snapshot=Create(common,ground,candidates,frozen,nativeMode:native);
         if(native)snapshot=WithNative(snapshot,ParseNative(ground,"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
         if(secondary is not null)snapshot=WithSecondary(snapshot,secondary);
         if(monsterTemplates is not null)snapshot=WithMonsterTemplates(snapshot,monsterTemplates);
@@ -278,7 +287,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         if(independentCards is not null)snapshot=WithIndependentCards(snapshot,independentCards);
         if(luck is not null)snapshot=WithLuck(snapshot,luck);
         if(equipmentGeneration is not null)snapshot=WithEquipmentGeneration(snapshot,equipmentGeneration);
-        return new(WithFarming(snapshot,farmingBosses));
+        return new(WithFirstHunts(WithFarming(snapshot,farmingBosses),frozen));
     }
     private static Snapshot WithEquipmentGeneration(Snapshot snapshot,LocalDungeonEquipmentGenerationParameters generation)=>snapshot with
         {EquipmentGeneration=generation,Hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot.Hash+"\n"+generation.Hash)))};
@@ -719,6 +728,8 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             OptionalUnsigned(text,"gold volume",64),
             OptionalSigned(text,"item drop rarity control",256));
         ValidateBossGold(auxiliary);
+        if(LocalGameplayResourceText.Blocks(text,"first boss/named mob hunting").Any()&&auxiliary.FirstBossNamedMobHunting.Length!=2)
+            throw new InvalidDataException("First-hunt weights require exactly two native values");
         string identity=$"etc/itemdropinfo_monseter.etc|{sourceHash.ToUpperInvariant()}|{string.Join(' ',values)}|{string.Join(' ',difficulty)}|{string.Join(' ',party)}|{string.Join(' ',monster)}|{string.Join(' ',rarity)}|aux={string.Join(' ',auxiliary.FirstBossNamedMobHunting)};{string.Join(' ',auxiliary.ConditionRate)};{string.Join(' ',auxiliary.GoldQuantity)};{string.Join(' ',auxiliary.GoldVolume)};{string.Join(' ',auxiliary.RarityControl)}";
         return new(rows.ToImmutable(),difficulty,party,monster,rarity.Select(value=>(uint)value).ToImmutableArray(),auxiliary,Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
     }
@@ -773,14 +784,19 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     public bool SupportsApcIndependent(LocalDungeonState run,LocalDungeonMonster monster)
         =>LocalDungeonApcDropRules.Eligible(run,monster)&&Current.IndependentDrops?.HasSupportedEntries(monster.Code,true)==true;
     public LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character)
+        =>Plan(run,actor,monster,character,null);
+    public LocalDungeonDropPlan Plan(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LocalCharacter character,LocalDungeonFirstHuntProof? firstHunt)
     {
+        if(firstHunt is not null)LocalDungeonFirstHuntRules.ValidatePlan(FirstHuntPolicy
+            ??throw new InvalidDataException("First-hunt source is absent"),run,monster,firstHunt);
+        uint firstMultiplier=firstHunt?.Multiplier??1;
         if(run.CharacterId!=character.Id)throw new InvalidDataException("Luck owner differs from the dungeon character");
         if(RestrictsItems(monster)||Current.LuckParameters is not {} policy||Current.Native is null||run.PartyMemberCount!=1
             ||!monster.BlocksRoom||monster.Dummy||monster.AiScriptIndex is not null||monster.HellPhase!=0)
-            return new(Roll(run,actor,monster));
+            return new(Roll(run,actor,monster,null,firstMultiplier));
         LocalDungeonLuckRules.Validate(character.Gameplay.Progression);
         var luck=new LuckDraw(policy,character.Level,character.Gameplay.Progression.LuckPoints);
-        var rewards=Roll(run,actor,monster,luck);
+        var rewards=Roll(run,actor,monster,luck,firstMultiplier);
         return new(rewards,luck.Proof());
     }
     private sealed class LuckDraw(LocalDungeonLuckParameters policy,byte level,int before)
@@ -799,9 +815,9 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
         }
         public LocalDungeonLuckProof Proof()=>new(LocalDungeonLuckRules.Version,policy.Hash,level,_before,_points,_debits.ToImmutable());
     }
-    private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck)
+    private ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier=1)
     {
-        var ordinary=RollOrdinary(run,actor,monster,luck);
+        var ordinary=RollOrdinary(run,actor,monster,luck,firstMultiplier);
         if(RestrictsItems(monster))return ordinary;
         if(monster.AiScriptIndex is not null)
             return SupportsApcIndependent(run,monster)?Current.IndependentDrops!.Roll(run,actor,monster,Current.EquipmentGeneration):[];
@@ -1057,7 +1073,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
     private static byte MonsterProbabilityLevel(LocalDungeonDefinition definition,LocalDungeonMonster monster)
         =>definition.BasisLevel!=0?definition.BasisLevel:monster.Level;
 
-    private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck)
+    private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster,LuckDraw? luck,uint firstMultiplier)
     {
         var snapshot=Current;
         if(run.RunId==Guid.Empty || run.Definition is not {} definition)
@@ -1101,7 +1117,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDun
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind],
-                    channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1);
+                    channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1,channel==2?firstMultiplier:1);
                 if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // Older sampler: creature equipment remains in channel2 and

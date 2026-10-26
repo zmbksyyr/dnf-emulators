@@ -15,17 +15,18 @@ public sealed class LocalMonsterTemplateDropCatalog
     // RVA 056F5ADD/056F5A65/056F558E/056F59AC. Per-row /10000 sampling,
     // quantity one and adding the matching rank pool are inferred from PVF,
     // not a recovered original server random function.
-    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime;resource-action-sources;native-item-gold-restriction-mask/v4";
+    public const string Policy="MonsterMob/inferred-independent-per10000;last-section-wins;rank-additive;quantity1;death-frozen-lifetime;resource-action-sources;native-item-gold-restriction-mask;native-named-marker-last-field/v5";
     public const uint Denominator=10_000;
     private sealed record Row(uint Item,uint Probability);
     private sealed record MonsterPools(ImmutableArray<Row> Ordinary,ImmutableArray<Row> Champion,
-        ImmutableArray<Row> SuperChampion,ImmutableArray<Row> Boss,byte Restrictions);
+        ImmutableArray<Row> SuperChampion,ImmutableArray<Row> Boss,byte Restrictions,bool? Named);
     private readonly ImmutableDictionary<uint,MonsterPools> _monsters;
     private readonly ImmutableDictionary<uint,LocalItemTemplate> _templates;
     public string Hash {get;}
     public byte RestrictionMask(uint monster)=>_monsters.TryGetValue(monster,out var pools)?pools.Restrictions:(byte)0;
     public bool RestrictsItems(uint monster)=>(RestrictionMask(monster)&4)!=0;
     public bool RestrictsGold(uint monster)=>(RestrictionMask(monster)&1)!=0;
+    public bool IsNamed(uint monster)=>LocalDungeonFirstHuntRules.LegacyNamed(monster)||_monsters.TryGetValue(monster,out var pools)&&pools.Named==true;
     public int MonsterCount=>_monsters.Values.Count(p=>!p.Ordinary.IsEmpty||!p.Champion.IsEmpty||!p.SuperChampion.IsEmpty||!p.Boss.IsEmpty);
     public int RowCount=>_monsters.Values.Sum(p=>Rows(p).Count());
     public int TemplateCount=>_templates.Count;
@@ -72,10 +73,23 @@ public sealed class LocalMonsterTemplateDropCatalog
             if(monster==0||!seen.Add(monster)||text.Length>1024*1024)
                 throw new InvalidDataException("Monster-local drop source identity or size is invalid");
             var pools=new MonsterPools(Pool(text,"item"),Pool(text,"common champion drop item"),
-                Pool(text,"super champion drop item"),Pool(text,"boss drop item"),Restricted(text));
-            if(Rows(pools).Any()||pools.Restrictions!=0)result.Add(monster,pools);
+                Pool(text,"super champion drop item"),Pool(text,"boss drop item"),Restricted(text),Named(text));
+            if(Rows(pools).Any()||pools.Restrictions!=0||pools.Named is not null)result.Add(monster,pools);
         }
         return result.ToImmutable();
+    }
+
+    private static bool? Named(string text)
+    {
+        bool? result=null;
+        foreach(string body in LocalGameplayResourceText.Blocks(text,"is named monster"))
+        {
+            string[] values=body.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            if(values.Length!=1||!int.TryParse(values[0],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int value))
+                throw new InvalidDataException("MON named marker requires one signed integer");
+            result=value!=0;
+        }
+        return result;
     }
 
     private static ImmutableArray<Row> Pool(string text,string tag)

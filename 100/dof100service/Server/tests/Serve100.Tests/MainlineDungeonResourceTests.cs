@@ -264,6 +264,8 @@ internal static partial class MainlineDungeonResourceTests
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
+        Check.True(drops.FirstHuntPolicy is not null);
+        foreach(var definition in definitions)Check.True(drops.FirstHuntPolicy!.Matches(definition));
         Check.Equal(0,drops.FarmingBossTemplateCount);
         Check.True(drops.IndependentDropRecordCount>0&&drops.IndependentDropSupportedRecordCount>0);
         Check.Equal(5,drops.SecondarySourceCount);

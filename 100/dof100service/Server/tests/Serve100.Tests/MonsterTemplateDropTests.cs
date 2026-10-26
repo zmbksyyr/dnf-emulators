@@ -128,6 +128,8 @@ internal static class MonsterTemplateDropTests
         using var resources=new PvfResourceProvider(configuration.PvfPath,configuration.ClientProfilePath);
         var items=new LocalPvfItemTemplates(resources);var catalog=LocalMonsterTemplateDropCatalog.Prepare(resources,items);
         Check.True(catalog.MonsterCount>=597&&catalog.TemplateCount>=55&&catalog.RowCount>=900);
+        Check.True(catalog.IsNamed(70142)&&!catalog.IsNamed(109011603)&&catalog.IsNamed(59101)&&catalog.IsNamed(59110));
+        Check.True(!catalog.IsNamed(61457)&&!catalog.IsNamed(66480)&&!catalog.IsNamed(66481));
         Check.True(catalog.UnsupportedItemCount>=1); // Missing 50050650 remains an unsuccessful row, not a replacement draw.
         var guaranteed=Roll(catalog,Run(23));Check.Equal(1,guaranteed.Length);Check.Equal(7288U,guaranteed[0].Template!.TemplateId);
         int wins=0;
