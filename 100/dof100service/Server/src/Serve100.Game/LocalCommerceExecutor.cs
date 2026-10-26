@@ -376,6 +376,7 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
                     foreach(ushort slot in dis.Slots)
                     {
                         var row=LocalItemRules.All(before).SingleOrDefault(a=>a.Location==0 && a.Slot==slot)??throw new InvalidDataException("Disassembly source is absent");
+                        if(row.Attributes.DisjointRestricted)throw new InvalidDataException("Acquired equipment forbids disassembly");
                         if(slot is <9 or >64 || row.Count!=1 || row.Template.Kind==LocalItemKind.Stackable || row.Attributes.Reinforcement!=0 || row.Attributes.Forge!=0
                             || row.Attributes.AmplificationType!=0 || row.Attributes.AmplificationValue!=0 || row.Raw119[10]!=0 || row.Raw119[19]!=0 || row.Raw119[20]!=0 || row.Raw119[21]!=0 || row.Raw119[0x57]!=0)
                             throw new InvalidDataException("Disassembly requires ordinary unmodified equipment");

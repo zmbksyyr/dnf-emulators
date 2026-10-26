@@ -17,6 +17,12 @@ internal static class LocalPvfGiftUsagePolicies
         string Unique(string name)
         {
             var values=fields.Where(f=>f.Name==name).ToArray();
+            // AF044 05346C12..C34 sets resource+48B bit3 only if absent.
+            // Only repeated complete gift blocks have this verified contract.
+            if(name=="impossible contents"&&values.Length>1&&values.All(f=>f.Value=="`gift`")
+                &&fields.Count(f=>f.Name=="/impossible contents")==values.Length
+                &&values.All(f=>fields.Any(close=>close.Start==f.End&&close.Name=="/impossible contents"&&close.Value.Length==0)))
+                return "`gift`";
             return values.Length switch {0=>"",1=>values[0].Value,_=>throw new InvalidDataException("Ambiguous gift usage field: "+name)};
         }
         uint Number(string name,uint maximum=uint.MaxValue)
