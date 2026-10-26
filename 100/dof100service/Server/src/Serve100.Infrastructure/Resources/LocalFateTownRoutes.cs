@@ -10,6 +10,7 @@ public sealed class LocalFateTownRoutes(ILocalTownRoutes ordinary,ILocalFateCata
     public LocalTownPoint? RoomEntry(ushort town,byte level)=>ordinary.RoomEntry(town,level);
     public LocalTownPoint? RoomEntry(ushort town,ushort area,byte level)=>ordinary.RoomEntry(town,area,level);
     public LocalTownPoint? RoomEntry(LocalCharacter character)=>ordinary.RoomEntry(character);
+    public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character)=>ordinary.LoginRoomReturnPoint(character);
     public bool RecordsRoomReturnFrom(ushort town,ushort area)=>ordinary.RecordsRoomReturnFrom(town,area);
     public bool HasNpc(LocalCharacter character,LocalQuestNpcRangeTarget target)=>ordinary.HasNpc(character,target);
     public bool AllowsMovement(LocalCharacter character,LocalTownPoint point)=>

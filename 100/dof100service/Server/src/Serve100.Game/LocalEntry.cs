@@ -236,20 +236,26 @@ public sealed class LocalEntryExecutor(ILocalEntryStore store,ILocalCharacterTem
                     if(oculusChannel&&(!LocalOculusLobbyRules.Eligible(selected)||LocalOculusLobbyRules.RecruitPoint(oculus) is null))
                         return Result(LocalEntryStatus.OculusSelectionUnavailable);
                     // Character selection starts in the resource-backed home room.
-                    // Preserve the last outdoor position as the room's exit point;
-                    // dungeon movement and an interrupted login cannot choose it.
-                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home
-                        && !towns.IsRoom(selected.Town,selected.Area))
+                    // Keep the region, but leave via its resource-defined room
+                    // exit rather than teleporting back to the logout coordinates.
+                    if(channel.Kind==LocalChannelKind.Town && towns?.RoomEntry(selected) is {} home)
                     {
+                        bool inRoom=towns.IsRoom(selected.Town,selected.Area);
                         var outdoor=LocalTownRules.Point(selected);
+                        var roomReturn=towns.LoginRoomReturnPoint(selected);
                         if(!towns.IsRoom(home.Town,home.Area) || home.Direction>7
                             || !towns.AllowsPosition(selected,home)
-                            || !towns.AllowsPosition(selected,outdoor))
+                            || !towns.AllowsPosition(selected,outdoor)
+                            ||roomReturn!=selected.RoomReturnPoint && roomReturn is {} loginExit&&(loginExit.Direction>7||towns.IsRoom(loginExit.Town,loginExit.Area)||!towns.AllowsPosition(selected,loginExit)))
                             return Result(LocalEntryStatus.Invalid);
-                        selected=selected with {Town=home.Town,Area=home.Area,X=home.X,Y=home.Y,Direction=home.Direction,
-                            State=0,RoomReturnPoint=towns.RecordsRoomReturnFrom(selected.Town,selected.Area)?outdoor:selected.RoomReturnPoint,
-                            Revision=checked(selected.Revision+1)};
-                        current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                        if(!inRoom||roomReturn!=selected.RoomReturnPoint)
+                        {
+                            selected=selected with {Town=inRoom?selected.Town:home.Town,Area=inRoom?selected.Area:home.Area,
+                                X=inRoom?selected.X:home.X,Y=inRoom?selected.Y:home.Y,Direction=inRoom?selected.Direction:home.Direction,
+                                State=inRoom?selected.State:(byte)0,RoomReturnPoint=roomReturn,
+                                Revision=checked(selected.Revision+1)};
+                            current=current with {Characters=current.Characters.Select(c=>c.Id==selected.Id?selected:c).ToImmutableArray()};
+                        }
                     }
                     return Prepared(await store.PrepareSaveAsync(before,current with {Phase=LocalEntryPhase.Selected,Selected=selected},false,token),before,LocalEntryStatus.Selected,
                         channel:channel with {Ready=false,Position=null,LastTransition=null,

@@ -13,7 +13,9 @@ internal static partial class TownTransitionTests
         yield return ("Town catalog Moonlight warp real TCP rejection success repeat and reconnect preserve durable position", CatalogMoonlightWarp);
         yield return ("Town catalog airship captain room return real TCP replay reconnect and1418 preserve the complete origin", AirshipRoomRoundTrip);
         yield return ("Town transport real TCP dock and board reject forged points persist replay and reconnect", TransportMenuRoundTrip);
-        yield return ("Town regional login real TCP normal exit cold reconnect and1418 preserve four outdoor origins without room roads",RegionalLoginRoundTrip);
+        yield return ("Town regional login real TCP normal exit cold reconnect and1418 use four regional exit anchors instead of logout coordinates",RegionalLoginRoundTrip);
+        yield return ("Town login normalizes legacy room return without moving within room and repeats without saving",LegacyRoomLogin);
+        yield return ("Town login clears obsolete coordinates when regional and default exits are locked and1418 refuses",LockedLoginExit);
         yield return ("Town regional login SQL prepare and COMMIT rollback preserve original area and complete return tuple",RegionalLoginRollback);
     }
     private static async Task RegionalLoginRoundTrip()
@@ -21,42 +23,89 @@ internal static partial class TownTransitionTests
         await using var f=await Fixture.Create(townRoutes:TownRouteCatalogTests.LoginRegionRoutes());ushort id;
         using(var initial=await Open(f)){id=await CreateReady(initial,"REGIONLOGIN");}
         await Check.Eventually(()=>f.Server.ActiveConnections==0);
-        foreach(var origin in new[]{new LocalTownPoint(11,2,734,251,7),new(39,5,615,322,1),new(40,4,811,283,6),new(115,0,599,244,2)})
+        foreach(var (origin,exit) in new (LocalTownPoint,LocalTownPoint)[]{
+            (new(11,2,734,251,7),new(11,0,433,311,5)),(new(39,5,615,322,1),new(39,0,434,312,5)),
+            (new(40,4,811,283,6),new(40,0,435,313,5)),(new(115,0,599,244,2),new(115,1,436,314,5))})
         {
             SeedTownCharacter(f,id,100,origin);
             using(var client=await Open(f))
             {
-                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,origin);
-                await LocalEntryTests.Send(client,1418,[],800);await ReadRoomReturn(client,800,id,origin.X,origin.Y,town:origin.Town,area:origin.Area,direction:origin.Direction);
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,exit);
+                await LocalEntryTests.Send(client,1418,[],800);await ReadRoomReturn(client,800,id,exit.X,exit.Y,town:exit.Town,area:exit.Area,direction:exit.Direction);
                 await LocalEntryTests.Send(client,3,[0],801);Check.Bytes([1,0,0,0,0],(await LocalEntryTests.ReadExpected(client,1,3,801)).Body);
             }
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
             long revision;
             using(var client=await Open(f))
             {
-                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,origin);
+                await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,exit);
                 var cold=await new SqliteStateStore(f.Database).ReadLocalEntryAsync(f.State.OwnerGuid,f.State.Epoch,default);
-                Check.Equal((ushort)38,cold.Selected!.Town);Check.Equal((ushort)1,cold.Selected.Area);Check.Equal(origin,cold.Selected.RoomReturnPoint);
+                Check.Equal((ushort)38,cold.Selected!.Town);Check.Equal((ushort)1,cold.Selected.Area);Check.Equal(exit,cold.Selected.RoomReturnPoint);
                 revision=f.State.Selected!.Revision;await Heartbeat(client,802);
             }
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
             using(var client=await Open(f))
             {
                 await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-                Check.Equal(revision,f.State.Selected!.Revision);AssertReturnPoint(f,origin);
-                await LocalEntryTests.Send(client,1418,[],803);await ReadRoomReturn(client,803,id,origin.X,origin.Y,town:origin.Town,area:origin.Area,direction:origin.Direction);
+                Check.Equal(revision,f.State.Selected!.Revision);AssertReturnPoint(f,exit);
+                await LocalEntryTests.Send(client,1418,[],803);await ReadRoomReturn(client,803,id,exit.X,exit.Y,town:exit.Town,area:exit.Area,direction:exit.Direction);
             }
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
         }
     }
+    private static async Task LegacyRoomLogin()
+    {
+        await using var f=await Fixture.Create(townRoutes:TownRouteCatalogTests.LoginRegionRoutes());ushort id;
+        using(var initial=await Open(f)){id=await CreateReady(initial,"LEGACYROOM");}
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        SeedTownCharacter(f,id,100,new(38,1,501,280,6));
+        Sql(f.Database,$"UPDATE local_entry_characters SET return_town=11,return_area=2,return_x=734,return_y=251,return_direction=7 WHERE id={id}");
+        long revision;
+        using(var client=await Open(f))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,x:501,y:280,direction:6,state:0);
+            AssertReturnPoint(f,new(11,0,433,311,5));revision=f.State.Selected!.Revision;
+            Check.Equal(1L,revision);
+            var cold=await new SqliteStateStore(f.Database).ReadLocalEntryAsync(f.State.OwnerGuid,f.State.Epoch,default);
+            Check.Equal(new LocalTownPoint(11,0,433,311,5),cold.Selected!.RoomReturnPoint);
+        }
+        await Check.Eventually(()=>f.Server.ActiveConnections==0);
+        using(var client=await Open(f))
+        {
+            await LocalEntryTests.List(client);await EnterTown(client,2,id,x:501,y:280,direction:6,state:0);
+            Check.Equal(revision,f.State.Selected!.Revision);
+            await LocalEntryTests.Send(client,1418,[],804);await ReadRoomReturn(client,804,id,433,311,town:11,area:0);
+        }
+    }
+
+    private static async Task LockedLoginExit()
+    {
+        foreach(bool inRoom in new[]{false,true})
+        {
+            await using var f=await Fixture.Create(townRoutes:TownRouteCatalogTests.LoginRegionRoutes(lockedExit:true));ushort id;
+            using(var initial=await Open(f)){id=await CreateReady(initial,"LOCKEDEXIT");}
+            await Check.Eventually(()=>f.Server.ActiveConnections==0);
+            SeedTownCharacter(f,id,100,inRoom?new(38,1,450,234,5):new(11,2,734,251,7));
+            Sql(f.Database,$"UPDATE local_entry_characters SET return_town=11,return_area=2,return_x=734,return_y=251,return_direction=7 WHERE id={id}");
+            using var client=await Open(f);await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
+            Check.Equal<LocalTownPoint?>(null,f.State.Selected!.RoomReturnPoint);
+            Check.Equal(1L,Scalar(f.Database,"SELECT count(*) FROM local_entry_characters WHERE return_town IS NULL AND return_area IS NULL AND return_x IS NULL AND return_y IS NULL AND return_direction IS NULL"));
+            string rows=CharacterRows(f.Database);
+            await LocalEntryTests.Send(client,1418,[],805);Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(client,1,1418,805)).Body);
+            await Heartbeat(client,806);Check.Equal(rows,CharacterRows(f.Database));
+        }
+    }
+
     private static async Task RegionalLoginRollback()
     {
+        foreach(bool legacyRoom in new[]{false,true})
         foreach(string failure in new[]{"Prepare","Commit"})
         {
             await using var f=await Fixture.Create(townRoutes:TownRouteCatalogTests.LoginRegionRoutes());ushort id;
             using(var initial=await Open(f)){id=await CreateReady(initial,"REGIONFAIL");}
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
-            var origin=new LocalTownPoint(11,2,734,251,7);SeedTownCharacter(f,id,100,origin);
+            var origin=new LocalTownPoint(11,2,734,251,7);SeedTownCharacter(f,id,100,legacyRoom?new(38,1,450,234,5):origin);
+            if(legacyRoom)Sql(f.Database,$"UPDATE local_entry_characters SET return_town=11,return_area=2,return_x=734,return_y=251,return_direction=7 WHERE id={id}");
             string rows=CharacterRows(f.Database);
             Sql(f.Database,failure=="Prepare"?"CREATE TRIGGER fail_login BEFORE UPDATE ON local_entry_characters WHEN NEW.town=38 AND NEW.area=1 BEGIN SELECT RAISE(ABORT,'login prepare rollback'); END;":"""
                 CREATE TABLE login_parent(id INTEGER PRIMARY KEY);
@@ -67,7 +116,7 @@ internal static partial class TownTransitionTests
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
             Check.Equal(rows,CharacterRows(f.Database));
             Sql(f.Database,"DROP TRIGGER fail_login;");
-            using(var client=await Open(f)){await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,origin);}
+            using(var client=await Open(f)){await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);AssertReturnPoint(f,new(11,0,433,311,5));}
         }
     }
 
@@ -92,7 +141,7 @@ internal static partial class TownTransitionTests
             await LocalEntryTests.Send(client, 36, body, 377);
             await ReadAreaAndTown(client, 377, id, 39, 2, 499, 209, 5);
             Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
-            AssertReturnPoint(f, new(38, 0, 650, 210, 7));
+            AssertReturnPoint(f, new(38, 0, 433, 311, 5));
             await Heartbeat(client, 378);
             Check.Equal(0, f.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Class == 1 && t.Opcode == 36
                 && Sequence(t.Raw) is 376 or 377));
@@ -101,7 +150,7 @@ internal static partial class TownTransitionTests
         using var reconnected = await Open(f);
         await LocalEntryTests.List(reconnected);
         await EnterTown(reconnected, 2, id, state: 0);
-        AssertCharacter(f, 38, 1, 450, 234, 5, 3);AssertReturnPoint(f,new(39,2,499,209,5));
+        AssertCharacter(f, 38, 1, 450, 234, 5, 3);AssertReturnPoint(f,new(38,0,433,311,5));
         await Heartbeat(reconnected, 379);
     }
 
@@ -114,9 +163,9 @@ internal static partial class TownTransitionTests
         using (var client = await Open(f))
         {
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
-            AssertReturnPoint(f,new(40,3,501,211,2));
-            await LocalEntryTests.Send(client,1418,[],298);await ReadRoomReturn(client,298,id,501,211,town:40,area:3,direction:2);
-            AssertCharacter(f, 40, 3, 501, 211, 2, 2);
+            AssertReturnPoint(f,new(40,3,501,211,5));
+            await LocalEntryTests.Send(client,1418,[],298);await ReadRoomReturn(client,298,id,501,211,town:40,area:3);
+            AssertCharacter(f, 40, 3, 501, 211, 5, 2);
             byte[] toSky = TownBody(town: 40, area: 7, x: 780, y: 250, direction: 6, previousTown: 40, previousArea: 3);
             await LocalEntryTests.Send(client, 36, toSky, 300); await ReadAreaAndTown(client, 300, id, 40, 7, 780, 250, 6);
             AssertCharacter(f, 40, 7, 780, 250, 6, 3);
@@ -143,10 +192,10 @@ internal static partial class TownTransitionTests
             // Selection evaluates this saved nonzero area and its completed
             // quest. The room's default tuple is not the saved return point.
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
-            AssertCharacter(f, 38, 1, 450, 234, 5, 9); AssertReturnPoint(f, new(115, 54, 812, 347, 7));
+            AssertCharacter(f, 38, 1, 450, 234, 5, 9); AssertReturnPoint(f, new(115, 54, 812, 347, 5));
             Check.Equal((byte)1, f.State.Selected!.Gameplay.Quests.Cleared[3161]);
-            await LocalEntryTests.Send(client, 1418, [], 309); await ReadRoomReturn(client, 309, id, 812, 347, town: 115, area: 54, direction: 7);
-            AssertCharacter(f, 115, 54, 812, 347, 7, 10); await Heartbeat(client, 310);
+            await LocalEntryTests.Send(client, 1418, [], 309); await ReadRoomReturn(client, 309, id, 812, 347, town: 115, area: 54);
+            AssertCharacter(f, 115, 54, 812, 347, 5, 10); await Heartbeat(client, 310);
         }
     }
 
@@ -159,10 +208,10 @@ internal static partial class TownTransitionTests
         using (var client = await Open(f))
         {
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
-            await LocalEntryTests.Send(client,1418,[],318);await ReadRoomReturn(client,318,id,501,211,town:40,area:3,direction:2);
+            await LocalEntryTests.Send(client,1418,[],318);await ReadRoomReturn(client,318,id,501,211,town:40,area:3);
             await RefusedTownChange(f, client, TownBody(town: 40, area: 7, previousTown: 40, previousArea: 3), 320);
             await RefusedTownChange(f, client, TownBody(town: 255, area: 0, previousTown: 40, previousArea: 3), 322);
-            AssertCharacter(f, 40, 3, 501, 211, 2, 2);
+            AssertCharacter(f, 40, 3, 501, 211, 5, 2);
             await LocalEntryTests.Send(client, 36, TownBody(area: 0, x: 440, y: 320, direction: 6, previousTown: 40, previousArea: 3), 324);
             await ReadAreaAndTown(client, 324, id, 38, 0, 440, 320, 6); AssertCharacter(f, 38, 0, 440, 320, 6, 3);
         }
@@ -172,12 +221,12 @@ internal static partial class TownTransitionTests
         {
             // Login uses the shared room even without an ordinary room road.
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
-            AssertCharacter(f,38,1,450,234,5,4);AssertReturnPoint(f,new(115,0,600,400,2));
+            AssertCharacter(f,38,1,450,234,5,4);AssertReturnPoint(f,new(115,0,600,400,5));
             await LocalEntryTests.Send(client, 1418, [], 326);
-            await ReadRoomReturn(client,326,id,600,400,town:115,area:0,direction:2);
-            AssertCharacter(f,115,0,600,400,2,5);
+            await ReadRoomReturn(client,326,id,600,400,town:115,area:0);
+            AssertCharacter(f,115,0,600,400,5,5);
             var selected = f.State.Selected; string rows = CharacterRows(f.Database); int commits = f.Boundary.SuccessfulSaveCommits;
-            await LocalEntryTests.Send(client,1418,[],327);await ReadRoomReturn(client,327,id,600,400,town:115,area:0,direction:2);
+            await LocalEntryTests.Send(client,1418,[],327);await ReadRoomReturn(client,327,id,600,400,town:115,area:0);
             Check.True(ReferenceEquals(selected, f.State.Selected)); Check.Equal(rows, CharacterRows(f.Database)); Check.Equal(commits, f.Boundary.SuccessfulSaveCommits);
             await RefusedTownChange(f, client, TownBody(previousTown: 115, previousArea: 0), 328);
             await LocalEntryTests.Send(client, 36, TownBody(town: 40, area: 3, x: 550, y: 210, direction: 1, previousTown: 115), 330);
@@ -191,7 +240,7 @@ internal static partial class TownTransitionTests
         await using var f = await Fixture.Create(townRoutes: TownRouteCatalogTests.CatalogWarpRoutes()); ushort id;
         using (var initial = await Open(f)) { id = await CreateReady(initial, "CATALOGWARP"); }
         await Check.Eventually(() => f.Server.ActiveConnections == 0);
-        var origin = new LocalTownPoint(115, 54, 812, 347, 7);
+        var origin = new LocalTownPoint(115, 54, 812, 347, 5);
         SeedTownCharacter(f, id, 17, origin, 3161, 8927);
         using (var client = await Open(f))
         {
@@ -206,7 +255,7 @@ internal static partial class TownTransitionTests
             await ReadAreaAndTown(client, 355, id, 38, 1, 450, 234, 5); AssertCharacter(f, 38, 1, 450, 234, 5, 3);
             AssertReturnPoint(f, origin);
             await LocalEntryTests.Send(client, 1418, [], 356); await ReadRoomReturn(client, 356, id, origin.X, origin.Y, town: origin.Town, area: origin.Area, direction: origin.Direction);
-            AssertCharacter(f, 115, 54, 812, 347, 7, 4); AssertReturnPoint(f, origin);
+            AssertCharacter(f, 115, 54, 812, 347, 5, 4); AssertReturnPoint(f, origin);
             await LocalEntryTests.Send(client, 36, TownBody(previousTown: 115, previousArea: 54), 357);
             await ReadAreaAndTown(client, 357, id, 38, 1, 450, 234, 5);
             await LocalEntryTests.Send(client, 36, WarpBody(117, 1, 800, 250, 5), 358);
@@ -219,7 +268,7 @@ internal static partial class TownTransitionTests
             await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
             AssertCharacter(f, 38, 1, 450, 234, 5, 7); AssertReturnPoint(f, origin);
             await LocalEntryTests.Send(client, 1418, [], 360); await ReadRoomReturn(client, 360, id, origin.X, origin.Y, town: origin.Town, area: origin.Area, direction: origin.Direction);
-            AssertCharacter(f, 115, 54, 812, 347, 7, 8); AssertReturnPoint(f, origin); await Heartbeat(client, 361);
+            AssertCharacter(f, 115, 54, 812, 347, 5, 8); AssertReturnPoint(f, origin); await Heartbeat(client, 361);
         }
     }
 }

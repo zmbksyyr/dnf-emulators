@@ -49,7 +49,7 @@ internal static partial class TownTransitionTests
             using(var client=await Open(fixture))
             {
                 await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-                AssertCharacter(fixture,38,1,450,234,5,revision+1);AssertReturnPoint(fixture,new(row.Town,row.Area,row.X,row.Y,5));
+                AssertCharacter(fixture,38,1,450,234,5,revision+1);AssertReturnPoint(fixture,new(38,0,433,311,5));
                 await Heartbeat(client,708);
             }
         }

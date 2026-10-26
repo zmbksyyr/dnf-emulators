@@ -154,9 +154,12 @@ public sealed partial class SqliteStateStore
                     bool motion=expected.Selected!=null && expected.Phase==LocalEntryPhase.TownReady && next.Phase==LocalEntryPhase.TownReady;
                     bool roomSelection=expected.Selected is null && expected.Phase is LocalEntryPhase.Authenticated or LocalEntryPhase.CharacterList
                         && next.Phase==LocalEntryPhase.Selected
-                        && !(persisted.Town==38 && persisted.Area==1)
-                        && selected.Town==38 && selected.Area==1 && selected.State==0
-                        && selected.RoomReturnPoint==(persisted.Town==117 && persisted.Area==1?persisted.RoomReturnPoint:LocalTownRules.Point(persisted))
+                        && selected.Town==38 && selected.Area==1
+                        && (persisted.Town==38 && persisted.Area==1
+                            ? selected.X==persisted.X && selected.Y==persisted.Y && selected.Direction==persisted.Direction && selected.State==persisted.State
+                            : selected.State==0)
+                        && (selected.RoomReturnPoint==persisted.RoomReturnPoint || selected.RoomReturnPoint is null || selected.RoomReturnPoint is {Town:<=byte.MaxValue,Area:<=byte.MaxValue,X:<=32767,Y:<=32767,Direction:<=7} loginExit
+                            && !(loginExit.Town==38 && loginExit.Area==1))
                         && JsonSerializer.Serialize(selected with {Town=persisted.Town,Area=persisted.Area,X=persisted.X,Y=persisted.Y,
                             Direction=persisted.Direction,State=persisted.State,RoomReturnPoint=persisted.RoomReturnPoint,Revision=persisted.Revision})
                             ==JsonSerializer.Serialize(persisted);
