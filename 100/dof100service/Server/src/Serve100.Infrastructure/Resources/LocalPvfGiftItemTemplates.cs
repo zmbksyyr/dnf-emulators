@@ -131,7 +131,16 @@ public static class LocalPvfGiftItemTemplates
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
             // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
-            bool ordinaryMaterial=stackableType=="`[material]` 2";
+            bool ordinaryMaterial=stackableType=="`[material]` 2"
+                ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
+            // AF044 resource kinds24/54/32 ->039E8575 ->03B038E0; kind1,
+            // subtype4 ->039E85AF ->03B038E0. These acquire intact ordinary
+            // items, retaining their later use data in the unchanged resource.
+            // Kind68(compass) is deliberately excluded: its container getter returns48.
+            bool intactOrdinary=stackableType is "`[disguise]` 0" or "`[gold kaleido]` 0" or "`[upgrade limit cube]` 0"
+                ||stackableType=="`[material]` 4"&&ordinaryMaterial;
+            if(intactOrdinary&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
+                throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
@@ -156,6 +165,7 @@ public static class LocalPvfGiftItemTemplates
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
                 "legacy" when passReward=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.

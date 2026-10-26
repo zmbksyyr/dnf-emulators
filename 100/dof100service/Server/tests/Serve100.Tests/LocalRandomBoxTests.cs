@@ -56,6 +56,19 @@ internal static class LocalRandomBoxTests
         ushort last=LocalItemRules.BagLastSlot(Definition.Source,withoutReward);
         var grants=Enumerable.Range(0,last-65).Select(i=>LocalGiftBoxRules.Grant(Template((uint)(100000+i)),1,now)).ToImmutableArray();
         var filled=LocalAssetMutations.PlanChange(f.Account,withoutReward,[],grants,new());
+        ushort bagSlot=65;
+        filled=LocalItemRules.WithItems(filled,LocalItemRules.All(filled).Select(row=>row.Template.FirstBagSlot==65
+            ?row with {Slot=bagSlot++}:row));
+        request=Request(filled);
+        // Ordinary bag full is not full inventory: complete ordinary gifts can
+        // still occupy the native shared quick slots 3..8.
+        using(var prepared=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,filled,default))
+        {
+            var quick=LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,[2554],now);
+            Check.True(LocalItemRules.All(quick.Assets).Single(x=>x.Template.TemplateId==Definition.Reward.TemplateId).Slot is >=3 and <=8);
+        }
+        filled=LocalAssetMutations.PlanChange(f.Account,filled,[],Enumerable.Range(0,6)
+            .Select(i=>LocalGiftBoxRules.Grant(Template((uint)(200000+i)),1,now)).ToImmutableArray(),new());
         using(var prepared=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,filled,default))
             Check.Throws<InvalidDataException>(()=>LocalRandomBoxRules.Plan(prepared.ProposedAccount,prepared.ProposedAssets,request with {Count=1},catalog,[2554],now));
     }
