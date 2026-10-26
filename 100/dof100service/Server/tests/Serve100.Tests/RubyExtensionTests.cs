@@ -50,6 +50,10 @@ internal static class RubyExtensionTests
         yield return("Ruby composition real hidden clear SQL rollback replay cold recovery and subsequent claim",LocalDungeonSettlementTests.RubyCompound);
         yield return("Ruby composition real TCP publishes committed result before ACK and refuses a second material set",LocalDungeonSettlementTests.RubyCompoundTcp);
         yield return("Ruby treasure real TCP query claim bag update replay and empty exhausted list",LocalDungeonSettlementTests.RubyTreasureTcp);
+        yield return("Ruby claims freeze visible sources across identical slot input rollback replay and cross-week expiry",LocalDungeonSettlementTests.RubyClaimViews);
+        yield return("Ruby successive one-box visits claim slot zero five times without bypassing the weekly allowance",LocalDungeonSettlementTests.RubyClaimFiveVisits);
+        yield return("Ruby v1 and v2 claim history preserves original grants and permits a v3 claim after reopening",LocalDungeonSettlementTests.RubyClaimHistory);
+        yield return("Ruby unknown claim COMMIT retires its owner and cold recovery requires a fresh source view",LocalDungeonSettlementTests.RubyClaimUncertain);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual Ruby eleven hidden routes and five intact boxes reuse complete existing gift pools",Actual);}

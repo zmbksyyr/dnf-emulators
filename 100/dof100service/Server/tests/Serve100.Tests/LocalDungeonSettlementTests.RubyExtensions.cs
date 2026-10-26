@@ -86,21 +86,27 @@ internal static partial class LocalDungeonSettlementTests
         Check.Equal(LocalRubyTreasureStatus.Claimed,(await RubyClaim(f,0,1)).Result);rev=f.Account.Selected.Revision;
         // Read a v1 receipt made from the same actual committed source/grants;
         // only the historical request representation and policy identity differ.
-        var current=f.Assets.Receipts[LocalRubyTreasure.ClaimKey(earned.Week,RubyClaim(0,1).Body)];
+        var current=f.Assets.Receipts[LocalRubyTreasure.ClaimKey(f.Run.RubyTreasureView!,RubyClaim(0,1).Body)];
         var currentProof=System.Text.Json.JsonSerializer.Deserialize<LocalRubyTreasureClaim>(current.Input)!;
         byte[] legacyBody=RubyExtensionTests.CompoundBody(0,1);
         string legacyKey=$"ruby-treasure:{earned.Week}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(legacyBody))}";
-        var legacyProof=currentProof with {Policy=LocalRubyTreasure.LegacyPolicy,Body=Convert.ToBase64String(legacyBody)};
+        var legacyProof=currentProof with {Policy=LocalRubyTreasure.LegacyPolicy,Body=Convert.ToBase64String(legacyBody),View=null};
         var legacyAssets=f.Assets with {Receipts=f.Assets.Receipts.Remove(current.Key).Add(legacyKey,current with {Key=legacyKey,Input=System.Text.Json.JsonSerializer.Serialize(legacyProof)})};
         Check.True(LocalRubyTreasure.Read(legacyAssets,now).Boxes.SequenceEqual(LocalRubyTreasure.Read(f.Assets,now).Boxes));
+        string v2Key=LocalRubyTreasure.ClaimKey(earned.Week,RubyClaim(0,1).Body);
+        var v2Proof=currentProof with {Policy=LocalRubyTreasure.PreviousPolicy,View=null};
+        var v2Assets=f.Assets with {Receipts=f.Assets.Receipts.Remove(current.Key).Add(v2Key,current with {Key=v2Key,Input=System.Text.Json.JsonSerializer.Serialize(v2Proof)})};
+        Check.True(LocalRubyTreasure.Read(v2Assets,now).Boxes.SequenceEqual(LocalRubyTreasure.Read(f.Assets,now).Boxes));
+        Check.Equal((byte)2,LocalRubyTreasure.Read(v2Assets,now).Claimed);
         Check.Equal(LocalRubyTreasureStatus.Replay,(await RubyClaim(f,0,1)).Result);Check.Equal(rev,f.Account.Selected.Revision);
+        Check.Equal(LocalRubyTreasureStatus.Projected,(await RubyClaim(f)).Result);
         var cause=new IOException("Synthetic Ruby claim result lost after COMMIT");
-        var effect=await RubyTreasures(f,new UnknownStore(f.Store,cause)).ExecuteAsync(RubyClaim(2,3,4),f.Context,default);
+        var effect=await RubyTreasures(f,new UnknownStore(f.Store,cause)).ExecuteAsync(RubyClaim(0,1,2),f.Context,default);
         using(var write=effect.Prepared!)
         {try{write.Commit();throw new InvalidDataException("Unknown Ruby COMMIT was swallowed");}catch(IOException actual){Check.True(ReferenceEquals(cause,actual));}}
         Check.Equal(rev,f.Account.Selected.Revision);
         var cold=new SqliteStateStore(f.Path);f.Account=await cold.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);f.Assets=await cold.ReadAssetsAsync(f.Account,default);
-        Check.Equal((byte)5,LocalRubyTreasure.Read(f.Assets,now).Claimed);Check.Equal(LocalRubyTreasureStatus.Replay,(await RubyClaim(f,2,3,4)).Result);
+        Check.Equal((byte)5,LocalRubyTreasure.Read(f.Assets,now).Claimed);Check.Equal(LocalRubyTreasureStatus.Replay,(await RubyClaim(f,0,1,2)).Result);
         Check.Equal(LocalRubyTreasureStatus.Rejected,(await RubyClaim(f,5)).Result);
         Check.Equal(5U,LocalItemRules.All(f.Assets).Where(item=>LocalRubyTreasure.BoxIds.Contains(item.Template.TemplateId)).Aggregate(0U,(sum,item)=>sum+item.Count));
         Check.True(LocalRubyTreasure.Read(f.Assets,now.AddDays(7)).Boxes.IsEmpty);
@@ -111,7 +117,8 @@ internal static partial class LocalDungeonSettlementTests
     {
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(35));var sink=new MemorySink();var bootstrap=new SyntheticBootstrapExecutor();await using var owner=new GameSession(8,bootstrap);
         var f=await RubyExtendedSeed("ruby-treasure-tcp",owner.Id);
-        while(LocalRubyCurse.Progress(f.Assets,DateTimeOffset.UtcNow).Cleared<5)await RubyExtendedFloor(f);
+        while(LocalRubyTreasure.VisibleSlots(LocalRubyTreasure.Read(f.Assets,DateTimeOffset.UtcNow).Boxes).Length<2)await RubyExtendedFloor(f);
+        var initial=LocalRubyTreasure.Read(f.Assets,DateTimeOffset.UtcNow);
         f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Selecting,180,LocalRubyCurse.Ids);
         TcpServer? server=null;using var entry=new LocalEntryModule(f.Store,[],()=>server!.GamePort);
         bootstrap.Fixture=f;bootstrap.Inner=new LocalRubyTreasureExecutor(f.Store,new RubyExtensionTests.Catalog(),new RubyExtensionTests.Templates(),new RubyTowns(),new LocalEntryExecutor(f.Store,new CommerceIntegrationTests.Characters()));
@@ -132,17 +139,33 @@ internal static partial class LocalDungeonSettlementTests
             Check.Equal(compoundRevision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
             Check.Equal(compoundAssets.Revision,afterCompound.Revision);Check.Equal(compoundAssets.Receipts.Count,afterCompound.Receipts.Count);
             await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(),seq);
-            Check.Bytes(LocalRubyPackets.Treasury(new uint[]{10312271}),(await LocalEntryTests.ReadExpected(client,0,1738,seq)).Body);
+            Check.Bytes(LocalRubyPackets.Treasury(initial.Boxes),(await LocalEntryTests.ReadExpected(client,0,1738,seq)).Body);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,1719,seq++)).Body);
             await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(0),seq);
             await LocalEntryTests.ReadExpected(client,0,14,seq);
-            Check.Bytes(LocalRubyPackets.Treasury(Array.Empty<uint>(),1),(await LocalEntryTests.ReadExpected(client,0,1738,seq)).Body);
+            var afterFirst=initial.Boxes.SetItem(0,uint.MaxValue);
+            Check.Bytes(LocalRubyPackets.Treasury(afterFirst,1),(await LocalEntryTests.ReadExpected(client,0,1738,seq)).Body);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,1719,seq++)).Body);
             long revision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
             await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(0),seq);
             await LocalEntryTests.ReadExpected(client,0,1738,seq);await LocalEntryTests.ReadExpected(client,1,1719,seq++);
             Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
-            await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(1),seq);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(client,1,1719,seq++)).Body);
+            // The identical twenty bytes now select another earned source after
+            // an explicit refresh. They must produce a second inventory delta.
+            await LocalEntryTests.Send(client,1875,RubyExtensionTests.CompoundBody(),seq);
+            Check.Bytes(LocalRubyPackets.Treasury(afterFirst,1),(await LocalEntryTests.ReadExpected(client,0,1738,seq++)).Body);
+            await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(0),seq);
+            await LocalEntryTests.ReadExpected(client,0,14,seq);
+            Check.Bytes(LocalRubyPackets.Treasury(afterFirst.SetItem(1,uint.MaxValue),2),(await LocalEntryTests.ReadExpected(client,0,1738,seq)).Body);
+            Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,1719,seq++)).Body);
+            revision=owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision;
+            await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(0),seq);
+            await LocalEntryTests.ReadExpected(client,0,1738,seq);await LocalEntryTests.ReadExpected(client,1,1719,seq++);
+            Check.Equal(revision,owner.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Revision);
+            var committed=await f.Store.ReadAssetsAsync(owner.Snapshot.Get<LocalAccountSnapshot>()!,deadline.Token);
+            Check.Equal((byte)2,LocalRubyTreasure.Read(committed,DateTimeOffset.UtcNow).Claimed);
+            Check.Equal(2U,LocalItemRules.All(committed).Aggregate(0U,(count,item)=>count+item.Count));
+            await LocalEntryTests.Send(client,1719,RubyExtensionTests.Selection(99),seq);Check.Bytes([0,0,0],(await LocalEntryTests.ReadExpected(client,1,1719,seq++)).Body);
             await LocalEntryTests.Send(client,120,[],seq);await LocalEntryTests.ReadExpected(client,1,120,seq);
         }
         catch(Exception error){throw new InvalidDataException(string.Join('\n',sink.Traces.Where(t=>t.Outcome=="DispatchFailed"||t.Outcome.Contains("Ruby",StringComparison.Ordinal)).Select(t=>t.Outcome+":"+t.Detail)),error);}

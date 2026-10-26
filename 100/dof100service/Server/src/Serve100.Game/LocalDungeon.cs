@@ -148,6 +148,8 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public LocalAbaddonRoomClock? AbaddonClock {get;init;}
     public byte AbaddonSymbols {get;init;}
     public long RubyViewWeek {get;init;}
+    // One displayed snapshot per session, bounded by the native100-box list.
+    public LocalRubyTreasury? RubyTreasureView {get;init;}
     public uint ClearElapsedMilliseconds { get; init; }
     public ImmutableArray<uint> MonsterExperienceTotals { get; init; }=[0,0,0,0];
     public LocalDungeonRoom? Room { get; init; }
@@ -337,7 +339,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(gate==LocalRubyCurse.Gate&&assetsStore is not null)
                 {
                     var rubyView=await assetsStore.ReadAssetsAsync(account,token);
-                    selector=selector with {RubyViewWeek=LocalRubyCurse.Progress(rubyView,DateTimeOffset.UtcNow).Week};
+                    var treasury=LocalRubyTreasure.Read(rubyView,DateTimeOffset.UtcNow);
+                    selector=selector with {RubyViewWeek=treasury.Week,RubyTreasureView=treasury};
                     return new("LocalDungeon",new LocalDungeonOutcome(LocalDungeonStatus.SelectorOpened,account,selector,true){Assets=rubyView});
                 }
                 return Result(LocalDungeonStatus.SelectorOpened,selector,true);

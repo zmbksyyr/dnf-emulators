@@ -5,7 +5,12 @@ using System.Text.Json;
 namespace Serve100.Game;
 
 public sealed record LocalRubyTreasureCommand(ImmutableArray<int> Slots,ImmutableArray<byte> Body) : SessionCommand;
-public sealed record LocalRubyTreasureClaim(string Policy,long Week,string Body,ImmutableArray<int> Slots,ImmutableArray<uint> Items,string Hash);
+public sealed record LocalRubyTreasureClaim(string Policy,long Week,string Body,ImmutableArray<int> Slots,ImmutableArray<uint> Items,string Hash)
+{
+    // Omit the absent field so published v1/v2 proofs retain their exact JSON.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalRubyTreasury? View {get;init;}
+}
 public sealed record LocalRubyTreasury(long Week,ImmutableArray<uint> Boxes,byte Claimed);
 public enum LocalRubyTreasureStatus { Projected,Claimed,Replay,Rejected,LeaseLost,PersistenceFailure }
 public sealed record LocalRubyTreasureOutcome(LocalRubyTreasureStatus Result,LocalAccountSnapshot Account,LocalAssetsSnapshot? Assets,
@@ -17,9 +22,15 @@ public sealed record LocalRubyTreasureOutcome(LocalRubyTreasureStatus Result,Loc
 public static class LocalRubyTreasure
 {
     public const string LegacyPolicy="LocalRubyTreasureSelection/v1";
-    public const string Policy="LocalRubyTreasureSelection/v2";
+    public const string PreviousPolicy="LocalRubyTreasureSelection/v2";
+    public const string Policy="LocalRubyTreasureSelection/v3";
     public static readonly ImmutableArray<uint> BoxIds=[10312271,10312272,10312273,10312274,10319996];
+    // Published v2 history only. New claims require the frozen source view.
     public static string ClaimKey(long week,ImmutableArray<byte> body)=>$"ruby-treasure-v2:{week}:{Convert.ToHexString(SHA256.HashData(body.AsSpan()))}";
+    public static string ClaimKey(LocalRubyTreasury view,ImmutableArray<byte> body)=>$"ruby-treasure-v3:{view.Week}:"+
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new{View=view,Body=Convert.ToBase64String(body.AsSpan())})));
+    public static bool SameView(LocalRubyTreasury? left,LocalRubyTreasury right)=>left is not null
+        &&left.Week==right.Week&&left.Claimed==right.Claimed&&!left.Boxes.IsDefault&&!right.Boxes.IsDefault&&left.Boxes.SequenceEqual(right.Boxes);
     public static bool Body(ImmutableArray<byte> body,ImmutableArray<int> slots)
     {
         if(body.IsDefault||body.Length!=20||slots.IsDefault||slots.Length>5||slots.Any(slot=>slot is <0 or >=100)||slots.Distinct().Count()!=slots.Length)return false;
@@ -48,7 +59,8 @@ public static class LocalRubyTreasure
         var awards=LocalRubyCurse.Clears(assets).Where(row=>row.Week==progress.Week&&row.Advance is not null)
             .Select(row=>(Revision:assets.Receipts[LocalRubyRoutes.Hidden(row.Dungeon)?$"ruby-hidden-clear:{row.Week}:{row.Floor}":LocalRubyCurse.ClearKey(row.Week,row.Floor)].Revision,
                 Boxes:row.Advance!.Boxes,Claim:(LocalRewardReceipt?)null));
-        var claims=assets.Receipts.Values.Where(row=>row.Key.StartsWith($"ruby-treasure:{progress.Week}:",StringComparison.Ordinal)||row.Key.StartsWith($"ruby-treasure-v2:{progress.Week}:",StringComparison.Ordinal))
+        var claims=assets.Receipts.Values.Where(row=>row.Key.StartsWith($"ruby-treasure:{progress.Week}:",StringComparison.Ordinal)
+                ||row.Key.StartsWith($"ruby-treasure-v2:{progress.Week}:",StringComparison.Ordinal)||row.Key.StartsWith($"ruby-treasure-v3:{progress.Week}:",StringComparison.Ordinal))
             .Select(row=>(Revision:row.Revision,Boxes:ImmutableArray<uint>.Empty,Claim:(LocalRewardReceipt?)row));
         var compositions=compounds.Select(row=>(Revision:row.Revision,Boxes:ImmutableArray<uint>.Empty,Claim:(LocalRewardReceipt?)row));
         var composed=new HashSet<string>(StringComparer.Ordinal);
@@ -66,11 +78,13 @@ public static class LocalRubyTreasure
             }
             var proof=JsonSerializer.Deserialize<LocalRubyTreasureClaim>(receipt.Input)??throw new InvalidDataException("Ruby claim proof is absent");
             byte[] body=Convert.FromBase64String(proof.Body);
-            bool legacy=proof.Policy==LegacyPolicy;
+            bool legacy=proof.Policy==LegacyPolicy,current=proof.Policy==Policy;
             var visible=VisibleSlots(slots);
             var selected=legacy?proof.Slots:proof.Slots.Select(slot=>slot>=0&&slot<visible.Length?visible[slot]:-1).ToImmutableArray();
-            string expectedKey=legacy?$"ruby-treasure:{proof.Week}:{Convert.ToHexString(SHA256.HashData(body))}":ClaimKey(proof.Week,[..body]);
-            if(proof.Policy!=Policy&&!legacy||proof.Week!=progress.Week||receipt.Key!=expectedKey||receipt.Input!=JsonSerializer.Serialize(proof)
+            string expectedKey=legacy?$"ruby-treasure:{proof.Week}:{Convert.ToHexString(SHA256.HashData(body))}":current
+                ?proof.View is {} view?ClaimKey(view,[..body]):"":ClaimKey(proof.Week,[..body]);
+            bool validView=current?SameView(proof.View,new(progress.Week,[..slots],checked((byte)claimed))):proof.View is null;
+            if(!legacy&&!current&&proof.Policy!=PreviousPolicy||!validView||proof.Week!=progress.Week||receipt.Key!=expectedKey||receipt.Input!=JsonSerializer.Serialize(proof)
                 ||receipt.Result!="claimed"||receipt.Revision<=0||receipt.Revision>assets.Revision||proof.Slots.IsDefaultOrEmpty||proof.Slots.Length>5
                 ||proof.Slots.Distinct().Count()!=proof.Slots.Length||proof.Items.Length!=proof.Slots.Length||claimed+proof.Slots.Length>5
                 ||proof.Hash is not {Length:64}||!proof.Hash.All(Uri.IsHexDigit)||!(legacy?LegacyBody([..body],proof.Slots):Body([..body],proof.Slots))||selected.Any(slot=>slot<0||slot>=slots.Count||slots[slot]==uint.MaxValue)
@@ -107,15 +121,22 @@ public sealed class LocalRubyTreasureExecutor(ILocalAssetsStore store,ILocalDung
         {
             var before=await store.ReadAssetsAsync(account,token);var treasury=LocalRubyTreasure.Read(before,DateTimeOffset.UtcNow);
             if(claim.Slots.IsEmpty)return new("LocalRubyTreasure",new LocalRubyTreasureOutcome(LocalRubyTreasureStatus.Projected,account,before,
-                run with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RubyViewWeek=treasury.Week},treasury,Apply:true));
-            if(run.RubyViewWeek!=treasury.Week)return Fail(LocalRubyTreasureStatus.Rejected,"Ruby treasure view expired; reopen its entrance");
-            string key=LocalRubyTreasure.ClaimKey(treasury.Week,claim.Body),body=Convert.ToBase64String(claim.Body.AsSpan());
+                run with {Owner=account.OwnerGuid,Epoch=account.Epoch,CharacterId=account.Selected!.Id,RubyViewWeek=treasury.Week,RubyTreasureView=treasury},treasury,Apply:true));
+            if(run.Owner!=account.OwnerGuid||run.Epoch!=account.Epoch||run.CharacterId!=account.Selected!.Id
+                ||run.RubyViewWeek!=treasury.Week||run.RubyTreasureView is not {} frozen||frozen.Week!=treasury.Week)
+                return Fail(LocalRubyTreasureStatus.Rejected,"Ruby treasure view expired; reopen its entrance");
+            string key=LocalRubyTreasure.ClaimKey(frozen,claim.Body),body=Convert.ToBase64String(claim.Body.AsSpan());
             if(before.Receipts.TryGetValue(key,out var previous))
             {
                 var saved=JsonSerializer.Deserialize<LocalRubyTreasureClaim>(previous.Input);
-                if(saved?.Body!=body||!saved.Slots.SequenceEqual(claim.Slots))return Fail(LocalRubyTreasureStatus.Rejected,"Ruby selection replay changed");
+                if(saved?.Policy!=LocalRubyTreasure.Policy||saved.Body!=body||!saved.Slots.SequenceEqual(claim.Slots)||!LocalRubyTreasure.SameView(saved.View,frozen))
+                    return Fail(LocalRubyTreasureStatus.Rejected,"Ruby selection replay changed");
                 return new("LocalRubyTreasure",new LocalRubyTreasureOutcome(LocalRubyTreasureStatus.Replay,account,before,run,treasury,key));
             }
+            // Keep the shown source mapping through a claim and its retransmits.
+            // Only an explicit query/selector opening establishes a fresh view;
+            // the compacted result list is not a new business operation by itself.
+            if(!LocalRubyTreasure.SameView(frozen,treasury))return Fail(LocalRubyTreasureStatus.Rejected,"Ruby treasure sources changed; query the current list again");
             var visible=LocalRubyTreasure.VisibleSlots(treasury.Boxes);
             if(treasury.Claimed+claim.Slots.Length>5||claim.Slots.Any(slot=>slot<0||slot>=visible.Length))
                 return Fail(LocalRubyTreasureStatus.Rejected,"Ruby selection exceeds earned boxes or weekly five-box allowance");
@@ -126,7 +147,7 @@ public sealed class LocalRubyTreasureExecutor(ILocalAssetsStore store,ILocalDung
                 if(template.Kind!=LocalItemKind.Stackable||!LocalItemRules.ValidTemplate(template))throw new InvalidDataException("Ruby box is not an intact ordinary stack");
                 return new LocalAssetGrant(template,(uint)group.Count(),new(0,0));
             }).ToImmutableArray();
-            var proof=new LocalRubyTreasureClaim(LocalRubyTreasure.Policy,treasury.Week,body,claim.Slots,products,resources.Hash);
+            var proof=new LocalRubyTreasureClaim(LocalRubyTreasure.Policy,treasury.Week,body,claim.Slots,products,resources.Hash){View=frozen};
             var planned=LocalAssetMutations.PlanChange(account,before,[],grants,new(),new(key,JsonSerializer.Serialize(proof),"claimed"));
             var write=await store.PrepareGameplayChangeAsync(account,before,account.Selected!,planned,token);
             try

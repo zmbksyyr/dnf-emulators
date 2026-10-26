@@ -108,7 +108,7 @@ public sealed class LocalRubyCompoundExecutor(ILocalAssetsStore store,ICommandEx
             // Native7F2310 sends a zero-count C1875 when opening the composition
             // window. It is a read-only query, with no composition-success ACK.
             if(request.Slots.IsEmpty)return new("LocalRubyCompound",new LocalRubyCompoundOutcome(LocalRubyCompoundStatus.Projected,account,before,
-                run with {RubyViewWeek=treasury.Week},Apply:true));
+                run with {RubyViewWeek=treasury.Week,RubyTreasureView=treasury},Apply:true));
             if(!LocalRubyRoutes.Hidden(run.Definition?.Id??0)||run.Definition?.RubyResources is not {Compound:{} rules} resources)
                 return Fail(LocalRubyCompoundStatus.Rejected,"Ruby composition requires its current cleared hidden room");
             _=LocalRubyCurse.RequireClear(account,before,run);var entry=run.RubyEntry!;
