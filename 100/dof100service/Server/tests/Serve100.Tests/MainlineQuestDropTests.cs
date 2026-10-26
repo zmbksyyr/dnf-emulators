@@ -57,6 +57,7 @@ internal static partial class MainlineQuestDropTests
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
+        yield return("All actual non-event quest source declarations retain every row rate quantity cap and prepared quest item",ActualCompleteSourceCoverage);
         yield return("Actual6405 collection sources and fixed selectable talisman rewards prepare intact",ActualSelectionQuest);
         yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
         yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
