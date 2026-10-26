@@ -336,6 +336,15 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
             {
                 if(!LocalAssetsRules.CanMove(account,context.Snapshot.Get<LocalDungeonState>(),context.Snapshot.Get<LocalTownRecovery>()))
                     return Result(LocalAssetsStatus.Rejected,"Inventory sorting requires a ready town");
+                if(sort.List is 1 or 7)
+                {
+                    var character=LocalInventorySortRules.PlanSpecial(account,before,sort);
+                    if(ReferenceEquals(character,account.Selected))
+                        return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
+                    var specialWrite=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
+                    try{return new("LocalAssets",Prepared:new ImportPrepared(specialWrite,account,before,character,before,LocalAssetsStatus.Sorted));}
+                    catch{specialWrite.Dispose();throw;}
+                }
                 var sorted=LocalInventorySortRules.Plan(account,before,sort);
                 if(ReferenceEquals(sorted,before))
                     return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
@@ -364,13 +373,14 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
     {
         private readonly IPreparedLocalAssetsWrite _write;private readonly CommandEffect _failure;private int _disposed;
         public CommandEffect Success {get;}
-        public ImportPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot planned)
+        public ImportPrepared(IPreparedLocalAssetsWrite write,LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot planned,
+            LocalAssetsStatus status=LocalAssetsStatus.Projected)
         {
             _write=write;var assets=write.ProposedAssets;var expected=LocalAssetsRules.ProposedGameplayAccount(account,before,character,assets);
             if(!LocalAssetsRules.MatchesMaterialization(before,planned,assets)||!LocalAssetsRules.SameAccountFacts(expected,write.ProposedAccount))
-                throw new InvalidDataException("Prepared shared material import differs from its complete source facts");
+                throw new InvalidDataException("Prepared gameplay asset change differs from its complete source facts");
             LocalAssetsRules.Validate(assets,write.ProposedAccount);
-            Success=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Projected,write.ProposedAccount,assets,Apply:true,ApplyAccount:true));
+            Success=new("LocalAssets",new LocalAssetsOutcome(status,write.ProposedAccount,assets,Apply:true,ApplyAccount:true));
             _failure=new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.PersistenceFailure,account,before,Reason:"ImportCommit"));
         }
         public CommandEffect? Commit(){try{_write.Commit();return null;}catch(LocalEntryPersistenceException){Dispose();return _failure;}}

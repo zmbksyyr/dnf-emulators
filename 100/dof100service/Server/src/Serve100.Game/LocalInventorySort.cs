@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Serve100.Game;
 
 public sealed record LocalInventorySortCommand(uint Category,uint Order) : SessionCommand
@@ -5,6 +7,34 @@ public sealed record LocalInventorySortCommand(uint Category,uint Order) : Sessi
 
 public static class LocalInventorySortRules
 {
+    public static LocalCharacter PlanSpecial(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventorySortCommand command)
+    {
+        LocalAssetsRules.Validate(before,account);
+        var character=account.Selected??throw new InvalidDataException("No selected character");
+        var state=character.Gameplay.SpecialAssets;LocalSpecialAssetsRules.Validate(state);
+        var kind=(command.List,command.Category) switch
+        {
+            (1,8)=>LocalSpecialItemKind.Avatar,
+            (7,6)=>LocalSpecialItemKind.Pet,
+            _=>throw new InvalidDataException("Special inventory sort category is not supported")
+        };
+        if(command.Order!=0)throw new InvalidDataException("Special inventory sort order is not supported");
+        var bag=LocalSpecialAssetsRules.Bag(kind,state.AvatarExpansion);
+        var selected=state.Items.Where(r=>r.Location==bag.List&&r.Template.Kind==kind).OrderBy(r=>r.Slot).ToArray();
+        var occupied=selected.Where(r=>r.Attributes.Locked).Select(r=>r.Slot).ToHashSet();
+        var destinations=new Dictionary<Guid,ushort>();int slot=bag.First;
+        foreach(var row in selected.Where(r=>!r.Attributes.Locked))
+        {
+            while(occupied.Contains(checked((ushort)slot)))slot++;
+            if(slot>bag.Last)throw new InvalidDataException("Special inventory sort exceeds capacity");
+            if(row.Slot!=slot)destinations.Add(row.InstanceId,checked((ushort)slot));
+            slot++;
+        }
+        if(destinations.Count==0)return character;
+        var next=state with {Items=state.Items.Select(r=>destinations.TryGetValue(r.InstanceId,out var to)?r with {Slot=to}:r).ToImmutableArray()};
+        LocalSpecialAssetsRules.Validate(next);
+        return character with {Gameplay=character.Gameplay with {SpecialAssets=next}};
+    }
     // Native ordinary tabs: equipment, consumables, materials, quests, professions.
     // Slot order compacts holes without merging or recreating instances.
     public static LocalAssetsSnapshot Plan(LocalAccountSnapshot account,LocalAssetsSnapshot before,LocalInventorySortCommand command)

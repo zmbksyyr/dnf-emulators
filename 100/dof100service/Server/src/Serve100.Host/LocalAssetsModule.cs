@@ -26,13 +26,29 @@ public static class LocalAssetsModule
             if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Inventory sort owner is retired");
             if(outcome.Result==LocalAssetsStatus.Sorted&&outcome.Assets is {} assets)
             {
-                var bag=dto.List==2?CargoPacket(assets,2):BagPacket(assets);var ack=LocalInventorySortPackets.Accepted(dto.List);
+                var character=outcome.Account.Selected!;
+                var bag=dto.List switch
+                {
+                    1=>LocalSpecialAssetsPackets.AvatarBag(character.Gameplay.SpecialAssets.Items.Where(r=>r.Location==1)
+                        .Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion),
+                    7=>LocalSpecialAssetsModule.PetBagPacket(character,assets),
+                    2=>CargoPacket(assets,2),
+                    _=>BagPacket(assets)
+                };
+                var ack=LocalInventorySortPackets.Accepted(dto.List);
                 // Native ACK20 releases pending and refreshes the UI; make the committed bag visible first.
                 await Notice(context,packet.Sequence,13,bag,token);
+                if(dto.List==7)await Notice(context,packet.Sequence,105,LocalSpecialAssetsPackets.Creatures(
+                    character.Gameplay.SpecialAssets.Items.Where(r=>r.Pet is not null)
+                        .Select(r=>LocalSpecialAssetsModule.CreatureView(r,character.Gameplay.SpecialAssets.TownDisplay,context.PetNames)).ToArray()),token);
                 await Reply(ack);
             }
             else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
+            {
                 await Reply(LocalInventorySortPackets.Rejected(dto.List));
+                if(dto.List==46)await Notice(context,packet.Sequence,488,
+                    LocalServerNoticePackets.Announcement("当前服务端尚未接入护石道具整理，物品未变更。"),token);
+            }
             else throw new ProtocolException("Unexpected inventory sort outcome");
             return new("LocalInventorySort"+outcome.Result,outcome.Reason);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);
