@@ -48,6 +48,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Free card creature category retains both equipment memberships complete artifact source and unavailable weights",FreeArtifactSelection);
         yield return("Free card luck uses shared PVF rarity arithmetic without preview debit and preserves neutral and specific pools",FreeCardLuck);
         yield return("Native free zero gold preserves empty and equipment outcomes and rejects malformed or legacy zero sources",ZeroGoldResults);
         yield return("Card gold strict level rows and normal multiplier reject malformed resources",Malformed);
@@ -505,7 +506,8 @@ internal static partial class LocalDungeonCardRewardCatalogTests
         var dailyPlan=native.Plan(daily,12);
         Check.True(dailyPlan.Gold is >=1265 and <=1516,"Actual PVF135 gold row must replace the character100 row");
         Check.Equal(JsonSerializer.Serialize(dailyPlan),JsonSerializer.Serialize(native.Plan(daily with {RewardLevel=1},12)));
-        Check.Equal(8014,native.EquipmentCandidateCount);Check.Equal(0,native.UnsupportedEquipmentCount);
+        Check.Equal(8014,native.EquipmentCandidateCount-native.CreatureCandidateCount);
+        Check.Equal(41,native.CreatureCandidateCount);Check.Equal(0,native.UnsupportedEquipmentCount);
         Check.True(items.Get(106020091) is {Kind:LocalItemKind.Weapon,RelativeLifetimeSeconds:0});
         Check.True(items.Get(100050231) is {TemplateId:100050231,RelativeLifetimeSeconds:0});
         Check.True(items.GetMagicSeal(100050231) is not null);
@@ -547,7 +549,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
             byte[] chanceBytes=bytes.ToArray();BinaryPrimitives.WriteUInt32LittleEndian(chanceBytes.AsSpan(chanceBytes.Length-4),0);
             ulong chancePosition=BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(chanceBytes))%10000;
             uint[] chanceThresholds=[2000,2600,3000,3400,3200];
-            if(chancePosition>=chanceThresholds[difficulty])Check.True(reward.Items.IsDefaultOrEmpty,"Actual PVF free-card difficulty threshold must gate equipment");
+            if(chancePosition>=chanceThresholds[difficulty])Check.True(reward.Items.IsDefaultOrEmpty&&reward.Artifact is null,"Actual PVF free-card difficulty threshold must gate every item category");
             if(category>=9500){otherTypeDraws++;Check.True(reward.Items.IsDefaultOrEmpty);}
             else if(!reward.Items.IsDefaultOrEmpty)ordinaryGrants++;
             LocalDungeonSettlementRules.ValidateFreePlan(reward);

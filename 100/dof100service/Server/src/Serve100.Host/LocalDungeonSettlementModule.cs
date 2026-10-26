@@ -66,6 +66,8 @@ public static class LocalDungeonSettlementModule
             var freeUpdates=LocalItemRules.All(freeAssets).Where(row=>row.Location==0&&freeIds.Contains(row.InstanceId))
                 .Select(LocalAssetsModule.ItemView).ToArray();
             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)freeAssets.Gold),freeUpdates));
+            if(outcome.Receipt.FreeCardReward?.Artifact is not null)
+                await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,freeAssets));
             if(outcome.Receipt.SpecialReward is not null||outcome.Receipt.CompletionReward is not null||outcome.Receipt.OculusReward is not null)
                 await Notice(13,LocalAssetsModule.BagPacket(freeAssets));
             if(outcome.Receipt.SpecialReward is {} special)
@@ -169,6 +171,8 @@ public static class LocalDungeonSettlementModule
                         var freeItems=receipt.FreeCardReward?.Items.IsDefaultOrEmpty==false
                             ?receipt.FreeCardReward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))
                             :Enumerable.Empty<LocalDungeonCardRewardView>();
+                        if(receipt.FreeCardReward?.Artifact is {} artifact)
+                            freeItems=freeItems.Append(new(artifact.Template.TemplateId,1));
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
                             freeItems.Concat(clearItems).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)

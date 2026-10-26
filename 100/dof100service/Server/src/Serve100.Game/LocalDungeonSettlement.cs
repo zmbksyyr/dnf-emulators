@@ -313,7 +313,7 @@ public static class LocalDungeonSettlementRules
     public static LocalRewardReceipt FreeCardReceipt(LocalDungeonState run,LocalDungeonCardRewardPlan reward,
         LocalDungeonSpecialRewardPlan? special=null,LocalDungeonCompletionRewardPlan? completion=null,LocalDungeonCardLuckClaim? luck=null)
     {
-        var version=special is not null?LocalDungeonSpecialRewardRules.FreeVersion:
+        var version=reward.Artifact is not null?"local100-free-artifact-v1":special is not null?LocalDungeonSpecialRewardRules.FreeVersion:
             completion is not null?LocalDungeonCompletionRewardRules.CompletionVersion:
                 reward.Items.IsDefaultOrEmpty?"local100-free-gold-v1":"local100-free-card-v2";
         var input=new LocalDungeonFreeCardReceiptInput(version,run.Owner,run.Epoch,run.CharacterId,run.RunId,
@@ -333,6 +333,7 @@ public static class LocalDungeonSettlementRules
             || previous.Input!=expected.Input || previous.Result!=expected.Result)
             throw new InvalidDataException("Free-card claim conflicts with its original committed reward");
         ValidateFreeGrants(reward,result.SpecialReward,result.CompletionReward,previous.Grants);
+        LocalDungeonCardArtifactRules.ValidateReceipt(reward,previous.SpecialGrants);
         if(result.SpecialReward is {Ordinal:>0} special
             &&(!assets.Receipts.TryGetValue(LocalDungeonSpecialRewardRules.Key(special.Day,special.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(special)),out var counter)
                 ||!LocalItemRules.SameReceipt(previous with {Key=counter.Key},counter)))
@@ -348,6 +349,7 @@ public static class LocalDungeonSettlementRules
             ||reward.ResourceHash is not {Length:64}||reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)))
             throw new InvalidDataException("Frozen free-card reward is invalid");
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
+        LocalDungeonCardArtifactRules.Validate(reward);
         if(reward.Items.IsDefaultOrEmpty)
         {
             if(reward.Policy=="PVFFreeCard/v2")
@@ -926,6 +928,8 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result))return Success(account,assets);
         var cardLuck=LocalDungeonCardLuckRules.Claim(account.Selected!,reward.Luck,reward.Items,luck);
         var receipt=LocalDungeonSettlementRules.FreeCardReceipt(run,reward,result.SpecialReward,result.CompletionReward,cardLuck.Proof);
+        var cardCharacter=LocalDungeonCardArtifactRules.Grant(cardLuck.Character,reward,out var artifactGrants);
+        if(!artifactGrants.IsDefault)receipt=receipt with {SpecialGrants=artifactGrants};
         if(result.SpecialReward is {} special)
         {
             LocalDungeonSpecialRewardRules.Validate(special);
@@ -945,10 +949,12 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         if(result.SpecialReward is {Ordinal:>0} grantedSpecial)
             planned=LocalAssetMutations.PlanChange(account,planned,[],[],new(),
                 receipt with {Key=LocalDungeonSpecialRewardRules.Key(grantedSpecial.Day,grantedSpecial.Ordinal,LocalDungeonSpecialRewardRules.Dungeon(grantedSpecial))});
-        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardLuck.Character,planned,token);
+        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardCharacter,planned,token);
         try
         {
-            LocalPreparedGameplayProof.Validate(write,account,assets,cardLuck.Character,planned);
+            LocalPreparedGameplayProof.Validate(write,account,assets,cardCharacter,planned);
+            if(!LocalDungeonSettlementRules.HasFreeCardClaim(write.ProposedAssets,run,result))
+                throw new InvalidDataException("Prepared free-card transaction omitted its frozen entitlement");
             var success=Success(write.ProposedAccount,write.ProposedAssets);
             var failure=new CommandEffect("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
                 LocalDungeonSettlementStatus.PersistenceFailure,account,run,state,Reason:"Free-card claim rolled back"));

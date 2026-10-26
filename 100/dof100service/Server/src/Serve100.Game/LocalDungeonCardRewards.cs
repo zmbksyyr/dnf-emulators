@@ -3,12 +3,16 @@ using System.Text.Json.Serialization;
 
 namespace Serve100.Game;
 
+public sealed record LocalDungeonCardArtifactReward(LocalSpecialTemplate Template,uint QualitySeed);
+
 public sealed record LocalDungeonCardRewardPlan(string Policy,string ResourceHash,uint Gold,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<LocalDungeonPaidCardItemReward> Items=default)
 {
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonCardLuckSnapshot? Luck {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardArtifactReward? Artifact {get;init;}
 }
 
 public interface ILocalDungeonCardRewardCatalog

@@ -18,6 +18,10 @@ internal static partial class LocalDungeonSettlementTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Free artifact card real SQLite rollback capacity frozen replay and cold detail preserve one complete special grant",FreeArtifactAtomic);
+        yield return("Free artifact card unknown COMMIT retires owner and cold recovery preserves one entitlement",FreeArtifactUnknown);
+        yield return("Free artifact card real TCP manual native reward tuple and pet bag preserve complete committed replay",()=>FreeArtifactTcp(false));
+        yield return("Free artifact card real TCP automatic timeout and pet bag preserve complete committed replay",()=>FreeArtifactTcp(true));
         yield return("Premium delegation ordinary and challenge fixed material SQL rollback stack merge cold receipt and source replacement preserve one claim",PremiumDelegationAtomic);
         yield return("Premium delegation production challenge-only owner completes ordinary Ghent result and paid material claim over real TCP",PremiumDelegationTcp);
         yield return("Card luck free and paid claim orders debit only awarded core equipment atomically and replay cold without deduction",CardLuckClaims);

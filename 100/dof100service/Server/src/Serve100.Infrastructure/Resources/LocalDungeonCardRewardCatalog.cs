@@ -11,7 +11,7 @@ namespace Serve100.Infrastructure.Resources;
 /// <summary>PVF free-card settlement owner. Gold and the default clear-reward
 /// probability, item-type weights, rarity and grade-window fields are frozen from the clear-reward
 /// resource. The conventional equipment index is reused without adding rows.</summary>
-public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatalog
+public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatalog
 {
     public const string Policy="LocalInheritedGold/v1";
     public const string NativePolicy="PVFFreeCard/v2";
@@ -93,7 +93,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
     private Snapshot Current=>Volatile.Read(ref _snapshot)??throw new InvalidOperationException("Dungeon card rewards must be prepared before listening");
     public string Hash=>Current.Hash;
     public int EquipmentCandidateCount=>Current.Equipment.Length;
-    public int UnsupportedEquipmentCount=>Current.Equipment.Count(row=>row.Template is null);
+    public int CreatureCandidateCount=>Current.Equipment.Count(row=>row.Creature);
+    public int UnsupportedEquipmentCount=>Current.Equipment.Count(row=>row.Template is null&&row.Artifact is null);
     public ImmutableArray<uint> DropKindProbabilities=>Current.DropKindProbabilities;
     public ImmutableArray<uint> DropItemTypeProbabilities=>Current.DropItemTypeProbabilities;
 
@@ -204,6 +205,8 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             identity.Append("E|").Append(row.Id).Append('|').Append(row.Grade).Append('|').Append(row.MinimumLevel)
                 .Append('|').Append(row.Rarity).Append('|').Append(row.CreationWeight).Append('|').Append(row.DefinitionHash)
                 .Append('|').Append(row.Template?.ResourceHash??"unsupported").Append('\n');
+        foreach(var row in equipment.Where(row=>row.Creature))
+            identity.Append("creature-card/v1;type2-and-type4;type4-no-equipment-luck|").Append(System.Text.Json.JsonSerializer.Serialize(row)).Append('\n');
         foreach(var row in equipment.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
             identity.Append("acquisition|").Append(row.Id).Append('|').Append(row.Template?.InitialSealed==true).Append('|').Append(row.RequiresMagicSeal).Append('\n');
         string hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToString())));
@@ -259,14 +262,15 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             // gold-card blank items belong to an event-gated paid-card
             // branch in the reference caller, not normal free-card misses.
             int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;
-            var items=SelectEquipment(snapshot,run,weightedKills,hash,multiplier);
+            var items=SelectEquipment(snapshot,run,weightedKills,hash,multiplier,out var artifact);
             var proof=character is not null&&luck is not null?LocalDungeonCardLuckRules.Freeze(character,luck,items,template=>
             {
                 if(snapshot.SpecificItems?.LuckMetadata(template) is {} specific)return specific;
                 var row=snapshot.Equipment.FirstOrDefault(row=>row.Id==template.TemplateId);
                 return row is null?null:new(template.TemplateId,row.Grade,row.Rarity);
             }):null;
-            return new(zeroGold?LocalDungeonSettlementRules.ZeroGoldFreePolicy:items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items){Luck=proof};
+            return new(zeroGold?LocalDungeonSettlementRules.ZeroGoldFreePolicy:artifact is not null?LocalDungeonCardArtifactRules.FreePolicy:
+                items.IsDefaultOrEmpty?(guide?"LocalGuideGold/v1":Policy):NativePolicy,hash,(uint)gold,items){Luck=proof,Artifact=artifact};
         }
         catch(OverflowException error){throw new InvalidDataException("Card gold arithmetic exceeds supported capacity",error);}
     }
@@ -388,11 +392,14 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
             items.Prepare(parsed.Where(row=>row.Template is not null).Select(row=>row.Id));
             foreach(var row in parsed)candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,items));
         }
+        var known=candidates.Select(row=>row.Id).ToHashSet();
+        candidates.AddRange(PrepareCreatureCandidates(resources).Where(row=>known.Add(row.Id)));
         return candidates.Where(row=>row.CreationWeight>0).ToImmutableArray();
     }
     private static ImmutableArray<LocalDungeonPaidCardItemReward> SelectEquipment(Snapshot snapshot,LocalDungeonState run,
-        uint weightedKills,string hash,int? multiplier)
+        uint weightedKills,string hash,int? multiplier,out LocalDungeonCardArtifactReward? artifact)
     {
+        artifact=null;
         // The older wrapper compares only the first kind threshold against
         // a fixed10000 roll; its second value does not normalize the domain.
         // Preserve the existing local exclusive endpoint and independent draw
@@ -416,24 +423,21 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         if(chance<=0)return default;
         ulong sample=Sample(run,weightedKills,hash,0);
         if(sample%10000>=chance)return default;
-        // Reconstructed reference routing: slot2 is ordinary equipment and
-        // slot4 is avatar. The matching PVF has no positive-creation avatars;
-        // no special-instance owner is claimed here. The reference accumulates
-        // these values in a fixed 10000 domain, not their sum. Uncovered values
-        // keep type1; neither they nor unsupported types become an equipment
-        // or blank-material reroll. This reconstruction is not N9 proof.
-        if(SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5))!=2)
-            return default;
+        // Older _itemTypeVerify admits all non-stackables in type2, and
+        // creature items in type4. Keep both weighted memberships; an empty
+        // or unsupported outcome never rerolls into ordinary equipment.
+        int itemType=SelectItemType(snapshot.DropItemTypeProbabilities,Sample(run,weightedKills,hash,5));
+        if(itemType is not (2 or 4))return default;
         if(snapshot.Equipment.IsEmpty)return default;
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
-        while(rarity<snapshot.Rarity.Length&&roll>=(multiplier is int value
+        while(rarity<snapshot.Rarity.Length&&roll>=(itemType==2&&multiplier is int value
             ?LocalDungeonLuckRules.Threshold(snapshot.Rarity,0,rarity,value):snapshot.Rarity[rarity]))rarity++;
         if(rarity>=4)return default;
         if(!snapshot.Windows.TryGetValue(run.RewardLevel,out var window))return default;
         // Use the same PVF grade interval as ordinary ground equipment. An
         // acquired item's minimum level remains its wear restriction, not a
         // second chance filter. Missing resource rows cannot invent a window.
-        var pool=snapshot.Equipment.Where(row=>row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
+        var pool=snapshot.Equipment.Where(row=>(itemType==2||row.Creature)&&row.Rarity==rarity&&row.Grade>=Math.Max(1,run.RewardLevel-window.Down)
             &&row.Grade<Math.Min(201,run.RewardLevel+window.Up)).ToArray();
         ulong total=0;foreach(var row in pool)total=checked(total+row.CreationWeight);
         if(total==0)return default;
@@ -441,8 +445,10 @@ public sealed class LocalDungeonCardRewardCatalog : ILocalDungeonCardRewardCatal
         foreach(var row in pool){if(pick<row.CreationWeight){chosen=row;break;}pick-=row.CreationWeight;}
         // Unsupported instances keep their original domain. A selected but
         // unavailable item is not another opportunity to draw a blank item.
-        if(chosen?.Template is not {} template)return default;
         uint quality=checked((uint)(Sample(run,weightedKills,hash,3)%999_999_998)+1);
+        if(chosen?.Artifact is {} special)
+        {artifact=new(special,quality);return default;}
+        if(chosen?.Template is not {} template)return default;
         var grant=LocalGiftBoxRules.Grant(template,1,DateTimeOffset.UnixEpoch,quality);
         if(snapshot.EquipmentGeneration is {DamagedEquipmentRatio:<100} generation)
             grant=grant with {Attributes=grant.Attributes with {Durability=generation.RollInitialDurability(template.MaximumDurability,
