@@ -48,6 +48,7 @@ internal static partial class LocalDungeonCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Free card honors all eight PVF rarity columns without downgrading unsupported instances or inventing missing profiles",FullRarityDomain);
         yield return("Free card stackable and recipe categories retain overlapping source weights one-count cores and no equipment luck",FreeStackableSelection);
         yield return("Free card creature category retains both equipment memberships complete artifact source and unavailable weights",FreeArtifactSelection);
         yield return("Free card luck uses shared PVF rarity arithmetic without preview debit and preserves neutral and specific pools",FreeCardLuck);

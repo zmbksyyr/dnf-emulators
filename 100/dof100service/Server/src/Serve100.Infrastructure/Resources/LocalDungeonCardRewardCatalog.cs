@@ -186,7 +186,8 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         var probabilities=native&&clear.Contains("[drop prob]",StringComparison.Ordinal)?ParseProbabilities(clear):[];
         var rarity=native&&clear.Contains("[basis of rarity dicision]",StringComparison.Ordinal)
             ?ParseUnsigned(clear,"basis of rarity dicision",8):[];
-        if(!rarity.IsEmpty&&(rarity[0]==0||rarity[^1]<1_000_000))throw new InvalidDataException("Card reward rarity thresholds are incomplete");
+        if(!rarity.IsEmpty&&(!rarity.SequenceEqual(rarity.Order())||rarity[^1]<1_000_000))
+            throw new InvalidDataException("Card reward rarity requires eight ordered cumulative thresholds");
         var windows=native&&clear.Contains("[item drop ref table]",StringComparison.Ordinal)?ParseWindows(clear):ImmutableDictionary<byte,Window>.Empty;
         var mapRates=native&&clear.Contains("[reward item rate per map max count]",StringComparison.Ordinal)?ParseMapRates(clear):ImmutableDictionary<byte,uint>.Empty;
         var blankItems=native&&clear.Contains("[gold card blank item]",StringComparison.Ordinal)
@@ -194,6 +195,10 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         foreach(var row in probabilities)
             identity.Append("P|").Append(row.Minimum).Append('|').Append(row.Maximum).Append('|').Append(row.Probability).Append('\n');
         foreach(uint value in rarity)identity.Append("R|").Append(value).Append('\n');
+        // Bind the repaired upper domain only when a profile can pass the
+        // fourth column. Current PVF/old plans keep their original identity.
+        if(rarity.Length==8&&rarity[3]<1_000_000)
+            identity.Append("free-rarity-domain/v1;all-eight-pvf-columns;retain-unavailable-outcomes\n");
         foreach(var row in windows.OrderBy(pair=>pair.Key))
             identity.Append("W|").Append(row.Key).Append('|').Append(row.Value.Down).Append('|').Append(row.Value.Up).Append('\n');
         foreach(var row in mapRates.OrderBy(pair=>pair.Key))
@@ -436,7 +441,7 @@ public sealed partial class LocalDungeonCardRewardCatalog : ILocalDungeonCardRew
         uint roll=checked((uint)(Sample(run,weightedKills,hash,1)%1_000_000));int rarity=0;
         while(rarity<snapshot.Rarity.Length&&roll>=(itemType==2&&multiplier is int value
             ?LocalDungeonLuckRules.Threshold(snapshot.Rarity,0,rarity,value):snapshot.Rarity[rarity]))rarity++;
-        if(rarity>=4)return default;
+        if(rarity>=snapshot.Rarity.Length)return default;
         if(!snapshot.Windows.TryGetValue(run.RewardLevel,out var window))return default;
         // Use the same PVF grade interval as ordinary ground equipment. An
         // acquired item's minimum level remains its wear restriction, not a
