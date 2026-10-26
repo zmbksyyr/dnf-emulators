@@ -416,7 +416,8 @@ public static class LocalDungeonSettlementRules
     public static bool PremiumDungeonMatches(uint dungeon,LocalDungeonPaidCardRewardPlan reward)
         =>LocalFarmingDungeonRules.Challenge(dungeon)?PremiumDungeon(reward)==dungeon:
             LocalDungeonSpecialRewardRules.CounterDungeon(dungeon)==PremiumDungeon(reward);
-    private static bool SpecificPaidSource(string policy)
+    private static bool SpecificPaidSource(string policy)=>OrdinaryPaidSource(policy,SpecificPaidPolicy);
+    internal static bool OrdinaryPaidSource(string policy,string expectedInner)
     {
         const string marker=";ordinary=";
         // Preserve the full frozen policy/hash. Only the decorators emitted
@@ -425,7 +426,7 @@ public static class LocalDungeonSettlementRules
         while(true)
         {
             int at=policy.IndexOf(marker,StringComparison.Ordinal);
-            if(at<0)return policy==SpecificPaidPolicy;
+            if(at<0)return policy==expectedInner;
             string outer=policy[..at];
             bool known=outer is "LocalGhentResourcePremium/v1" or "LocalMemoryLandResourcePremium/v1"
                 or "LocalMineOfAbyssResourcePremium/v1" or "LocalCryptOfPainResourcePremium/v1" or "LocalDarkTempleResourcePremium/v1";
@@ -444,12 +445,13 @@ public static class LocalDungeonSettlementRules
         if(string.IsNullOrWhiteSpace(reward.Policy) || reward.Policy.Length>512 || reward.ResourceHash is not {Length:64}
             || reward.ResourceHash.Any(c=>!Uri.IsHexDigit(c)) || reward.Items.IsDefault || reward.Items.Length>126
             || reward.UnavailableReason is {} reason && (string.IsNullOrWhiteSpace(reason) || reason.Length>512
-                || reward.Cost!=0 || reward.Gold!=0 || !reward.Items.IsEmpty)
-            || reward.UnavailableReason is null && (reward.Cost==0 || reward.Gold==0 && reward.Items.IsEmpty))
+                || reward.Cost!=0 || reward.Gold!=0 || !reward.Items.IsEmpty || reward.Artifact is not null)
+            || reward.UnavailableReason is null && (reward.Cost==0 || reward.Gold==0 && reward.Items.IsEmpty&&reward.Artifact is null))
             throw new InvalidDataException("Frozen paid-card reward or no-charge unsupported plan is invalid");
         if(reward.Items.Any(item=>item is null||item.Template is null))
             throw new InvalidDataException("Paid-card item qualification is absent");
         LocalDungeonCardLuckRules.Validate(reward.Luck,reward.Items);
+        LocalDungeonCardArtifactRules.Validate(reward);
         bool specific=SpecificPaidSource(reward.Policy);
         if(specific&&(reward.Surprise||reward.UnavailableReason is not null||reward.Gold!=0||reward.Items.Length!=1
             ||reward.Items[0].Count!=1||reward.Items[0].Template.Kind is not (LocalItemKind.Stackable or LocalItemKind.Weapon or LocalItemKind.Equipment)
@@ -483,10 +485,10 @@ public static class LocalDungeonSettlementRules
         if(result?.PaidCardReward is {} reward)
         {
             ValidatePaidPlan(reward);
-            var paidInput=new LocalDungeonPaidRewardReceiptInput("local100-paid-card-v2",run.Owner,run.Epoch,run.CharacterId,
+            var paidInput=new LocalDungeonPaidRewardReceiptInput(reward.Artifact is null?"local100-paid-card-v2":"local100-paid-artifact-v1",run.Owner,run.Epoch,run.CharacterId,
                 run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}),reward);
             return new(PaidCardKey(run),JsonSerializer.Serialize(paidInput),JsonSerializer.Serialize(
-                new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length)){Luck=luck}));
+                new LocalDungeonPaidCardReceiptResult(reward.Cost,reward.Gold,checked((uint)reward.Items.Length+(reward.Artifact is null?0U:1U))){Luck=luck}));
         }
         var input=new LocalDungeonPaidCardReceiptInput("local100-zero-price-empty-paid-v1",run.Owner,run.Epoch,run.CharacterId,
             run.RunId,ResultKey(run),0,Convert.ToBase64String(new byte[]{1,0}));
@@ -502,6 +504,7 @@ public static class LocalDungeonSettlementRules
         if(previous.Key!=expected.Key || previous.Revision<=0 || previous.Revision>assets.Revision
             || previous.Input!=expected.Input || previous.Result!=expected.Result || previous.Grants.IsDefault)
             throw new InvalidDataException("Paid-card claim conflicts with its original frozen entitlement");
+        LocalDungeonCardArtifactRules.ValidatePaidReceipt(result?.PaidCardReward,previous.SpecialGrants);
         var items=result?.PaidCardReward?.Items??ImmutableArray<LocalDungeonPaidCardItemReward>.Empty;
         if(result?.PaidCardReward is {Surprise:true} surprise)
         {
@@ -873,12 +876,15 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         ImmutableArray<LocalAssetGrant> grants=reward is null?[]:reward.Items.Select(item=>
             new LocalAssetGrant(item.Template,item.Count,item.Attributes,item.Raw119,item.Detail)).ToImmutableArray();
         var cardLuck=LocalDungeonCardLuckRules.Claim(account.Selected!,reward?.Luck,reward?.Items??[],luck);
-        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:(long)(reward?.Gold??0)-(reward?.Cost??0)),
-            LocalDungeonSettlementRules.PaidCardReceipt(run,result,cardLuck.Proof));
-        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardLuck.Character,planned,token);
+        var receipt=LocalDungeonSettlementRules.PaidCardReceipt(run,result,cardLuck.Proof);
+        ImmutableArray<LocalSpecialAsset> specialGrants=default;var cardCharacter=cardLuck.Character;
+        if(reward is not null)cardCharacter=LocalDungeonCardArtifactRules.Grant(cardCharacter,reward,out specialGrants);
+        if(!specialGrants.IsDefault)receipt=receipt with {SpecialGrants=specialGrants};
+        var planned=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:(long)(reward?.Gold??0)-(reward?.Cost??0)),receipt);
+        var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,cardCharacter,planned,token);
         try
         {
-            LocalPreparedGameplayProof.Validate(write,account,assets,cardLuck.Character,planned);
+            LocalPreparedGameplayProof.Validate(write,account,assets,cardCharacter,planned);
             if(!LocalDungeonSettlementRules.HasPaidCardClaim(write.ProposedAssets,run,result))
                 throw new InvalidDataException("Prepared paid-card transaction omitted its complete committed grant receipt");
             var success=Success(write.ProposedAccount,write.ProposedAssets);

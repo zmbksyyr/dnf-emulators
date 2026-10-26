@@ -84,7 +84,8 @@ public static class LocalDungeonSettlementModule
         ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,sequence,body),token);
         static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
             =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+                .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
+                .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
     }
     private sealed class Handler : IFrameHandler
     {
@@ -198,6 +199,8 @@ public static class LocalDungeonSettlementModule
                             var updates=LocalItemRules.All(paidAssets).Where(item=>item.Location==0&&grantIds.Contains(item.InstanceId))
                                 .Select(LocalAssetsModule.ItemView).ToArray();
                             await Notice(14,LocalAssetsPackets.OrdinaryBagUpdate(checked((uint)paidAssets.Gold),updates));
+                            if(paidReward.Artifact is not null)
+                                await Notice(13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,paidAssets));
                             await Notice(13,LocalAssetsModule.BagPacket(paidAssets));
                         }
                         break;
@@ -225,7 +228,8 @@ public static class LocalDungeonSettlementModule
                 ValueTask Reply(ushort opcode,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,opcode,packet.Sequence,body),token);
                 static LocalDungeonCardRewardView[] PaidRewards(LocalDungeonPaidCardRewardPlan reward)
                     =>(reward.Gold==0?Enumerable.Empty<LocalDungeonCardRewardView>():[new LocalDungeonCardRewardView(0,reward.Gold)])
-                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count))).ToArray();
+                        .Concat(reward.Items.Select(item=>new LocalDungeonCardRewardView(item.Template.TemplateId,item.Count)))
+                .Concat(reward.Artifact is {} paidArtifact?[new LocalDungeonCardRewardView(paidArtifact.Template.TemplateId,1)]:[]).ToArray();
         }
     }
 }

@@ -4,7 +4,7 @@ namespace Serve100.Infrastructure.Resources;
 
 public sealed partial class LocalDungeonCardRewardCatalog
 {
-    private static ImmutableArray<LocalDungeonDropCandidate> PrepareCreatureCandidates(PvfResourceProvider resources)
+    internal static ImmutableArray<LocalDungeonDropCandidate> PrepareCreatureCandidates(PvfResourceProvider resources)
     {
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropCandidate>();
         // Equipment indexes contain ordinary, creature and unsupported entries.

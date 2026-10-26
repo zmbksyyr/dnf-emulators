@@ -39,6 +39,8 @@ public sealed record LocalDungeonPaidCardRewardPlan(string Policy,string Resourc
     public bool Surprise { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonCardLuckSnapshot? Luck {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonCardArtifactReward? Artifact {get;init;}
 }
 public interface ILocalDungeonPaidCardRewardCatalog
 {

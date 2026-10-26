@@ -75,6 +75,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Paid card creature selection preserves both weighted memberships complete special source and type4 luck isolation",PaidArtifactSelection);
         yield return("Premium delegation preserves normal production owner and fixed material source through ordinary and challenge misses",PremiumDelegation);
         yield return("Paid card luck propagates through the production wrapper and retains specific and unsupported categories",PaidCardLuck);
         foreach(var row in FarmingPremiumCases())yield return row;
@@ -331,8 +332,8 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
     public static void ActualResources(PvfResourceProvider provider,LocalPvfItemTemplates items,LocalDungeonCatalog dungeons)
     {
         var definitions=dungeons.PreparedDefinitions();var catalog=new LocalDungeonPaidCardRewardCatalog(provider,items);
-        Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8014,catalog.Prepare(definitions));
-        Check.Equal(8014,catalog.PoolCount-catalog.UnsupportedCount);Check.Equal(0,catalog.UnsupportedCount);
+        Check.Throws<InvalidOperationException>(()=>_ = catalog.Hash);Check.Equal(8055,catalog.Prepare(definitions));
+        Check.Equal(8014,catalog.PoolCount-catalog.CreatureCandidateCount);Check.Equal(41,catalog.CreatureCandidateCount);Check.Equal(0,catalog.UnsupportedCount);
         Check.True(catalog.DropKindProbabilities.SequenceEqual(new uint[]{10000,0}));
         Check.True(catalog.DropItemTypeProbabilities.SequenceEqual(new uint[]{0,9500,0,500}));
         Check.Equal(8,catalog.Profiles.Count);Check.Equal(6,catalog.Profiles["default"].Length);
@@ -341,7 +342,10 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
         // source window, not by minimum wear level. Higher wear restrictions
         // on an in-window grade remain valid acquisition metadata.
         Check.Equal(new LocalDungeonPaidCardPoolInfo(130,65250,130,0),catalog.PoolInfo(22,0));
-        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,130,0),catalog.PoolInfo(22,1));
+        var combined=catalog.PoolInfo(22,1);var creatures=catalog.CreaturePoolInfo(22,1);
+        Check.Equal(new LocalDungeonPaidCardPoolInfo(130,63375,130,0),new(combined.Candidates-creatures.Candidates,
+            combined.CreationWeight-creatures.CreationWeight,combined.Supported-creatures.Supported,combined.UnsupportedCreationWeight-creatures.UnsupportedCreationWeight));
+        Check.True(creatures.Candidates>0);Check.Equal(0,catalog.CreaturePoolInfo(100,1).Candidates);
         Check.Equal(new LocalDungeonPaidCardPoolInfo(136,27200,136,0),catalog.PoolInfo(100,0));
         Check.Equal(new LocalDungeonPaidCardPoolInfo(137,20400,137,0),catalog.PoolInfo(100,1));
         for(int level=1;level<=200;level++){Check.Equal((uint)(120*level-20),catalog.Price((byte)level));for(int rarity=0;rarity<8;rarity++)_ = catalog.PoolInfo((byte)level,rarity);}
@@ -358,15 +362,17 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
                 var normalized=run with {RewardLevel=definition.BasisLevel};
                 Check.Equal(JsonSerializer.Serialize(plan),JsonSerializer.Serialize(catalog.Plan(run,12)));
                 if(ReferenceDraw(normalized,12,catalog.Hash,1,10000)>=9500)
-                {otherType=true;NoCharge(plan,"paid-card-unsupported-item-type:4");}
+                {otherType=true;Check.True(plan.Items.IsEmpty);if(plan.Artifact is null)NoCharge(plan,"paid-card-empty-rarity-pool");}
                 else Check.True(plan.UnavailableReason!="paid-card-unsupported-item-type:4");
-                if(plan.UnavailableReason is not null){Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty);continue;}
-                granted=true;Check.Equal(catalog.Price(definition.BasisLevel),plan.Cost);Check.Equal(1,plan.Items.Length);
+                if(plan.UnavailableReason is not null){Check.Equal(0U,plan.Cost);Check.Equal(0U,plan.Gold);Check.True(plan.Items.IsEmpty&&plan.Artifact is null);continue;}
+                granted=true;Check.Equal(catalog.Price(definition.BasisLevel),plan.Cost);LocalDungeonSettlementRules.ValidatePaidPlan(plan);
+                if(plan.Artifact is not null){Check.True(plan.Items.IsEmpty);Check.Equal(0U,plan.Gold);continue;}
+                Check.Equal(1,plan.Items.Length);
                 Check.Equal(0U,plan.Gold);
                 var item=plan.Items.Single();Check.Equal(119,item.Raw119.Length);Check.True(item.Detail.IsEmpty);Check.True(LocalItemRules.ValidTemplate(item.Template));
             }
             Check.True(granted,"Actual prepared dungeon pool must produce a supported frozen reward");
-            Check.True(otherType,"Actual PVF type4 weight must retain its unavailable, no-charge branch");
+            Check.True(otherType,"Actual PVF must exercise its creature selector, retaining no-charge outcomes for empty grade/rarity pools");
         }
         var actualLuck=LocalDungeonLuckParameters.Prepare(provider);
         var luckyCharacter=LocalDungeonCardRewardCatalogTests.LuckCharacter(99999,100);
@@ -378,7 +384,7 @@ internal static partial class LocalDungeonPaidCardRewardCatalogTests
             Check.Equal(JsonSerializer.Serialize(plain),JsonSerializer.Serialize(lucky with {Luck=null}));
             Check.Equal(actualLuck.Hash,lucky.Luck!.Hash);Check.Equal(99999,lucky.Luck.Points);
         }
-        string hash=catalog.Hash;Check.Equal(8014,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
+        string hash=catalog.Hash;Check.Equal(8055,catalog.Prepare(definitions));Check.Equal(hash,catalog.Hash);
     }
     // Challenge definitions are supplied by the mainline resource owner with
     // its prepared quest catalog; the Gran-only fixture has no farming gates.

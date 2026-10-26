@@ -38,6 +38,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         ImmutableDictionary<string,string> SpecialRules,ImmutableDictionary<(uint,byte),LocalDungeonDefinition> Definitions,
         int Candidates,int Unsupported)
     {
+        public int CreatureCandidates {get;init;}
+        public ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> CreaturePools {get;init;}=ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>.Empty;
         public ImmutableArray<uint> DropKinds {get;init;}=[];
         public LocalDungeonSpecificCardSource? SpecificItems {get;init;}
         public string KindHash {get;init;}="";
@@ -53,6 +55,7 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
     public string Hash=>Current.Hash;
     public int PoolCount=>Current.Candidates;
     public int UnsupportedCount=>Current.Unsupported;
+    public int CreatureCandidateCount=>Current.CreatureCandidates;
     public ImmutableArray<uint> DropKindProbabilities=>Current.DropKinds;
     public ImmutableArray<uint> DropItemTypeProbabilities=>Current.ItemTypes;
     public ImmutableDictionary<string,ImmutableArray<LocalDungeonPaidCardProbabilityRow>> Profiles=>Current.Profiles;
@@ -89,6 +92,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
                 foreach(var row in parsed)
                     candidates.Add(LocalDungeonDropCatalog.PreparedCandidate(row,_items));
             }
+            var known=candidates.Select(row=>row.Id).ToHashSet();
+            candidates.AddRange(LocalDungeonCardRewardCatalog.PrepareCreatureCandidates(_resources).Where(row=>known.Add(row.Id)));
             var kinds=ParseDropKinds(clear);
             var specific=!kinds.IsEmpty&&kinds[0]<10000?LocalDungeonSpecificCardSource.Prepare(_resources,_items):null;
             var snapshot=Create(common,clear,commonHash,clearHash,candidates,frozen,
@@ -107,12 +112,14 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         LocalDungeonSpecificCardSource? specificItems=null,LocalDungeonEquipmentGenerationParameters? equipmentGeneration=null)
         =>new(Create(common,clear,commonHash,clearHash,candidates,Definitions(definitions),equipmentGeneration,specificItems));
 
-    public LocalDungeonPaidCardPoolInfo PoolInfo(byte level,int rarity)
+    public LocalDungeonPaidCardPoolInfo PoolInfo(byte level,int rarity)=>PoolInfo(Current.Pools,level,rarity);
+    public LocalDungeonPaidCardPoolInfo CreaturePoolInfo(byte level,int rarity)=>PoolInfo(Current.CreaturePools,level,rarity);
+    private static LocalDungeonPaidCardPoolInfo PoolInfo(ImmutableDictionary<(byte,int),ImmutableArray<LocalDungeonDropCandidate>> pools,byte level,int rarity)
     {
-        if(!Current.Pools.TryGetValue((level,rarity),out var pool))throw new InvalidDataException("Paid card pool is outside prepared level or rarity");
+        if(!pools.TryGetValue((level,rarity),out var pool))throw new InvalidDataException("Paid card pool is outside prepared level or rarity");
         ulong total=0,unsupported=0;int supported=0;
         foreach(var row in pool)
-        {total=checked(total+row.CreationWeight);if(row.Template is null)unsupported=checked(unsupported+row.CreationWeight);else supported++;}
+        {total=checked(total+row.CreationWeight);if(row.Template is null&&row.Artifact is null)unsupported=checked(unsupported+row.CreationWeight);else supported++;}
         return new(pool.Length,total,supported,unsupported);
     }
 
@@ -171,23 +178,27 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         ulong typePick=random.Next(10_000);int itemType=1;
         for(int index=0;index<snapshot.ItemTypes.Length;index++)
         {uint weight=snapshot.ItemTypes[index];if(typePick<weight){itemType=index+1;break;}typePick-=weight;}
-        // Same explicit inference as free cards: reconstructed reference slot2
-        // selects conventional equipment, slot4 avatars. Matching PVF avatars
-        // have no positive creation weights; unsupported categories must not
-        // reroll or charge. This is not recovered N9 server selection code.
-        if(itemType!=2)return Unavailable("paid-card-unsupported-item-type:"+itemType.ToString(CultureInfo.InvariantCulture));
+        // The pinned table predicate admits non-stackable creature items
+        // through type2 and the creature-only type4. Preserve a source with no
+        // creature declarations as the old no-charge unsupported outcome.
+        if(itemType!=2&&(itemType!=4||snapshot.CreatureCandidates==0))
+            return Unavailable("paid-card-unsupported-item-type:"+itemType.ToString(CultureInfo.InvariantCulture));
         uint roll=checked((uint)random.Next(1000000));int rarity=0;
         int? multiplier=character is not null&&luck is not null?luck.LookupMultiplier(character.Gameplay.Progression.LuckPoints):null;
-        while(rarity<snapshot.Rarity.Length&&roll>=(multiplier is int value
+        while(rarity<snapshot.Rarity.Length&&roll>=(itemType==2&&multiplier is int value
             ?LocalDungeonLuckRules.Threshold(snapshot.Rarity,0,rarity,value):snapshot.Rarity[rarity]))rarity++;
-        if(rarity>=snapshot.Rarity.Length||snapshot.Pools[(run.RewardLevel,rarity)].IsEmpty)
-            return Unavailable("paid-card-empty-rarity-pool");
-        var pool=snapshot.Pools[(run.RewardLevel,rarity)];ulong total=0;
+        if(rarity>=snapshot.Rarity.Length)return Unavailable("paid-card-empty-rarity-pool");
+        var pool=(itemType==4?snapshot.CreaturePools:snapshot.Pools)[(run.RewardLevel,rarity)];
+        if(pool.IsEmpty)return Unavailable("paid-card-empty-rarity-pool");
+        ulong total=0;
         foreach(var row in pool)total=checked(total+row.CreationWeight);
         ulong weighted=random.Next(total);LocalDungeonDropCandidate? selected=null;
         foreach(var row in pool)
         {if(weighted<row.CreationWeight){selected=row;break;}weighted-=row.CreationWeight;}
         if(selected is null)throw new InvalidDataException("Paid card weights are inconsistent");
+        if(selected.Artifact is {} artifact)
+            return WithLuck(new(LocalDungeonCardArtifactRules.PaidPolicy,snapshot.Hash,snapshot.Costs[run.RewardLevel],0,[])
+                {Artifact=new(artifact,checked((uint)random.Next(999999998)+1))});
         if(selected.Template is not {} template)return Unavailable("paid-card-unsupported-instance:"+selected.Id.ToString(CultureInfo.InvariantCulture));
         var item=CreateItem(snapshot,run,weightedKills,template,random);
         // The older normal clear caller clears goldCardItems[0]'s amount
@@ -263,16 +274,24 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             throw new InvalidDataException("Paid card compatibility candidate identities or count are invalid");
         foreach(var row in rows)
             if(row.Id is 0 or uint.MaxValue||row.Grade is <1 or >102||row.MinimumLevel is <1 or >102||row.Rarity is <0 or >7
+                ||!row.Equipment||row.Creature&&row.Template is not null
+                ||row.Artifact is {} artifact&&(!row.Creature||!LocalSpecialAssetsRules.ValidTemplate(artifact)
+                    ||artifact.Kind!=LocalSpecialItemKind.PetArtifact||artifact.TemplateId!=row.Id||artifact.ResourceHash!=row.DefinitionHash)
                 ||!HashValid(row.DefinitionHash)||row.Template is {} template&&(!LocalItemRules.ValidTemplate(template)
                     ||template.TemplateId!=row.Id||template.Kind==LocalItemKind.Stackable||template.MinimumLevel!=row.MinimumLevel
                     ||template.ResourceHash!=row.DefinitionHash))
                 throw new InvalidDataException("Paid card candidate metadata or ordinary qualification is invalid");
         var pools=ImmutableDictionary.CreateBuilder<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>();
+        var creaturePools=ImmutableDictionary.CreateBuilder<(byte,int),ImmutableArray<LocalDungeonDropCandidate>>();
         for(int level=1;level<=maximum;level++)
         {
             var window=windows[(byte)level];
-            for(int r=0;r<8;r++)pools[((byte)level,r)]=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r
-                &&row.Grade>=Math.Max(1,level-window.Down)&&row.Grade<Math.Min(201,level+window.Up)).ToImmutableArray();
+            for(int r=0;r<8;r++)
+            {
+                var pool=rows.Where(row=>row.CreationWeight>0&&row.Rarity==r&&row.Grade>=Math.Max(1,level-window.Down)
+                    &&row.Grade<Math.Min(201,level+window.Up)).ToImmutableArray();
+                pools[((byte)level,r)]=pool;creaturePools[((byte)level,r)]=pool.Where(row=>row.Creature).ToImmutableArray();
+            }
         }
         using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         void Append(string text)
@@ -294,6 +313,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
             Template=row.Template is null?null:new {row.Template.TemplateId,row.Template.ResourceHash,row.Template.Kind,
                 row.Template.MinimumLevel,row.Template.StackLimit,row.Template.MaximumDurability}
         }));
+        foreach(var row in rows.Where(row=>row.Creature))
+            Append("paid-creature-card/v1;type2-and-type4;type4-no-equipment-luck;complete-special-claim|"+JsonSerializer.Serialize(row));
         foreach(var row in rows.Where(row=>row.Template?.InitialSealed==true||row.RequiresMagicSeal))
             Append(JsonSerializer.Serialize(new {Acquisition=row.Id,Sealed=row.Template?.InitialSealed==true,row.RequiresMagicSeal}));
         foreach(var definition in definitions)Append(JsonSerializer.Serialize(new
@@ -311,8 +332,8 @@ public sealed class LocalDungeonPaidCardRewardCatalog : ILocalDungeonPaidCardRew
         if(equipmentGeneration is not null)identity=equipmentGeneration.BindInitialDurability(identity);
         return new(identity,costs.ToImmutable(),pools.ToImmutable(),
             rarity.Select(value=>(uint)value).ToImmutableArray(),checked((uint)(createRate*10000)),profiles,special.ToImmutable(),
-            definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null))
-            {DropKinds=kinds,SpecificItems=specificItems,
+            definitions.ToImmutableDictionary(row=>(row.Id,row.MazeIndex)),rows.Length,rows.Count(row=>row.Template is null&&row.Artifact is null))
+            {CreatureCandidates=rows.Count(row=>row.Creature),CreaturePools=creaturePools.ToImmutable(),DropKinds=kinds,SpecificItems=specificItems,
                 KindHash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("paid-drop-kind/v1|"+identity))),
                 ItemTypes=itemTypes,ItemTypeWeight=itemTypeWeight,DifficultyItemBonuses=itemBonuses,EquipmentGeneration=equipmentGeneration};
     }
