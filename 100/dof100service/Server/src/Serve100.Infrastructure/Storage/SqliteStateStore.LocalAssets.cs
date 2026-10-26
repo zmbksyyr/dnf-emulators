@@ -226,7 +226,8 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             materialized=materialized with {Revision=revision,LastMove=next.LastMove,
                 AccountRevision=shared?checked(before.AccountRevision+1):before.AccountRevision,
                 Receipts=materialized.Receipts.SetItems(materialized.Receipts.Where(p=>!before.Receipts.ContainsKey(p.Key))
-                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with {Revision=revision,Grants=LocalAssetMutations.Granted(before,materialized)})))};
+                    .Select(p=>new KeyValuePair<string,LocalRewardReceipt>(p.Key,p.Value with
+                    {Revision=revision,Grants=p.Value.MetadataOnly?[]:LocalAssetMutations.Granted(before,materialized)})))};
             materialized=materialized with {Exchange=LocalFateExchangeRules.Materialize(before,next,materialized),PendingExchange=null};
             battlePassCombat?.ValidateMaterialized(current,actual,materialized);
             var character=nextCharacter with {Revision=revision,Gameplay=nextCharacter.Gameplay.MaterializePendingAssets(Allocate)

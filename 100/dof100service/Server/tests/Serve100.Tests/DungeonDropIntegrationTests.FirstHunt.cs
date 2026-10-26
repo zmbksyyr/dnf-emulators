@@ -33,7 +33,7 @@ internal static partial class DungeonDropIntegrationTests
         var first=HuntProof(f,run,402);Check.Equal(LocalDungeonHuntHistory.First,first.History);Check.Equal(0U,first.Multiplier);
         string key=LocalDungeonFirstHuntRules.IndexKey(LocalDungeonHuntKind.Named,101,0);
         var death=f.Assets.Receipts[LocalDungeonCombatRules.DeathKey(run,run.Room!,402)];var index=f.Assets.Receipts[key];
-        Check.Equal(2,f.Assets.Receipts.Count);Check.Equal(death.Revision,index.Revision);Check.True(death.Revision>0);
+        Check.Equal(2,f.Assets.Receipts.Count);Check.Equal(death.Revision,index.Revision);Check.True(death.Revision>0);Check.True(index.Grants.IsEmpty);
         long revision=f.Assets.Revision;
         await LocalEntryTests.Send(socket,39,Death(402,id),24);await LocalEntryTests.ReadExpected(socket,0,38,24);await Barrier(socket,25);
         Check.Equal(revision,f.Assets.Revision);Check.Equal(2,f.Assets.Receipts.Count);

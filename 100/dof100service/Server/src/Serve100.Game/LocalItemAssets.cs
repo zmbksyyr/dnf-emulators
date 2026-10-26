@@ -74,6 +74,12 @@ public sealed record LocalWalletChange(long Gold=0,long Coin=0,long Cera=0);
 public sealed record LocalRewardReceipt(string Key,string Input,string Result,long Revision=0)
 {
     public ImmutableArray<LocalAssetGrantResult> Grants { get; init; } = [];
+    // Metadata receipts attest to an already persisted fact. They must never
+    // inherit the asset grants of the gameplay receipt committed alongside
+    // them. This property is intentionally ignored by JSON serialization.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool MetadataOnly => Result=="observed"
+        && Key.StartsWith("dungeon-first-hunt:v1:",StringComparison.Ordinal);
     // Opt-in complete special acquisition proof. Pending identities are replaced
     // only by the shared asset transaction; old receipts retain their JSON shape.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
