@@ -442,7 +442,8 @@ public sealed class LocalPvfGiftBoxCatalog
             or "purchase limit" or "daily purchase limit" or "reset daily purchase item" or "reset monthly purchase item"
             or "restrict buy level cashshop" or "npc buy on special weekdays" or "sell restriction servers" or "bidding start price"
             or "avatar package preview info" or "avatar booster preview" or "trade limit" or "trade limit max"=>true,
-        "daily delete item" or "weekly delete item"=>true,
+        // These source deadlines are parsed by LocalPvfGiftItemTemplates and enforced on the saved instance.
+        "daily delete item" or "weekly delete item" or "fatiguetime monthly delete"=>true,
         "booster category num" or "booster selection num"=>IsSelectionType(type),
         "set epic exchange instance type"=>IsSelectionType(type),
         "package data"=>type=="`[usable cera package]` 0",

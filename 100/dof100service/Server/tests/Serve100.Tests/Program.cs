@@ -234,6 +234,8 @@ internal static class Program
                 .Concat(suite=="full"?Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.ExperienceFullCases()):[])
                 .Concat(Group(nameof(AwakeningMaterialResourceTests),AwakeningMaterialResourceTests.Cases()))
                 .Concat(Group(nameof(PvfStartupIntegrityTests),PvfStartupIntegrityTests.Cases()))
+                .Concat(Group(nameof(MonthlyGiftSourceTests),MonthlyGiftSourceTests.Cases()))
+                .Concat(suite=="full"?Group(nameof(MonthlyGiftSourceTests),MonthlyGiftSourceTests.FullCases()):[])
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
                 .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
                 .Concat(Group(nameof(TownTransitionTests),TownTransitionTests.Cases())).Concat(Group(nameof(TownProtocolTests),TownProtocolTests.Cases())).Concat(Group(nameof(LocalTownResourceTests),LocalTownResourceTests.Cases()))

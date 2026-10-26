@@ -28,7 +28,10 @@ public static class LocalPvfGiftItemTemplates
         if(reinforcementTicket)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
-            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+100\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+            // The 50/90-percent monthly rewards acquire the same intact ordinary
+            // ticket as the 100-percent family. Its use probability is resource data,
+            // not a grant-time roll or an equipment attribute.
+            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
                 ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
