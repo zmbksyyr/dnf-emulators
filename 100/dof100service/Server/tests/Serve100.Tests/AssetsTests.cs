@@ -21,6 +21,8 @@ internal static partial class AssetsTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Inventory sort slot compaction preserves locks shortcuts full identities and unrelated categories",InventorySortRules);
+        yield return("Inventory sort orders grade level part type expiry emblem color preserve complete instances",InventorySortOrders);
+        yield return("Inventory sort metadata prepared resource hash namespaces grammar and bounds",InventorySortMetadata);
         yield return("Assets independent move28 success11 failure9 and inventory119 unknown-byte projections",Wire);
         yield return("Assets weapon swap conserves instances and rejects stale templates ineligible wear and full bag",Rules);
         yield return("Assets SQLite prepared move disposal and SQL failure preserve revision weapon and opaque bytes",Storage);

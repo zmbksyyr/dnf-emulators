@@ -297,7 +297,7 @@ public static partial class LocalAssetsRules
 }
 
 /// <summary>Assets use the existing session queue and account lease. No independent owner or writer.</summary>
-public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner,ILocalItemTemplates? templates=null) : ICommandExecutor
+public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor inner,ILocalItemTemplates? templates=null,ILocalInventorySortCatalog? sortCatalog=null) : ICommandExecutor
 {
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
@@ -338,14 +338,14 @@ public sealed class LocalAssetsExecutor(ILocalAssetsStore store,ICommandExecutor
                     return Result(LocalAssetsStatus.Rejected,"Inventory sorting requires a ready town");
                 if(sort.List is 1 or 7)
                 {
-                    var character=LocalInventorySortRules.PlanSpecial(account,before,sort);
+                    var character=LocalInventorySortRules.PlanSpecial(account,before,sort,sortCatalog);
                     if(ReferenceEquals(character,account.Selected))
                         return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
                     var specialWrite=await store.PrepareGameplayChangeAsync(account,before,character,before,token);
                     try{return new("LocalAssets",Prepared:new ImportPrepared(specialWrite,account,before,character,before,LocalAssetsStatus.Sorted));}
                     catch{specialWrite.Dispose();throw;}
                 }
-                var sorted=LocalInventorySortRules.Plan(account,before,sort);
+                var sorted=LocalInventorySortRules.Plan(account,before,sort,sortCatalog);
                 if(ReferenceEquals(sorted,before))
                     return new("LocalAssets",new LocalAssetsOutcome(LocalAssetsStatus.Sorted,account,before,Apply:true));
                 var sorting=await store.PrepareAssetsAsync(account,before,sorted,token);

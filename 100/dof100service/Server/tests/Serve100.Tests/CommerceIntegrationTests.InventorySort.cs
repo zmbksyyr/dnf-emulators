@@ -94,7 +94,7 @@ internal static partial class CommerceIntegrationTests
             await Expected(socket,0,13,sequence);Check.Bytes(Convert.FromHexString("010400000008001000"),(await Expected(socket,1,20,sequence)).Body);
             Check.Equal(after.Revision,fixture.Account.Selected!.Revision);
         }
-        await Send(socket,20,Convert.FromHexString("06000000100018012001"),708);
+        await Send(socket,20,Convert.FromHexString("06000000100018012007"),708);
         Check.Bytes(Convert.FromHexString("0000000400000008001000"),(await Expected(socket,1,20,708)).Body);
         Check.Equal(after.Revision,fixture.Account.Selected!.Revision);
         await Send(socket,20,Convert.FromHexString("060000001000180120FF"),709);

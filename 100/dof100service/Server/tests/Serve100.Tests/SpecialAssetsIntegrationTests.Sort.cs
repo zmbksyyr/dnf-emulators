@@ -30,7 +30,7 @@ internal static partial class SpecialAssetsIntegrationTests
         var petSorted=LocalInventorySortRules.PlanSpecial(account,assets,new(6,0){List=7});
         Check.True(LocalSpecialAssetsRules.Same(pet with {Slot=0},petSorted.Gameplay.SpecialAssets.Items.Single(r=>r.Pet is not null)));
         Check.True(LocalSpecialAssetsRules.Same(artifact,petSorted.Gameplay.SpecialAssets.Items.Single(r=>r.Artifact is not null)));
-        foreach(var request in new[]{new LocalInventorySortCommand(6,0){List=1},new(8,1){List=1},new(7,0){List=7},new(19,0){List=46}})
+        foreach(var request in new[]{new LocalInventorySortCommand(6,0){List=1},new(8,255){List=1},new(7,0){List=7},new(19,0){List=46}})
             Check.Throws<InvalidDataException>(()=>LocalInventorySortRules.PlanSpecial(account,assets,request));
         var empty=character with {Gameplay=character.Gameplay with {SpecialAssets=LocalSpecialAssetsState.Empty}};
         Check.True(ReferenceEquals(empty,LocalInventorySortRules.PlanSpecial(account with {Selected=empty,Characters=[empty]},assets,new(8,0){List=1})));
@@ -93,7 +93,7 @@ internal static partial class SpecialAssetsIntegrationTests
             }
             await Success(list,sequence);await Success(list,sequence++);await Success(list,sequence++);
             Check.Equal(after.Selected.Revision,fixture.Account.Selected!.Revision);
-            byte[] wrong=Request(list);wrong[^1]=1;await Send(socket,20,wrong,sequence);
+            byte[] wrong=Request(list);wrong[^1]=127;await Send(socket,20,wrong,sequence);
             Check.Bytes(LocalInventorySortPackets.Rejected(list),(await Expected(socket,1,20,sequence++)).Body);
             await Success(list,sequence++);
         }
