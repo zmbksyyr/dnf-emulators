@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog,ILocalDungeonApcDropCatalog,ILocalDungeonItemDropRestrictionCatalog
 {
-    public const string Policy="PVFMonsterDrops/v32;solo-gold-bonuses-on-chance-reference;zero-gold-control-preserves-artifacts;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v33;solo-market-uninitialized-neutral-reference;floating-market-thresholds;solo-gold-bonuses-on-chance-reference;zero-gold-control-preserves-artifacts;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -908,12 +908,12 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // difficulty/party/type multiplier matrices. Select the active
             // native difficulty column once, then use its first rarity profile.
             uint chance=row.Values[Math.Clamp(difficulty,0,row.Values.Length-1)];
-            if(!IsHit(chance,EquipmentDropControl(snapshot,monster.Level,difficulty)))return [];
+            if(!IsHit(chance,EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount)))return [];
             // Hell's single equipment channel is still an ordinary ground
             // reward.  Route it through the same native control table as the
             // main monster channel so a level-specific PVF control row cannot
             // be skipped merely because the source came from the Hell table.
-            return ApplyControls(PickSecondaryItem(snapshot,source,run,actor,draw,monster,0,channel:2,out itemSelected),monster.Level);
+            return ApplyControls(PickSecondaryItem(snapshot,source,run,actor,draw,monster,0,channel:2,out itemSelected),monster.Level,run.PartyMemberCount);
         }
         // The older special-monster sampler starts at channel1; its copied
         // gold column is not a second gold roll. Objects have their own gold
@@ -934,14 +934,14 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 (source.PartyBonus.Length>=4*(party+1)?source.PartyBonus[channel*4+party]:1)*
                 (source.MonsterBonus.Length>=4*(monsterKind+1)?source.MonsterBonus[channel*4+monsterKind]:1);
             bool equipment=channel==2;
-            decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty):1;
+            decimal control=equipment?EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount):1;
             if(!IsHit(row.Values[channel],multiplier*control))continue;
             int profile=channel-1;
             var reward=PickSecondaryItem(snapshot,source,run,actor,draw,monster,profile,channel,out bool selected,luck);
             itemSelected|=selected;
             if(!reward.IsDefaultOrEmpty)rewards.AddRange(reward);
         }
-        return ApplyControls(rewards.ToImmutable(),monster.Level);
+        return ApplyControls(rewards.ToImmutable(),monster.Level,run.PartyMemberCount);
     }
     private static ImmutableArray<LocalDungeonDropReward> PickSecondaryItem(Snapshot snapshot,
         LocalDungeonSecondaryDropSource.Snapshot source,LocalDungeonState run,ushort actor,StableDraw draw,
@@ -1044,10 +1044,15 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         uint value=checked((uint)Math.Max(1UL,(ulong)amount*(uint)auxiliary.GoldVolume[tier]/100));
         for(int index=0;index<count;index++)rewards.Add(new(value));
     }
-    private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level)
+    private ImmutableArray<LocalDungeonDropReward> ApplyControls(ImmutableArray<LocalDungeonDropReward> rewards,byte level,byte partyMembers)
     {
         var control=Current.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
         if(control is null||rewards.IsEmpty)return rewards;
+        // No native market LoadDatabase owner is connected in this Host.
+        // The reference constructor leaves all market phases0 (inactive).
+        // A level coefficient alone is not a gold percentage or an enable bit.
+        // Retain the previously deferred multiplayer model below.
+        if(partyMembers==1)return rewards;
         // This PVF section is an explicit level/rate pair.  Apply only that
         // unambiguous native control here; the other vectors remain frozen in
         // the snapshot for their matching native consumers.
@@ -1059,8 +1064,11 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         return rewards.Select(reward=>reward.Template is null&&reward.Gold>0
             ?reward with {Gold=checked((uint)Math.Max(1,decimal.Floor(reward.Gold*factor)))}:reward).ToImmutableArray();
     }
-    private static decimal EquipmentDropControl(Snapshot snapshot,int level,int difficulty)
+    private static decimal EquipmentDropControl(Snapshot snapshot,int level,int difficulty,byte partyMembers)
     {
+        // The solo owner has no initialized native economic phase. Do not
+        // treat the prepared sensitivity coefficient as a direct multiplier.
+        if(partyMembers==1)return 1;
         var control=snapshot.Secondary?.Sources.FirstOrDefault(row=>row.Control is not null)?.Control;
         if(control is null||control.EquipmentLevelControls.IsEmpty)return 1;
         var row=control.EquipmentLevelControls.FirstOrDefault(candidate=>level>=candidate.MinimumLevel&&level<=candidate.MaximumLevel);
@@ -1117,12 +1125,12 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 uint amount=RollGoldAmount(gold,run.PartyMemberCount==1?1:native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
                 AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
-            if(extraSelected||noItems)return ApplyControls(rewards.ToImmutable(),monster.Level);
+            if(extraSelected||noItems)return ApplyControls(rewards.ToImmutable(),monster.Level,run.PartyMemberCount);
             for(int channel=1;channel<=4;channel++)
             {
                 ulong chance=native.Scale(row.Per10000[channel],native.DifficultyBonus[channel*5+difficulty],
                     native.PartyBonus[channel*4+party],native.MonsterBonus[channel*4+monsterKind],
-                    channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty):1,channel==2?firstMultiplier:1);
+                    channel==2?EquipmentDropControl(snapshot,monster.Level,difficulty,run.PartyMemberCount):1,channel==2?firstMultiplier:1);
                 if(random.Next(10_000)>=chance)continue;
                 uint rarityRoll=checked((uint)random.Next(1_000_000));
                 // Older sampler: creature equipment remains in channel2 and
@@ -1152,7 +1160,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
                 else
                     rewards.Add(GeneratedEquipment(snapshot,selected,run,actor,monster,random));
             }
-            return ApplyControls(rewards.ToImmutable(),monster.Level);
+            return ApplyControls(rewards.ToImmutable(),monster.Level,run.PartyMemberCount);
         }
         else
         {

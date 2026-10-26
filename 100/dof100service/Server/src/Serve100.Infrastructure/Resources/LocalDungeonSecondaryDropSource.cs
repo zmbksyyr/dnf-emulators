@@ -32,10 +32,21 @@ public sealed class LocalDungeonSecondaryDropSource
     // columns. Keep the bounds wider than a byte: the 100 PVF uses 0..1000
     // as its open-ended level window.
     public sealed record EquipmentLevelControl(uint MinimumLevel,uint MaximumLevel,ImmutableArray<uint> Rates);
+    public sealed record MarketProfile(ImmutableArray<double> Thresholds,ImmutableArray<double> Rates);
+    public sealed record GoldLevelCoefficient(byte Level,int Coefficient);
+    // The Party-named integer views predate the native market consumer audit.
+    // Preserve them for source compatibility only when conversion is lossless.
+    // The floating profiles below are authoritative and never mean party size.
     public sealed record ControlSnapshot(ImmutableArray<uint> GoldPartyKeys,ImmutableArray<decimal> GoldPartyRates,
         ImmutableArray<uint> GoldLevelRates,ImmutableArray<uint> EquipmentPartyKeys,ImmutableArray<decimal> EquipmentPartyRates,
         ImmutableArray<uint> EquipmentLevelRates,ImmutableArray<EquipmentLevelControl> EquipmentLevelControls,
-        ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates);
+        ImmutableArray<uint> DurabilityKeys,ImmutableArray<decimal> DurabilityRates)
+    {
+        public MarketProfile GoldMarket {get;init;}=new([],[]);
+        public MarketProfile EquipmentMarket {get;init;}=new([],[]);
+        public MarketProfile DurabilityMarket {get;init;}=new([],[]);
+        public ImmutableArray<GoldLevelCoefficient> NativeGoldLevels {get;init;}=[];
+    }
     public sealed record Snapshot(string Path,string Hash,SourceKind Kind,string ProbabilityTag,int DeclaredCount,
         ImmutableArray<Profile> Profiles,ImmutableHashSet<string> Sections)
     {
@@ -226,22 +237,39 @@ public sealed class LocalDungeonSecondaryDropSource
     }
     private static ControlSnapshot ParseControl(string text)
     {
-        static (ImmutableArray<uint> Keys,ImmutableArray<decimal> Rates) Pair(string body,string name)
+        static (ImmutableArray<uint> Keys,ImmutableArray<decimal> Rates,MarketProfile Native) Pair(string body,string name)
         {
             string[] tokens=body.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
-            if(tokens.Length==0||tokens.Length%2!=0)throw new InvalidDataException("PVF drop control row is incomplete: "+name);
-            int split=tokens.Length/2;
-            var keys=tokens[..split].Select(token=>uint.TryParse(token,NumberStyles.None,CultureInfo.InvariantCulture,out uint value)?value:throw new InvalidDataException("PVF drop control key is invalid: "+name)).ToImmutableArray();
-            var rates=tokens[split..].Select(token=>decimal.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out decimal value)&&value>=0?value:throw new InvalidDataException("PVF drop control rate is invalid: "+name)).ToImmutableArray();
-            return (keys,rates);
+            if(tokens.Length!=10)throw new InvalidDataException("PVF market control requires five thresholds and five rates: "+name);
+            var values=tokens.Select(token=>double.TryParse(token,NumberStyles.Float,CultureInfo.InvariantCulture,out double value)
+                &&double.IsFinite(value)&&value>=0?value:throw new InvalidDataException("PVF market control numeric value is invalid: "+name)).ToImmutableArray();
+            var thresholds=values[..5];var nativeRates=values[5..];
+            var keys=thresholds.All(value=>value<=uint.MaxValue&&value==Math.Truncate(value))
+                ?thresholds.Select(value=>(uint)value).ToImmutableArray():ImmutableArray<uint>.Empty;
+            var rates=Enumerable.Range(0,5).All(i=>decimal.TryParse(tokens[5+i],NumberStyles.Float,CultureInfo.InvariantCulture,out decimal value)&&(double)value==nativeRates[i])
+                ?tokens[5..].Select(token=>decimal.Parse(token,NumberStyles.Float,CultureInfo.InvariantCulture)).ToImmutableArray():ImmutableArray<decimal>.Empty;
+            return (keys,rates,new(thresholds,nativeRates));
         }
         var gold=Pair(Body(text,"control of gold drop amount rate"),"gold amount");
-        var goldLevel=OptionalUnsigned(text,"control of gold drop amount rate per level");
+        var goldTokens=HasSection(text,"control of gold drop amount rate per level")
+            ?Body(text,"control of gold drop amount rate per level").Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries):[];
+        if(goldTokens.Length%2!=0||goldTokens.Length>8192)throw new InvalidDataException("PVF gold level coefficients are incomplete or too large");
+        var nativeGold=ImmutableArray.CreateBuilder<GoldLevelCoefficient>();
+        for(int at=0;at<goldTokens.Length;at+=2)
+        {
+            if(!byte.TryParse(goldTokens[at],NumberStyles.None,CultureInfo.InvariantCulture,out byte level)||level is <1 or >200
+                ||!int.TryParse(goldTokens[at+1],NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out int coefficient))
+                throw new InvalidDataException("PVF gold level coefficient is invalid");
+            nativeGold.Add(new(level,coefficient)); // Preserve repeated assignments in source order.
+        }
+        var goldLevel=nativeGold.All(row=>row.Coefficient>=0)
+            ?nativeGold.SelectMany(row=>new[]{(uint)row.Level,(uint)row.Coefficient}).ToImmutableArray():ImmutableArray<uint>.Empty;
         var equipment=Pair(Body(text,"control of equipment drop prob"),"equipment probability");
         var equipmentLevel=OptionalUnsigned(text,"control of equipment drop prob per level range");
         var durability=Pair(Body(text,"control of durability decrease rate"),"durability");
         var controls=EquipmentLevelControls(equipmentLevel);
-        return new(gold.Keys,gold.Rates,goldLevel,equipment.Keys,equipment.Rates,equipmentLevel,controls,durability.Keys,durability.Rates);
+        return new(gold.Keys,gold.Rates,goldLevel,equipment.Keys,equipment.Rates,equipmentLevel,controls,durability.Keys,durability.Rates)
+            {GoldMarket=gold.Native,EquipmentMarket=equipment.Native,DurabilityMarket=durability.Native,NativeGoldLevels=nativeGold.ToImmutable()};
     }
     private static ImmutableArray<EquipmentLevelControl> EquipmentLevelControls(ImmutableArray<uint> values)
     {

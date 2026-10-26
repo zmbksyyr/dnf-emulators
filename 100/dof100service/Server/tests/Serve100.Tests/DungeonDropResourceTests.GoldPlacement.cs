@@ -51,7 +51,7 @@ internal static partial class DungeonDropResourceTests
             .Replace("5 0 3","1 0 0 2 0 0 3 0 0 4 0 0 5 0 3",StringComparison.Ordinal);
         foreach(bool objects in new[]{false,true})foreach(int rate in new[]{0,500,1000})
         {
-            string control=$"[control of gold drop amount rate]\n1 1\n[control of gold drop amount rate per level]\n5 {rate}\n[control of equipment drop prob]\n1 1\n[control of equipment drop prob per level range]\n0 1000 1000 1000 1000 1000 1000\n[control of durability decrease rate]\n1 1\n";
+            string control=$"[control of gold drop amount rate]\n1 2 4 6 8 1 1 1 1 1\n[control of gold drop amount rate per level]\n5 {rate}\n[control of equipment drop prob]\n1 2 4 6 8 1 1 1 1 1\n[control of equipment drop prob per level range]\n0 1000 1000 1000 1000 1000 1000\n[control of durability decrease rate]\n1 2 4 6 8 1 1 1 1 1\n";
             var sources=new List<(string,string,string)>{("etc/itemdropinfo_control.etc",control,DefinitionHash)};
             if(objects)sources.Add(("etc/itemdropinfo_object.etc",ground,DefinitionHash));
             var definition=Definition();var room=definition.Start with {PassiveObjectCodes=[500]};definition=definition with {Start=room,Rooms=[room]};
@@ -60,8 +60,8 @@ internal static partial class DungeonDropResourceTests
             {
                 var run=Run(definition,seed) with {RewardLevel=5};
                 var rewards=objects?catalog.RollObject(run,room,500):catalog.Roll(run,402,room.Monsters[0]);
-                Check.Equal(1,rewards.Count(r=>r.Artifact is not null));Check.Equal(rate==0?0:1,rewards.Count(r=>r.IsGold));
-                Check.Equal(100L*rate/1000,rewards.Where(r=>r.IsGold).Sum(r=>(long)r.Gold));
+                Check.Equal(1,rewards.Count(r=>r.Artifact is not null));Check.Equal(1,rewards.Count(r=>r.IsGold));
+                Check.Equal(100L,rewards.Where(r=>r.IsGold).Sum(r=>(long)r.Gold));
                 Check.Equal(artifact.Artifact!,rewards.Single(r=>r.Artifact is not null).Artifact!);
                 foreach(var reward in rewards)LocalDungeonDropRules.ValidateReward(reward);
             }
