@@ -101,7 +101,7 @@ internal static class LocalDungeonPassiveQuestDrops
         {
             LocalPreparedGameplayProof.Validate(write,account,assets,account.Selected!,next);
             var success=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,write.ProposedAccount,write.ProposedAssets,nextRun,actor,
-                QuestChanged:!drop.Grants.IsEmpty,Apply:true){ProvenanceVersion=LocalDungeonCombatRules.PassiveQuestDropVersion,QuestItemsChanged=!drop.Grants.IsEmpty,QuestItemGrants=drop.Grants});
+                QuestChanged:!drop.Grants.IsEmpty,Apply:true){ProvenanceVersion=LocalDungeonCombatRules.PassiveQuestDropVersion,QuestItemsChanged=!drop.Grants.IsEmpty});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,success,Reject("Repeated passive quest drop commit rolled back")));
         }
         catch{write.Dispose();throw;}

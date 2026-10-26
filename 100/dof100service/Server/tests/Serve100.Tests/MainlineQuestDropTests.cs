@@ -400,9 +400,8 @@ internal static partial class MainlineQuestDropTests
         await using var owner=new GameSession(8,new FoundationExecutor());var frames=new List<WirePacket>();
         var context=new RouteContext(owner,(frame,_)=>{frames.Add(PacketCodec.Decode(frame,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
         await LocalDungeonCombatModule.ProjectDeathAsync(accepted,f.Quests,context,91,default);
-        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{38,37,561,21,356,13,488}));
-        Check.Bytes(LocalServerNoticePackets.Announcement($"获得任务道具 {Item} x 2"),frames[^1].Body);
-        byte[] bag=frames[^2].Body;Check.Equal(362,bag.Length);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
+        Check.True(frames.Select(p=>p.Opcode).SequenceEqual(new ushort[]{38,37,561,21,356,13}));
+        byte[] bag=frames[^1].Body;Check.Equal(362,bag.Length);Check.Equal((ushort)3,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
         Check.Equal((ushort)177,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(243)));
         Check.Equal(Item,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(245)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(249)));
         var replay=(LocalDungeonCombatOutcome)(await f.Combat.ExecuteAsync(f.Report,f.Context(),default)).Outcome!;frames.Clear();

@@ -201,7 +201,7 @@ internal static class LocalDungeonPassiveCombat
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,
                 QuestChanged:!LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay)||!questDrop.Grants.IsEmpty,Apply:true)
                 {ProvenanceVersion=LocalDungeonCombatRules.PassiveSourceVersion(report.ActorKey,nativeObject),PassiveObjectCode=report.ActorKey,
-                    QuestItemsChanged=!questDrop.Grants.IsEmpty,QuestItemGrants=questDrop.Grants,Drops=ground,DropRuleHash=dropHash});
+                    QuestItemsChanged=!questDrop.Grants.IsEmpty,Drops=ground,DropRuleHash=dropHash});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,Reject("Passive commit rolled back")));
         }
         catch{write.Dispose();throw;}

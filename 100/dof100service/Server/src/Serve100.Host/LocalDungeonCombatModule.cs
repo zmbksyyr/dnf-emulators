@@ -97,17 +97,6 @@ public static class LocalDungeonCombatModule
                     if(outcome.Result==LocalDungeonCombatStatus.Replay)
                         bodies.AddRange(LocalQuestsModule.ProjectionPackets(outcome.Account.Selected!,outcome.Assets!,quests,inDungeon:true));
                 }
-                // Temporary compatibility display requested for client testing.
-                // This is deliberately explicit and only follows a newly
-                // committed task-item grant; replay outcomes carry no grants.
-                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&!outcome.QuestItemGrants.IsDefaultOrEmpty)
-                    foreach(var group in outcome.QuestItemGrants.GroupBy(row=>row.Template.TemplateId).OrderBy(group=>group.Key))
-                    {
-                        ulong total=group.Aggregate(0UL,(sum,row)=>checked(sum+row.Count));
-                        if(total>uint.MaxValue)throw new ProtocolException("Task-item notice quantity exceeds its native width");
-                        uint count=(uint)total;
-                        bodies.Add((488,LocalServerNoticePackets.Announcement($"获得任务道具 {group.Key} x {count}")));
-                    }
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
