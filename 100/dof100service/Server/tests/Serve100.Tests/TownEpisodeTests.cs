@@ -26,7 +26,7 @@ internal static class TownEpisodeTests
         var maps=new Dictionary<string,string>
         {
             ["synthetic/out.map"]="[town movable area]\n0 0 20 20 38 1\n[/town movable area]\n",
-            ["synthetic/home.map"]="[town movable area]\n858 103 30 300 38 0 433 311 0 0 -1 -1\n[/town movable area]\n",
+            ["synthetic/home.map"]="[town movable area]\n858 103 30 300 38 0 433 311 0 0 22 4 640 230 0 0 -1 -1\n[/town movable area]\n",
             ["synthetic/jelva.map"]=missingSource?"":"[NPC]\n352 `[left]` 657 "+(changedReturnPlacement?"213":"212")+" 0\n[/NPC]\n",
             ["synthetic/episode.map"]="[NPC]\n100000338 `[right]` 383 210 0\n[/NPC]\n"
         };

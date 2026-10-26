@@ -15,7 +15,7 @@ internal static partial class TownTransitionTests
             using(var client=await Open(f))
             {
                 await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-                await LocalEntryTests.Send(client,1418,[],738);await ReadRoomReturn(client,738,id,617,403,town:76,area:0);
+                await LocalEntryTests.Send(client,1418,[],738);await ReadRoomReturn(client,738,id,433,311,town:76,area:0);
                 revision=f.State.Selected!.Revision;
                 byte[] body=TownBody(town:target.Town,area:(byte)target.Area,x:target.X,y:target.Y,previousTown:76,previousArea:0);
                 var wrong=(byte[])body.Clone();wrong[10]=77;await RefusedTownChange(f,client,wrong,740);
@@ -29,9 +29,9 @@ internal static partial class TownTransitionTests
             using(var client=await Open(f))
             {
                 await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-                AssertCharacter(f,38,1,450,234,5,++revision);AssertReturnPoint(f,target);
-                await LocalEntryTests.Send(client,1418,[],749);await ReadRoomReturn(client,749,id,target.X,target.Y,town:target.Town,area:target.Area);
-                AssertCharacter(f,target.Town,target.Area,target.X,target.Y,5,++revision);await Heartbeat(client,750);
+                AssertCharacter(f,38,1,450,234,5,++revision);AssertReturnPoint(f,new(38,0,433,311,5));
+                await LocalEntryTests.Send(client,1418,[],749);await ReadRoomReturn(client,749,id);
+                AssertCharacter(f,38,0,433,311,5,++revision);await Heartbeat(client,750);
             }
             await Check.Eventually(()=>f.Server.ActiveConnections==0);
         }

@@ -578,6 +578,24 @@ internal sealed partial class TownRouteCatalog : ILocalTownRoutes
         return new AreaKey(town, area) == Home && Position(snapshot, Home, level, 0, 0, null)
             && Position(snapshot, Outdoor, level, snapshot.Exit.X, snapshot.Exit.Y, null) ? snapshot.Exit : null;
     }
+    public LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character)
+    {
+        var snapshot=Current();
+        var origin=IsRoom(character.Town,character.Area)||!RecordsRoomReturnFrom(character.Town,character.Area)
+            ?character.RoomReturnPoint:LocalTownRules.Point(character);
+        if(origin is null)return null; // An untouched room already has its native default exit.
+        if(origin.Direction>7||!Position(snapshot,new(origin.Town,origin.Area),character.Level,origin.X,origin.Y,character))
+            return character.RoomReturnPoint; // Preserve invalid legacy context for the existing exit refusal.
+        var candidates=snapshot.RoomReturns.Where(r=>r.Key.Town==origin.Town)
+            .Select(r=>r.Value).Where(p=>p.Direction<=7&&Position(snapshot,new(p.Town,p.Area),character.Level,p.X,p.Y,character)).ToArray();
+        var exact=candidates.SingleOrDefault(p=>p.Area==origin.Area);
+        if(exact is not null)return exact;
+        if(candidates.Length==1)return candidates[0];
+        // No unambiguous qualified regional exit: use the resource default,
+        // never synthesize a gate or use the logout coordinates as an exit.
+        var fallback=snapshot.Exit;
+        return Position(snapshot,new(fallback.Town,fallback.Area),character.Level,fallback.X,fallback.Y,character)?fallback:null;
+    }
     public int? DungeonGate(ushort town, ushort area)
     {
         if(!Current().Areas.TryGetValue(new(town,area),out var value))return null;
