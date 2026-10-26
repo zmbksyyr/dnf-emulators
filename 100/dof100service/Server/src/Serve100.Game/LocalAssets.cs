@@ -77,6 +77,15 @@ public interface ILocalAssetsStore
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDrillAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarDrillPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar drill storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarEmblemAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEmblemPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Avatar emblem storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentEmblemAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEquipmentEmblemPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Equipment emblem storage is unavailable");
+    ValueTask<IPreparedLocalAssetsWrite> PrepareEquipmentSocketAsync(LocalAccountSnapshot expected,
+        LocalAssetsSnapshot before,LocalEquipmentSocketPlan plan,CancellationToken token)
+        =>throw new NotSupportedException("Equipment socket storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarConversionAsync(LocalAccountSnapshot expected,
         LocalAssetsSnapshot before,LocalAvatarConversionPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar conversion storage is unavailable");

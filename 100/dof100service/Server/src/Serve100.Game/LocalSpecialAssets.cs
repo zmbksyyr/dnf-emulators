@@ -124,6 +124,11 @@ public static class LocalSpecialAssetsRules
             && LocalItemRules.Bytes(x.Sockets,y.Sockets) && LocalItemRules.Bytes(x.Colors,y.Colors)) && a.Pet==b.Pet && a.Artifact==b.Artifact;
     public static bool SameState(LocalSpecialAssetsState a,LocalSpecialAssetsState b)=>a.TownDisplay==b.TownDisplay && a.AvatarExpansion==b.AvatarExpansion && a.Items.Length==b.Items.Length
         && a.Items.All(x=>b.Items.Any(y=>Same(x,y)));
+    // An emblem socket change may alter only the avatar detail's socket bytes.
+    private static bool SameExceptAvatarSockets(LocalSpecialAsset a,LocalSpecialAsset b)=>a.InstanceId==b.InstanceId&&a.Template==b.Template
+        &&a.Location==b.Location&&a.Slot==b.Slot&&a.Attributes==b.Attributes&&LocalItemRules.Bytes(a.Core153,b.Core153)
+        &&a.Avatar is {} x&&b.Avatar is {} y&&x.DetailId==y.DetailId&&x.Option==y.Option&&LocalItemRules.Bytes(x.Colors,y.Colors)
+        &&a.Pet==b.Pet&&a.Artifact==b.Artifact;
     // New detail follows the source mailbox baseline; only explicit frozen gift lifetimes extend its time fields.
     private static bool SocketType(ushort type)=>type is 1 or 2 or 4 or 8 or 16 or 0xFFEF;
     private static bool NewExpiry(LocalSpecialAsset row)=>row.Template.RelativeLifetimeSeconds>0 || row.Template.DailyDeletion || row.Template.WeeklyDeletionDay is not null
@@ -138,14 +143,16 @@ public static class LocalSpecialAssetsRules
         && row.Core153.Where((_,i)=>i is not (>=0 and <=9) and not (11 or 12 or 13) and not (>=56 and <=59)).All(b=>b==0)
         && (row.Avatar is null || LocalItemRules.Bytes(row.Avatar.Sockets,InitialAvatarSockets(row.Template)) && row.Avatar.Colors.IsEmpty && row.Avatar.Option==0)
         && (row.Pet is null || row.Pet is {NativeSerial:0,Level:1,Exp:0,Satiety:100,SatietyMicros:0,ModeFlag:0,Evolution:0,EvolutionProgress:0,TailFlag:0,SatietyClock:null});
-    public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next)
+    public static void ValidateSpecialTransition(LocalGameplayProfile before,LocalGameplayProfile next,ImmutableHashSet<Guid>? socketed=null)
     {
         Validate(before.SpecialAssets);Validate(next.SpecialAssets,true);
         if(before.SpecialAssets.TownDisplay!=next.SpecialAssets.TownDisplay)throw new InvalidDataException("Pet display mutation is outside ordinary move/grant scope");
         foreach(var row in before.SpecialAssets.Items)
         {
             var actual=next.SpecialAssets.Items.SingleOrDefault(x=>x.InstanceId==row.InstanceId);
-            if(actual is null || !Same(row with {Location=actual.Location,Slot=actual.Slot},actual))
+            var normalized=row with {Location=actual?.Location??row.Location,Slot=actual?.Slot??row.Slot};
+            if(actual is null || !(Same(normalized,actual)
+                || socketed is {} allowed && allowed.Contains(row.Avatar?.DetailId??Guid.Empty) && SameExceptAvatarSockets(normalized,actual)))
                 throw new InvalidDataException("Special move must preserve complete instance, core and detail identity");
             if(actual.Location==3 && actual.Slot==33 && (row.Location!=3 || row.Slot!=33) && !next.PetSkinUnlocked)
                 throw new InvalidDataException("Pet skin slot is not unlocked");
