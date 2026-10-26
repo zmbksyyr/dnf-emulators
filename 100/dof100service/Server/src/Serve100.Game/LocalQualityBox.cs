@@ -56,10 +56,12 @@ public static class LocalQualityBoxRules
         var mythologySource=catalog.MythologySource(source.Template.TemplateId);
         var material=mythologySource??catalog.Source(source.Template.TemplateId)??throw new InvalidDataException("Quality box source resource is unavailable");
         bool mythologyBox=mythologySource is not null;
-        // The mythology box only drives the single-attribute family: opcode81 selects inside the
-        // ten-byte request and opcode1826 carries the selection as a separate one-based ordinal.
-        if(mythologyBox?request.Opcode is not (81 or 1826):request.Opcode==1826)
-            throw new InvalidDataException("Mythology box requires the single-attribute opcode");
+        // The mythology box is the only source admitted for the dedicated mythology opcodes:
+        // opcode81 selects inside the ten-byte request, opcode1826 carries a separate ordinal and
+        // opcode1733 resets every attribute. Ordinary and event grade boxes stay on opcode81 so
+        // their own declared target scope keeps applying.
+        if(mythologyBox?request.Opcode is not (81 or 1733 or 1826):request.Opcode!=81)
+            throw new InvalidDataException("Quality box source does not support this operation");
         uint targetTemplate=request.Opcode==81?request.TargetTemplate:target.Template.TemplateId;
         var definition=catalog.Target(targetTemplate)??throw new InvalidDataException("Quality box target resource is unavailable");
         if(!LocalItemRules.SameBoxSourceTemplate(source.Template,material)||source.Template.Kind!=LocalItemKind.Stackable
@@ -75,24 +77,26 @@ public static class LocalQualityBoxRules
             ||!supported||!LocalItemRules.Position(target,before)
             ||target.Slot>LocalItemRules.BagLastSlot(target,before))
             throw new InvalidDataException("Quality box requires complete equipment and validated option detail");
-        if((mythologyBox||request.Opcode==1733)&&!mythic)
+        if(mythologyBox&&!mythic)
             throw new InvalidDataException("Mythology adjustment requires mythology equipment");
+        // Source-declared target scope is checked for every operation, not only opcode81: a source
+        // that cannot open a kind of equipment must not reach it through another mythology opcode.
         // 2683895 declares `[usable equip type] [weapon]`; the two event boxes list every worn
         // ordinary type but omit `[title]`, so the title slot stays outside their native scope.
-        if(request.Opcode==81&&(source.Template.TemplateId==2683895&&target.Template.Kind!=LocalItemKind.Weapon
-            ||(source.Template.TemplateId is 490013009 or 490013699)&&target.Template.WornSlot==13))
+        if(source.Template.TemplateId==2683895&&target.Template.Kind!=LocalItemKind.Weapon
+            ||source.Template.TemplateId is 490013009 or 490013699&&target.Template.WornSlot==13)
             throw new InvalidDataException("Event quality box requires its declared equipment types");
         foreach(var row in new[]{source,target})
             if(row.Attributes.ExpiresAt is {} end&&end<=now||row.Template.ResourceExpiration is {} resourceEnd&&resourceEnd<=now)
                 throw new InvalidDataException("Quality box source or target has expired");
-        if(request.Opcode==81&&RequiredRarity(source.Template.TemplateId) is {} rarity)
+        if(RequiredRarity(source.Template.TemplateId) is {} rarity)
         {
             var facts=catalog.TargetFacts(target.Template.TemplateId);
             if(target.Template.WornSlot==13||facts is null||facts.ResourceHash!=definition.ResourceHash||facts.Rarity!=rarity
                 ||source.Template.TemplateId==10302434&&(facts.CustomAbilityCount==0||facts.CustomAbilityType!=2))
                 throw new InvalidDataException("Special quality box requires its verified rarity, non-title target and production qualifier");
         }
-        if(request.Opcode==81&&source.Template.TemplateId==490000155)
+        if(source.Template.TemplateId==490000155)
         {
             var facts=catalog.TargetFacts(target.Template.TemplateId);
             // Exact source snapshot has native usable-equip vector[22,23] and an empty ID denylist.
@@ -101,16 +105,16 @@ public static class LocalQualityBoxRules
         }
         var next=LocalAssetsRules.Consume(account,before,new LocalAssetDebit(source.InstanceId,1,source));
         LocalItemAsset changed;
-        if(mythologyBox)
-        {
-            var state=catalog.RerollMythology(target.Template,target.Attributes.Mythology!,request.Selection,seed)
-                ??throw new InvalidDataException("Mythology single attribute reroll is unavailable");
-            changed=WithMythology(target,state);
-        }
-        else if(request.Opcode==1733)
+        if(request.Opcode==1733)
         {
             var state=catalog.RerollAllMythology(target.Template,target.Attributes.Mythology!,seed)
                 ??throw new InvalidDataException("Mythology all attribute reroll is unavailable");
+            changed=WithMythology(target,state);
+        }
+        else if(mythologyBox)
+        {
+            var state=catalog.RerollMythology(target.Template,target.Attributes.Mythology!,request.Selection,seed)
+                ??throw new InvalidDataException("Mythology single attribute reroll is unavailable");
             changed=WithMythology(target,state);
         }
         else

@@ -38,7 +38,8 @@ internal static class LocalQualityBoxTests
             {WornSlotIsNative=true,MythologyHash=Hash,MythologyOptions=3};
         public LocalItemTemplate Grade=new(15,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
         public LocalItemTemplate Box=new(490017880,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
-        public LocalItemTemplate? Source(uint id)=>id==Grade.TemplateId?Grade:null;
+        public LocalItemTemplate WeaponBox=new(2683895,LocalItemKind.Stackable,65,120,ushort.MaxValue,1000,0,1,ushort.MaxValue,Hash){PvfGiftItem=true};
+        public LocalItemTemplate? Source(uint id)=>id==Grade.TemplateId?Grade:id==WeaponBox.TemplateId?WeaponBox:null;
         public LocalItemTemplate? MythologySource(uint id)=>id==Box.TemplateId?Box:null;
         public LocalItemTemplate? Target(uint id)=>id==Equipment.TemplateId?Equipment:null;
         public LocalMythologyState? RerollMythology(LocalItemTemplate template,LocalMythologyState state,ushort slot,uint seed)
@@ -245,6 +246,12 @@ internal static class LocalQualityBoxTests
             Check.Equal(999999998u,LocalItemRules.All(plan.Assets).Single(x=>x.Template.TemplateId==gear).Attributes.QualitySeed);
             Check.Equal(1u,plan.Result.Remaining);
         }
+        // The dedicated mythology opcodes belong to the mythology source alone; an event grade box
+        // must not borrow them to reach equipment outside its own declared types.
+        foreach(ushort opcode in new ushort[]{1733,1826})
+            Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,
+                new LocalQualityBoxCommand(2,rows.Single(x=>x.Template.TemplateId==1002).Slot,0,
+                    rows.Single(x=>x.Template.TemplateId==2683895).Slot,0,opcode),c,seconds,12345));
     }
     private static async Task Mythology()
     {
@@ -255,12 +262,13 @@ internal static class LocalQualityBoxTests
         var raw=gear.Raw119.ToArray();state.Bytes().CopyTo(raw,114);
         gear=gear with {Attributes=gear.Attributes with {Mythology=state},Raw119=raw.ToImmutableArray()};
         var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,gear,
-            LocalGiftBoxRules.Grant(c.Box,2,now),LocalGiftBoxRules.Grant(c.Grade,2,now));
+            LocalGiftBoxRules.Grant(c.Box,2,now),LocalGiftBoxRules.Grant(c.Grade,2,now),LocalGiftBoxRules.Grant(c.WeaponBox,2,now));
         using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
         {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
         var before=f.Assets;var target=Target(before);
         var box=LocalItemRules.All(before).Single(x=>x.Template.TemplateId==490017880);
         var gradeBox=LocalItemRules.All(before).Single(x=>x.Template.TemplateId==15);
+        var weaponBox=LocalItemRules.All(before).Single(x=>x.Template.TemplateId==2683895);
         long seconds=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var single=new LocalQualityBoxCommand(1,target.Slot,1001,box.Slot,0,81,1);
         var plan=LocalQualityBoxRules.Plan(f.Account,before,single,c,seconds,9);
@@ -269,13 +277,19 @@ internal static class LocalQualityBoxTests
         Check.Equal(target.Attributes.QualitySeed,Target(plan.Assets).Attributes.QualitySeed);
         Check.Equal(1u,plan.Result.Remaining);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,single with {Selection=3},c,seconds,9));
-        var all=new LocalQualityBoxCommand(2,target.Slot,0,gradeBox.Slot,0,1733,0);
+        var all=new LocalQualityBoxCommand(2,target.Slot,0,box.Slot,0,1733,0);
         var allPlan=LocalQualityBoxRules.Plan(f.Account,before,all,c,seconds,9);
         LocalQualityBoxRules.ValidatePlan(f.Account,before,allPlan);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(allPlan.Assets).Attributes.Mythology);
         Check.Equal(target.Attributes.QualitySeed,Target(allPlan.Assets).Attributes.QualitySeed);
         Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {Selection=1},c,seconds,9));
-        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,new LocalQualityBoxCommand(3,target.Slot,1001,box.Slot,0,1733,0),c,seconds,9));
+        // 1733 is reserved for the mythology source; an ordinary or event grade box cannot borrow it
+        // to reset attributes outside its declared target scope.
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {SourceSlot=gradeBox.Slot},c,seconds,9));
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,all with {SourceSlot=weaponBox.Slot},c,seconds,9));
+        // The source's own target scope also applies to opcode81.
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,
+            new LocalQualityBoxCommand(3,target.Slot,1001,weaponBox.Slot,0,81),c,seconds,9));
         // The dedicated1826 request carries no template and indexes the selected attribute from
         // zero; every unselected attribute keeps its committed value.
         var wire=new LocalQualityBoxCommand(6,target.Slot,0,box.Slot,0,1826,0);
@@ -293,11 +307,13 @@ internal static class LocalQualityBoxTests
         var gradePlan=LocalQualityBoxRules.Plan(f.Account,before,grade,c,seconds,9);
         Check.Equal(new LocalMythologyState(Hash,3,1,2,3),Target(gradePlan.Assets).Attributes.Mythology);
         Check.Equal(9u,Target(gradePlan.Assets).Attributes.QualitySeed);
-        // 1733 on the same grade box rerolls every declared variant and preserves the seed.
-        var reset=new LocalQualityBoxCommand(5,target.Slot,0,gradeBox.Slot,0,1733,0);
+        // 1733 on the mythology box resets every declared variant and preserves the seed; the
+        // ordinary grade box stays limited to the ten-byte grade request.
+        var reset=new LocalQualityBoxCommand(5,target.Slot,0,box.Slot,0,1733,0);
         var resetPlan=LocalQualityBoxRules.Plan(f.Account,before,reset,c,seconds,9);
         Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Target(resetPlan.Assets).Attributes.Mythology);
         Check.Equal(target.Attributes.QualitySeed,Target(resetPlan.Assets).Attributes.QualitySeed);
+        Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,reset with {SourceSlot=gradeBox.Slot},c,seconds,9));
         // Reinforcement and the mythology window coexist without erasing each other.
         var reinforced=LocalEquipmentCraftRules.WithAttributes(target,target.Attributes with {Reinforcement=5});
         var enhanced=LocalItemRules.WithItems(before,LocalItemRules.All(before).Select(x=>x.InstanceId==target.InstanceId?reinforced:x));
