@@ -16,7 +16,7 @@ internal static partial class IndependentDropTests
     private static string Source=>"[independent drop]\n"
         // flag1: the ordinary pool, always hit in this vector.
         +"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 1\n[list]\n100140512 1\n[/list]\n"
-        // flag5: challenge row. Its replacement list must be used and the flag1 row above suppressed.
+        // flag5: one source with its own base and condition-matched replacement list.
         +"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 5\n[list]\n100140512 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n100140511 1\n[/replace list]\n"
         // flag2: direct external entry, using the 100,000,000 denominator.
         +"0 700 100140510 100000000 100000000 100000000 100000000 100000000 1 1 1 1 1 0 0 -1 2\n"
@@ -34,7 +34,8 @@ internal static partial class IndependentDropTests
 
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Independent drops use flag denominators and challenge flag5 replacement without additive flag1",DenominatorsAndReplacement);
+        yield return("Independent flag5 records select their own base or replacement pool and preserve unrelated records",RecordLocalPools);
+        yield return("Independent drops keep flag denominators and replace only the matching flag5 record pool",DenominatorsAndReplacement);
         yield return("Independent drops keep duplicate records as independent samples",DuplicateRows);
         yield return("Independent inline and challenge pools retain zero weights without fallback or probability redistribution",ZeroWeightLists);
         yield return("Independent zero-weight formal sources do not load unavailable item templates",ZeroWeightPreparation);
@@ -45,11 +46,11 @@ internal static partial class IndependentDropTests
         yield return("Hostile APC independent drops use typed template ownership solo attempts and scoped eligibility",ApcIndependentSampling);
         yield return("Independent drops retain over-denominator thresholds per difficulty without extra draws",OverDenominatorThresholds);
         yield return("Independent drops enforce separate lower upper and difficulty eligibility",IndependentBounds);
-        yield return("Independent drops replace ordinary rows only with an eligible challenge record",ReplacementEligibility);
+        yield return("Independent record-local replacement preserves other sources and applies per-row eligibility",ReplacementEligibility);
         yield return("Independent lists use solo attempts and result cap with difficulty-specific thresholds",SoloListCounts);
         yield return("Independent lists draw each capped success after all trials without rerolling unavailable outcomes",RepeatedListSampling);
         yield return("Independent drops preserve unavailable weighted outcomes without renormalization or reroll",UnavailableWeights);
-        yield return("Independent drops preserve an unavailable challenge replacement instead of restoring ordinary rows",UnavailableReplacement);
+        yield return("Independent record-local unavailable replacement preserves flag1 without restoring its own base",UnavailableReplacement);
         yield return("Independent drops never turn an unavailable flag2 list into its direct-item fallback",UnavailableExternalList);
         yield return("Independent flag2 expands ordered repeated external references before capped weighted draws",ExternalReferences);
         yield return("Independent flag2 binds external source identity and never rerolls unavailable or zero-weight pools",ExternalSourceIdentity);
@@ -69,15 +70,16 @@ internal static partial class IndependentDropTests
         Check.True(!catalog.HasSupportedEntries(701));
         var normal=Run(Definition(900));
         var ordinary=catalog.Roll(normal,402,normal.Definition!.Start.Monsters[0]);
-        Check.Equal(2,ordinary.Length);
+        Check.Equal(3,ordinary.Length);
+        Check.Equal(2,ordinary.Count(row=>row.Template?.TemplateId==Inline.TemplateId));
         Check.True(ordinary.Any(row=>row.Template?.TemplateId==Inline.TemplateId));
         Check.True(ordinary.Any(row=>row.Template?.TemplateId==External.TemplateId));
         var challenge=Run(Definition(901) with {Difficulty=4});
         var hard=catalog.Roll(challenge,402,challenge.Definition!.Start.Monsters[0]);
-        Check.Equal(2,hard.Length);
+        Check.Equal(3,hard.Length);
         Check.True(hard.Any(row=>row.Template?.TemplateId==Replacement.TemplateId));
         Check.True(hard.Any(row=>row.Template?.TemplateId==External.TemplateId));
-        Check.True(hard.All(row=>row.Template?.TemplateId!=Inline.TemplateId));
+        Check.True(hard.Any(row=>row.Template?.TemplateId==Inline.TemplateId));
         return Task.CompletedTask;
     }
 
@@ -160,10 +162,10 @@ internal static partial class IndependentDropTests
         }
         Check.True(catalog.Roll(normal with {PartyMemberCount=2},402,normal.Room.Monsters[0]).IsEmpty);
         Check.True(catalog.Roll(normal with {Definition=normal.Definition! with {DisableDrops=true}},402,normal.Room.Monsters[0]).IsEmpty);
-        // Challenge replacement suppresses flag1, never the unrelated direct source.
+        // Record-local replacement leaves flag1 and unrelated direct sources active.
         var mixed=LocalIndependentDropCatalog.Parse(Source.Replace("[/independent drop]",direct+"[/independent drop]",StringComparison.Ordinal),[Inline,Replacement,External,item]);
         var hard=RunAt(100,4);var result=mixed.Roll(hard,402,hard.Room!.Monsters[0]);
-        Check.Equal(3,result.Length);Check.Equal(2U,result.Single(r=>r.Template!.TemplateId==6001).StackCount);
+        Check.Equal(4,result.Length);Check.Equal(2U,result.Single(r=>r.Template!.TemplateId==6001).StackCount);
         return Task.CompletedTask;
     }
 
@@ -184,19 +186,19 @@ internal static partial class IndependentDropTests
             {
                 var run=Run(Definition(901) with {Difficulty=difficulty}) with {Seed=seed};
                 var rewards=catalog.Roll(run,402,run.Room!.Monsters[0]);
-                int expected=flag==5?(difficulty==4?1:0):(difficulty>=2?1:0);
+                int expected=difficulty>=2?1:0;
                 Check.Equal(expected,rewards.Length);
                 if(expected==1)
                 {
                     Check.Equal(1U,rewards[0].ItemCount);
-                    Check.Equal(flag==2?External.TemplateId:flag==5?Replacement.TemplateId:Inline.TemplateId,rewards[0].Template!.TemplateId);
+                    Check.Equal(flag==2?External.TemplateId:flag==5&&difficulty==4?Replacement.TemplateId:Inline.TemplateId,rewards[0].Template!.TemplateId);
                 }
             }
         }
         var noFallback=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+
             "0 700 0 4000000 4000000 4000000 4000000 4000000 1 1 1 1 1 0 0 -1 5\n[list]\n999 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n998 1\n[/replace list]\n"),[Inline]);
         var challenge=Run(Definition(901) with {Difficulty=4});
-        Check.Equal(0,noFallback.Roll(challenge,402,challenge.Room!.Monsters[0]).Length);
+        Check.Equal(Inline.TemplateId,noFallback.Roll(challenge,402,challenge.Room!.Monsters[0]).Single().Template!.TemplateId);
         return Task.CompletedTask;
     }
 
@@ -233,14 +235,16 @@ internal static partial class IndependentDropTests
         {
             var catalog=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+row),[Inline,Replacement]);
             var run=RunAt(level,4);var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
-            Check.Equal(1,result.Length);Check.Equal(expected,result[0].Template!.TemplateId);
+            Check.Equal(expected==Replacement.TemplateId?2:1,result.Length);
+            Check.True(result.Any(row=>row.Template!.TemplateId==Inline.TemplateId));
+            if(expected==Replacement.TemplateId)Check.True(result.Any(row=>row.Template!.TemplateId==Replacement.TemplateId));
         }
         foreach(string row in new[]{replacement.Replace("1 1 1 1 1 0 99","1 1 1 1 0 0 99",StringComparison.Ordinal),
             replacement.Replace("1000000 1000000 1000000 1000000 1000000","1000000 1000000 1000000 1000000 0",StringComparison.Ordinal)})
         {
             var catalog=LocalIndependentDropCatalog.Parse(Wrap(InlineRow("100140512 1")+row),[Inline,Replacement]);
             Check.Equal(2,catalog.SupportedRecordCount);var run=RunAt(99,4);
-            Check.True(catalog.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
+            Check.Equal(Inline.TemplateId,catalog.Roll(run,402,run.Room!.Monsters[0]).Single().Template!.TemplateId);
         }
         return Task.CompletedTask;
     }
@@ -259,7 +263,7 @@ internal static partial class IndependentDropTests
             {
                 var run=RunAt(100,difficulty) with {Seed=seed};var result=catalog.Roll(run,402,run.Room!.Monsters[0]);
                 uint chance=new[]{0U,denominator/4,denominator/2,denominator,denominator}[difficulty];
-                int expected=flag==5&&difficulty!=4?0:Math.Min(3,Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,denominator)<chance));
+                int expected=Math.Min(3,Enumerable.Range(0,7).Count(i=>Choice(run,catalog.Hash,(uint)i,denominator)<chance));
                 Check.Equal(expected,result.Length);
                 Check.True(result.All(r=>r.Template!.TemplateId==(flag==2?External.TemplateId:Inline.TemplateId)));
                 // A direct flag2 record copies one complete creation; lists
@@ -341,7 +345,7 @@ internal static partial class IndependentDropTests
             +"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 5\n[list]\n999 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n998 1\n[/replace list]\n");
         var catalog=LocalIndependentDropCatalog.Parse(source,[Inline]);
         Check.Equal(2,catalog.SupportedRecordCount);
-        foreach(var (id,difficulty,expected) in new (uint,byte,int)[]{(901,4,0),(901,0,1),(900,4,1)})
+        foreach(var (id,difficulty,expected) in new (uint,byte,int)[]{(901,4,1),(901,0,1),(900,4,1)})
         {
             var run=Run(Definition(id) with {Difficulty=difficulty});
             Check.Equal(expected,catalog.Roll(run,402,run.Room!.Monsters[0]).Length);

@@ -33,6 +33,7 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Hostile APC independent TCP preserves owner proof zero XP rollback native core pickup replay and reconnect",()=>ApcIndependentTcp());
         yield return("Hostile APC independent unknown COMMIT preserves durable source proof without publishing or duplicating drops",()=>ApcIndependentTcp(true));
         yield return("Monster resource restrictions TCP gate independent and world rewards with rollback replay and unchanged experience",ResourceRestrictionTcp);
+        yield return("Independent flag5 base and challenge record pools TCP preserve flag1 rollback pickup and cold replay",IndependentRecordPoolsTcp);
         yield return("Independent zero-weight pools TCP freeze empty deaths and retain subsequent positive card pickup and reconnect",ZeroWeightPoolsTcp);
         yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
         yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
@@ -319,7 +320,7 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);await LocalEntryTests.ReadExpected(socket,0,2,seq);
         Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);return packets;
     }
-    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq,bool atEntrance=false)
+    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq,bool atEntrance=false,byte difficulty=0)
     {
         await LocalEntryTests.Send(socket,1418,[],seq);await LocalEntryTests.ReadExpected(socket,1,1418,seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);
         Check.Equal(atEntrance?(byte)2:(byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
@@ -333,7 +334,7 @@ internal static partial class DungeonDropIntegrationTests
         }
         await LocalEntryTests.Send(socket,15,new byte[4],++seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
-        var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[9]=255;enter[10]=255;
+        var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[4]=difficulty;enter[9]=255;enter[10]=255;
         await LocalEntryTests.Send(socket,16,enter,++seq);
         foreach(var (cls,op) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
         {var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);}

@@ -14,8 +14,8 @@ namespace Serve100.Infrastructure.Resources;
 /// The million-point denominator for direct/inline records (flag 0, 1 and 5)
 /// is a confirmed rule. External/direct records (flag 2) retain the previously
 /// specified 100,000,000-point roll; the paired PVF has no flag 2 records.
-/// A matching flag 5 replaces flag 1 records
-/// for the same monster and dungeon under the authorized recovery policy;
+/// A matching flag 5 replaces only its own base list
+/// for its challenge dungeon under the authorized recovery policy;
 /// that replacement interpretation is separate from the confirmed denominator.
 /// The PVF remains the source of rows, quantities, conditions and list weights.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed partial class LocalIndependentDropCatalog
 {
     public const uint InlineProbabilityDenominator=1_000_000;
     public const uint ExternalProbabilityDenominator=100_000_000;
-    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;typed-mon-and-aic-owners;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-challenge-replaces-flag1;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;qualified-aic-owner;event-aic-outcomes-deferred;retained-zero-list-weights/v12";
+    public const string Policy="PVFIndependentDrops/complete-direct-creation-copy-reference;solo-attempts-then-cap-reference;per-hit-list-selection;per-record-stack-coalescing;typed-mon-and-aic-owners;direct-event-items-deferred;flag1-million;flag2-hundred-million;flag5-record-local-base-and-challenge-replacement;flag1-independent;complete-candidate-weights;ordinary-intact-acquisition;death-frozen-lifetime;resource-action-sources;over-denominator-threshold-retained;independent-level-bounds;eligible-replacement;qualified-aic-owner;event-aic-outcomes-deferred;retained-zero-list-weights/v13";
 
     private sealed record Candidate(uint Item,uint Weight);
     private sealed record Entry(byte OwnerKind,uint Monster,uint DirectItem,
@@ -261,8 +261,6 @@ public sealed partial class LocalIndependentDropCatalog
         bool Eligible(Entry entry)=>(entry.LevelMin==0||monster.Level>=entry.LevelMin)
             &&(entry.LevelMax==0||monster.Level<=entry.LevelMax)
             &&(entry.Difficulty<0||entry.Difficulty==definition.Difficulty);
-        bool replacement=definition.Difficulty==4
-            &&entries.Any(entry=>entry.Flag==5&&entry.DungeonConditions.Contains(definition.Id)&&Eligible(entry));
         int difficulty=Math.Clamp((int)definition.Difficulty,0,4);
         var random=new LocalDungeonDropCatalog.StableDraw(run.Seed,run.RunId,actor,monster,Hash);
         var initial=generation is {DamagedEquipmentRatio:<100}
@@ -272,16 +270,19 @@ public sealed partial class LocalIndependentDropCatalog
         var result=ImmutableArray.CreateBuilder<LocalDungeonDropReward>();
         foreach(var entry in entries)
         {
-            if(entry.Flag==1&&replacement)continue;
-            if(entry.Flag==5&&(!replacement||!entry.DungeonConditions.Contains(definition.Id)))continue;
             if(!Eligible(entry))continue;
+            // Replacement belongs to this record. A flag5 base row is an
+            // independent source outside its matched challenge condition;
+            // it never disables another flag1 or flag5 record.
+            bool replacement=entry.Flag==5&&definition.Difficulty==4&&entry.DungeonConditions.Contains(definition.Id);
             if(entry.Flag==0&&(!definition.AllowsOrdinaryMonsterDrops||definition.TowerOfGrief
                 ||!monster.BlocksRoom||monster.Dummy||monster.HellPhase!=0
                 ||!_allowedDirectItems.Contains(entry.DirectItem)))continue;
             // The older-server caller passes party size separately from the
             // probability difficulty. Roll all solo attempts before capping
             // successes and selecting one weighted outcome for each success.
-            // An eligible zero-result replacement still suppresses flag1.
+            // A zero/unavailable replacement stays empty for this record;
+            // it never falls back to the base or suppresses other records.
             uint attempts=entry.AttemptsByPartySize[0],cap=entry.ResultLimit,probability=entry.Probabilities[difficulty];
             if(attempts==0||cap==0||attempts>ushort.MaxValue||cap>ushort.MaxValue||probability==0)continue;
             uint denominator=entry.Flag==2?ExternalProbabilityDenominator:InlineProbabilityDenominator;
@@ -290,7 +291,7 @@ public sealed partial class LocalIndependentDropCatalog
                 if(random.Next(denominator)<probability)hits++;
             uint count=Math.Min(hits,cap);
             if(count==0)continue;
-            var pool=entry.Flag==5&&entry.Replacement.Length>0?entry.Replacement:entry.Main;
+            var pool=replacement?entry.Replacement:entry.Main;
             bool directRecord=entry.Flag==0||pool.IsEmpty&&entry.DirectItem!=0;
             if(directRecord)
             {

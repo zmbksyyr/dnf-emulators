@@ -28,9 +28,10 @@ internal static partial class IndependentDropTests
         string replacement=$"0 700 0 1000000 1000000 1000000 1000000 1000000 1 1 1 1 1 0 0 -1 5\n"
             +$"[list]\n{Inline.TemplateId} 1\n[/list]\n[replace list]\n[dungeon condition]\n1 901 1 2\n999 0\n[/replace list]\n";
         var replaced=LocalIndependentDropCatalog.Parse(Wrap(InlineRow($"{Inline.TemplateId} 1")+replacement),[Inline]);
-        Check.True(replaced.Roll(run,402,run.Room!.Monsters[0]).IsEmpty);
+        Check.Equal(Inline.TemplateId,replaced.Roll(run,402,run.Room!.Monsters[0]).Single().Template!.TemplateId);
         var normal=RunAt(100,0);
-        Check.Equal(Inline.TemplateId,replaced.Roll(normal,402,normal.Room!.Monsters[0]).Single().Template!.TemplateId);
+        var ordinary=replaced.Roll(normal,402,normal.Room!.Monsters[0]);
+        Check.Equal(2,ordinary.Length);Check.True(ordinary.All(row=>row.Template!.TemplateId==Inline.TemplateId));
         return Task.CompletedTask;
     }
 
