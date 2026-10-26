@@ -192,7 +192,7 @@ public static partial class LocalAssetsRules
         return planned.Receipts.All(pair=>actual.Receipts.TryGetValue(pair.Key,out var receipt)
             && (before.Receipts.ContainsKey(pair.Key)?LocalItemRules.SameReceipt(pair.Value,receipt):
                 pair.Value.Key==receipt.Key && pair.Value.Input==receipt.Input && pair.Value.Result==receipt.Result
-                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(grants)
+                && receipt.Revision==actual.Revision && receipt.Grants.SequenceEqual(pair.Value.MetadataOnly?[]:grants)
                 && LocalSpecialReceiptRules.Matches(pair.Value.SpecialGrants,receipt.SpecialGrants)));
         static IEnumerable<string> Cargo(LocalAssetsSnapshot assets)=>LocalItemRules.All(assets).Where(x=>LocalItemRules.SharedLocation(x.Location)||LocalSharedMaterialRules.IsShared(x))
             .OrderBy(x=>x.Slot).Select(x=>System.Text.Json.JsonSerializer.Serialize(x));
