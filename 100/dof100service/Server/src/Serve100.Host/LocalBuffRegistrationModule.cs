@@ -1,0 +1,77 @@
+using System.Runtime.CompilerServices;
+using Serve100.Game;
+using Serve100.Protocol;
+
+namespace Serve100.Host;
+
+public static class LocalBuffRegistrationModule
+{
+    private sealed record Stamp(Guid Owner,long Epoch,ushort Character,long Revision);
+    private sealed class Projection {public Stamp? Last {get;set;}}
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> routes,
+        Func<DateTimeOffset>? clock=null)
+    {
+        var sent=new ConditionalWeakTable<GameSession,Projection>();var time=clock??(()=>DateTimeOffset.UtcNow);
+        foreach(var route in routes)
+            yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1}
+                ?new(route.Key,new ProjectionHandler(route.Value,sent,time)):route;
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,1421),new RegistrationHandler(sent,time));
+    }
+    private static byte[] Equipment(LocalCharacter character,LocalAssetsSnapshot assets,long now)=>LocalBuffRegistrationPackets.Equipment(
+        LocalBuffRegistrationRules.Slots(character,assets,now).Select(s=>new LocalBuffRegistrationWireSlot(s.Part,s.List,s.Slot)).ToArray());
+    private static async ValueTask Restore(RouteContext context,ushort sequence,LocalCharacter character,LocalAssetsSnapshot assets,long now,CancellationToken token)
+    {
+        // Reset only the selection first: N1361 is a toggle, not an absolute setter.
+        var equipment=Equipment(character,assets,now);
+        await Send(context,1361,sequence,LocalBuffRegistrationPackets.Selection(0,equipment),token);
+        ushort skill=character.Gameplay.BuffRegistration?.Skill??0;
+        if(skill!=0&&character.Gameplay.Skills.Any(s=>s.Id==skill&&s.Level>0))
+            await Send(context,1361,sequence,LocalBuffRegistrationPackets.Selection(skill,equipment),token);
+    }
+    private static ValueTask Send(RouteContext context,ushort opcode,ushort sequence,byte[] body,CancellationToken token)
+        =>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,opcode,sequence,body),token);
+    private sealed class RegistrationHandler(ConditionalWeakTable<GameSession,Projection> sent,Func<DateTimeOffset> clock):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var dto=LocalBuffRegistrationPackets.Read(packet.Body);
+            var result=await context.Session.SubmitAsync(new LocalBuffRegistrationCommand(dto.Skill,dto.Part,dto.List,dto.Slot),token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Buff registration omitted its owner outcome");
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Buff registration owner is retired");
+            bool accepted=outcome.Result is LocalGameplayStatus.Accepted or LocalGameplayStatus.Unchanged;
+            await context.RecordResultAsync("LocalBuffRegistration"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {dto.Skill,dto.Part,dto.List,dto.Slot,outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,1421,packet.Sequence,
+                accepted?LocalBuffRegistrationPackets.Accepted():LocalBuffRegistrationPackets.Rejected()),token);
+            if(outcome.Account.Selected is {} character&&outcome.Assets is {} assets&&assets.Current(outcome.Account))
+            {
+                await Restore(context,packet.Sequence,character,assets,clock().ToUnixTimeSeconds(),token);
+                sent.GetOrCreateValue(context.Session).Last=new(outcome.Account.OwnerGuid,outcome.Account.Epoch,character.Id,assets.Revision);
+            }
+            if(!accepted)await Send(context,488,packet.Sequence,LocalServerNoticePackets.Announcement("BUFF强化登记未保存，请确认装备仍在当前角色背包或穿戴栏内后重试。"),token);
+            return new("LocalBuffRegistration"+outcome.Result,outcome.Reason);
+        }
+    }
+    private sealed class ProjectionHandler(IFrameHandler inner,ConditionalWeakTable<GameSession,Projection> sent,Func<DateTimeOffset> clock):IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var result=await inner.HandleAsync(packet,context,token);
+            var account=context.Session.Snapshot.Get<LocalAccountSnapshot>();
+            if(account?.Selected is not {} character||!LocalEntryRules.Owns(account,context.Session.Id))
+            {sent.Remove(context.Session);return result;}
+            if(account.Phase!=LocalEntryPhase.TownReady||context.Session.Snapshot.Get<LocalDungeonState>() is {Phase:not LocalDungeonPhase.Idle})return result;
+            var assets=context.Session.Snapshot.Get<LocalAssetsSnapshot>();
+            if(assets?.Current(account)!=true||!character.Gameplay.Initialized)return result;
+            var projection=sent.GetOrCreateValue(context.Session);var last=projection.Last;
+            var stamp=new Stamp(account.OwnerGuid,account.Epoch,character.Id,assets.Revision);
+            if(last is null||last.Owner!=stamp.Owner||last.Epoch!=stamp.Epoch||last.Character!=stamp.Character)
+                await Restore(context,packet.Sequence,character,assets,clock().ToUnixTimeSeconds(),token);
+            else if(character.Gameplay.BuffRegistration is {Items.Count:>0}
+                &&(last.Revision!=stamp.Revision||packet.Opcode is 19 or 20))
+                await Send(context,1360,packet.Sequence,Equipment(character,assets,clock().ToUnixTimeSeconds()),token);
+            projection.Last=stamp;
+            return result;
+        }
+    }
+}

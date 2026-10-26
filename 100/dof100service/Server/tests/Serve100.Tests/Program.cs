@@ -159,6 +159,7 @@ internal static class Program
                 .Concat(Group(nameof(CashFatigueProtocolTests),CashFatigueProtocolTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(BuiltInPotionTests),BuiltInPotionTests.FullCases()):[])
                 .Concat(Group(nameof(ExperienceItemTests),ExperienceItemTests.Cases()))
+                .Concat(Group(nameof(BuffRegistrationTests),BuffRegistrationTests.Cases()))
                 .Concat(Group(nameof(LevelTicketTests),LevelTicketTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(LevelTicketTests),LevelTicketTests.FullCases()):[])
                 .Concat(Group(nameof(ExperienceItemProtocolTests),ExperienceItemProtocolTests.Cases()))
