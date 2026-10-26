@@ -50,6 +50,7 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
+        yield return ("Mission collection maze admission requires its explicit in-progress selector and current accepted owner",MissionCollectionEntry);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
         yield return ("Mainline ordinary difficulty selection follows PVF flags without overriding quest maze ownership",OrdinaryDifficultySelection);
@@ -234,6 +235,7 @@ internal static partial class MainlineDungeonResourceTests
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
         ActualOrdinaryDifficultyEntry(resources,quests,catalog,definitions);
+        ActualMissionCollectionEntry(quests,catalog,definitions);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));

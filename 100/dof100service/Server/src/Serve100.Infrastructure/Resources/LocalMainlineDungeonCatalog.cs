@@ -111,13 +111,34 @@ internal sealed class LocalMainlineDungeonCatalog
             foreach(ushort dependency in quest.Children.Concat(quest.Required.SelectMany(group=>group)).Concat(quest.Answers.Select(answer=>answer.Quest)))
                 if(mainlineQuests.Add(dependency))pending.Enqueue(dependency);
         }
+        var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
+        IncludeMissionCollectionSources(worldTexts,quests,mainline,mainlineQuests);
         mainline.ExceptWith(legacy);
         if(mainline.Count==0)return new(quests,ImmutableDictionary<int,ImmutableArray<LocalDungeonCatalog.SelectorRow>>.Empty,[],[],ImmutableDictionary<(uint,ushort),string>.Empty);
-        var worldTexts=worlds.Entries.ToDictionary(row=>checked((int)row.Key),row=>resources.ReadText(row.Value,Budget));
         return Parse(worldTexts,mainline,mainlineQuests,quests,
             id=>dungeons.Entries.TryGetValue(id,out string? path)?resources.ReadText(path,Budget):throw new InvalidDataException("Mainline dungeon index entry is missing"),
             id=>maps.Entries.TryGetValue(id,out string? path)?resources.ReadDungeonMapText(path,Budget):throw new InvalidDataException("Mainline map index entry is missing: "+id),
             id=>monsters.Entries.ContainsKey(id),id=>aics.Entries.ContainsKey(id));
+    }
+    internal static void IncludeMissionCollectionSources(IReadOnlyDictionary<int,string> worlds,ILocalQuestCatalog quests,
+        ISet<uint> destinations,ISet<ushort> connections)
+    {
+        // A prepared ordinary mission may own its own explicit in-progress
+        // selector without belonging to an epic dependency tree (6394).
+        // Destination metadata alone never grants a new dungeon entrance.
+        foreach(string world in worlds.Values)
+        {
+            ImmutableArray<LocalDungeonCatalog.SelectorRow> rows;
+            try{rows=LocalDungeonCatalog.ParseSkySelector(world);}
+            catch(InvalidDataException){continue;} // Parse still records unsupported world selectors.
+            foreach(var row in rows.Where(row=>row.InProgress))
+            {
+                if(quests.Get((ushort)row.Quest) is not {UnsupportedReason:null,Grade:"mission",Kind:LocalQuestKind.Seeking} quest
+                    ||!quest.DestinationDungeons.Contains(checked((int)row.Dungeon))
+                    ||!quest.DropRules.Any(source=>source.Dungeon==-1||source.Dungeon==row.Dungeon))continue;
+                destinations.Add(row.Dungeon);connections.Add(quest.Id);
+            }
+        }
     }
     internal static LocalMainlineDungeonCatalog Parse(IReadOnlyDictionary<int,string> worlds,IEnumerable<uint> ids,
         IReadOnlySet<ushort> mainlineQuests,ILocalQuestCatalog quests,Func<uint,string> readDungeon,Func<uint,string> readMap,Func<uint,bool> knownMonster,Func<uint,bool>? knownAic=null)
