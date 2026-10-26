@@ -490,7 +490,7 @@ internal static class DatabaseMigrationTests
         Check.Equal(0L,Number(path,"SELECT COUNT(*) FROM pragma_table_info('local_entry_characters') WHERE name='bag_expansion'"));
         var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
         Check.Equal((long)CurrentLocal,ModuleVersion(path,"local-entry"));Check.Equal(24L,Number(path,"SELECT bag_expansion FROM local_entry_characters"));
-        Check.Equal(facts,Values(path,"SELECT gold,coin,gameplay_json,receipts_json FROM local_entry_characters"));
+        Check.Equal(facts,Values(path,"SELECT gold,coin,gameplay_json,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters"));
         Check.Equal(lease,LeaseValues(path));Check.Equal(characters,CharacterValues(path));Check.Equal(oldWeapon,WeaponAssetValues(path));
         var restored=await store.ReadLocalEntryAsync(Owner,7,default);var assets=await store.ReadAssetsAsync(restored,default);
         Check.Equal(delivery.MailId,restored.Selected!.Gameplay.Mailbox.DeliveryReceipts["v6-preserved-system"].MailId);

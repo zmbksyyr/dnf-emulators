@@ -22,7 +22,7 @@ public static class LocalAwakeningMaterialDropRules
     // This mapping does not establish which level the native world table uses.
     public static uint ItemForLevel(byte level)=>level is >=31 and <=40?3051U:level is >=41 and <=100?3052U:0;
     public static bool Eligible(LocalDungeonState run,LocalDungeonMonster monster)
-        =>run.Definition is {DisableDrops:false,Tournament:null}&&monster is {AiScriptIndex:null,Dummy:false,BlocksRoom:true}
+        =>run.Definition is {DisableDrops:false,Tournament:null}&&monster is {AiScriptIndex:null,Dummy:false,BlocksRoom:true,HellPhase:not 8}
             &&monster.Type<=3;
     public static bool LegacyEligible(LocalDungeonState run,LocalDungeonMonster monster)=>Eligible(run,monster)&&ItemForLevel(monster.Level)!=0;
     public static void ValidateSelection(ImmutableArray<LocalDungeonDropReward> rewards)

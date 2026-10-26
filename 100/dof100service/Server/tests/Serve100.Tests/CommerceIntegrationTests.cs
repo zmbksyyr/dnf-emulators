@@ -38,6 +38,7 @@ internal static partial class CommerceIntegrationTests
     }
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Shared cube warehouse sale captured slot368 TCP partial batch rollback replay and cold restore",SharedCubeSaleTcp);
         yield return("Inventory sort real TCP atomic rollback compact projection repeat rejection and reconnect",InventorySortTcp);
         yield return("Personal cargo native slot2 hint and sort20 TCP rollback scoped ACK no-op and cold restore",PersonalCargoSortTcp);
         foreach(var test in MagicSealCases())yield return test;

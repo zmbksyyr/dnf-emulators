@@ -196,7 +196,7 @@ internal static partial class QuestCallbackReplayTests
         public string Facts()
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=File,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString());db.Open();
-            using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
+            using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters";
             using var rows=sql.ExecuteReader();Check.True(rows.Read());var facts=new object[rows.FieldCount];rows.GetValues(facts);return JsonSerializer.Serialize(facts);
         }
         public static async Task<Fixture> Create(string name,LocalQuestDefinition[] definitions,Guid? owner=null)

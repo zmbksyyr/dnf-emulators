@@ -36,7 +36,7 @@ public sealed record LocalMailReadCommand() : LocalCommerceCommand(0);
 public sealed record LocalMailClaimCommand(ushort Seq,ImmutableArray<long> Ids) : LocalCommerceCommand(Seq);
 public sealed record LocalMailChangeCommand(ushort Seq,ImmutableArray<long> Ids,ushort State) : LocalCommerceCommand(Seq);
 public sealed record LocalSystemMailCommand(string DeliveryKey,LocalSystemMailDraft Draft,uint Created) : LocalCommerceCommand(0);
-public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded }
+public enum LocalCommerceStatus { Bought,CashBought,PackageOpened,Sold,Disassembled,MailRead,MailClaimed,MailChanged,MailDelivered,Replayed,Rejected,LeaseLost,PersistenceFailure,MagicSealRemoved,AvatarBoxOpened,GoldExpanded,EquipmentRepaired,InventoryDiscarded,SkillMaterialConsumed,AccountCargoUpgraded,AccountCargoGoldTransferred }
 public sealed record LocalCommerceReplay(string Request,long Revision,long AccountRevision,LocalCommerceOutcome Result) : IModuleState
 {
     public string Scene { get; init; }="";
@@ -182,6 +182,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             switch(commerce)
             {
+                case LocalAccountCargoGoldCommand goldTransfer:
+                    next=LocalAccountCargoGoldRules.Plan(account,before,goldTransfer,catalog.AccountCargo??throw new InvalidDataException("Account cargo resource is unavailable"));
+                    status=LocalCommerceStatus.AccountCargoGoldTransferred;break;
                 case LocalAccountCargoUpgradeCommand cargo:
                     next=LocalAccountCargoUpgradeRules.Plan(account,before,cargo.Open,catalog.AccountCargo??throw new InvalidDataException("Account cargo resource is unavailable"));
                     status=LocalCommerceStatus.AccountCargoUpgraded;break;
@@ -395,7 +398,9 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
             }
             if(LocalItemRules.SameAssets(before,next) && LocalItemRules.SameProfile(character.Gameplay,nextCharacter.Gameplay))
                 return new("LocalCommerce",new LocalCommerceOutcome(status,account,before,Claims:claims,MailId:mailId));
-            var write=commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
+            var write=commerce is LocalAccountCargoGoldCommand goldTransferCommand
+                ?await store.PrepareAccountCargoGoldAsync(account,before,next,goldTransferCommand,catalog,token)
+                :commerce is LocalAccountCargoUpgradeCommand cargoUpgrade
                 ?await store.PrepareAccountCargoUpgradeAsync(account,before,next,cargoUpgrade.Open,catalog,token)
                 :skillStylePurchase is not null
                 ?await store.PrepareSkillStyleCartAsync(account,before,nextCharacter,next,skillStylePurchase,catalog,templates,avatars,skills!,token)
@@ -419,6 +424,8 @@ public sealed class LocalCommerceExecutor(ILocalAssetsStore store,ILocalCommerce
         {
             bool capacity=ex.Message.Contains("full",StringComparison.OrdinalIgnoreCase) || ex.Data.Contains(nameof(LocalAssetLimitKind));
             ushort error=ex.Data["CashError"] is ushort cashError?cashError:(ushort)(commerce switch {LocalEquipmentRepairCommand=>0,LocalCashPackageOpenCommand when capacity=>22,LocalCashBuyCommand when capacity=>4,LocalCashBuyCommand=>20,_=>4});
+            if(commerce is LocalAccountCargoGoldCommand)
+                error=ex.Message switch {"Account cargo gold limit exceeded"=>95,"Carried gold would exceed the prepared level limit"=>94,_=>10};
             return Failure(LocalCommerceStatus.Rejected,ex.Message,error);
         }
         catch(OverflowException){return Failure(LocalCommerceStatus.Rejected,"Commerce quantity or wallet overflow",commerce is LocalCashBuyCommand?(ushort)20:(ushort)4);}

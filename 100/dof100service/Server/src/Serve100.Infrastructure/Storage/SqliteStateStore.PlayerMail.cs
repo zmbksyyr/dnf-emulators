@@ -34,7 +34,7 @@ public sealed partial class SqliteStateStore : ILocalPlayerMailStore
             || verified.MailId!=plan.MailId || verified.Fee!=plan.Fee)
             throw new InvalidDataException("Player mail qualification changed before the shared commit");
     }
-    private static async Task SavePlayerMailRecipient(SqliteConnection db,SqliteTransaction transaction,
+    private async Task SavePlayerMailRecipient(SqliteConnection db,SqliteTransaction transaction,
         LocalAccountSnapshot expected,long previousRevision,LocalCharacter recipient,CancellationToken token)
     {
         using var update=db.CreateCommand();update.Transaction=transaction;

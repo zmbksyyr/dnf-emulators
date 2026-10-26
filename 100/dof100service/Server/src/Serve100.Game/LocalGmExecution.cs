@@ -20,6 +20,8 @@ public sealed class LocalGmExecutor(ILocalAssetsStore store,ILocalQuestCatalog q
     public const string Source="GameMaster",Version="AuthorizedLocalGm/v1";
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
     {
+        if(command is LocalGmWisdomSupplyCommand supply)
+            return await LocalGmWisdomSupplyExecution.ExecuteAsync(store,policy,items,supply,context,token);
         if(command is LocalGmWalletGrantCommand wallet)
             return await LocalGmWalletExecution.ExecuteAsync(store,policy,wallet,context,token);
         if(command is LocalGmCeraGrantCommand cera)

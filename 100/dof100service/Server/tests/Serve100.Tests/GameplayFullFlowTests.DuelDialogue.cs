@@ -74,7 +74,7 @@ internal static partial class GameplayFullFlowTests
         string progressed=CharacterFacts(f.Database);
         await LocalEntryTests.Send(duel,33,Convert.FromHexString("21006E0A0000"),17);await DuelBarrier(18);
         Check.Equal(progressed,CharacterFacts(f.Database));
-        Sql("CREATE TRIGGER fail_reward BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'reward rollback'); END");
+        Sql("CREATE TRIGGER fail_reward BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'reward rollback'); END");
         await Refuse(duel,34,Convert.FromHexString("22006E0AFFFF0100FFFF"),19);
         Sql("DROP TRIGGER fail_reward");
         await Claim(20);string committed=CharacterFacts(f.Database),items=ItemFacts(f.Database);

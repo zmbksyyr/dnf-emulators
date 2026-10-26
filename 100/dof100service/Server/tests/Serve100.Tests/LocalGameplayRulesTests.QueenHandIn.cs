@@ -75,7 +75,7 @@ internal static partial class LocalGameplayRulesTests
         if(separateLast)await Apply(new LocalQuestCompleteCommand(3610));
         var before=assets;var revision=account.Selected!.Revision;
         var discarded=await Execute(new LocalQuestCompleteCommand(3249));Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
-        Sql("CREATE TRIGGER queen_failure BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'queen rollback'); END;");
+        Sql("CREATE TRIGGER queen_failure BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'queen rollback'); END;");
         try{Reject(await Execute(new LocalQuestCompleteCommand(3249)),LocalGameplayStatus.PersistenceFailure);}
         finally{Sql("DROP TRIGGER queen_failure");}
         Check.True(LocalItemRules.SameAssets(before,await store.ReadAssetsAsync(account,default)));

@@ -44,7 +44,7 @@ internal static partial class DungeonPassiveCombatTests
             f.Run with {Definition=f.Run.Definition! with {Id=id==3210?25U:27U}},
             f.Run with {Room=f.Run.Room! with {PassiveObjectCodes=[code,code]}}})
             Rejected(await f.Executor().ExecuteAsync(report,f.Context(run:run),default));
-        Sql(f.File,"CREATE TRIGGER wide_passive_rollback BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'wide passive rollback'); END");
+        Sql(f.File,"CREATE TRIGGER wide_passive_rollback BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'wide passive rollback'); END");
         Rejected(await f.Execute(report));
         Sql(f.File,"DROP TRIGGER wide_passive_rollback");
         var saved=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);

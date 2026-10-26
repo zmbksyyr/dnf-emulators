@@ -133,7 +133,8 @@ public static class LocalDungeonSettlementModule
                     await Reply(71,LocalDungeonSettlementPackets.PaidCardRejected(outcome.Settlement?.EmptyCardRevealed==true));
                     return new("LocalDungeonSettlement"+outcome.Result,outcome.Reason);
                 }
-                if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true)
+                if(packet.Opcode==72&&(outcome.Run.Definition?.Tournament is not null||outcome.Settlement?.TournamentExit==true
+                        ||outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0))
                     &&outcome.Result is LocalDungeonSettlementStatus.Rejected or LocalDungeonSettlementStatus.PersistenceFailure)
                 {
                     await Reply(72,[0,4,0,0]);
@@ -147,6 +148,15 @@ public static class LocalDungeonSettlementModule
                 var profile=character.Gameplay.Progression;
                 switch(outcome.Result)
                 {
+                    case LocalDungeonSettlementStatus.NoResult:
+                        if(outcome.Apply&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                        {
+                            await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,outcome.Run.ClearElapsedMilliseconds,outcome.NoResultRankPoint));
+                            await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
+                            await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
+                            await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                        }
+                        break;
                     case LocalDungeonSettlementStatus.Completed:
                     case LocalDungeonSettlementStatus.ResultReplay:
                         // A late replay must not reset an already revealed card window.
@@ -155,6 +165,16 @@ public static class LocalDungeonSettlementModule
                         var receipt=outcome.Receipt??throw new ProtocolException("Settlement has no committed result");
                         await Notice(34,LocalDungeonSettlementPackets.PlayResult(character.Id,receipt.ElapsedMilliseconds,receipt.RankPoint));
                         await Notice(37,LocalDungeonSettlementPackets.CharacterState(character.Level,profile.Experience,profile.Sp,profile.Tp));
+                        if(outcome.Run.Definition?.Abaddon==true)
+                        {
+                            await Notice(35,LocalDungeonSettlementPackets.ClearResultWithoutCards());
+                            await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));
+                            if(outcome.Result==LocalDungeonSettlementStatus.Completed&&receipt.AbaddonTimes is {} times)
+                                await Notice(1724,LocalAbaddonMechanicsPackets.Result(times.Best,times.Elapsed));
+                            if(outcome.Result==LocalDungeonSettlementStatus.Completed&&receipt.AbaddonMail is {} mail)
+                                await LocalAbaddonModule.ProjectMailAsync(outcome.Account,mail.MailId,context,packet.Sequence,token);
+                            break;
+                        }
                         var totals=receipt.MonsterExperienceTotals;
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
                             receipt.OculusReward?.Reward is {} oculusReward

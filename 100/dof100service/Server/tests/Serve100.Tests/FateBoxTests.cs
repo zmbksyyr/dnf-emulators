@@ -94,7 +94,7 @@ internal static class FateBoxTests
     private static string Durable(string path)
     {
         using var db=Open(path);var result=new List<string>();
-        foreach(string sql in new[]{"SELECT owner,epoch,phase,selected_id,asset_revision,cera FROM local_entry_accounts", "SELECT id,revision,gold,coin,gameplay_json,receipts_json FROM local_entry_characters ORDER BY id", "SELECT rowid,* FROM local_item_assets ORDER BY rowid"})
+        foreach(string sql in new[]{"SELECT owner,epoch,phase,selected_id,asset_revision,cera FROM local_entry_accounts", "SELECT id,revision,gold,coin,gameplay_json,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters ORDER BY id", "SELECT rowid,* FROM local_item_assets ORDER BY rowid"})
         {
             using var command=db.CreateCommand();command.CommandText=sql;using var rows=command.ExecuteReader();
             while(rows.Read())result.Add(JsonSerializer.Serialize(Enumerable.Range(0,rows.FieldCount).Select(i=>rows.IsDBNull(i)?null:rows.GetValue(i)).ToArray()));
@@ -253,7 +253,7 @@ internal static class FateBoxTests
         await using var recovered=await Fixture.Create(old.Path,1);Check.Equal(1L,recovered.Account.AssetRevision);Check.Equal(uid,recovered.Assets.Items.Single().InstanceId);Check.Equal((uint)10,recovered.Assets.Items.Single().Count);
         Check.True(recovered.Session.Snapshot.Get<LocalFateBoxReplay>() is null,"Bounded transient retry survived new owner");
         Check.Equal(revision,recovered.Account.Characters.Single(c=>c.Id==old.Account.Selected!.Id).Revision);Check.Equal(3L,Scalar(old.Path,"SELECT count FROM local_item_assets WHERE location=0"));
-        Check.Equal(1L,Scalar(old.Path,"SELECT COUNT(*) FROM local_entry_characters,json_each(receipts_json) WHERE json_each.key LIKE 'fate-box:%'"));
+        Check.Equal(1L,Scalar(old.Path,"SELECT COUNT(*) FROM local_character_receipts,json_each(receipts_json) WHERE json_each.key LIKE 'fate-box:%'"));
         using var handle=new FileStream(old.Path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);Check.True(handle.Length>0,"Prepared box retained a database handle");
     }
 }

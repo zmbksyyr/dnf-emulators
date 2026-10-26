@@ -14,7 +14,10 @@ internal static partial class TownTransitionTests
             SeedTownCharacter(fixture, id, 100, origin, 12121); long revision;
             using (var client = await Open(fixture))
             {
-                await LocalEntryTests.List(client); await EnterTown(client, 2, id, 76, 0, origin.X, origin.Y, direction: origin.Direction, state: 0);
+                await LocalEntryTests.List(client); await EnterTown(client, 2, id, state: 0);
+                AssertReturnPoint(fixture,origin);
+                await LocalEntryTests.Send(client,1418,[],718);
+                await ReadRoomReturn(client,718,id,origin.X,origin.Y,town:76,area:0,direction:origin.Direction);
                 revision = fixture.State.Selected!.Revision;
                 // Actual button request observed on2026-10-16; account and framing are synthetic.
                 byte[] body = Convert.FromHexString("2600000001C201D200054C00000000000000000000");

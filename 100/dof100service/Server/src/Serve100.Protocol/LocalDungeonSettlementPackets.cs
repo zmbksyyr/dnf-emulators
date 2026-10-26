@@ -63,6 +63,13 @@ public static class LocalDungeonSettlementPackets
     public static byte[] ClearReward(uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
         IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
         IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
+        =>ClearReward(true,normal,champion,superChampion,boss,freeGold,paidCost,freeItems,clearExperience,rankExperience,namedExperience);
+    // Native result progression still consumes N35 when the dungeon disables
+    // reward cards. Empty member groups advance directly to the exit choices.
+    public static byte[] ClearResultWithoutCards()=>ClearReward(false,0,0,0,0);
+    private static byte[] ClearReward(bool includeFreeCard,uint normal,uint champion,uint superChampion,uint boss,uint freeGold=0,uint paidCost=0,
+        IReadOnlyList<LocalDungeonCardRewardView>? freeItems=null,uint clearExperience=0,uint rankExperience=0,
+        IReadOnlyList<LocalDungeonNamedExperienceView>? namedExperience=null)
     {
         freeItems??=[];
         namedExperience??=[];
@@ -76,7 +83,7 @@ public static class LocalDungeonSettlementPackets
         // guard. Preserve the local member with the native item0/gold0 tuple
         // when its frozen reward is empty. This is UI data, never an asset grant.
         bool goldRow=freeGold!=0||freeItems.Count==0;
-        int ownCount=(goldRow?1:0)+freeItems.Count;
+        int ownCount=includeFreeCard?(goldRow?1:0)+freeItems.Count:0;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
         // Native033D34E4..033D35A2: base clear EXP followed by rank bonus.
@@ -92,7 +99,7 @@ public static class LocalDungeonSettlementPackets
         for(int i=0;i<8;i++)
         {
             w.U8(i==0?(byte)ownCount:(byte)0);
-            if(i==0)
+            if(i==0&&includeFreeCard)
             {
                 if(goldRow)w.U32(0).U32(freeGold);
                 foreach(var item in freeItems)w.U32(item.TemplateId).U32(item.Quantity);

@@ -10,6 +10,14 @@ public static class LocalAvatarConversionModule
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:507}
                 ?new(route.Key,new Handler(route.Value,prepare)):route;
     }
+    private static string FailureMessage(string? reason)=>reason switch
+    {
+        "This ticket does not list the selected avatar" or "Conversion input is not listed by this ticket's PVF"
+            =>"所选装扮不在该变更券的转换清单中，请核对券说明和目标装扮。",
+        "Conversion requires a ready town" or "Conversion requires a living town character"=>"请在城镇中使用装扮变更券。",
+        "Conversion source identity or qualification changed"=>"变更券状态或使用条件已变化，请重新确认道具。",
+        _=>"装扮无法变更，请选择该券支持的永久、未锁定装扮，并放入装扮栏。"
+    };
     private sealed class Handler(IFrameHandler inner,Action<uint,uint> prepare):IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -32,6 +40,8 @@ public static class LocalAvatarConversionModule
             catch(InvalidDataException ex)
             {
                 await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,507,packet.Sequence,LocalQuestTicketPackets.Rejected(dto)),token);
+                await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,LocalServerNoticePackets.Opcode,packet.Sequence,
+                    LocalServerNoticePackets.Announcement(FailureMessage(ex.Message))),token);
                 await context.RecordResultAsync("LocalAvatarConversionRejected",ex.Message);return new("LocalAvatarConversionRejected",ex.Message);
             }
             if(dto.Argument1>ushort.MaxValue)throw new ProtocolException("Conversion target exceeds native slot width");
@@ -40,6 +50,9 @@ public static class LocalAvatarConversionModule
             if(outcome.Result==LocalAvatarConversionStatus.LeaseLost)throw new ProtocolException("Conversion account owner is retired");
             var bodies=new List<(byte Class,ushort Opcode,byte[] Body)>();
             bodies.Add((1,507,outcome.Result==LocalAvatarConversionStatus.Used?LocalQuestTicketPackets.Accepted(dto):LocalQuestTicketPackets.Rejected(dto)));
+            if(outcome.Result is LocalAvatarConversionStatus.Rejected or LocalAvatarConversionStatus.PersistenceFailure)
+                bodies.Add((0,LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                    outcome.Result==LocalAvatarConversionStatus.PersistenceFailure?"装扮变更保存失败，请稍后重试。":FailureMessage(outcome.Reason))));
             if(outcome.Result is LocalAvatarConversionStatus.Used or LocalAvatarConversionStatus.Replay)
             {
                 var character=outcome.Account.Selected??throw new ProtocolException("Conversion omitted its character");

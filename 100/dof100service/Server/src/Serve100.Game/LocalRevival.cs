@@ -49,7 +49,7 @@ public static class LocalRevivalRules
     public static bool Active(LocalAccountSnapshot account,LocalDungeonState run)=>run.Current(account)
         && run.Phase==LocalDungeonPhase.Ready && run.RunId!=Guid.Empty && run.Definition is not null;
     public static bool Due(LocalDungeonState run,long now,long frequency)=>run.Death is {} death
-        && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=10;
+        && frequency>0 && now>=death.Started && (now-death.Started)/(double)frequency>=(run.Definition?.Abaddon==true?3.5:10);
     public static string Input(LocalDungeonState run,LocalPlayerDeathCommand command)=>JsonSerializer.Serialize(new
     {Version=1,run.RunId,run.CharacterId,Room=run.Room??run.Definition!.Start,run.DeathCycle,command.X,command.Y,command.RelatedActor});
 }
@@ -116,6 +116,8 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch{cancelled.Dispose();throw;}
         }
         if(!LocalEntryRules.Owns(account,context.SessionId)||!LocalRevivalRules.Active(account,run))return Result(LocalRevivalStatus.Rejected,"No current loaded run");
+        if(LocalAbaddonMechanicsRules.Failed(run)&&command is not (LocalDungeonReturnCommand or LocalDungeonSelectionReturnCommand))
+            return Result(LocalRevivalStatus.Ignored,"Abaddon failure is awaiting village return");
         if(command is LocalPlayerDeathCommand or LocalCoinRevivalCommand
             && context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement && settlement.Current(account,run))
         {
@@ -136,6 +138,20 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
         }
+        if((run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+            &&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
+        {
+            if(wisdomDeath.RelatedActor!=0&&wisdomDeath.RelatedActor!=account.Selected!.Id)
+                return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
+            assets=await store.ReadAssetsAsync(account,token);
+            try
+            {
+                if(LocalRubyCurse.Supported(run.Definition!.Id))_=LocalRubyCurse.RequireClear(account,assets,run);
+                else LocalWisdomRules.RequireClear(account,assets,run);
+            }
+            catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed no-board clear");
+        }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))
             return Result(LocalRevivalStatus.Ignored);
@@ -154,12 +170,26 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
                 nextRun=nextRun with {Death=new(death.X,death.Y,death.RelatedActor,now,input)};
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"death:{run.RunId:N}:{nextRun.DeathCycle}",input,"self-forfeit-hp0"));
                 progression=progression with {Hp=0};status=LocalRevivalStatus.Dead;break;
-            case LocalCoinRevivalCommand revive:
+            case LocalCoinRevivalCommand revive when run.Definition?.Abaddon!=true:
+                if(LocalRubyCurse.Supported(run.Definition!.Id))return Result(LocalRevivalStatus.Rejected,"Ruby PVF prohibits coin revival");
                 if(revive.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
                 if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
                 if(LocalRevivalRules.Due(run,now,Stopwatch.Frequency))goto default;
                 if(assets.Coin<=0)return Result(LocalRevivalStatus.Rejected,"No revival coin");
                 nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(Coin:-1),new($"revive:{run.RunId:N}:{run.DeathCycle}",run.Death.Input,"coin:-1;hp/mp:maximum"));
+                progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};
+                nextRun=run with {Death=null,LastRevived=true};status=LocalRevivalStatus.Revived;break;
+            case LocalCoinRevivalCommand when run.Definition?.Abaddon==true:
+            case LocalDeathExpiryCommand when run.Definition?.Abaddon==true:
+                if(command is LocalCoinRevivalCommand automatic)
+                {
+                    if(automatic.Target!=character.Id)return Result(LocalRevivalStatus.Rejected,"Revival target is not the current player");
+                    if(run.Death is null)return Result(run.LastRevived?LocalRevivalStatus.Replay:LocalRevivalStatus.Rejected,"Player is not dead");
+                    if(!LocalRevivalRules.Due(run,now,Stopwatch.Frequency))return Result(LocalRevivalStatus.Rejected,"Abaddon automatic revival is not due");
+                }
+                LocalAbaddonRules.RequireEntry(assets,run);
+                nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),new($"abaddon-revive:{run.RunId:N}:{run.DeathCycle}",
+                    run.Death!.Input,"automatic;coin:0;hp/mp:maximum"));
                 progression=progression with {Hp=checked((uint)character.Stats.Get("hp_max")),Mp=checked((uint)character.Stats.Get("mp_max"))};
                 nextRun=run with {Death=null,LastRevived=true};status=LocalRevivalStatus.Revived;break;
             default:

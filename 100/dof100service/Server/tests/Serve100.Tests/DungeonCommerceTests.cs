@@ -456,7 +456,7 @@ internal static class DungeonCommerceTests
             Check.True(denied.Outcome!.StateChanges.IsEmpty);Check.Equal(before,Facts(protectedSources.Database));Check.True(ReferenceEquals(prior,protectedSources.Modules));
         }
     }
-    private static string Facts(string path)=>Rows(path,"SELECT revision,gameplay_json,gold,coin,receipts_json,town,area,x,y,state FROM local_entry_characters")
+    private static string Facts(string path)=>Rows(path,"SELECT revision,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id),town,area,x,y,state FROM local_entry_characters")
         +Rows(path,"SELECT cera,asset_revision FROM local_entry_accounts")+Rows(path,"SELECT instance_id,template_json,count,location,slot,attributes_json,hex(raw119),hex(detail) FROM local_item_assets ORDER BY instance_id")
         +Rows(path,"SELECT instance_id,template_id,quality_seed,durability,slot,attributes_json,hex(raw119),hex(detail) FROM local_weapon_assets ORDER BY instance_id");
     private static string Rows(string path,string sql)

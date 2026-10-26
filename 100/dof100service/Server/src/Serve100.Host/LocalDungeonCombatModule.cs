@@ -85,6 +85,13 @@ public static class LocalDungeonCombatModule
                         bodies.Add((374,LocalTournamentPackets.ClearReward(tournament.RewardItem)));
                     if(outcome.Oculus is {Phase:LocalOculusPhase.Running,Coins:not null} party)
                         bodies.Add((1771,LocalOculusModule.RunningState(party)));
+                    // Wisdom disables the result board, but native NOTI31 still
+                    // advances the cleared scene. Only the new clear COMMIT
+                    // projects this transition; a death replay cannot reopen it.
+                    if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
+                        bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
+                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)))
+                        bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
                 if(outcome.QuestItemsChanged)
                 {
@@ -97,6 +104,8 @@ public static class LocalDungeonCombatModule
                 // Build every body before writing; replay never recalculates EXP.
                 var frames=bodies.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,p.Opcode,sequence,p.Body,compressed:p.Opcode==356)).ToArray();
                 foreach(var frame in frames)await context.SendAsync(frame,token);
+                if(outcome.Result==LocalDungeonCombatStatus.Accepted&&outcome.AbaddonMailId!=0)
+                    await LocalAbaddonModule.ProjectMailAsync(outcome.Account,outcome.AbaddonMailId,context,sequence,token);
                 if(drainPending&&context.Session.Snapshot.Get<LocalDungeonState>() is {} queued&&queued.RunId==outcome.Run.RunId)
                     foreach(ushort actor in queued.PendingBossCleanup.Keys.Order().ToArray())
                     {

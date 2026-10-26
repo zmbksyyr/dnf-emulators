@@ -11,6 +11,12 @@ public sealed partial class SqliteStateStore
     {
         using var db=await OpenLocal(token);
         await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.LocalEntry, token);
+        // Select WAL only after recognizing/upgrading the database. Keep FULL
+        // synchronous commits; separate receipt pages then avoid rewriting and
+        // syncing the whole history for each small character/receipt mutation.
+        using var journal=db.CreateCommand();journal.CommandText="PRAGMA journal_mode=WAL";
+        if(!string.Equals(await journal.ExecuteScalarAsync(token) as string,"wal",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Local gameplay storage requires WAL journal mode");
     }
     public async Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token)
     {
@@ -244,15 +250,15 @@ public sealed partial class SqliteStateStore
     }
     private async Task<LocalAccountSnapshot> ReadLocalSnapshot(SqliteConnection db,SqliteTransaction transaction,CancellationToken token)
     {
-        Guid owner;long epoch,cera,assetRevision;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
+        Guid owner;long epoch,cera,assetRevision,cargoGold;LocalEntryPhase phase;ushort? selectedId;ImmutableArray<byte> gameOptions;
         using(var account=db.CreateCommand())
         {
-            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options FROM local_entry_accounts WHERE account='local'";
+            account.Transaction=transaction;account.CommandText="SELECT owner,epoch,phase,selected_id,cera,asset_revision,game_options,cargo_gold FROM local_entry_accounts WHERE account='local'";
             using var reader=await account.ExecuteReaderAsync(token);if(!await reader.ReadAsync(token))throw new LocalEntryLeaseException();
             owner=reader.IsDBNull(0)?Guid.Empty:Guid.ParseExact(reader.GetString(0),"N");epoch=reader.GetInt64(1);phase=(LocalEntryPhase)reader.GetInt32(2);
             selectedId=reader.IsDBNull(3)?null:checked((ushort)reader.GetInt64(3));cera=reader.GetInt64(4);
             assetRevision=reader.GetInt64(5);
-            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));
+            gameOptions=ImmutableArray.CreateRange((byte[])reader.GetValue(6));cargoGold=reader.GetInt64(7);
         }
         var characters=ImmutableArray.CreateBuilder<LocalCharacter>();
         using(var command=db.CreateCommand())
@@ -274,8 +280,7 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=(reader.GetString(21)=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(reader.GetString(21))??throw new InvalidDataException("Gameplay aggregate is absent"))
-                        .MapReservedAssets(RestoreReservedWeapon)});
+                    {Gameplay=ReadGameplayJson(reader.GetString(21))});
             }
         }
         // The weapon and character are read under the same transaction and become
@@ -284,7 +289,7 @@ public sealed partial class SqliteStateStore
         {
             command.Transaction=transaction;command.CommandText="""
                 SELECT w.character_id,w.instance_id,w.template_id,w.quality_seed,w.durability,w.maximum_durability,
-                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json
+                    w.minimum_level,w.usable_jobs,w.resource_hash,w.raw119,w.attributes_json,w.detail,w.weapon_qualification_json,w.slot
                 FROM local_weapon_assets w JOIN local_entry_characters c ON c.id=w.character_id
                 WHERE c.account='local' AND w.location=3 ORDER BY w.character_id,w.slot;
                 """;
@@ -303,9 +308,12 @@ public sealed partial class SqliteStateStore
                 if(!weapon.IsValidFor(character.Job,byte.MaxValue))throw new InvalidDataException("Saved weapon is incompatible with its character");
                 string attributesJson=reader.GetString(10);
                 var attributes=attributesJson=="null"?null:JsonSerializer.Deserialize<LocalItemAttributes>(attributesJson);
-                var worn=LocalItemRules.FromWeapon(new(weapon,3,12,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
+                ushort weaponSlot=checked((ushort)reader.GetInt32(13));
+                var worn=LocalItemRules.FromWeapon(new(weapon,3,weaponSlot,ImmutableArray.CreateRange((byte[])reader.GetValue(9)),
                     attributes,ImmutableArray.CreateRange((byte[])reader.GetValue(11))){FrozenTemplate=ReadFrozenWeaponTemplate(attributesJson)});
-                characters[index]=character with {Weapon=weapon,Worn=character.Worn.Add(worn)};
+                if(!LocalItemRules.WearSlot(worn)||weaponSlot==LocalOffhandWeaponRules.Slot&&!LocalOffhandWeaponRules.Allows(character,worn.Template))
+                    throw new InvalidDataException("Saved weapon worn slot or wearer is invalid");
+                characters[index]=character with {Weapon=weaponSlot==12?weapon:character.Weapon,Worn=character.Worn.Add(worn)};
             }
         }
         using(var command=db.CreateCommand())
@@ -339,7 +347,7 @@ public sealed partial class SqliteStateStore
         LocalCharacter? selected=selectedId is { } id?entries.Single(c=>c.Id==id):null;
         var exchange=await ReadFateExchange(db,transaction,assetRevision,token);
         var premium=await ReadPremium(db,transaction,token);
-        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium};
+        var snapshot=new LocalAccountSnapshot(LocalAccountSnapshot.LocalAccount,owner,epoch,phase,entries,selected,cera,AssetRevision:assetRevision) {Exchange=exchange,GameOptions=gameOptions,Premium=premium,AccountCargoGold=cargoGold};
         _=await ReadGlobalAssetIdentityIndex(db,transaction,snapshot,token);return snapshot;
     }
     private sealed class LocalWrite(SqliteConnection db,SqliteTransaction transaction,LocalAccountSnapshot proposed) : IPreparedLocalEntryWrite
