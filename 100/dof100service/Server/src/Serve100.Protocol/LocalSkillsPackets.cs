@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Buffers.Binary;
 
 namespace Serve100.Protocol;
@@ -9,7 +10,8 @@ public sealed record LocalSkillSlotDto(byte Tree,byte Source,byte Destination,in
     public void Deconstruct(out byte tree,out byte source,out byte destination)
         =>(tree,source,destination)=(Tree,Source,Destination);
 }
-public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level);
+public sealed record LocalSkillWireRow(ushort Slot,ushort Id,byte Level,ImmutableArray<byte> Extras=default);
+public sealed record LocalSkillCommandEntry(ushort Id,byte[] Keys);
 public sealed record LocalSkillResetDto(byte Tree,byte Action);
 public static class LocalSkillsPackets
 {
@@ -23,6 +25,33 @@ public static class LocalSkillsPackets
     {
         if(configuration.Length!=512)throw new ProtocolException("Invalid skill command lock projection");
         return new PacketWriter(516).U32(512).Raw(configuration).Bytes();
+    }
+    public static LocalSkillCommandEntry[] ReadCommands(ReadOnlySpan<byte> body)
+    {
+        if(body.Length<1||body[0]>64)throw new ProtocolException("Skill command list is truncated or exceeds its bound");
+        var entries=new LocalSkillCommandEntry[body[0]];int at=1;
+        for(int i=0;i<body[0];i++)
+        {
+            if(at+3>body.Length)throw new ProtocolException("Skill command row is truncated");
+            ushort id=BinaryPrimitives.ReadUInt16LittleEndian(body[at..]);
+            int count=body[at+2];at+=3;
+            if(id==0||count>8||at+count>body.Length)throw new ProtocolException("Skill command row is invalid");
+            entries[i]=new(id,body.Slice(at,count).ToArray());at+=count;
+        }
+        if(at!=body.Length)throw new ProtocolException("Skill command list has trailing bytes");
+        return entries;
+    }
+    public static byte[] Commands(IReadOnlyList<LocalSkillCommandEntry> entries)
+    {
+        if(entries.Count is <1 or >64||entries.Any(e=>e.Id==0||e.Keys.Length>8))
+            throw new ProtocolException("Invalid skill command projection");
+        var writer=new PacketWriter(1+entries.Sum(e=>3+e.Keys.Length)).U8((byte)entries.Count);
+        foreach(var entry in entries)
+        {
+            writer.U16(entry.Id).U8((byte)entry.Keys.Length);
+            foreach(byte key in entry.Keys)writer.U8(key);
+        }
+        return writer.Bytes();
     }
     public static LocalSkillResetDto ReadReset(ReadOnlySpan<byte> body)
     {
@@ -80,7 +109,15 @@ public static class LocalSkillsPackets
         if(rows.Count>255 || rows.Any(r=>r.Slot>254 || r.Id==0 || r.Level==0) || rows.Select(r=>r.Id).Distinct().Count()!=rows.Count
             || rows.Select(r=>r.Slot).Distinct().Count()!=rows.Count)throw new ProtocolException("Invalid learned skill projection");
         var tree=new LocalGameplayProto().UInt(1,sp).UInt(2,tp);
-        foreach(var row in rows.OrderBy(r=>r.Id))tree.Message(3,new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level).Bytes());
+        foreach(var row in rows.OrderBy(r=>r.Id))
+        {
+            // Each native skill row is slot/id/level plus the customized command key
+            // codes as an additional int list (field4). Characters without custom
+            // commands keep the original three-field row, i.e. an empty list.
+            var item=new LocalGameplayProto().UInt(1,row.Slot).UInt(2,row.Id).UInt(3,row.Level);
+            if(!row.Extras.IsDefaultOrEmpty)item.Message(4,LocalGameplayProto.PackedVarints(row.Extras.AsSpan()));
+            tree.Message(3,item.Bytes());
+        }
         return tree.Bytes();
     }
 }
@@ -92,4 +129,17 @@ internal sealed class LocalGameplayProto
     public LocalGameplayProto UInt(int field,ulong value){if(field<=0)throw new ArgumentOutOfRangeException(nameof(field));Var((ulong)field<<3);Var(value);return this;}
     public LocalGameplayProto Message(int field,byte[] value){Var(((ulong)field<<3)|2);Var((ulong)value.Length);_bytes.AddRange(value);return this;}
     public byte[] Bytes()=>_bytes.ToArray();
+    // Packed repeated int32 payload: each key code as a base-128 varint. Callers
+    // omit the field for an empty list so characters without custom commands keep
+    // the original three-field skill row.
+    internal static byte[] PackedVarints(ReadOnlySpan<byte> values)
+    {
+        var packed=new List<byte>(values.Length*2);
+        foreach(byte value in values)
+        {
+            ulong remaining=value;
+            do{byte b=(byte)(remaining&127);remaining>>=7;packed.Add(remaining==0?b:(byte)(b|128));}while(remaining!=0);
+        }
+        return packed.ToArray();
+    }
 }
