@@ -10,6 +10,7 @@ internal static class GiftSourceMetadataTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Gift source value remains sale metadata and never becomes an opening fee",Value);
+        yield return("Gift duplicate gift restrictions preserve native idempotence without admitting conflicting blocks",DuplicateRestrictions);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
@@ -26,6 +27,17 @@ internal static class GiftSourceMetadataTests
             VerifyNoFee(box);
         }
         foreach(string suffix in new[]{"[value]\n-1\n","[value]\n1 2\n","[value]\n4294967296\n","[value]\n","[value]\n1\n[value]\n1\n"})
+            Check.True(CashGiftCatalogTests.Catalog(boxDefinition:original+suffix).FindGiftBox(CashGiftCatalogTests.Box) is null);
+        return Task.CompletedTask;
+    }
+    private static Task DuplicateRestrictions()
+    {
+        string original=CashGiftCatalogTests.Definition(CashGiftCatalogTests.Box);
+        const string block="[impossible contents]\n`gift`\n[/impossible contents]\n";
+        var box=CashGiftCatalogTests.Catalog(boxDefinition:original+block+block).FindGiftBox(CashGiftCatalogTests.Box);
+        Check.True(box is not null);VerifyNoFee(box!);
+        foreach(string suffix in new[]{block+block.Replace("`gift`","`ban redeemitem`"),block+"[impossible contents]\n`gift`\n",
+            block+block+"[/impossible contents]\n",block+block.Replace("[/impossible contents]","[unexpected]"),block+block+"unexpected\n"})
             Check.True(CashGiftCatalogTests.Catalog(boxDefinition:original+suffix).FindGiftBox(CashGiftCatalogTests.Box) is null);
         return Task.CompletedTask;
     }

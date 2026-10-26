@@ -64,6 +64,8 @@ public static class LocalPvfGiftItemTemplates
         }
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
+        if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         bool lotterySource=!equipment&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
@@ -146,7 +148,7 @@ public static class LocalPvfGiftItemTemplates
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -210,6 +212,21 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireFreshMonsterCard(GiftResourceScript script)
+    {
+        // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common
+        // 039E92B0 initializer: a fresh card has ordinary core/detail, upgrade0.
+        // int data identifies resource tables; it is not an instance upgrade.
+        if(script.Section("sub type")!="1"||script.Section("minimum level")!="1"
+            ||script.Section("usable job")!="`[all]`"||script.Section("item category")!="`monster card`"
+            ||script.Section("attach type") is not ("" or "`[free]`" or "`[trade]`" or "`[account]`"))
+            throw new InvalidDataException("Gift monster card requires its complete ordinary acquisition classification");
+        uint[] data=GiftResourceScript.Integers(script.Section("int data"));
+        if(data.Length is <1 or >2||data.Any(value=>value>int.MaxValue)
+            ||script.Fields.Any(field=>field.Name is "action type" or "monster card id" or "use action packet"
+                ||Regex.IsMatch(field.Name,@"(?i)detail|packagable|card upgrade|seal count")))
+            throw new InvalidDataException("Gift monster card requires an unsupported acquisition state");
+    }
     internal static uint RelativeLifetime(string value)
     {
         if(value.Length==0)return 0;

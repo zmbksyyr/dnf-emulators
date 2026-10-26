@@ -251,6 +251,10 @@ Lv100史诗自选礼盒 `490023478` 接原生160单选，保留15个类别坐标
 
 普通奖励获取新增精确的 `[disguise] 0`、`[gold kaleido] 0`、`[upgrade limit cube] 0` 和非公共栏的 `[material] 4`。前三类进入消耗品容器，材料进入材料容器；沿用完整绑定、携带、相对/绝对/日周期限和原资源摘要。匹配EXE的kind24/54/32经039E8575到普通03B038E0，kind1/subtype4经039E85AF到同一构造；当前仅接已核对的最低等级1及全部职业资源。已知公共材料3033～3036不能在专用解析拒绝后落入该兜底。compass的kind68容器getter返回48，random disguise为另一类别，均不当作普通背包物品放行。取得完整道具不代表这些道具的所有后续使用效果已接入。
 
+怪物卡奖励按精确 `[material expert job] 1`、`sub type=1`、最低等级1、全部职业、单个 `monster card` 分类和1～2个非负I32的 `int data` 获取。匹配EXE的039E8583～85A1选择04095550派生类，其构造调用03B038E0，随后复用039E92B0普通初始化；数量与核心读取接口继承普通物品，不增加网络detail。新卡进入副职业材料233～288格，保留绑定、期限、数量与原资源摘要，升级数为0；`int data`索引及附魔表级别不写成实例升级数。已知洞察之眼/红玉卡仍保留原精确解析，缺失或其它分类、旧式绑定、特殊动作、未知实例属性继续拒绝。真实根特皇宫卡片册10313460与德洛斯矿山卡片册10313461覆盖全部11种随机结果；取得不代表卡片升级或所有附魔用法已接入。
+
+来源中重复且完整配对的 `[impossible contents]`、值均为单个 `gift` 时按相同限制处理。原生05346C12～C34仅在resource+48B的bit3未设置时置位，重复设置幂等；不同值、缺少闭合、额外闭合或块后未知内容仍拒绝，不推广为任意字段去重。`booster result period restrict item` 的I32经052E5BFE写入resource+18C4、03B6D7DF复制到instance+13AC；尚无将其解释为奖励天数的依据，仍不支持该来源限制，不据标签名称生成期限。
+
 固定、自选、随机源盒允许唯一空标记 `[set disjoint instance type]`、`[set ban transport stone]`。匹配EXE中token514B到052E7EAC写resource+1652，token515F到052E7E82写resource+1655；两者分别保留为奖励装备的 `DisjointRestricted`、`BanTransportStone`。只允许完整普通装备，包括原有规范模板和礼盒专用模板；不为了附加标记重造模板。随机池抽取前检查全部正权重可达奖励及累计奖励，不能抽中未知结果后再拒绝。来源扣除、完整装备和限制在原事务共同保存；旧JSON缺失字段默认为false。普通NPC分解拒绝DisjointRestricted；跨界操作尚未接入，BanTransportStone仅保留事实，不写未知119B位、不宣称客户端说明文字已同步。装扮适配不得忽略标记，特殊奖励、钱包和堆叠奖励仍拒绝。
 
 回归见[来源与真实装备盒](../../Server/tests/Serve100.Tests/GiftSourceMetadataTests.cs)、[普通奖励获取](../../Server/tests/Serve100.Tests/GiftOrdinaryAcquisitionTests.cs)、[限制保存与分解](../../Server/tests/Serve100.Tests/CommerceIntegrationTests.GiftRestrictions.cs)。真实PVF覆盖10313457、490708226～490708228的可用装备分类，检查原模板、完整资产规划及限制保留；SQLite覆盖失败回滚、重放、冷恢复和分解拒绝。古代遗物容量用例同时区分快捷栏有空位和所有可用位置全满。
