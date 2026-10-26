@@ -225,7 +225,7 @@ internal static class MainlineQuestDropTests
             var duplicateRoom=f.Run.Room! with {PassiveObjectCodes=[Code,Code]};
             Check.True(!LocalDungeonCombatRules.UniquePassive(f.Run with {Room=duplicateRoom,Definition=f.Run.Definition! with {Start=duplicateRoom,Rooms=[duplicateRoom]}},duplicateRoom,Code));
         }
-        f.Sql("CREATE TRIGGER reject_quest_drop BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'quest drop rollback'); END;");
+        f.Sql("CREATE TRIGGER reject_quest_drop BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'quest drop rollback'); END;");
         var failed=await f.Combat.ExecuteAsync(f.Report,f.Context(),default);Check.True(failed.Prepared is null);Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failed.Outcome!).Result);
         var after=await f.Store.ReadAssetsAsync(f.Account,default);Check.Equal(before,after.Revision);Check.True(after.Items.IsEmpty&&after.Receipts.IsEmpty);
         Check.Equal(0UL,(await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay.Progression.Experience);

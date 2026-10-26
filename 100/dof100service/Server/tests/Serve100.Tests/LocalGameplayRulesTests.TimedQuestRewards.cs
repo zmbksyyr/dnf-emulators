@@ -69,7 +69,7 @@ internal static partial class LocalGameplayRulesTests
         Check.True(discarded.Prepared is not null);discarded.Prepared!.Dispose();
         void Sql(string sql)
         {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();using var cmd=db.CreateCommand();cmd.CommandText=sql;cmd.ExecuteNonQuery();}
-        Sql("CREATE TRIGGER timed_quest_failure BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'timed quest rollback'); END;");
+        Sql("CREATE TRIGGER timed_quest_failure BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'timed quest rollback'); END;");
         try
         {
             var failure=await executor.ExecuteAsync(new LocalQuestCompleteCommand(quest.Id),Context(account,assets),default);

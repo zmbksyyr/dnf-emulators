@@ -194,19 +194,34 @@ public static class LocalItemRules
         var all=rows.ToArray();return assets with {Weapons=all.Where(x=>x.Template.Kind==LocalItemKind.Weapon).Select(ToWeapon).ToImmutableArray(),
             Items=all.Where(x=>x.Template.Kind!=LocalItemKind.Weapon).ToImmutableArray(),LastMove=null};
     }
-    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
+    public static bool SameAssets(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
+    {
+        if(!(a.UniqueAvatarGauge==b.UniqueAvatarGauge && a.Gold==b.Gold && a.AccountCargoGold==b.AccountCargoGold && a.Coin==b.Coin && a.Cera==b.Cera
         && SameCashPurchases(a,b) && LocalOculusGuideBindingRules.Same(a,b) && a.Premium==b.Premium && a.TreasureGauge==b.TreasureGauge
         && LocalFateExchangeRules.Same(a.Exchange,b.Exchange) && a.PendingExchange==b.PendingExchange
         && a.AccountRevision==b.AccountRevision && a.PersonalCargoCapacity==b.PersonalCargoCapacity && a.AccountCargoCapacity==b.AccountCargoCapacity
         && a.BagExpansion==b.BagExpansion
         && (ReferenceEquals(a.Receipts,b.Receipts) || a.Receipts.Count==b.Receipts.Count && a.Receipts.All(p=>b.Receipts.TryGetValue(p.Key,out var r)&&SameReceipt(p.Value,r)))
-        && All(a).Length==All(b).Length && All(a).All(x=>All(b).Any(y=>Same(x,y)));
+        ))return false;
+        // Normalize each immutable snapshot once. Recreating all weapon rows
+        // for each candidate pair amplifies every death's complete-fact checks.
+        var left=All(a);var right=All(b);
+        return left.Length==right.Length && left.All(x=>right.Any(y=>Same(x,y)));
+    }
     public static bool SameCashPurchases(LocalAssetsSnapshot a,LocalAssetsSnapshot b)=>a.CashPurchases.Count==b.CashPurchases.Count
         && a.CashPurchases.All(pair=>b.CashPurchases.TryGetValue(pair.Key,out var count)&&count==pair.Value);
     public static bool SameReceipt(LocalRewardReceipt a,LocalRewardReceipt b)=>ReferenceEquals(a,b) || a.Key==b.Key && a.Input==b.Input
         && a.Result==b.Result && a.Revision==b.Revision && a.Grants.SequenceEqual(b.Grants);
     public static bool SameProfile(LocalGameplayProfile a,LocalGameplayProfile b)
-        =>ReferenceEquals(a,b) || JsonNode.DeepEquals(JsonSerializer.SerializeToNode(a),JsonSerializer.SerializeToNode(b));
+    {
+        if(ReferenceEquals(a,b))return true;
+        // Keep full JSON value equality, including every profile extension.
+        // Read-only documents avoid allocating a mutable node per quest entry;
+        // disposal returns their temporary buffers before the next owner command.
+        using var left=JsonSerializer.SerializeToDocument(a);
+        using var right=JsonSerializer.SerializeToDocument(b);
+        return JsonElement.DeepEquals(left.RootElement,right.RootElement);
+    }
     public static bool SameQuantities(LocalAssetsSnapshot a,LocalAssetsSnapshot b)
     {
         static Dictionary<string,long> Totals(LocalAssetsSnapshot assets)=>All(assets).GroupBy(row=>JsonSerializer.Serialize(new

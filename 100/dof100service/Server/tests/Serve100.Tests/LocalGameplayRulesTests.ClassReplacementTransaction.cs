@@ -77,6 +77,6 @@ internal static partial class LocalGameplayRulesTests
         void Sql(string sql)
         {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seed.File,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=sql;command.ExecuteNonQuery();}
         string Facts()
-        {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seed.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText="SELECT json_array(revision,gameplay_json,stats_json,receipts_json,gold,coin,state) FROM local_entry_characters";return (string)command.ExecuteScalar()!;}
+        {using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seed.File,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText="SELECT json_array(revision,gameplay_json,stats_json,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id),gold,coin,state) FROM local_entry_characters";return (string)command.ExecuteScalar()!;}
     }
 }

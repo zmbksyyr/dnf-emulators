@@ -204,7 +204,7 @@ internal static class OculusRetreatTests
                 ?new LocalOculusClockCommand(original.RunId):new LocalOculusFailCommand(),f.Token)).Outcome!;
             if(expired)
             {
-                Sql(f.Database,"CREATE TRIGGER reject_parked_end BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic parked end rollback'); END");
+                Sql(f.Database,"CREATE TRIGGER reject_parked_end BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic parked end rollback'); END");
                 var unchanged=await SavePoint(f);
                 try{Check.Equal(LocalOculusStatus.Rejected,(await End()).Result);Check.Equal(parked,f.Party);await NoWrites(f,unchanged);}
                 finally{Sql(f.Database,"DROP TRIGGER reject_parked_end");}

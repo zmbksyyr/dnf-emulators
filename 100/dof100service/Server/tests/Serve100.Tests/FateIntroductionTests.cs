@@ -154,8 +154,8 @@ internal static class FateIntroductionTests
             await using var f=await Fixture.Create(balance,new CarryPolicy());await f.Apply(new LocalQuestAcceptCommand(8884));await f.Apply(new LocalQuestTriggerCommand(8884,0,0));
             var account=f.Account;var assets=await f.Assets();
             if(commit)Sql(f.File,"CREATE TABLE intro_fault_parent(id INTEGER PRIMARY KEY); CREATE TABLE intro_fault_child(id INTEGER REFERENCES intro_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);"+
-                "CREATE TRIGGER intro_fault AFTER UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN INSERT INTO intro_fault_child VALUES(999); END;");
-            else Sql(f.File,"CREATE TRIGGER intro_fault BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'intro prepare rollback'); END;");
+                "CREATE TRIGGER intro_fault AFTER UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN INSERT INTO intro_fault_child VALUES(999); END;");
+            else Sql(f.File,"CREATE TRIGGER intro_fault BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'intro prepare rollback'); END;");
             var effect=await f.Execute(new LocalQuestCompleteCommand(8884));LocalGameplayOutcome failed;
             if(commit)
             {

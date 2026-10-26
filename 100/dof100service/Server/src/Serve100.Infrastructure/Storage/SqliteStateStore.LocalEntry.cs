@@ -11,6 +11,12 @@ public sealed partial class SqliteStateStore
     {
         using var db=await OpenLocal(token);
         await SqliteSchemaMigrations.InitializeAsync(db, NextSchemaModule.LocalEntry, token);
+        // Select WAL only after recognizing/upgrading the database. Keep FULL
+        // synchronous commits; separate receipt pages then avoid rewriting and
+        // syncing the whole history for each small character/receipt mutation.
+        using var journal=db.CreateCommand();journal.CommandText="PRAGMA journal_mode=WAL";
+        if(!string.Equals(await journal.ExecuteScalarAsync(token) as string,"wal",StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Local gameplay storage requires WAL journal mode");
     }
     public async Task<LocalAccountSnapshot> ReadLocalEntryAsync(Guid owner,long epoch,CancellationToken token)
     {
@@ -274,8 +280,7 @@ public sealed partial class SqliteStateStore
                     checked((byte)reader.GetInt32(4)),checked((uint)reader.GetInt64(5)),reader.GetInt64(6),stats,
                     checked((ushort)reader.GetInt32(9)),checked((ushort)reader.GetInt32(10)),checked((ushort)reader.GetInt32(11)),checked((ushort)reader.GetInt32(12)),
                     checked((byte)reader.GetInt32(13)),checked((byte)reader.GetInt32(14)),reader.GetString(8),checked((ushort)reader.GetInt32(15)),returnPoint)
-                    {Gameplay=(reader.GetString(21)=="{}"?LocalGameplayProfile.Empty:JsonSerializer.Deserialize<LocalGameplayProfile>(reader.GetString(21))??throw new InvalidDataException("Gameplay aggregate is absent"))
-                        .MapReservedAssets(RestoreReservedWeapon)});
+                    {Gameplay=ReadGameplayJson(reader.GetString(21))});
             }
         }
         // The weapon and character are read under the same transaction and become

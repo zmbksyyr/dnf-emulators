@@ -23,15 +23,15 @@ internal static partial class LocalCrystalPremiumTests
         }
         return db;
     }
-    // Compare all pre-existing account facts; the independently asserted new gauge is
-    // absent in older histories and must default to zero, not alter these facts.
+    // Compare all pre-existing account facts. Later published columns have their
+    // own migration assertions and must not change this historical projection.
     private static string AccountFacts(SqliteConnection db)
     {
         var columns=new List<string>();
         using(var command=db.CreateCommand())
         {
             command.CommandText="PRAGMA table_info(local_entry_accounts)";using var rows=command.ExecuteReader();
-            while(rows.Read())if(rows.GetString(1)!="unique_avatar_gauge")columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
+            while(rows.Read())if(rows.GetString(1) is not ("unique_avatar_gauge" or "character_slot_expansion" or "cargo_gold"))columns.Add("\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
         }
         return Rows(db,"SELECT rowid,"+string.Join(',',columns)+" FROM local_entry_accounts ORDER BY rowid");
     }
@@ -40,10 +40,23 @@ internal static partial class LocalCrystalPremiumTests
         var tables=new List<string>();
         using(var read=db.CreateCommand())
         {
-            read.CommandText="SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'next_schema_*' ORDER BY name";
+            read.CommandText="SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'next_schema_*' AND name<>'local_character_receipts' ORDER BY name";
             using var rows=read.ExecuteReader();while(rows.Read())tables.Add(rows.GetString(0));
         }
-        return string.Join('\n',tables.Select(table=>table=="local_entry_accounts"?AccountFacts(db):Rows(db,"SELECT rowid,* FROM \""+table.Replace("\"","\"\"")+"\" ORDER BY rowid")).Where(rows=>rows.Length!=0));
+        return string.Join('\n',tables.Select(table=>table=="local_entry_accounts"?AccountFacts(db):table=="local_entry_characters"?CharacterFacts(db):Rows(db,"SELECT rowid,* FROM \""+table.Replace("\"","\"\"")+"\" ORDER BY rowid")).Where(rows=>rows.Length!=0));
+    }
+    private static string CharacterFacts(SqliteConnection db)
+    {
+        bool split=Rows(db,"SELECT name FROM sqlite_schema WHERE name='local_character_receipts'").Length!=0;
+        var columns=new List<string>();
+        using(var command=db.CreateCommand())
+        {
+            command.CommandText="PRAGMA table_info(local_entry_characters)";using var rows=command.ExecuteReader();
+            while(rows.Read())columns.Add(split&&rows.GetString(1)=="receipts_json"
+                ?"(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=c.id)"
+                :"c.\""+rows.GetString(1).Replace("\"","\"\"")+"\"");
+        }
+        return Rows(db,"SELECT c.rowid,"+string.Join(',',columns)+" FROM local_entry_characters c ORDER BY c.rowid");
     }
     private static async Task MigrationCompatibility()
     {
@@ -62,7 +75,7 @@ internal static partial class LocalCrystalPremiumTests
             }
             string before=BusinessRows(db),objects=Rows(db,"SELECT type,name,sql FROM sqlite_schema WHERE name GLOB 'crystal_*' OR name GLOB 'quickslots_*' ORDER BY type,name");
             await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
-            Check.Equal("[28]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
+            Check.Equal("["+SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count+"]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));
             Check.Equal(before,BusinessRows(db));
             Check.Equal(mode==3?"[593]":"[0]",Rows(db,"SELECT unique_avatar_gauge FROM local_entry_accounts"));
             Check.Throws<SqliteException>(()=>Sql(db,"UPDATE local_entry_accounts SET unique_avatar_gauge=1001"));

@@ -135,7 +135,7 @@ internal static class DungeonDropTests
             var receipts=fixture.Assets.Receipts.SetItem(drop.DeathKey,receipt with {Result=JsonSerializer.Serialize(invalid)});
             using(var db=Open(fixture.File))using(var command=db.CreateCommand())
             {
-                command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=$id";
+                command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=$id";
                 command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.Parameters.AddWithValue("$id",fixture.Account.Selected!.Id);
                 command.ExecuteNonQuery();
             }
@@ -144,7 +144,7 @@ internal static class DungeonDropTests
         }
         using(var db=Open(fixture.File))using(var command=db.CreateCommand())
         {
-            command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts WHERE id=$id";
+            command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=$id";
             command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(fixture.Assets.Receipts));command.Parameters.AddWithValue("$id",fixture.Account.Selected!.Id);
             command.ExecuteNonQuery();
         }
