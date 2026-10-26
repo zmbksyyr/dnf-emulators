@@ -32,7 +32,7 @@ internal static class MainlineHuntSelectorTests
     {
         yield return ("Mainline hunt selector minus5 retains exact ordinary difficulty and rejects other special selectors", ResourceContract);
         yield return ("Mainline hunt selector minus5 advances only matching ordinary monster deaths with frozen objective identity", DeathMatching);
-        yield return ("Mainline events and quest drops distinguish actual difficulty from wildcard and normal-only rules", DifficultyMatching);
+        yield return ("Mainline events keep exact difficulty while collection drops require the declared minimum", DifficultyMatching);
     }
 
     private sealed class Catalog(LocalQuestDefinition quest) : ILocalQuestCatalog
@@ -96,8 +96,8 @@ internal static class MainlineHuntSelectorTests
     private static Task DifficultyMatching()
     {
         var basis=LocalQuestCatalog.Parse(3462,Text);
-        // Synthetic frozen definitions exercise the matching boundary without
-        // expanding the resource parser's currently accepted difficulty rows.
+        // Hunt and clear objectives use exact difficulty. Collection drops use
+        // the separately versioned minimum-difficulty policy.
         foreach(var kind in new[]{LocalQuestKind.HuntMonster,LocalQuestKind.HuntEnemy})
         foreach(int requested in new[]{-1,0,2})
         {
@@ -123,14 +123,14 @@ internal static class MainlineHuntSelectorTests
         foreach(int actual in new[]{0,2,4})
         {
             Check.True(LocalQuestDrops.Matches(wildcard,159,65314,1,actual));
-            Check.Equal(actual==0,LocalQuestDrops.Matches(wildcard with {Difficulty=0},159,65314,1,actual));
-            Check.True(!LocalQuestDrops.Matches(wildcard with {Difficulty=2},159,65314,1,actual),"Unprepared resource difficulty rows stay unsupported");
+            Check.True(LocalQuestDrops.Matches(wildcard with {Difficulty=0},159,65314,1,actual));
+            Check.Equal(actual>=2,LocalQuestDrops.Matches(wildcard with {Difficulty=2},159,65314,1,actual));
         }
         foreach(int invalid in new[]{-1,5,255})Check.True(!LocalQuestDrops.Matches(wildcard,159,65314,1,invalid));
         var seeking=basis with {Kind=LocalQuestKind.Seeking,Required=[],Data=[10164820,1],DropRules=[wildcard with {Difficulty=0}]};
         var collector=Active(seeking,1);var catalog=new Catalog(seeking);
-        Check.True(LocalQuestDrops.HasSource(collector,catalog,159,65314,1,0));
-        foreach(int actual in new[]{-1,2,4,5})Check.True(!LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
+        foreach(int actual in new[]{0,2,4})Check.True(LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
+        foreach(int actual in new[]{-1,5,255})Check.True(!LocalQuestDrops.HasSource(collector,catalog,159,65314,1,actual));
         return Task.CompletedTask;
     }
 

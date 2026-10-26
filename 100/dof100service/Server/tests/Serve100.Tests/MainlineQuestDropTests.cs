@@ -44,6 +44,7 @@ internal static partial class MainlineQuestDropTests
         yield return("Mission collection admission preserves daily repeat and event boundaries",MissionGrammar);
         yield return("Mission collection quest item cores reject altered container use and duplicate fields",MissionTemplates);
         yield return("Mission death material and completion retain rollback reopen and permanent replay",()=>Transaction(1,mission:true));
+        yield return("PVF selected ordinary difficulty reaches collection death transaction without changing its rate",OrdinaryDifficultyCollection);
         yield return("Collection difficulty preserves PVF pairs and excludes lower unrelated and disabled sources",CollectionDifficulties);
         yield return("Legacy quest drop receipts retain frozen v1 draws and exact difficulty rules",LegacyDropReceipts);
         yield return("Achievement collection on a designated difficulty commits without clear card rewards",()=>Transaction(1,awakening:true));

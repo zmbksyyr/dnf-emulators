@@ -52,6 +52,8 @@ internal static partial class MainlineDungeonResourceTests
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
+        yield return ("Mainline ordinary difficulty selection follows PVF flags without overriding quest maze ownership",OrdinaryDifficultySelection);
+        yield return ("Mainline ordinary difficulty source accepts identical declarations and rejects malformed disabled or conflicting flags",OrdinaryDifficultyFlags);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
         yield return ("Dungeon hell capability reads a global numeric value rather than maze presence",HellCapability);
     }
@@ -231,6 +233,7 @@ internal static partial class MainlineDungeonResourceTests
         MainlineChildNpcRangeTests.ActualResources(quests,towns);
         var catalog=new LocalDungeonCatalog(resources,quests);var definitions=catalog.PreparedDefinitions();
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
+        ActualOrdinaryDifficultyEntry(resources,quests,catalog,definitions);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
