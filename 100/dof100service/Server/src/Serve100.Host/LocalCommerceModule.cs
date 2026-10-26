@@ -356,6 +356,17 @@ public static class LocalCommerceModule
         await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
         ValueTask Notice(ushort op,byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,op,sequence,body),token);
     }
+    public static async ValueTask ProjectMailAlarmAsync(RouteContext context,ushort sequence,LocalAccountSnapshot account,CancellationToken token)
+    {
+        var page=LocalMailboxRules.Project(account.Selected!.Gameplay.Mailbox);
+        var effect=await context.Session.SubmitAsync(new LocalMailAlarmCommand(),token);
+        var plan=(effect.Outcome as LocalMailAlarmOutcome)?.Plan??throw new ProtocolException("Mail alarm lost its notification owner");
+        if(plan.Next.Owner!=account.OwnerGuid||plan.Next.Epoch!=account.Epoch||plan.Next.CharacterId!=account.Selected.Id
+            ||plan.Revision!=account.Selected.Revision||plan.UnreadStamp!=page.UnreadStamp)
+            throw new ProtocolException("Mail alarm differs from its current committed mailbox");
+        if(plan.Count is {} count)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,0,99,sequence,LocalMailPackets.AlarmCount(count)),token);
+        await context.Session.SubmitAsync(new LocalMailAlarmSentCommand(plan),token);
+    }
     private static LocalMailView[] Mails(LocalMailboxPage page)=>page.Mails.Select(m=>new LocalMailView(m.MailId,m.Sender,m.Body,m.Gold,m.Created,
         m.Attachments.Select(a=>new LocalMailAttachmentView(a.ClaimId,new(a.Asset.Slot,a.Asset.Template.TemplateId,a.Asset.Template.Kind==LocalItemKind.Stackable?a.Asset.Count:a.Asset.Attributes.QualitySeed,
             a.Asset.Attributes.Durability,LocalAssetsPackets.ItemRow(View(a.Asset))),a.Claimed)).ToArray(),m.Read,m.Saved,m.Deleted,m.GoldClaimed)).ToArray();

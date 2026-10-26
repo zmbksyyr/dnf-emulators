@@ -14,10 +14,10 @@ namespace Serve100.Host;
 
 public sealed record LocalGmOperatorReply(string Status,Guid OperationId,string? Reason=null,long CurrentCera=0,
     LocalGmCeraAuditResult? Grant=null,long CharacterRevision=0,long AccountRevision=0,bool ReadBack=false,
-    long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null);
+    long CurrentGold=0,LocalGmWalletAuditResult? WalletGrant=null,LocalGmWisdomSupplyResult? WisdomSupply=null,ushort CurrentFatigue=0);
 
 /// <summary>Same-OS-user operator IPC submits to existing serial owners; it never opens or modifies player databases.</summary>
-public sealed class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log) : BackgroundService
+public sealed partial class LocalGmOperatorService(string root,LocalGmPolicy policy,ILogger<LocalGmOperatorService> log) : BackgroundService
 {
     private const int MaximumFrame=4096;
     private static readonly JsonSerializerOptions Json=new(){MaxDepth=8,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow};
@@ -79,7 +79,12 @@ public sealed class LocalGmOperatorService(string root,LocalGmPolicy policy,ILog
                 byte[] body=await ReadFrameAsync(pipe,requestToken);
                 using var document=JsonDocument.Parse(body,new JsonDocumentOptions{MaxDepth=8});
                 LocalGmOperatorReply reply;
-                if(document.RootElement.TryGetProperty("CeraAmount",out _))
+                if(document.RootElement.TryGetProperty("StoneCount",out _))
+                {
+                    var intent=JsonSerializer.Deserialize<LocalGmWisdomSupplyCommand>(body,Json)??throw new InvalidDataException("Supply intent is absent");
+                    operationId=intent.OperationId;reply=await SupplyWisdomAsync(intent,requestToken);
+                }
+                else if(document.RootElement.TryGetProperty("CeraAmount",out _))
                 {
                     var intent=JsonSerializer.Deserialize<LocalGmWalletGrantCommand>(body,Json)??throw new InvalidDataException("Wallet intent is absent");
                     operationId=intent.OperationId;reply=await GrantWalletAsync(intent,requestToken);

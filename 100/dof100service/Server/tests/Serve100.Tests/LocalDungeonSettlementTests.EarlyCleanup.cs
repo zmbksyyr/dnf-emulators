@@ -24,7 +24,7 @@ internal static partial class LocalDungeonSettlementTests
         CombatRejected(await executor.ExecuteAsync(new LocalDungeonDrainCleanupCommand(f.Run.RunId,402),f.Context,default),"Cannot drain before boss commit");
         CombatRejected(await executor.ExecuteAsync(new LocalDungeonDrainCleanupCommand(System.Guid.NewGuid(),402),f.Context,default),"Old run cannot drain current report");
         await Kill(f,403);long revision=f.Assets.Revision;var progress=f.Account.Selected!.Gameplay.Progression;
-        Sql(f.Path,"CREATE TRIGGER early_cleanup_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientBossCleanup/v1%' BEGIN SELECT RAISE(ABORT,'early cleanup rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER early_cleanup_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientBossCleanup/v1%' BEGIN SELECT RAISE(ABORT,'early cleanup rollback'); END");
         CombatRejected(await executor.ExecuteAsync(new LocalDungeonDrainCleanupCommand(f.Run.RunId,402),f.Context,default),"Cleanup rollback retains pending report");
         Check.Equal(1,f.Run.PendingBossCleanup.Count);Check.Equal(revision,f.Assets.Revision);
         Sql(f.Path,"DROP TRIGGER early_cleanup_fail");

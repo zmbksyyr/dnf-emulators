@@ -269,7 +269,7 @@ internal static partial class LocalGameplayRulesTests
     private static string NpcRangeFacts(string file)
     {
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=file,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
-        using var command=db.CreateCommand();command.CommandText="SELECT town,area,x,y,direction,state,wire_tail,revision,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters ORDER BY id";
+        using var command=db.CreateCommand();command.CommandText="SELECT town,area,x,y,direction,state,wire_tail,revision,stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id) FROM local_entry_characters ORDER BY id";
         using var reader=command.ExecuteReader();Check.True(reader.Read());var facts=new object[reader.FieldCount];reader.GetValues(facts);return JsonSerializer.Serialize(facts);
     }
 

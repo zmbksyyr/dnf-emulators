@@ -115,7 +115,7 @@ internal static partial class GameplayFullFlowTests
         void Trigger(bool enabled)
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=f.Database,Pooling=false}.ToString());db.Open();using var sql=db.CreateCommand();
-            sql.CommandText=enabled?"CREATE TRIGGER tournament_tcp_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'tournament tcp failure'); END;":"DROP TRIGGER tournament_tcp_failure";
+            sql.CommandText=enabled?"CREATE TRIGGER tournament_tcp_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'tournament tcp failure'); END;":"DROP TRIGGER tournament_tcp_failure";
             sql.ExecuteNonQuery();
         }
         void Information(byte[] body)

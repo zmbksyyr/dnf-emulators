@@ -400,16 +400,14 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
             if(reserved.Any(x=>x.InstanceId==Guid.Empty)||reserved.Select(x=>x.InstanceId).Distinct().Count()!=reserved.Length
                 || reserved.Any(x=>LocalItemRules.All(materialized).Any(y=>y.InstanceId==x.InstanceId)))
                 throw new InvalidDataException("Reserved assets duplicate an inventory identity");
+            SaveReceiptJson(db,transaction,character.Id,materialized.Receipts,receiptBefore,token);
             using(var update=db.CreateCommand())
             {
-                var receipts=WriteReceiptJson(materialized.Receipts,receiptBefore);
-                string receiptSql=receipts.Utf8 is null?"receipts_json":receipts.PrefixLength.HasValue
-                    ?"CAST(substr(CAST(receipts_json AS BLOB),1,$receiptPrefix)||$receipts AS TEXT)":"CAST($receipts AS TEXT)";
                 string positionColumns=communicator is null&&teleport is null?"":",town=$town,area=$area,x=$x,y=$y,direction=$direction";
                 if(teleport is not null)positionColumns+=",return_town=$returnTown,return_area=$returnArea,return_x=$returnX,return_y=$returnY,return_direction=$returnDirection";
                 update.Transaction=transaction;update.CommandText=$"""
                     UPDATE local_entry_characters SET revision=$nextRevision,level=$level,stats_json=$stats,gameplay_json=$gameplay,
-                        gold=$gold,coin=$coin,personal_capacity_100=$capacity,receipts_json={receiptSql},state=$state,bag_expansion=$bagExpansion{positionColumns}
+                        gold=$gold,coin=$coin,personal_capacity_100=$capacity,state=$state,bag_expansion=$bagExpansion{positionColumns}
                     WHERE id=$id AND account='local' AND revision=$revision
                     AND EXISTS(SELECT 1 FROM local_entry_accounts WHERE account='local' AND owner=$owner AND epoch=$epoch
                         AND phase=$phase AND selected_id=$id AND asset_revision=$assetRevision AND cera=$oldCera);
@@ -433,8 +431,6 @@ public sealed partial class SqliteStateStore : ILocalAssetsStore
                 update.Parameters.AddWithValue("$stats",JsonSerializer.Serialize(character.Stats));update.Parameters.AddWithValue("$gameplay",await SerializeGameplayAsync(db,transaction,character.Id,character.Gameplay,token));
                 update.Parameters.AddWithValue("$gold",materialized.Gold);update.Parameters.AddWithValue("$coin",materialized.Coin);
                 update.Parameters.AddWithValue("$capacity",materialized.PersonalCargoCapacity);
-                if(receipts.Utf8 is not null)update.Parameters.AddWithValue("$receipts",receipts.Utf8);
-                if(receipts.PrefixLength is {} prefix)update.Parameters.AddWithValue("$receiptPrefix",prefix);
                 update.Parameters.AddWithValue("$bagExpansion",materialized.BagExpansion);
                 update.Parameters.AddWithValue("$assetRevision",before.AccountRevision);update.Parameters.AddWithValue("$oldCera",before.Cera);LocalExpected(update,expected);
                 if(await update.ExecuteNonQueryAsync(token)!=1)throw new LocalEntryLeaseException();

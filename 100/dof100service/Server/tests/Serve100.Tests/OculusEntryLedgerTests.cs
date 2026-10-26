@@ -67,7 +67,8 @@ internal static class OculusEntryLedgerTests
             var receipts=next.Receipts.ToImmutableDictionary(pair=>pair.Key,pair=>pair.Value with {Revision=revision});
             using(var db=OculusPartyTests.Database(Inner.Database))using(var command=db.CreateCommand())
             {
-                command.CommandText="UPDATE local_entry_characters SET revision=$revision,receipts_json=$receipts,gameplay_json=$profile WHERE id=$id;"
+                command.CommandText="UPDATE local_entry_characters SET revision=$revision,gameplay_json=$profile WHERE id=$id;"
+                    +"UPDATE local_character_receipts SET receipts_json=$receipts WHERE character_id=$id;"
                     +"UPDATE local_entry_accounts SET oculus_guide_bindings_json=$bindings WHERE account='local';";
                 command.Parameters.AddWithValue("$revision",revision);command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));
                 command.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(character.Gameplay));command.Parameters.AddWithValue("$id",character.Id);

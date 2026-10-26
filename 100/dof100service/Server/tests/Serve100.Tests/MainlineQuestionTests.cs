@@ -129,7 +129,7 @@ internal static class MainlineQuestionTests
             Check.Equal(LocalGameplayStatus.Rejected,(await f.Apply(new LocalQuestAnswerCommand(id,(byte)((answer+1)%f.Quest.QuestionChoices)))).Result);
             var reopened=new SqliteStateStore(f.File);f.Account=await reopened.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);f.Assets=await reopened.ReadAssetsAsync(f.Account,default);
             Check.Equal(answer,LocalQuestQuestions.RequireAnswered(f.Account.Selected!,f.Quest));
-            f.Sql("CREATE TRIGGER reject_question BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'question rollback'); END;");
+            f.Sql("CREATE TRIGGER reject_question BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'question rollback'); END;");
             Check.Equal(LocalGameplayStatus.PersistenceFailure,(await f.Apply(new LocalQuestCompleteCommand(id))).Result);
             Check.Equal(answeredRevision,(await f.Store.ReadAssetsAsync(f.Account,default)).Revision);
             Check.True((await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default)).Selected!.Gameplay.Quests.Cleared.IsEmpty);

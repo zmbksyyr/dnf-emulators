@@ -119,7 +119,7 @@ internal static class FrostGateTests
         var prepared=await f.Combat().ExecuteAsync(report,f.Context,default);Check.True(prepared.Prepared is not null);prepared.Prepared!.Dispose();
         Check.Equal(revision,(await f.Store.ReadAssetsAsync(f.Account,default)).Revision);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER frost_fail BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'frost rollback'); END";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER frost_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'frost rollback'); END";sql.ExecuteNonQuery();}
         await Deny(f.Context,report);Check.True(f.Run.DeadActors.IsEmpty);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
         {db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER frost_fail";sql.ExecuteNonQuery();}

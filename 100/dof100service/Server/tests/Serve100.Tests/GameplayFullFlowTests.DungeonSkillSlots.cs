@@ -27,7 +27,7 @@ internal static partial class GameplayFullFlowTests
         durable=CharacterFacts(f.Database);revision=f.Character.Revision;
         await Send([0,102,12,255,255,255,255,0,212,24,138,224],[0,7,0],18);
         Check.Equal(durable,CharacterFacts(f.Database));Check.Equal(revision,f.Character.Revision);
-        string saved=SqlFacts(f.Database,"SELECT stats_json,gameplay_json,gold,coin,receipts_json,state FROM local_entry_characters");
+        string saved=SqlFacts(f.Database,"SELECT stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id),state FROM local_entry_characters");
         socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
         using var reconnected=await f.Open();await LocalEntryTests.List(reconnected);
         var restored=await SelectTown(f,reconnected,id,22);
@@ -37,7 +37,7 @@ internal static partial class GameplayFullFlowTests
         Check.Bytes(Convert.FromHexString("3E0000000813121C"+tree+"121C"+tree),restored.Single(p=>p.Opcode==19).Body);
         // Disconnecting from a dungeon performs its ordinary return save and
         // advances revision; the saved skills and other durable values persist.
-        Check.Equal(saved,SqlFacts(f.Database,"SELECT stats_json,gameplay_json,gold,coin,receipts_json,state FROM local_entry_characters"));
+        Check.Equal(saved,SqlFacts(f.Database,"SELECT stats_json,gameplay_json,gold,coin,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id),state FROM local_entry_characters"));
         Check.Equal(items,ItemFacts(f.Database));
         Check.Equal(before.Progression,f.Character.Gameplay.Progression);
         Check.Equal(LocalDungeonPhase.Idle,f.Run.Phase);await Barrier(reconnected,26);

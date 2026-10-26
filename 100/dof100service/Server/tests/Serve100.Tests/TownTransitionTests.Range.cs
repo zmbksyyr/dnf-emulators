@@ -238,7 +238,7 @@ internal static partial class TownTransitionTests
     private static string RangeFacts(string file)
     {
         using var db = Database(file); using var command = db.CreateCommand();
-        command.CommandText = "SELECT town,area,x,y,direction,state,wire_tail,revision,gameplay_json,receipts_json,gold,coin FROM local_entry_characters ORDER BY id";
+        command.CommandText = "SELECT town,area,x,y,direction,state,wire_tail,revision,gameplay_json,(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id),gold,coin FROM local_entry_characters ORDER BY id";
         using var rows = command.ExecuteReader(); var values = new List<object?[]>();
         while (rows.Read()) values.Add(Enumerable.Range(0, rows.FieldCount).Select(i => rows.IsDBNull(i) ? null : rows.GetValue(i)).ToArray());
         return JsonSerializer.Serialize(values);

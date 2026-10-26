@@ -84,7 +84,7 @@ internal static partial class LocalGameplayRulesTests
         Check.Equal(0U,LocalQuestsRules.Remaining(account.Selected!,assets,q,catalog));
         var debits=LocalQuestsRules.Materials(assets,q);Check.Equal(3,debits.Length);
         void Sql(string text){using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=seeded.File,Pooling=false}.ToString());db.Open();using var command=db.CreateCommand();command.CommandText=text;command.ExecuteNonQuery();}
-        Sql("CREATE TRIGGER material_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic material failure'); END;");
+        Sql("CREATE TRIGGER material_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic material failure'); END;");
         var rejected=await executor.ExecuteAsync(new LocalQuestCompleteCommand(100),Context(account,assets),default);
         Check.True(rejected.Prepared is null);Check.Equal(LocalGameplayStatus.PersistenceFailure,((LocalGameplayOutcome)rejected.Outcome!).Result);
         Check.True(LocalItemRules.SameAssets(assets,await store.ReadAssetsAsync(account,default)));

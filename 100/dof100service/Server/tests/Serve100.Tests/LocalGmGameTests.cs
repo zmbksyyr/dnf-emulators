@@ -114,7 +114,7 @@ internal static class LocalGmGameTests
         Check.Equal(LocalGmStatus.Granted,(await f.Gm(Intent("//item 110"))).Result);Check.Equal(uid,f.Assets.Items[1].InstanceId);Check.Equal(3u,f.Assets.Items[1].Count);
         var weapon=await f.Gm(Intent("//item 120"));Check.Equal(LocalGmStatus.Granted,weapon.Result);
         var asset=f.Assets.Weapons.Single();Check.True(asset.Weapon.InstanceId!=Guid.Empty);Check.Equal((ushort)45,asset.Weapon.Durability);Check.Equal(119,asset.Raw119.Length);
-        Sql(f.Path,"CREATE TRIGGER gm_fail BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'GM rollback'); END;");
+        Sql(f.Path,"CREATE TRIGGER gm_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'GM rollback'); END;");
         before=f.Assets;var failed=await f.Gm(Intent("//item 110"));Check.Equal(LocalGmStatus.PersistenceFailure,failed.Result);Check.True(!failed.Apply);await f.ColdUnchanged(before);
         Sql(f.Path,"DROP TRIGGER gm_fail");
         var plan=await f.Executor().ExecuteAsync(Intent("//item 110"),f.Context,default);Check.True(plan.Prepared is not null);plan.Prepared!.Dispose();await f.ColdUnchanged(before);
@@ -168,7 +168,7 @@ internal static class LocalGmGameTests
         Check.Equal(LocalGmStatus.KillPlanned,plan.Result);Check.True(plan.KillActors.SequenceEqual(new ushort[]{403,402}));var before=f.Assets;
         Check.Equal(LocalGmStatus.Rejected,((LocalGmOutcome)(await executor.ExecuteAsync(new LocalGmKillActorCommand(Guid.NewGuid(),402),f.Context,default)).Outcome!).Result);await f.ColdUnchanged(before);
         Check.Equal(LocalGmStatus.Rejected,((LocalGmOutcome)(await executor.ExecuteAsync(new LocalGmKillActorCommand(plan.KillRunId,999),f.Context,default)).Outcome!).Result);await f.ColdUnchanged(before);
-        Sql(f.Path,"CREATE TRIGGER gm_kill_fail BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'GM death rollback'); END;");
+        Sql(f.Path,"CREATE TRIGGER gm_kill_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'GM death rollback'); END;");
         var failure=await executor.ExecuteAsync(new LocalGmKillActorCommand(plan.KillRunId,403),f.Context,default);
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failure.Outcome!).Result);Check.True(failure.Prepared is null);await f.ColdUnchanged(before);Check.True(f.Run.DeadActors.IsEmpty);
         Sql(f.Path,"DROP TRIGGER gm_kill_fail");
@@ -239,7 +239,7 @@ internal static class LocalGmGameTests
     private static void SetReceipts(string path,ImmutableDictionary<string,LocalRewardReceipt> receipts)
     {
         using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=path,Pooling=false}.ToString());db.Open();
-        using var command=db.CreateCommand();command.CommandText="UPDATE local_entry_characters SET receipts_json=$receipts";
+        using var command=db.CreateCommand();command.CommandText="UPDATE local_character_receipts SET receipts_json=$receipts";
         command.Parameters.AddWithValue("$receipts",JsonSerializer.Serialize(receipts));command.ExecuteNonQuery();
     }
     private sealed record BootstrapCommand : SessionCommand;

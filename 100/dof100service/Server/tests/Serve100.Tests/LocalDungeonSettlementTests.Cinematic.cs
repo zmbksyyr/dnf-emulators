@@ -43,7 +43,7 @@ internal static partial class LocalDungeonSettlementTests
             InitializedRooms=ImmutableHashSet.Create((room.X,room.Y)),Visited=ImmutableHashSet.Create((room.X,room.Y))};
         // Reproduce the observed ordering: script removes index2, then seven deaths arrive.
         var report=CinematicReport(f,2);
-        Sql(f.Path,"CREATE TRIGGER awakening_movie_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'awakening movie rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER awakening_movie_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'awakening movie rollback'); END");
         CombatRejected(await Combat(f,report),"Failed cinematic write cannot remove the blocker");
         Check.True(f.Run.DeadActors.IsEmpty);
         Sql(f.Path,"DROP TRIGGER awakening_movie_fail");
@@ -176,7 +176,7 @@ internal static partial class LocalDungeonSettlementTests
         CombatRejected(await Combat(f,request with {CompleteBody=changed.ToImmutableArray()}),"Changed pending cinematic input");
         f.Apply(await Combat(f,CinematicReport(f,0)));Check.Equal(0UL,f.Account.Selected!.Gameplay.Progression.Experience);
         await Kill(f,403);var progress=f.Account.Selected!.Gameplay.Progression;
-        Sql(f.Path,"CREATE TRIGGER cinematic_rollback BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'cinematic rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER cinematic_rollback BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientCinematicDestroy/v1%' BEGIN SELECT RAISE(ABORT,'cinematic rollback'); END");
         CombatRejected(await Combat(f,request),"Cinematic transaction must roll back");Check.True(!f.Run.DeadActors.Contains(404));
         Sql(f.Path,"DROP TRIGGER cinematic_rollback");
         f.Apply(await Combat(f,request));f.Apply(await Combat(f,CinematicReport(f,3)));

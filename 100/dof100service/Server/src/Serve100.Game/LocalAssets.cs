@@ -82,6 +82,8 @@ public interface ILocalAssetsStore
         =>throw new NotSupportedException("Avatar conversion storage is unavailable");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAvatarDisassemblyAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAvatarDisassemblyPlan plan,CancellationToken token)
         =>throw new NotSupportedException("Avatar disassembly storage unavailable");
+    Task<ImmutableArray<LocalAbaddonHistory>> ReadAbaddonHistoryAsync(LocalAccountSnapshot expected,CancellationToken token)
+        =>throw new NotSupportedException("Abaddon requires account-wide admission history");
     ValueTask<IPreparedLocalAssetsWrite> PrepareAncientHeroLuckyBoxAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
         LocalAncientHeroLuckyBoxPlan plan,ILocalTownRoutes towns,CancellationToken token)
         =>throw new NotSupportedException("Lucky-box rewards and account gauge require one atomic transaction");
@@ -277,7 +279,12 @@ public static partial class LocalAssetsRules
             || !LocalFateExchangeRules.Same(left.Exchange,right.Exchange) || left.Characters.Length!=right.Characters.Length
             || (left.Selected is null)!=(right.Selected is null))return false;
         if(left.Selected is {} selected && !SameCharacter(selected,right.Selected!))return false;
-        return left.Characters.Zip(right.Characters).All(pair=>SameCharacter(pair.First,pair.Second));
+        return left.Characters.Zip(right.Characters).All(pair=>
+            // The exact selected objects were already compared above. Keep
+            // comparing separately materialized roster entries, even with the
+            // same ID, so an inconsistent selected/roster pair still rejects.
+            ReferenceEquals(pair.First,left.Selected)&&ReferenceEquals(pair.Second,right.Selected)
+                ||SameCharacter(pair.First,pair.Second));
         static bool SameCharacter(LocalCharacter left,LocalCharacter right)=>(left with {Stats=right.Stats,Gameplay=right.Gameplay,Worn=right.Worn})==right
             && left.Stats.Values.Count==right.Stats.Values.Count
             && left.Stats.Values.All(pair=>right.Stats.Values.TryGetValue(pair.Key,out long value) && value==pair.Value)

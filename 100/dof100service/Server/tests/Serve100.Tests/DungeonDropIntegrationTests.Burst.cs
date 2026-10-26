@@ -10,7 +10,8 @@ internal static partial class DungeonDropIntegrationTests
 {
     private static Task DeathBurst()=>DeathBurst(1600,1100,700);
     private static Task DeathBurstLargeHistory()=>DeathBurst(2458,1500,700);
-    private static async Task DeathBurst(int historyCount,int inputLength,int resultLength)
+    private static Task DeathBurstRichProfile()=>DeathBurst(3349,1200,650,true);
+    private static async Task DeathBurst(int historyCount,int inputLength,int resultLength,bool richProfile=false)
     {
         const int count=40;
         await using var f=await Fixture.Create(count);using var socket=await f.Open();
@@ -21,10 +22,11 @@ internal static partial class DungeonDropIntegrationTests
         using(var db=Database(f.Database))
         using(var sql=db.CreateCommand())
         {
-            sql.CommandText="UPDATE local_entry_characters SET receipts_json=$history WHERE id=$id";
+            sql.CommandText="UPDATE local_character_receipts SET receipts_json=$history WHERE character_id=$id";
             sql.Parameters.AddWithValue("$history",historyJson);sql.Parameters.AddWithValue("$id",id);
             Check.Equal(1,sql.ExecuteNonQuery());
         }
+        if(richProfile)SeedBurstProfile(f.Database,id);
         await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
         long allocated=GC.GetTotalAllocatedBytes(true);var elapsed=Stopwatch.StartNew();
         // Open-loop burst: send all deaths before awaiting any reply, retaining queue delay.
@@ -47,5 +49,30 @@ internal static partial class DungeonDropIntegrationTests
         Check.Equal(historyCount+count,assets.Receipts.Count);
         foreach(var pair in history)Check.True(LocalItemRules.SameReceipt(pair.Value,assets.Receipts[pair.Key]));
         Check.True(LocalItemRules.SameAssets(f.Assets,assets));
+        if(richProfile)
+        {Check.Equal(70,assets.Items.Length);Check.Equal(2905,durable.Selected!.Gameplay.Quests.Cleared.Count);}
     }
+    private static void SeedBurstProfile(string path,ushort id)
+    {
+        using var db=Database(path);using var query=db.CreateCommand();
+        query.CommandText="SELECT gameplay_json FROM local_entry_characters WHERE id=$id";query.Parameters.AddWithValue("$id",id);
+        var profile=JsonSerializer.Deserialize<LocalGameplayProfile>((string)query.ExecuteScalar()!)!;
+        profile=profile with {Quests=profile.Quests with {Cleared=Enumerable.Range(10000,2905).ToImmutableDictionary(i=>(ushort)i,_=>(byte)1)}};
+        query.CommandText="UPDATE local_entry_characters SET gameplay_json=$profile,personal_capacity_100=152 WHERE id=$id";
+        query.Parameters.AddWithValue("$profile",JsonSerializer.Serialize(profile));Check.Equal(1,query.ExecuteNonQuery());
+        for(int i=0;i<70;i++)
+        {
+            var template=new LocalItemTemplate((uint)(1000+i),LocalItemKind.Stackable,57,104,ushort.MaxValue,9999,0,1,1,new string('A',64));
+            byte[] raw=new byte[119];System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(raw,template.TemplateId);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(raw.AsSpan(4),1);
+            using var insert=db.CreateCommand();
+            insert.CommandText="INSERT INTO local_item_assets(account,character_id,instance_id,template_json,count,location,slot,attributes_json,raw119,detail) VALUES('local',$id,$uid,$template,1,2,$slot,$attributes,$raw,$detail)";
+            insert.Parameters.AddWithValue("$id",id);insert.Parameters.AddWithValue("$uid",Guid.NewGuid().ToString("N"));
+            insert.Parameters.AddWithValue("$template",JsonSerializer.Serialize(template));insert.Parameters.AddWithValue("$slot",i);
+            insert.Parameters.AddWithValue("$attributes",JsonSerializer.Serialize(new LocalItemAttributes(0,0)));
+            insert.Parameters.AddWithValue("$raw",raw);insert.Parameters.AddWithValue("$detail",Array.Empty<byte>());
+            Check.Equal(1,insert.ExecuteNonQuery());
+        }
+    }
+
 }

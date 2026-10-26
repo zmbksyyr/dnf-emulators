@@ -143,7 +143,7 @@ internal static class MainlineCommunicatorTests
         try{await f.QuestCommand(Meet,LocalGameplayStatus.Progressed);}finally{f.F.Sql("DROP TRIGGER reject_unrelated_position");}
         Check.Equal(0U,f.Remaining());saved=f.Facts();
         await f.QuestCommand(Meet,LocalGameplayStatus.Progressed);Check.Equal(saved,f.Facts());
-        f.F.Sql("CREATE TRIGGER reject_communicator_claim BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'communicator claim rollback'); END");
+        f.F.Sql("CREATE TRIGGER reject_communicator_claim BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'communicator claim rollback'); END");
         try{await f.QuestCommand(new LocalQuestCompleteCommand(Id),LocalGameplayStatus.PersistenceFailure);}finally{f.F.Sql("DROP TRIGGER reject_communicator_claim");}
         Check.Equal(saved,f.Facts());await f.QuestCommand(new LocalQuestCompleteCommand(Id),LocalGameplayStatus.Completed);
         Check.Equal((byte)1,f.F.Account.Selected!.Gameplay.Quests.Cleared[Id]);Check.Equal(2,f.F.Assets.Receipts.Count);

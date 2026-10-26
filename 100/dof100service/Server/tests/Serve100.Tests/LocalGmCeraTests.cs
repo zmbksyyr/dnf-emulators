@@ -7,10 +7,11 @@ using Serve100.Host;
 
 namespace Serve100.Tests;
 
-internal static class LocalGmCeraTests
+internal static partial class LocalGmCeraTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("GM Wisdom supply exact grant fatigue rollback identity replay and cold load",WisdomSupply);
         yield return("GM CERA shared wallet exact receipt replay and reconnect never add twice",GrantReplay);
         yield return("GM CERA unauthorized targets overflow rollback and canceled plans leave wallet unchanged",Rejected);
         yield return("GM CERA current-user operator pipe submits existing owner and cold verifies committed result",OperatorPipe);
@@ -53,7 +54,7 @@ internal static class LocalGmCeraTests
         await f.ColdUnchanged(before);
         var plan=await f.Executor().ExecuteAsync(intent,f.Context,default);Check.True(plan.Prepared is not null);plan.Prepared!.Dispose();await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER cera_fail BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'CERA rollback'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER cera_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'CERA rollback'); END;";sql.ExecuteNonQuery();}
         Check.Equal(LocalGmStatus.PersistenceFailure,(await Grant(f,intent)).Result);await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
         {db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER cera_fail";sql.ExecuteNonQuery();}
@@ -84,7 +85,7 @@ internal static class LocalGmCeraTests
             Check.Equal(LocalGmStatus.Rejected,(await Run(bad)).Result);
         var plan=await f.Executor().ExecuteAsync(intent,f.Context,default);Check.True(plan.Prepared is not null);plan.Prepared!.Dispose();await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
-        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER wallet_fail BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'wallet rollback'); END;";sql.ExecuteNonQuery();}
+        {db.Open();using var sql=db.CreateCommand();sql.CommandText="CREATE TRIGGER wallet_fail BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'wallet rollback'); END;";sql.ExecuteNonQuery();}
         Check.Equal(LocalGmStatus.PersistenceFailure,(await Run(intent)).Result);await f.ColdUnchanged(before);
         using(var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=f.Path,Pooling=false}.ToString()))
         {db.Open();using var sql=db.CreateCommand();sql.CommandText="DROP TRIGGER wallet_fail";sql.ExecuteNonQuery();}
@@ -138,9 +139,10 @@ internal static class LocalGmCeraTests
     private sealed class Executor : ICommandExecutor
     {
         public LocalGmGameTests.Fixture Fixture=null!;
+        public ICommandExecutor? Inner;
         public ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)=>command is Seed
             ?ValueTask.FromResult(new CommandEffect("OperatorSeed",new SeedOutcome(Fixture.Account,Fixture.Assets)))
-            :Fixture.Executor().ExecuteAsync(command,context,token);
+            :(Inner??Fixture.Executor()).ExecuteAsync(command,context,token);
     }
     private static async Task OperatorPipe()
     {

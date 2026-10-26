@@ -122,7 +122,7 @@ internal static partial class LocalCrystalPremiumTests
             await SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default);
             Check.Equal(prior,Rows(db,"SELECT rowid,* FROM local_account_premium ORDER BY rowid"));Check.Equal(account,AccountFacts(db));
             Check.Equal(extras,Rows(db,"SELECT type,name,sql FROM sqlite_schema WHERE name GLOB 'crystal_*' ORDER BY type,name"));
-            Check.Equal("[28]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));Check.Equal("",Rows(db,"SELECT * FROM crystal_audit"));
+            Check.Equal("["+SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).Count+"]",Rows(db,"SELECT version FROM next_schema_modules WHERE module='local-entry'"));Check.Equal("",Rows(db,"SELECT * FROM crystal_audit"));
             Sql(db,"INSERT INTO local_account_premium VALUES('local',97,1800000003)");
             Check.Equal("[97]",Rows(db,"SELECT * FROM crystal_audit"));Check.Equal("[97,1800000003]",Rows(db,"SELECT * FROM crystal_indirect_view WHERE premium_type=97"));
             foreach(int invalid in new[]{0,84,96,98})Check.Throws<SqliteException>(()=>Sql(db,$"INSERT INTO local_account_premium VALUES('local',{invalid},1)"));

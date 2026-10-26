@@ -28,6 +28,7 @@ public sealed partial record LocalGameplayProfile
     public LocalMailboxState Mailbox {get;init;}=LocalMailboxState.Empty;
     partial void MaterializeReservedAssets(Func<Guid> allocate,ref LocalGameplayProfile next)
     {
+        if(!Mailbox.Mails.Any(m=>m.Attachments.Any(a=>a.Asset.InstanceId==Guid.Empty)))return;
         next=next with {Mailbox=Mailbox with {Mails=Mailbox.Mails.Select(m=>m with {Attachments=m.Attachments.Select(a=>a.Asset.InstanceId==Guid.Empty
             ?a with {Asset=a.Asset with {InstanceId=allocate()}}:a).ToImmutableArray()}).ToImmutableArray()}};
     }

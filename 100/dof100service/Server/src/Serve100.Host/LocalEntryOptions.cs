@@ -12,6 +12,7 @@ public sealed class LocalEntryOptions
     private bool? _nativePartyNotices;
     public bool NativePartyNotices { get=>_nativePartyNotices??LocalAccountEnabled; set=>_nativePartyNotices=value; }
     public string[] GmAccounts { get; set; } = [];
+    public bool WisdomPillarTest403030 {get;set;}
     public uint OculusEpicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceEpic;
     public uint OculusMythicChancePerMillion {get;set;}=Serve100.Game.LocalOculusBossEquipmentRules.ReferenceMythic;
     public DateTimeOffset? BattlePassStartsAt {get;set;}

@@ -295,7 +295,7 @@ internal static class FateRulesTests
     {
         await using var fixture=await Fixture.Create(Definition());await fixture.Enter();await fixture.Clear(2);
         long revision=fixture.Character.Revision;var before=JsonSerializer.Serialize(fixture.Character.Gameplay);
-        Sql(fixture.Database,"CREATE TRIGGER fate_mail_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN instr(NEW.receipts_json,'fate-result:')>0 BEGIN SELECT RAISE(ABORT,'synthetic fate mail failure'); END;");
+        Sql(fixture.Database,"CREATE TRIGGER fate_mail_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN instr(NEW.receipts_json,'fate-result:')>0 BEGIN SELECT RAISE(ABORT,'synthetic fate mail failure'); END;");
         await fixture.Expect(new LocalDungeonReturnCommand(),LocalFateStatus.PersistenceFailure);
         var durable=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
         Check.Equal(before,JsonSerializer.Serialize(durable.Selected!.Gameplay));Check.Equal(revision,fixture.Character.Revision);

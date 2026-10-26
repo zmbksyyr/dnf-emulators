@@ -149,11 +149,11 @@ internal static class OculusRitualTests
         {
             await using var f=await OculusPartyTests.Fixture.Create(admission:true);var time=new ManualClock();f.MonotonicClock=time;
             var owner=await f.EnterOwner();await Ready(f,owner);time.Timestamp=f.Party.Ritual!.StartedAt+1_200_000;
-            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_ritual_prepare BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic ritual preparation rollback'); END");
+            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_ritual_prepare BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic ritual preparation rollback'); END");
             if(fault=="commit")Sql(f.Database,"""
                 CREATE TABLE ritual_fault_parent(id INTEGER PRIMARY KEY);
                 CREATE TABLE ritual_fault_child(id INTEGER REFERENCES ritual_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);
-                CREATE TRIGGER reject_ritual_commit AFTER UPDATE OF receipts_json ON local_entry_characters BEGIN INSERT INTO ritual_fault_child VALUES(999); END;
+                CREATE TRIGGER reject_ritual_commit AFTER UPDATE OF receipts_json ON local_character_receipts BEGIN INSERT INTO ritual_fault_child VALUES(999); END;
                 """);
             var prior=await Capture(f,owner);
             try
@@ -300,11 +300,11 @@ internal static class OculusRitualTests
             var deathReceipt=durableDeath.Assets.Receipts[deathKey];Used(durableDeath.Assets,f.Clock,1,1);
             Check.True(owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
             time.Timestamp=f.Party.Ritual!.StartedAt+(expired?1_200_000:1_199_999);
-            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_dead_ritual_prepare BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic dead ritual preparation rollback'); END");
+            if(fault=="prepare")Sql(f.Database,"CREATE TRIGGER reject_dead_ritual_prepare BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'synthetic dead ritual preparation rollback'); END");
             else Sql(f.Database,"""
                 CREATE TABLE dead_ritual_fault_parent(id INTEGER PRIMARY KEY);
                 CREATE TABLE dead_ritual_fault_child(id INTEGER REFERENCES dead_ritual_fault_parent(id) DEFERRABLE INITIALLY DEFERRED);
-                CREATE TRIGGER reject_dead_ritual_commit AFTER UPDATE OF receipts_json ON local_entry_characters BEGIN INSERT INTO dead_ritual_fault_child VALUES(999); END;
+                CREATE TRIGGER reject_dead_ritual_commit AFTER UPDATE OF receipts_json ON local_character_receipts BEGIN INSERT INTO dead_ritual_fault_child VALUES(999); END;
                 """);
             var beforeFailure=await Capture(f,owner);
             try

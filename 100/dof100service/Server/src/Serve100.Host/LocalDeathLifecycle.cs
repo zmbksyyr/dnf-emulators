@@ -50,10 +50,18 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     &&LocalOculusStartRules.Due(party,_time.GetTimestamp(),_time.TimestampFrequency);
                 var card=snapshot.Get<LocalDungeonSettlementState>();
                 bool cardDue=LocalDungeonSettlementRules.CardTimeoutDue(card,run,_time);
-                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue)continue;
+                bool abaddonDue=LocalAbaddonMechanicsRules.Due(run,_time.GetTimestamp(),_time.TimestampFrequency);
+                if(run?.Death is null&&!ritualDue&&!countdownDue&&!cardDue&&!abaddonDue)continue;
                 await LocalRevivalModule.ProjectionGate.WaitAsync(token);
                 try
                 {
+                    if(abaddonDue)
+                    {
+                        var tick=await context.Session.SubmitAsync(new LocalAbaddonClockCommand(run!.RunId),token);
+                        if(tick.Outcome is LocalRevivalOutcome returned)await LocalRevivalModule.SendAsync(returned,context,0,42,token);
+                        else if(tick.Outcome is not LocalAbaddonMechanicsOutcome {Status:"Failed" or "Ignored"})
+                            throw new ProtocolException("Abaddon clock failed to commit its current failure or return");
+                    }
                     if(cardDue)
                     {
                         var result=await context.Session.SubmitAsync(new LocalDungeonCardTimeoutCommand(card!.RunId,card.FreeCardOpenedAt!.Value),token);
@@ -92,10 +100,10 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
                     // A timed-out ritual may already have torn the dungeon
                     // down. Read the now-published death owner again.
                     run=context.Session.Snapshot.Get<LocalDungeonState>();
-                    if(run?.Death is not null)
+                    if(run?.Death is not null&&!LocalAbaddonMechanicsRules.Failed(run))
                     {
                         var result=await context.Session.SubmitAsync(new LocalDeathExpiryCommand(run.RunId,run.DeathCycle),token);
-                        if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned} outcome)
+                        if(result.Outcome is LocalRevivalOutcome {Result:LocalRevivalStatus.Returned or LocalRevivalStatus.Revived} outcome)
                             await LocalRevivalModule.SendAsync(outcome,context,0,42,token);
                         else if(result.Outcome is LocalOculusOutcome returned)
                         {

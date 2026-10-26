@@ -95,7 +95,7 @@ internal static class ScriptTerminalTransactionTests
         void Trigger(bool enabled)
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder {DataSource=file,Pooling=false}.ToString());db.Open();using var sql=db.CreateCommand();
-            sql.CommandText=enabled?"CREATE TRIGGER terminal_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'terminal failure'); END;":"DROP TRIGGER terminal_failure";
+            sql.CommandText=enabled?"CREATE TRIGGER terminal_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'terminal failure'); END;":"DROP TRIGGER terminal_failure";
             sql.ExecuteNonQuery();
         }
         var terminalReport=Death(402,true);var invalid=terminalReport.CompleteBody.ToArray();invalid[68+14*invalid[30]]=battle||spice?(byte)7:(byte)0;

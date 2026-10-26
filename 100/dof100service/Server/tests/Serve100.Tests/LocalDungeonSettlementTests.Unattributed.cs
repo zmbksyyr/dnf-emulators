@@ -126,7 +126,7 @@ internal static partial class LocalDungeonSettlementTests
         var cinematic=run.Room! with {CinematicDestroys=[new(0,105,null,new('C',64))]};
         f.Run=run with {Room=cinematic};CombatRejected(await Combat(f,UnattributedReport(402)),"Bound cinematic cannot bypass reason7/quest");f.Run=run;
         long revision=account.Selected!.Revision;
-        Sql(f.Path,"CREATE TRIGGER unattributed_fail BEFORE UPDATE ON local_entry_characters WHEN NEW.receipts_json LIKE '%TrustedLocalClientUnattributedDeath/v1%' BEGIN SELECT RAISE(ABORT,'unattributed rollback'); END");
+        Sql(f.Path,"CREATE TRIGGER unattributed_fail BEFORE UPDATE ON local_character_receipts WHEN NEW.receipts_json LIKE '%TrustedLocalClientUnattributedDeath/v1%' BEGIN SELECT RAISE(ABORT,'unattributed rollback'); END");
         CombatRejected(await Combat(f,enemy),"Real SQL rollback");
         Check.True(ReferenceEquals(run,f.Run));Check.True(f.Run.DeadActors.IsEmpty);Check.Equal(revision,f.Account.Selected!.Revision);
         var cold=new SqliteStateStore(f.Path);var saved=await cold.ReadLocalEntryAsync(account.OwnerGuid,account.Epoch,default);

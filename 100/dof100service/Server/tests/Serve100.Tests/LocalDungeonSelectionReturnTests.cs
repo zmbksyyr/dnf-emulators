@@ -18,7 +18,8 @@ internal static class LocalDungeonSelectionReturnTests
     {
         yield return("Dungeon selector C132 cancellation preserves complete saved facts and uses the existing recovery barrier",Storage);
         yield return("Dungeon selector return SQL rollback and replacement lease never publish a cancelled selector",RollbackAndLease);
-        yield return("Dungeon selector real TCP C132 teardown repeat and C35 restore complete assets skills and quests",Tcp);
+        yield return("Dungeon selector real TCP C132 teardown repeat and C35 restore complete assets skills and quests",()=>Tcp(false));
+        yield return("Dungeon selector native TCP restores self leadership after C35 removes the prior party",()=>Tcp(true));
     }
     private static readonly LocalQuestDefinition Quest=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc);
     private static readonly ILocalQuestCatalog Quests=new LocalGameplayRulesTests.QuestCatalog(Quest);
@@ -193,7 +194,7 @@ internal static class LocalDungeonSelectionReturnTests
         public async ValueTask ClosedAsync(TransportKind transport,GameSession session)
         {if(transport==TransportKind.Game)await store.ReleaseOwnerAsync(session.Id,default);}
     }
-    private static async Task Tcp()
+    private static async Task Tcp(bool nativePartyNotices)
     {
         string folder=Path.Combine(Program.Work,"selector-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
         string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -201,7 +202,7 @@ internal static class LocalDungeonSelectionReturnTests
         using var entry=new LocalEntryModule(store,[1],()=>0);GameSession? owner=null;
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0},RouteRegistry.Foundation(
             LocalRevivalModule.Routes(LocalAssetsModule.Routes(entry.Routes()),Quests),false),sink,NullLogger.Instance,
-            ()=>owner=new GameSession(8,new Executor(store)),new Lifecycle(store));
+            ()=>owner=new GameSession(8,new Executor(store)),new Lifecycle(store),nativePartyNotices:nativePartyNotices,nativeChannelInformation:nativePartyNotices);
         await server.StartAsync();using var socket=new Socket(AddressFamily.InterNetwork,SocketType.Stream,ProtocolType.Tcp);
         await socket.ConnectAsync(IPAddress.Loopback,server.GamePort);
         // The reported training popup sends 5000 in C15/C16 before C132.
@@ -224,8 +225,11 @@ internal static class LocalDungeonSelectionReturnTests
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),44);
         // Selector teardown refreshes the mailbox without announcing unread
         // mail again, including this first recovery on the synthetic owner.
-        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,14,97,19,561,21})
-            await LocalEntryTests.ReadExpected(socket,0,op,44);
+        foreach(ushort op in RecoveryPackets())
+        {
+            var restored=await LocalEntryTests.ReadExpected(socket,0,op,44);
+            if(op==9)Check.Bytes(Convert.FromHexString("01000F270100001300030000"),restored.Body);
+        }
         Check.True((await LocalEntryTests.ReadExpected(socket,0,356,0)).Compressed);
         await LocalEntryTests.ReadExpected(socket,0,120,44);
         Check.True(!session.Snapshot.Get<LocalTownRecovery>()!.Current(session.Snapshot.Get<LocalAccountSnapshot>()!));
@@ -250,9 +254,10 @@ internal static class LocalDungeonSelectionReturnTests
         await LocalEntryTests.Send(socket,16,Convert.FromHexString("030000000000000000FFFF00000000000000000000"),54);
         Check.Bytes([0,4,0,0],(await LocalEntryTests.ReadExpected(socket,1,16,54)).Body);Check.Equal(before,Facts(path));
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),55);
-        foreach(ushort op in new ushort[]{2,2,13,14,53,13,2,13,13,105,14,14,14,97,19,561,21})
+        foreach(ushort op in RecoveryPackets())
         {
             var packet=await LocalEntryTests.ReadExpected(socket,0,op,55);
+            if(op==9)Check.Bytes(Convert.FromHexString("01000F270100001300030000"),packet.Body);
             if(op==19)Check.True(packet.Body.Length>0);
             if(op==561)Check.Bytes([1,0,0,0,100,0,1,0,0,0],packet.Body);
         }
@@ -261,7 +266,7 @@ internal static class LocalDungeonSelectionReturnTests
         Check.True(!session.Snapshot.Get<LocalTownRecovery>()!.Current(session.Snapshot.Get<LocalAccountSnapshot>()!));
         Check.Equal(37U,session.Snapshot.Get<LocalAccountSnapshot>()!.Selected!.Gameplay.Progression.Hp);
         await LocalEntryTests.Send(socket,35,Convert.FromHexString("5400F900056400"),56);
-        await OpenSelector(57); // ACK15 is a processed-request barrier for the repeated position.
+        await OpenSelector(57,verifyFacts:false); // ACK15 also drains the preceding C35 position save.
         string afterPosition=Facts(path);
         await LocalEntryTests.Send(socket,132,[0],58);
         using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(3)))
@@ -269,11 +274,20 @@ internal static class LocalDungeonSelectionReturnTests
             byte[] byteBuffer=new byte[1];Check.Equal(0,await socket.ReceiveAsync(byteBuffer,SocketFlags.None,deadline.Token));
         }
         Check.Equal(afterPosition,CharacterFacts(path));
-        async Task OpenSelector(ushort sequence)
+        IEnumerable<ushort> RecoveryPackets()=>new ushort[]{2,2}.Concat(nativePartyNotices?new ushort[]{9}:[])
+            .Concat(new ushort[]{13,14,53,13,2,13,13,105,14,14,14,97,19,561,21});
+        async Task OpenSelector(ushort sequence,bool verifyFacts=true)
         {
+            string facts=Facts(path);
             await LocalEntryTests.Send(socket,15,new byte[4],sequence);
             Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,sequence)).Body);
+            // Independent native vector: one party, ordinary type, exactly the
+            // current UID in slot0, and the connection's group0/channel19.
+            if(nativePartyNotices)Check.Bytes(Convert.FromHexString(
+                "01000F2701000013000000000000000000000004000000000000000000000000000000000000000000000000010001000000000000000000000000000000000000000000000000000000"),
+                (await LocalEntryTests.ReadExpected(socket,0,9,sequence)).Body);
             foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,sequence);
+            if(verifyFacts)Check.True(facts==Facts(path),"Opening the selector changed saved character or asset facts");
         }
     }
     private static void Sql(string path,string text)

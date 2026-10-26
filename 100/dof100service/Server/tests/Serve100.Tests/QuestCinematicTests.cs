@@ -158,7 +158,7 @@ internal static class QuestCinematicTests
         Check.Equal(LocalGameplayStatus.LeaseLost,((LocalGameplayOutcome)stale.Outcome!).Result);Check.True(stale.Prepared is null);
         string restored=f.Facts();Check.Equal(LocalQuestReply.AckOnly,(await f.Apply(Finished(),LocalGameplayStatus.Progressed)).QuestReply);
         Check.Equal(restored,f.Facts());
-        f.Sql("CREATE TRIGGER cinematic_claim_failure BEFORE UPDATE OF receipts_json ON local_entry_characters WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'cinematic claim failure'); END");
+        f.Sql("CREATE TRIGGER cinematic_claim_failure BEFORE UPDATE OF receipts_json ON local_character_receipts WHEN NEW.receipts_json<>OLD.receipts_json BEGIN SELECT RAISE(ABORT,'cinematic claim failure'); END");
         try{await f.Reject(new LocalQuestCompleteCommand(3158),LocalGameplayStatus.PersistenceFailure);}
         finally{f.Sql("DROP TRIGGER cinematic_claim_failure");}
         var claimed=await f.Apply(new LocalQuestCompleteCommand(3158),LocalGameplayStatus.Completed);
@@ -178,6 +178,7 @@ internal static class QuestCinematicTests
     {
         var bootstrap=new Bootstrap();await using var owner=new GameSession(8,bootstrap);
         var f=await Fixture.Create("tcp",owner.Id);bootstrap.Fixture=f;
+        uint initialCoins=checked((uint)f.Assets.Coin);
         await owner.SubmitAsync(new ObserveFrameCommand("SyntheticCinematicBootstrap"));
         using var entry=new LocalEntryModule(f.Store,[],()=>0);var sink=new MemorySink();
         await using var server=new TcpServer(new(){ChannelPort=0,GamePort=0,ReceiveQueueCapacity=8,SendQueueCapacity=8,SessionQueueCapacity=8},
@@ -233,7 +234,10 @@ internal static class QuestCinematicTests
             Check.Equal((byte)22,actor.Level);
             var bag=(await LocalEntryTests.ReadExpected(socket,0,13,sequence)).Body;
             Check.Equal((byte)0,bag[0]);Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(bag.AsSpan(3)));
-            Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(11)));Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(130)));
+            // Completing this EXP-only quest preserves the character's
+            // existing revival coins, including the native initial allowance.
+            Check.Equal(0U,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(11)));
+            Check.Equal(initialCoins,BinaryPrimitives.ReadUInt32LittleEndian(bag.AsSpan(130)));
             foreach(ushort opcode in new ushort[]{14,53,13})await LocalEntryTests.ReadExpected(socket,0,opcode,sequence);
             f.Sync(owner);
         }
@@ -316,10 +320,10 @@ internal static class QuestCinematicTests
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=File,Pooling=false}.ToString());db.Open();
             using var sql=db.CreateCommand();sql.CommandText=text;sql.ExecuteNonQuery();
         }
-        public string Facts()
+        public string Facts(bool legacyReceipts=false)
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=File,Pooling=false,Mode=SqliteOpenMode.ReadOnly}.ToString());db.Open();
-            using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,receipts_json FROM local_entry_characters";
+            using var sql=db.CreateCommand();sql.CommandText="SELECT revision,level,stats_json,gameplay_json,gold,coin,"+(legacyReceipts?"receipts_json":"(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id)")+" FROM local_entry_characters";
             using var rows=sql.ExecuteReader();Check.True(rows.Read());var facts=new object[rows.FieldCount];rows.GetValues(facts);return JsonSerializer.Serialize(facts);
         }
         public static async Task<Fixture> Create(string name,Guid? owner=null,ILocalQuestCatalog? catalog=null)

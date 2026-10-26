@@ -24,19 +24,20 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     private const int Budget=1024*1024,MaximumCandidates=16384,MaximumDefinitions=4096;
     private readonly PvfResourceProvider? _resources;
     private readonly LocalPvfItemTemplates? _items;
+    private readonly ILocalWisdomEquipmentCatalog? _wisdom;
     private readonly object _gate=new();
     private Snapshot? _snapshot;
     private sealed record GoldRow(uint Amount,int Variance);
     private sealed record Window(int Down,int Up);
     private sealed record Snapshot(string Hash,ImmutableDictionary<byte,GoldRow> Gold,
         ImmutableDictionary<(byte Level,int Rarity),ImmutableArray<LocalDungeonDropCandidate>> Pools,
-        ImmutableArray<uint> Rarity,ImmutableDictionary<(uint Id,byte Maze),LocalDungeonDefinition> Definitions,
+        ImmutableArray<uint> Rarity,ImmutableDictionary<(uint Id,byte Maze,uint Variant),LocalDungeonDefinition> Definitions,
         ImmutableArray<byte> Levels,int Candidates,int Unsupported)
     {
         internal LocalFarmingBossDropCatalog? FarmingBosses {get;init;}
     }
-    public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items)
-    {_resources=resources;_items=items;}
+    public LocalDungeonDropCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,ILocalWisdomEquipmentCatalog? wisdom=null)
+    {_resources=resources;_items=items;_wisdom=wisdom;}
     private LocalDungeonDropCatalog(Snapshot snapshot)=>_snapshot=snapshot;
     public string Hash=>Current.Hash;
     public ImmutableArray<byte> PreparedLevels=>Current.Levels;
@@ -51,7 +52,7 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         {
             if(_snapshot is not null)return _snapshot.Candidates;
             if(_resources is null || _items is null)throw new InvalidOperationException("Synthetic drop snapshot is already prepared");
-            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards));
+            var frozen=Definitions(definitions.Where(definition=>definition.UsesOrdinaryRewards||definition.Id==LocalWisdomRules.Dungeon));
             var levels=Levels(frozen); // Reject unsupported expansion before resource I/O.
             string common=_resources.ReadText("etc/itemdropinfo_common.etc",Budget);
             string ground=_resources.ReadText("etc/itemdropinfo_monseter.etc",Budget); // Resource spelling is intentional.
@@ -235,24 +236,31 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
             }).ToArray()
         }));
         return new(Convert.ToHexString(hash.GetHashAndReset()),gold.ToImmutable(),pools.ToImmutable(),rarity,
-            definitions.ToImmutableDictionary(d=>(d.Id,d.MazeIndex)),levels,eligible.Length,eligible.Count(row=>row.Template is null));
+            definitions.ToImmutableDictionary(d=>(d.Id,d.MazeIndex,d.ResourceVariant)),levels,eligible.Length,eligible.Count(row=>row.Template is null));
     }
 
     public ImmutableArray<LocalDungeonDropReward> Roll(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var ordinary=RollOrdinary(run,actor,monster);
+        if(run.Definition is {Id:LocalWisdomRules.Dungeon,WisdomReward:{} reward}&&monster.HellPhase is 3 or 8)
+        {
+            LocalWisdomRules.Validate(reward);
+            if(_wisdom is null||!LocalWisdomRules.Same(_wisdom.Plan(run.Seed),reward))throw new InvalidDataException("Wisdom outcome differs from its frozen entry seed");
+            ordinary=ordinary.AddRange(LocalWisdomRules.PhaseRewards(reward,run.Definition.Difficulty,monster.HellPhase));
+        }
         return Current.FarmingBosses is {} bosses?ordinary.AddRange(bosses.Roll(run,actor,monster)):ordinary;
     }
     private ImmutableArray<LocalDungeonDropReward> RollOrdinary(LocalDungeonState run,ushort actor,LocalDungeonMonster monster)
     {
         var snapshot=Current;
         if(run.RunId==Guid.Empty || run.Definition is not {} definition
-            || !snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex),out var prepared) || !prepared.MatchesPreparedVariant(definition))
+            || !snapshot.Definitions.TryGetValue((definition.Id,definition.MazeIndex,definition.ResourceVariant),out var prepared) || !prepared.MatchesPreparedVariant(definition))
             throw new InvalidDataException("Dungeon drop source is not a prepared run definition");
         var room=run.Room??definition.Start;
         int offset=actor-LocalDungeonNavigation.ActorBase(run);
         if(offset<0 || offset>=room.Monsters.Length || room.Monsters[offset]!=monster || !snapshot.Gold.TryGetValue(monster.Level,out var gold))
             throw new InvalidDataException("Dungeon drop monster does not match the current generated actor");
+        if(monster.HellPhase!=0)return [];
         var random=new StableDraw(run.Seed,run.RunId,actor,monster,snapshot.Hash);
         ulong trigger=random.Next(100);
         if(trigger<35)
@@ -306,8 +314,10 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
     private static ImmutableArray<LocalDungeonDefinition> Definitions(IEnumerable<LocalDungeonDefinition> definitions)
     {
         var rows=definitions.Take(MaximumDefinitions+1).OrderBy(d=>d.Id).ThenBy(d=>d.MazeIndex).ToImmutableArray();
-        if(rows.IsEmpty || rows.Length>MaximumDefinitions || rows.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count()!=rows.Length)
+        if(rows.IsEmpty || rows.Length>MaximumDefinitions || rows.Select(d=>(d.Id,d.MazeIndex,d.ResourceVariant)).Distinct().Count()!=rows.Length)
             throw new InvalidDataException("Drop definition identities or preparation capacity are invalid");
+        if(rows.Any(row=>row.ResourceVariant!=0&&row.Id!=LocalWisdomRules.Dungeon&&!LocalRubyCurse.Supported(row.Id)))
+            throw new InvalidDataException("Only prepared Wisdom and Ruby maps use a same-maze resource variant");
         foreach(var row in rows)
             if(!HashValid(row.ResourceHash))throw new InvalidDataException("Drop definition resource identity is absent");
         return rows;
@@ -319,10 +329,16 @@ public sealed class LocalDungeonDropCatalog : ILocalDungeonDropCatalog
         // Prepared farming dungeons place level135 actors. The resource window is35 down /
         // 3 up and therefore includes grade100 equipment; do not clamp actors
         // to the player's cap or invent a different equipment pool.
-        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level!=135))
+        if(levels.IsEmpty || levels.Any(level=>level<MinimumPoolLevel||level>MaximumPoolLevel&&level is not (134 or 135)))
             throw new InvalidDataException("The finite compatibility pool requires explicit expansion for this monster level");
-        if(definitions.Any(d=>!LocalDungeonSpecialRewardRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
+        if(definitions.Any(d=>!LocalDungeonSpecialRewardRules.Supported(d.Id)
+            &&!LocalStormLaneRules.Supported(d.Id)
+            &&!LocalRubyCurse.Supported(d.Id)
+            &&!(d.Id==LocalWisdomRules.Dungeon&&d.EntryTicketCount>0&&d.HellDungeon&&d.DisableClearReward)
+            &&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==135))))
             throw new InvalidDataException("Level135 ground rewards require a prepared farming dungeon");
+        if(definitions.Any(d=>!LocalStormLaneRules.Supported(d.Id)&&LocalDungeonNavigation.OrderedRooms(d).Any(r=>r.Monsters.Any(m=>m.Level==134))))
+            throw new InvalidDataException("Level134 ground rewards require a prepared Storm Lane dungeon");
         return levels;
     }
     private static bool HashValid(string hash)=>hash is {Length:64} && hash.All(Uri.IsHexDigit);

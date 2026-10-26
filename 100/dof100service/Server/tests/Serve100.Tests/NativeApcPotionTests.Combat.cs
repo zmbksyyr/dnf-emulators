@@ -81,7 +81,7 @@ internal static partial class NativeApcPotionTests
         single.AsSpan(0,45).CopyTo(multiple);single.AsSpan()[45..].CopyTo(multiple.AsSpan(59));multiple[30]=2;
         Convert.FromHexString("11F1190001000000000000000100").CopyTo(multiple,45);
         await Reject(Death(402) with {CompleteBody=multiple.ToImmutableArray()});
-        f.Sql("CREATE TRIGGER reject_summon_death BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'death rollback'); END");
+        f.Sql("CREATE TRIGGER reject_summon_death BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'death rollback'); END");
         try{await Reject(Death(402));Check.Equal((ushort)0,run.NativeSummon!.Actor);}
         finally{f.Sql("DROP TRIGGER reject_summon_death");}
         int rolled=drops.Calls;

@@ -223,7 +223,7 @@ internal static partial class RevivalMigrationTests
         string Facts()
         {
             using var db=new SqliteConnection(new SqliteConnectionStringBuilder{DataSource=database,Mode=SqliteOpenMode.ReadOnly,Pooling=false}.ToString());db.Open();
-            using var command=db.CreateCommand();command.CommandText="SELECT revision||':'||stats_json||':'||gameplay_json||':'||gold||':'||coin||':'||receipts_json||':'||state FROM local_entry_characters";
+            using var command=db.CreateCommand();command.CommandText="SELECT revision||':'||stats_json||':'||gameplay_json||':'||gold||':'||coin||':'||(SELECT r.receipts_json FROM local_character_receipts r WHERE r.character_id=local_entry_characters.id)||':'||state FROM local_entry_characters";
             return (string)command.ExecuteScalar()!;
         }
         string before=Facts();Check.True(before.EndsWith(":0",StringComparison.Ordinal));
