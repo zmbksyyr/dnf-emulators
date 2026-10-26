@@ -45,7 +45,7 @@ internal static partial class DungeonDropResourceTests
                 Check.Equal(expected?1:0,result.Length);
                 if(!expected)continue;
                 hits++;int step=(int)ReferenceDraw(oracle,hash,1,3,actor);
-                uint[] allowed=vector.Difficulty==1.5m?[301U,304U,307U]:[201U,203U,205U];
+                uint[] allowed=[201U,203U,205U];
                 Check.True(result[0].Template is null);Check.Equal(allowed[step],result[0].Gold);amounts.Add(result[0].Gold);
                 Check.True(result.SequenceEqual(objectSource?catalog.RollObject(run,room,500):catalog.Roll(run,402,room.Monsters[0])));
             }

@@ -32,7 +32,7 @@ public sealed record LocalDungeonDropCandidate(uint Id,int Grade,int MinimumLeve
 /// </summary>
 public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,ILocalDungeonObjectDropCatalog,ILocalDungeonCompletionRewardCatalog,ILocalDungeonApcDropCatalog,ILocalDungeonItemDropRestrictionCatalog
 {
-    public const string Policy="PVFMonsterDrops/v31;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
+    public const string Policy="PVFMonsterDrops/v32;solo-gold-bonuses-on-chance-reference;zero-gold-control-preserves-artifacts;native-mon-named-classification;character-difficulty-first-hunt;monster-resource-item-and-gold-restrictions;initial-durability-extra-and-independent-callers-reference;initial-equipment-durability-reference;object-equipment-generation-reference;pvf-generated-equipment-upgrade;creature-channel-and-special-pickup-reference;extra-selection-suppresses-main-items-reference;extra-has-no-gold;dungeon-basis-probability-reference;recipe-channel-pool-reference;solo-boss-gold-tier-reference;ordinary-actor-extra-source;hell-capability-not-run-mode;gold-type-on-chance;gold-percent-variance-reference;combined-rate-before-clamp;zero-gold-suppressed;native-recipe-throw-acquisition;secondary-complete-source-windows;native-secondary-source-kind-routing;native-rarity-control-frozen;native-secondary-monster-object-hell;itemdropinfo-control-level-gold;itemdropinfo-togclearreward-settlement-source;itemdropinfo-monseter-independent-channels;pvf-10000-drop-scale;generic-independent-production;legacy-farming-parse-only;aic-independent-owner;native-only-production;difficulty-party-monster-bonuses;four-rarity-profiles;grade-upper-exclusive-maximum200-reference;ordinary-sealed-and-unopened-magic-acquisition;scoped-equipment-effects-and-native-qualification;static-evolution-recipe-acquisition;legacy-skill-and-scoped-avatar-condition;monster-drop-scope-separated-from-clear-rewards";
     public const byte MinimumPoolLevel=3,MaximumPoolLevel=100;
     // The native PVF pool contains both equipment and ordinary stackable
     // entries.  Keeping the old 16K bound silently rejected a complete
@@ -71,8 +71,8 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             // capping 20000 before multiplying by 0.5 incorrectly yields 5000.
             return checked((ulong)decimal.Floor(Math.Min(10_000m,value)));
         }
-        internal ulong GoldChance(uint basis,decimal difficulty,decimal monster)
-            =>Scale(basis,difficulty,1,monster);
+        internal ulong GoldChance(uint basis,decimal difficulty,decimal monster,decimal party=1)
+            =>Scale(basis,difficulty,party,monster);
     }
     /// <summary>
     /// Parameters that accompany the ordinary monster channels in the native
@@ -924,7 +924,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             decimal goldDifficulty=Bonus(source.DifficultyBonus,5,0);
             if(IsHit(row.Values[0],goldDifficulty*partyBonus*monsterBonus))
             {
-                uint value=RollGoldAmount(gold,goldDifficulty*partyBonus,draw);
+                uint value=RollGoldAmount(gold,run.PartyMemberCount==1?1:goldDifficulty*partyBonus,draw);
                 if(value>0)rewards.Add(new(value));
             }
         }
@@ -1017,7 +1017,9 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         if(multiplier<=0)return 0;
         // Maximum-likelihood reconstruction from the older server reference:
         // choose a signed integer percentage, truncate its signed base delta,
-        // then apply amount factors. This is not a recovered N9 sampler.
+        // then retain any deferred multiplayer amount factor. Solo difficulty and
+        // party bonuses belong to the hit predicate, not the amount. This is
+        // not a recovered N9 sampler.
         // Keep the local hit-before-quantity order and one quantity draw per hit.
         long percent=(long)random.Next(checked((ulong)(gold.Variance*2+1)))-gold.Variance;
         long basis=gold.Amount+(long)gold.Amount*percent/100;
@@ -1053,7 +1055,7 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
         for(int at=0;at+1<control.GoldLevelRates.Length;at+=2)
             if(control.GoldLevelRates[at]==level){factor=control.GoldLevelRates[at+1]/1000m;break;}
         if(factor==1)return rewards;
-        if(factor==0)return rewards.Where(reward=>reward.Template is not null).ToImmutableArray();
+        if(factor==0)return rewards.Where(reward=>!reward.IsGold).ToImmutableArray();
         return rewards.Select(reward=>reward.Template is null&&reward.Gold>0
             ?reward with {Gold=checked((uint)Math.Max(1,decimal.Floor(reward.Gold*factor)))}:reward).ToImmutableArray();
     }
@@ -1107,9 +1109,12 @@ public sealed partial class LocalDungeonDropCatalog : ILocalDungeonDropCatalog,I
             int monsterKind=Math.Clamp((int)monster.Type,0,3);
             var rewards=ImmutableArray.CreateBuilder<LocalDungeonDropReward>(4);
             rewards.AddRange(extra);
-            if(!noGold&&random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind]))
+            if(!noGold&&random.Next(10_000)<native.GoldChance(row.Per10000[0],native.DifficultyBonus[difficulty],native.MonsterBonus[monsterKind],
+                run.PartyMemberCount==1?native.PartyBonus[party]:1))
             {
-                uint amount=RollGoldAmount(gold,native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
+                // Reconstructed CMonsterDrop uses these bonuses on chance only.
+                // Multiplayer distribution remains on its previous local policy.
+                uint amount=RollGoldAmount(gold,run.PartyMemberCount==1?1:native.DifficultyBonus[difficulty]*native.PartyBonus[party],random);
                 AppendOrdinaryGold(rewards,amount,monster,run.PartyMemberCount,native.Auxiliary,random);
             }
             if(extraSelected||noItems)return ApplyControls(rewards.ToImmutable(),monster.Level);

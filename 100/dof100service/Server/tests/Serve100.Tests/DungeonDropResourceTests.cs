@@ -128,6 +128,8 @@ internal static partial class DungeonDropResourceTests
         yield return ("Ordinary luck parameters preserve native upper bounds gap pairs and level100 absence without activation",LuckParameters);
         yield return ("Ordinary and extra equipment sampling consumes the character luck band and freezes rare debit once",LuckSampling);
         yield return ("Native monster drop channels apply difficulty party and monster multipliers",NativeMultipliers);
+        yield return ("Solo native gold rate placement applies difficulty party and type to chance and retains base amount for monster and object",SoloGoldRatePlacement);
+        yield return ("Zero gold level control preserves artifact channels while removing only currency for monster and object",ZeroGoldControlArtifacts);
         yield return ("Gold reference policy applies type to chance once and preserves percentage amount steps across sources",GoldReferencePolicy);
         yield return ("Solo Boss gold uses PVF condition tiers inclusive pile ranges and per-pile volume after a gold hit",BossGoldReference);
         yield return ("Boss gold vectors reject incomplete or unrepresentable sources before sampling",BossGoldInvalidSources);
@@ -352,7 +354,7 @@ internal static partial class DungeonDropResourceTests
             return catalog.Roll(run,402,definition.Start.Monsters[0]).Single().Gold;
         }
         Check.Equal(100U,Gold(Definition(),1));
-        Check.Equal(300U,Gold(Definition() with {Difficulty=2},1));
+        Check.Equal(100U,Gold(Definition() with {Difficulty=2},1));
         Check.Equal(400U,Gold(Definition(),4));
         Check.Equal(100U,Gold(Definition(type:3),1));
         // Native bonus tables may contain a zero slot.  It disables that
