@@ -22,6 +22,7 @@ internal static class NativePartyNoticeCompatibility
             throw new InvalidDataException("This client tool build requires native party notices; prepare the current server bridge");
         return true;
     }
+    internal static bool ReadTownProfileConfigured(JsonElement client)=>ReadBoolean(client,"nativeTownProfile140");
     private static bool ReadBoolean(JsonElement value,string name)
     {
         if(!value.TryGetProperty(name,out var item))return false;
@@ -35,8 +36,10 @@ internal static class NativePartyNoticeCompatibility
             if(read(entry.Rva,5)?.SequenceEqual(Convert.FromHexString(entry.Bytes))!=true)
                 throw new InvalidDataException("Native party notices require all original N9 field readers");
     }
-    internal static void ValidateReady(JsonElement ready,bool configured,Func<int,long,string,string,bool> identity)
+    internal static void ValidateReady(JsonElement ready,bool configured,Func<int,long,string,string,bool> identity,bool nativeTownProfile140=false)
     {
+        if(ReadBoolean(ready,"NativeTownProfile140")!=nativeTownProfile140)
+            throw new InvalidDataException("Server and launcher town profile widths differ; prepare the current bridge again");
         if(ReadBoolean(ready,"NativePartyNotices")!=configured)
             throw new InvalidDataException("Server and launcher party notice profiles differ; prepare the current server's launcher bridge again");
         if(!configured)throw new InvalidDataException("Legacy party notice compatibility has been removed");
@@ -58,7 +61,7 @@ internal static class NativePartyNoticeCompatibility
             throw new InvalidDataException("Only the standalone client-start bridge accepts an absolute server readiness path");
         return Path.GetFullPath(item.GetString()!);
     }
-    internal static void ValidateReadyFile(string project,bool configured,string? serverReadyFile=null)
+    internal static void ValidateReadyFile(string project,bool configured,string? serverReadyFile=null,bool nativeTownProfile140=false)
     {
         if(!configured)throw new InvalidDataException("Legacy party notice compatibility has been removed");
         string path=serverReadyFile??ReadyPath(project);
@@ -70,7 +73,7 @@ internal static class NativePartyNoticeCompatibility
             using var process=Process.GetProcessById(pid);
             return !process.HasExited&&process.StartTime.ToUniversalTime().Ticks==ticks&&File.Exists(host)
                 &&Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(host)))==hash;
-        });
+        },nativeTownProfile140);
     }
     internal static string ReadyPath(string project)
     {
@@ -93,7 +96,7 @@ internal static class NativePartyNoticeCompatibility
             using var document=JsonDocument.Parse(File.ReadAllText(path));
             var client=document.RootElement.GetProperty("client");
             string directory=Path.GetFullPath(client.GetProperty("directory").GetString()!,project);
-            ValidateReadyFile(project,ReadConfigured(client),ReadServerReadyFile(client,project,directory));
+            ValidateReadyFile(project,ReadConfigured(client),ReadServerReadyFile(client,project,directory),ReadTownProfileConfigured(client));
             Console.WriteLine("NATIVE_PARTY_CONFIG_OK; no game started");return 0;
         }
         catch(Exception error){Console.Error.WriteLine(error.Message);return 1;}
@@ -115,10 +118,17 @@ internal static class NativePartyNoticeCompatibility
         using var legacyFalse=JsonDocument.Parse("{\"nativePartyNotices\":false}");Reject(()=>ReadConfigured(legacyFalse.RootElement));
         if(!ReadConfigured(native.RootElement))throw new Exception("Party profile configuration differs");
         Reject(()=>ReadConfigured(invalid.RootElement));
+        using var town140=JsonDocument.Parse("{\"nativeTownProfile140\":true}");
+        if(ReadTownProfileConfigured(legacy.RootElement)||!ReadTownProfileConfigured(town140.RootElement))throw new Exception("Town profile configuration differs");
+        if(!Convert.FromHexString(Stubs.SceneRaw140).AsSpan(0,5).SequenceEqual(new byte[]{0xBA,0x8C,0,0,0}))throw new Exception("Native140 reader width differs");
         string host=Path.GetFullPath("native-party-test-host.dll");
         using var ready=JsonDocument.Parse(JsonSerializer.Serialize(new{Schema=1,NativePartyNotices=true,LocalEntry=true,
             ChannelPort=7001,GamePort=10019,ProcessId=123,StartedUtcTicks=456L,HostPath=host,HostSha256=new string('A',64)}));
         ValidateReady(ready.RootElement,true,(pid,ticks,path,hash)=>pid==123&&ticks==456&&path==host&&hash==new string('A',64));
+        Reject(()=>ValidateReady(ready.RootElement,true,(_,_,_,_)=>true,true));
+        using var nativeTownReady=JsonDocument.Parse(ready.RootElement.GetRawText().Replace("\"NativePartyNotices\":true","\"NativePartyNotices\":true,\"NativeTownProfile140\":true",StringComparison.Ordinal));
+        ValidateReady(nativeTownReady.RootElement,true,(_,_,_,_)=>true,true);
+        Reject(()=>ValidateReady(nativeTownReady.RootElement,true,(_,_,_,_)=>true));
         Reject(()=>ValidateReady(ready.RootElement,false,(_,_,_,_)=>true));
         Reject(()=>ValidateReady(ready.RootElement,true,(_,_,_,_)=>false));
         Reject(()=>ValidateReady(legacy.RootElement,true,(_,_,_,_)=>true));

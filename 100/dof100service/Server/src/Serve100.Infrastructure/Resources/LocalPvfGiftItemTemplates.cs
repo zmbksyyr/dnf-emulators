@@ -29,7 +29,10 @@ public static class LocalPvfGiftItemTemplates
         if(reinforcementTicket)
         {
             var tickets=script.Fields.Where(f=>f.Name is "equipment reinforcement ticket" or "equipment amplify reinforcement ticket").ToArray();
-            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+100\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
+            // The 50/90-percent monthly rewards acquire the same intact ordinary
+            // ticket as the 100-percent family. Its use probability is resource data,
+            // not a grant-time roll or an equipment attribute.
+            if(tickets.Length!=1||!Regex.IsMatch(tickets[0].Value,@"^(7|10|11|12|13)\s+(50|90|100)\s+`fixed`\s+-1$",RegexOptions.CultureInvariant)
                 ||script.Section("stack limit") is not ("" or "1")||script.Fields.Any(f=>f.Name=="action type"))
                 throw new InvalidDataException("Reinforcement ticket acquisition metadata is outside the verified intact source family");
         }
@@ -62,6 +65,8 @@ public static class LocalPvfGiftItemTemplates
         }
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
+        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
+        if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         bool lotterySource=!equipment&&stackableType=="`[upgradable legacy]` 1";
         // Their use effects remain outside this acquisition path.
@@ -129,13 +134,22 @@ public static class LocalPvfGiftItemTemplates
             // through ordinary03B038E0. The selection is a C64 row, not item detail.
             string type=couponSource?"`[coupon]` 0":stackableType;
             // AF044 kind1/subtype2 takes 039E85AF..85C8 ->03B038E0; it is an intact ordinary material.
-            bool ordinaryMaterial=stackableType=="`[material]` 2";
+            bool ordinaryMaterial=stackableType=="`[material]` 2"
+                ||stackableType=="`[material]` 4"&&!LocalSharedMaterialRules.TrySlot(id,out _);
+            // AF044 resource kinds24/54/32 ->039E8575 ->03B038E0; kind1,
+            // subtype4 ->039E85AF ->03B038E0. These acquire intact ordinary
+            // items, retaining their later use data in the unchanged resource.
+            // Kind68(compass) is deliberately excluded: its container getter returns48.
+            bool intactOrdinary=stackableType is "`[disguise]` 0" or "`[gold kaleido]` 0" or "`[upgrade limit cube]` 0"
+                ||stackableType=="`[material]` 4"&&ordinaryMaterial;
+            if(intactOrdinary&&(script.Section("minimum level")!="1"||script.Section("usable job")!="`[all]`"))
+                throw new InvalidDataException("Intact gift source is outside its verified ordinary acquisition qualifications");
             var match=Regex.Match(type,@"^`\[([^\]]+)\]`\s+(0|1|2|4|6)$");
             if(!match.Success)throw new InvalidDataException("Gift acquisition stackable subtype is unsupported");
             bool recovery=match.Groups[1].Value=="waste"&&match.Groups[2].Value is "1" or "4"
                 &&LocalPvfItemTemplates.BasicRecoveryPotion(definition);
             if(match.Groups[2].Value!="0" && !(match.Groups[2].Value=="1" && match.Groups[1].Value is "booster" or "material" or "feed" or "recipe")
-                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket
+                && !experienceBook&&!ordinaryMaterial&&!creatureConsumable&&!lotterySource&&!keyedRandomBox&&!ancientLuckyBox&&!reinforcementTicket&&!monsterCard
                 && !(match.Groups[2].Value=="1"&&match.Groups[1].Value=="waste"&&LocalPvfPotionCatalog.IsOculusStat(id))
                 && !((questTicket||levelTicket)&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
                 && !(actionSource&&match.Groups[2].Value=="1"&&match.Groups[1].Value=="etc")
@@ -154,6 +168,7 @@ public static class LocalPvfGiftItemTemplates
                 "random upgradable legacy" when keyedRandomBox=>"waste",
                 "lucky box" when ancientLuckyBox=>"waste",
                 "coupon" when couponSource=>"waste",
+                "disguise" or "gold kaleido" or "upgrade limit cube" when intactOrdinary=>"waste",
                 // AF044 legacy kind7 and etc kind11 use ordinary03B038E0 storage.
                 "legacy" when passReward=>"waste",
                 // Native kinds33/18 use the same ordinary constructor with no selected use target.
@@ -198,6 +213,21 @@ public static class LocalPvfGiftItemTemplates
     }
 
     private static string Default(string value,string fallback)=>value.Length==0?fallback:value;
+    private static void RequireFreshMonsterCard(GiftResourceScript script)
+    {
+        // AF044 material-expert kind2/subtype1 ->04095550 ->03B038E0 and the common
+        // 039E92B0 initializer: a fresh card has ordinary core/detail, upgrade0.
+        // int data identifies resource tables; it is not an instance upgrade.
+        if(script.Section("sub type")!="1"||script.Section("minimum level")!="1"
+            ||script.Section("usable job")!="`[all]`"||script.Section("item category")!="`monster card`"
+            ||script.Section("attach type") is not ("" or "`[free]`" or "`[trade]`" or "`[account]`"))
+            throw new InvalidDataException("Gift monster card requires its complete ordinary acquisition classification");
+        uint[] data=GiftResourceScript.Integers(script.Section("int data"));
+        if(data.Length is <1 or >2||data.Any(value=>value>int.MaxValue)
+            ||script.Fields.Any(field=>field.Name is "action type" or "monster card id" or "use action packet"
+                ||Regex.IsMatch(field.Name,@"(?i)detail|packagable|card upgrade|seal count")))
+            throw new InvalidDataException("Gift monster card requires an unsupported acquisition state");
+    }
     internal static uint RelativeLifetime(string value)
     {
         if(value.Length==0)return 0;

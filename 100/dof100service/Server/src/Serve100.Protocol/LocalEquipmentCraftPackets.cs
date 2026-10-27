@@ -6,6 +6,8 @@ public sealed record LocalEquipmentUpgradeRequest(byte Method,byte List,ushort S
     short ProtectionSlot,string DisplayName,short Npc,short NpcMaterialSlot);
 public sealed record LocalEquipmentForgeRequest(byte List,ushort Slot,uint TemplateId,short MaterialSlot,string DisplayName,byte Mode);
 public sealed record LocalEquipmentBeadRequest(byte SourceList,ushort SourceSlot,byte TargetList,ushort TargetSlot,int Selection);
+public sealed record LocalEquipmentAmplifyBookRequest(byte Action,short TargetSlot,uint TargetItemId,short BookSlot,
+    uint BookItemId,byte SelectedOption,string DisplayName);
 public sealed record LocalEquipmentExpertEnchantRequest(ushort OwnerUserId,uint RecipeItemId,byte Count,
     byte EquipmentList,ushort EquipmentSlot,byte CardList,ushort CardSlot);
 public readonly record struct LocalEquipmentUpgradeReward(short Slot,uint TemplateId,uint Count);
@@ -23,7 +25,7 @@ public sealed record LocalEquipmentUpgradeView(byte Method,byte List,ushort Slot
 /// <summary>Native100 equipment crafting bodies. These are decoded bodies without cipher padding.</summary>
 public static class LocalEquipmentCraftPackets
 {
-    public const ushort UpgradeOpcode=80,ForgeOpcode=430,BeadOpcode=272,ExpertEnchantOpcode=593;
+    public const ushort UpgradeOpcode=80,ForgeOpcode=430,BeadOpcode=272,AmplifyBookOpcode=205,ExpertEnchantOpcode=593;
     private static readonly Encoding TextEncoding=CreateEncoding();
     private static Encoding CreateEncoding()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
@@ -47,6 +49,17 @@ public static class LocalEquipmentCraftPackets
     public static LocalEquipmentBeadRequest ReadBead(ReadOnlySpan<byte> body)
     {
         var r=new PacketReader(body);var result=new LocalEquipmentBeadRequest(r.U8(),r.U16(),r.U8(),r.U16(),r.I32());r.End();return result;
+    }
+    // Native205 reads action, target slot/item, book slot/item and the selected
+    // attribute. Only the random upgrade action (2) carries a display name.
+    public static LocalEquipmentAmplifyBookRequest ReadAmplifyBook(ReadOnlySpan<byte> body)
+    {
+        var r=new PacketReader(body);var action=r.U8();var targetSlot=unchecked((short)r.U16());var targetId=r.U32();
+        var bookSlot=unchecked((short)r.U16());var bookId=r.U32();var option=r.U8();var name=action==2?Name(ref r):"";
+        if(action>2)throw new ProtocolException("Amplification book action is unsupported");
+        if(r.Remaining>0 && r.Raw(r.Remaining).IndexOfAnyExcept((byte)0)>=0)
+            throw new ProtocolException("Unexpected field tail");
+        return new(action,targetSlot,targetId,bookSlot,bookId,option,name);
     }
     // Native03157667..031577A7 writes owner/recipe/count/list/slot/list/slot.
     // 593 is the enchanter store path; parsing it does not authorize a standalone card use.
@@ -97,6 +110,17 @@ public static class LocalEquipmentCraftPackets
     }
     // Native ACK272033A79D0 reads only target list/slot. Reference sends target/source updates first.
     public static byte[] BeadSucceeded(byte targetList,ushort targetSlot)=>new PacketWriter().U8(1).U8(targetList).U16(targetSlot).Bytes();
+    // Native ACK205 writes action, book slot/remaining, target slot/attribute and
+    // the random upgrade level only for the consume action.
+    public static byte[] AmplifyBooked(byte action,short bookSlot,uint bookRemaining,short targetSlot,byte amplifyType,byte upgradeLevel)
+    {
+        if(action>2 || bookSlot<0 || targetSlot<0 || bookRemaining>int.MaxValue || amplifyType is <1 or >4 || upgradeLevel>31)
+            throw new ProtocolException("Invalid amplification book response");
+        var w=new PacketWriter().U8(1).U8(action).U16(unchecked((ushort)bookSlot)).U32(bookRemaining)
+            .U16(unchecked((ushort)targetSlot)).U8(amplifyType).U16(0);
+        if(action==2)w.U8(upgradeLevel);
+        return w.Bytes();
+    }
     // Native ACK593033C8F40 reads all six fields on a committed attempt, including a failed chance.
     public static byte[] ExpertEnchanted(bool succeeded,uint gold,byte opaque,int experience,int level,int endurance)
     {

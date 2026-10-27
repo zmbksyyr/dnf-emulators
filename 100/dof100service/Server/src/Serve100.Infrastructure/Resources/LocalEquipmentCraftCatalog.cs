@@ -11,6 +11,23 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
     private readonly CommerceResourceTexts _resources;
     private readonly LocalCommerceCatalog? _commerce;
     private ImmutableDictionary<uint,LocalEquipmentCraftEquipmentDefinition> _equipment=ImmutableDictionary<uint,LocalEquipmentCraftEquipmentDefinition>.Empty;
+    private ImmutableDictionary<uint,LocalEquipmentTicketDefinition> _tickets=ImmutableDictionary<uint,LocalEquipmentTicketDefinition>.Empty;
+    // Event-only tickets are not part of ordinary acquisition catalogs. Preparse
+    // their resource effects so a granted instance can always be used.
+    public static readonly ImmutableArray<uint> TicketTemplateIds=
+    [
+        // Fixed event tickets (+3/+5/+7/+10/+12).
+        8233,8234,8235,8236,8237,8324,
+        // Probability event tickets (1/5/10/30/50/90%) and their 30-day forms.
+        8308,8309,8310,8311,8312,8313,8314,8315,8316,8317,8318,8319,8320,8321,8322,8323,
+        8440,8441,8442,8443,8444,8445,8446,8447,8448,8449,8450,8451,8452,8453,8454,8455,
+        // 30-day named tickets: +7/+10/+11/+12 at 30/50/70/90%.
+        10008086,10008087,10008088,10008089,10008090,10008091,10008092,10008093,10008094,
+        10008095,10008096,10008097,10008098,10008099,10008100,10008101,10008102,10008103,
+        10008104,10008105,10008106,10008107,
+        // Amplification books and the existing event-only entries.
+        8238,490017081,490017082,490017083
+    ];
     public LocalEquipmentCraftCatalog(PvfResourceProvider resources,LocalCommerceCatalog? commerce=null)
     {_resources=new(resources);_commerce=commerce;}
     private LocalEquipmentCraftCatalog(CommerceResourceTexts resources)=>_resources=resources;
@@ -18,6 +35,7 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
         =>new(new CommerceResourceTexts(texts,indices));
     public IEnumerable<uint> TemplateIds=>UpgradeResourceItems.Concat(DestructionTemplateIds).Concat(_enchants.Keys).Distinct();
     public LocalEquipmentCraftEquipmentDefinition? FindEquipment(uint id)=>_equipment.GetValueOrDefault(id);
+    public LocalEquipmentTicketDefinition? FindEquipmentTicket(uint id)=>_tickets.GetValueOrDefault(id);
     public int Prepare(IEnumerable<uint> ids)
     {
         PrepareUpgradeRules();var all=ids.Distinct().ToArray();var next=_equipment.ToBuilder();
@@ -45,11 +63,11 @@ public sealed partial class LocalEquipmentCraftCatalog : ILocalEquipmentCraftCat
             }
             catch(InvalidDataException){/* Unsupported item metadata does not authorize crafting. */}
         }
-        _equipment=next.ToImmutable();PrepareEnchant(all);PrepareDestruction(_equipment.Keys);return _equipment.Count;
+        _equipment=next.ToImmutable();PrepareTickets(all);PrepareEnchant(all);PrepareDestruction(_equipment.Keys);return _equipment.Count;
     }
     public void RequireAccess(LocalCharacter character,LocalEquipmentCraftCommand command)
     {
-        if(command.Method==LocalEquipmentCraftMethod.Enchant)return;
+        if(command.Method is LocalEquipmentCraftMethod.Enchant or LocalEquipmentCraftMethod.Ticket)return;
         (_commerce??throw new InvalidDataException("Craft merchant scenes are unavailable")).RequireCraft(character,command.Method,command.Npc);
     }
 }

@@ -31,7 +31,6 @@ public sealed class LocalEquipmentCraftExecutor(ILocalAssetsStore store,ILocalEq
             var run=context.Snapshot.Get<LocalDungeonState>();var recovery=context.Snapshot.Get<LocalTownRecovery>();
             if(run is not null && run.Current(account) && run.Phase!=LocalDungeonPhase.Idle || recovery is not null && recovery.Current(account))
                 return Reject("Equipment crafting is unavailable during dungeon selection or town recovery");
-            catalog.RequireAccess(account.Selected!,craft);
             string scene=$"{account.OwnerGuid:N}:{account.Epoch}:{account.Selected!.Id}:{account.Selected.Town}:{account.Selected.Area}";
             string request=JsonSerializer.Serialize(craft);
             var before=await store.ReadAssetsAsync(account,token);token.ThrowIfCancellationRequested();LocalAssetsRules.Validate(before,account);

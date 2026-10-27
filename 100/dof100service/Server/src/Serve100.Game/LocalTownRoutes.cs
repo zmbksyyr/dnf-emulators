@@ -31,6 +31,8 @@ public interface ILocalTownRoutes
     LocalTownPoint? RoomEntry(ushort town, byte level) => null;
     LocalTownPoint? RoomEntry(ushort town, ushort area, byte level) => RoomEntry(town, level);
     LocalTownPoint? RoomEntry(LocalCharacter character) => RoomEntry(character.Town, character.Area, character.Level);
+    LocalTownPoint? LoginRoomReturnPoint(LocalCharacter character) => IsRoom(character.Town,character.Area)
+        ||!RecordsRoomReturnFrom(character.Town,character.Area)?character.RoomReturnPoint:LocalTownRules.Point(character);
     int? DungeonGate(ushort town, ushort area) => null;
 }
 

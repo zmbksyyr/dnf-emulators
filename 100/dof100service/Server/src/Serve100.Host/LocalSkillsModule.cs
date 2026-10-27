@@ -16,6 +16,7 @@ public static class LocalSkillsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,483),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,260),new SkillHandler(quests));
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,439),new CommandLocksHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,331),new CommandSaveHandler());
     }
     private sealed class CommandLocksHandler : IFrameHandler
     {
@@ -70,6 +71,38 @@ public static class LocalSkillsModule
     {
         var configuration=Enumerable.Repeat((byte)255,512).ToArray();configuration[186]=configuration[187]=0;return configuration;
     }
+    private sealed class CommandSaveHandler : IFrameHandler
+    {
+        public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
+        {
+            var entries=LocalSkillsPackets.ReadCommands(packet.Body);
+            var updates=entries.Select(e=>new LocalSkillCommandUpdate(e.Id,e.Keys.ToImmutableArray())).ToImmutableArray();
+            var result=await context.Session.SubmitAsync(new LocalSkillCommandSaveCommand(updates),token);
+            var outcome=result.Outcome as LocalGameplayOutcome??throw new ProtocolException("Skill command executor returned an unexpected result");
+            await context.RecordResultAsync("LocalSkillCommands"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
+                {outcome.Reason,Character=outcome.Account.Selected?.Id,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
+            if(outcome.Result==LocalGameplayStatus.LeaseLost)throw new ProtocolException("Skill account lease lost");
+            // Native ACK shape: class1/331 with body 0x01 followed by the
+            // normalized committed list (the client applies exactly this list);
+            // an empty committed list replies 0x01 0x00 (clear all). A refused
+            // save replies with the native failure byte only.
+            bool accepted=outcome.Result is LocalGameplayStatus.SkillCommandsSaved or LocalGameplayStatus.Unchanged;
+            byte[] reply;
+            if(accepted)
+            {
+                var committed=outcome.Account.Selected?.Gameplay.SkillCommands;
+                byte[] body=committed is {Count:>0}
+                    ?LocalSkillsPackets.Commands(CommandEntries(committed))
+                    :new byte[]{0};
+                reply=new byte[body.Length+1];reply[0]=1;body.CopyTo(reply.AsSpan(1));
+            }
+            else reply=[0];
+            await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,331,packet.Sequence,reply),token);
+            return new("LocalSkillCommands"+outcome.Result,outcome.Reason);
+        }
+    }
+    private static LocalSkillCommandEntry[] CommandEntries(IReadOnlyDictionary<ushort,ImmutableArray<byte>> commands)=>
+        commands.OrderBy(pair=>pair.Key).Select(pair=>new LocalSkillCommandEntry(pair.Key,pair.Value.ToArray())).ToArray();
     private sealed class SkillHandler(ILocalQuestCatalog? quests) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -152,7 +185,11 @@ public static class LocalSkillsModule
     public static byte[] SkillsBody(LocalCharacter character)
     {
         var a=LocalSkillStyles.Page(character.Gameplay,0);var b=LocalSkillStyles.Page(character.Gameplay,1);
-        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills),b.Sp,b.Tp,Rows(b.Skills));
+        var commands=character.Gameplay.SkillCommands;
+        return LocalSkillsPackets.Skills(a.Sp,a.Tp,Rows(a.Skills,commands),b.Sp,b.Tp,Rows(b.Skills,commands));
     }
-    private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows)=>rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level)).ToArray();
+    private static LocalSkillWireRow[] Rows(ImmutableArray<LocalLearnedSkill> rows,
+        IReadOnlyDictionary<ushort,ImmutableArray<byte>>? commands=null)=>
+        rows.Select(r=>new LocalSkillWireRow(r.Slot,r.Id,r.Level,
+            commands is not null&&commands.TryGetValue(r.Id,out var keys)?keys:default)).ToArray();
 }

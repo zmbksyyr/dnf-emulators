@@ -260,7 +260,7 @@ internal static partial class LocalEntryTests
             Check.Throws<InvalidDataException>(()=>WalkActor(bodies[i][..^1],modes[i]));
             Check.Throws<InvalidDataException>(()=>WalkActor([..bodies[i],0],modes[i]));
         }
-        var full=WalkActor(LocalEntryPackets.Mode1(character,true),1);Check.Equal((ushort)0,full.BindingId);
+        var full=WalkActor(LocalEntryPackets.Mode1(character,true),1);Check.Equal((ushort)0,full.BuffSkill);
         byte[] corrupt=(byte[])bodies[0].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(78),31);
         Check.Throws<InvalidDataException>(()=>WalkActor(corrupt,0));
         corrupt=(byte[])bodies[2].Clone();BinaryPrimitives.WriteUInt32LittleEndian(corrupt.AsSpan(23),93);
@@ -493,7 +493,7 @@ internal static partial class LocalEntryTests
     private static Encoding ActorText()
     {Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);return Encoding.GetEncoding(54936,EncoderFallback.ExceptionFallback,DecoderFallback.ExceptionFallback);}
     internal sealed record ActorFields(ushort Id,string? Name,int NameBytes,byte Job,byte Level,ulong Experience,
-        byte[] Stats,ushort BindingId,IReadOnlyDictionary<byte,uint> Wear);
+        byte[] Stats,ushort BuffSkill,IReadOnlyDictionary<byte,uint> Wear);
     internal static void AssertEmptyActorBody(byte[] body,byte mode,ushort id,string? name=null,uint? hp=null,uint? mp=null,byte channel=0,byte mode0SkillStyle=255)
     {
         var actor=WalkActor(body,mode,channel:channel,mode0SkillStyle:mode0SkillStyle);Check.Equal(id,actor.Id);
@@ -510,7 +510,7 @@ internal static partial class LocalEntryTests
         // lengths are at body31/body23. Only pinned old captures explicitly
         // select the former launcher's U32 experience at body27/body19.
         var r=new ActorCursor(body);r.Byte(mode);r.Word(1);r.Byte(0);r.Byte(channel);
-        string? name=null;int nameBytes=0;byte job=0,level=0;ulong experience=0;byte[] stats=[];ushort binding=0;
+        string? name=null;int nameBytes=0;byte job=0,level=0;ulong experience=0;byte[] stats=[];ushort buffSkill=0;
         var wear=new Dictionary<byte,uint>();ushort id;
         if(mode==0)
         {
@@ -541,7 +541,7 @@ internal static partial class LocalEntryTests
             for(int i=0;i<count;i++)ReadWear(r,wear);r.Dword(0);
             if(mode==1)
             {
-                binding=r.U16();Check.True(binding==0 || binding==id);r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
+                buffSkill=r.U16();r.Byte(0);r.Dword(0);r.Dword(0);r.Byte(255);
                 for(int tree=0;tree<2;tree++){int skills=r.U8();for(int i=0;i<skills;i++){r.U16();r.U8();}}
                 r.Byte(0);r.Zero(5);r.Dword(0);r.Dword(0);r.Dword(0);r.Byte(0);r.Byte(0);
             }
@@ -551,7 +551,7 @@ internal static partial class LocalEntryTests
                 r.Word(0);r.Dword(0);r.Block(1024);r.Byte(0);r.Byte(0);r.Dword(0);r.Byte(0);r.Byte(0);
             }
         }
-        Check.True(id>0);r.End();return new(id,name,nameBytes,job,level,experience,stats,binding,wear);
+        Check.True(id>0);r.End();return new(id,name,nameBytes,job,level,experience,stats,buffSkill,wear);
     }
     private static LocalStatsView ReadActorStats(byte[] bytes)
     {

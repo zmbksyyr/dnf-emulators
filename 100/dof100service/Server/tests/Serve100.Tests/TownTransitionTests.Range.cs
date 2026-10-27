@@ -42,7 +42,7 @@ internal static partial class TownTransitionTests
         return LocalTownRoutes.ParseCatalog(towns, new Dictionary<string, string>
         {
             ["map/range/outdoor.map"] = "[town movable area]\n0 0 0 0 38 1\n[/town movable area]",
-            ["map/range/seria_room.map"] = "[town movable area]\n858 103 30 300 38 0 433 311 0 0 -1 -1\n[/town movable area]",
+            ["map/range/seria_room.map"] = "[town movable area]\n858 103 30 300 38 0 433 311 0 0 40 3 859 219 0 0 -1 -1\n[/town movable area]",
             ["map/range/other_area.map"] = empty, ["map/range/goal.map"] = empty, ["map/range/other_town.map"] = empty
         });
     }
@@ -102,7 +102,7 @@ internal static partial class TownTransitionTests
             }
             await Check.Eventually(() => f.Server.ActiveConnections == 0);
             using var reconnected = await OpenRange(f); await EnterRange(reconnected, id, 1200);
-            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+2, f.State.Selected!.Revision); Check.True(Arrival(f.State.Selected));
+            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+3, f.State.Selected!.Revision); Check.True(Arrival(f.State.Selected));
             await LocalEntryTests.Send(reconnected, 35, LocalEntryTests.Position(1200, 219, 8, 100), 403); await Heartbeat(reconnected, 404);
             Check.Equal(0, f.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Opcode == 33 && Sequence(t.Raw) == 403));
             gameplay = RangeGameplay(file); revision = f.State.Selected!.Revision;
@@ -110,7 +110,7 @@ internal static partial class TownTransitionTests
         await using (var restarted = await RangeFixture.Create(file))
         {
             using var client = await OpenRange(restarted); await EnterRange(client, id, 1200);
-            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+2, restarted.State.Selected!.Revision); Check.True(Arrival(restarted.State.Selected));
+            Check.Equal(gameplay, RangeGameplay(file)); Check.Equal(revision+3, restarted.State.Selected!.Revision); Check.True(Arrival(restarted.State.Selected));
             await LocalEntryTests.Send(client, 623, MotionBody(1200, 219, 8, 100), 405); await Heartbeat(client, 406);
             Check.Equal(0, restarted.Sink.Traces.Count(t => t.Outcome == "Sent" && t.Opcode == 33 && Sequence(t.Raw) == 405));
             await ClaimRange(client, 407); await Heartbeat(client, 408);
@@ -215,7 +215,8 @@ internal static partial class TownTransitionTests
     private static async Task EnterRange(System.Net.Sockets.Socket client, ushort id, ushort x)
     {
         await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-        await LocalEntryTests.Send(client,1418,[],378);await ReadRoomReturn(client,378,id,x,219,town:40,area:3);
+        await LocalEntryTests.Send(client,1418,[],378);await ReadRoomReturn(client,378,id,859,219,town:40,area:3);
+        if(x!=859){await LocalEntryTests.Send(client,35,LocalEntryTests.Position(x,219,8,100),379);await Heartbeat(client,380);}
     }
     private static async Task ClaimRange(System.Net.Sockets.Socket client, ushort sequence)
     {

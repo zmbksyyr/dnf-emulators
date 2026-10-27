@@ -2,7 +2,7 @@
 
 入口：[SqliteStateStore](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.cs)、[LocalEntry部分](../../Server/src/Serve100.Infrastructure/Storage/SqliteStateStore.LocalEntry.cs)及Counter/Adjustment部分；业务接口在Game/Contracts、LocalEntry与示例模块中。
 
-角色表维护账号、职业、等级、资源hash、属性、位置、revision及返回点；账号owner/epoch约束写入。五个return字段要么全空，要么完整有效。账号接管时旧owner不能覆盖新会话数据。
+角色表维护账号、职业、等级、资源hash、属性、位置、revision及返回点；账号owner/epoch约束写入。五个return字段要么全空，要么完整有效。选角归位由Game根据只读城镇资源规划房间与地区出口；entry prepared事务允许同时保存房间位置与完整返回点，或在已处于38/1时仅规范返回点并保持房间内位置和状态。仅允许选角阶段、单次revision递增及位置/返回字段变化，其他角色事实保持一致；不增加schema或另开玩家库修复事务。账号接管时旧owner不能覆盖新会话数据。
 
 已保存普通武器使用local_weapon_assets统一表，按character_id关联独立实例、资源校验事实、位置和119字节记录；local_equipped_weapons兼容视图投影穿戴list3/slot12的九个原字段，随角色在同一事务读取。普通位置保存不会覆盖武器资产，玩法范围见[装备](Equipment.md)。
 

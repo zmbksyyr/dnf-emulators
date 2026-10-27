@@ -14,8 +14,8 @@ internal static partial class TownTransitionTests
             // preserve the existing recoverable scene until its return NPC runs.
             if(town==82){await LocalEntryTests.List(client);await EnterTown(client,2,id,town,area,x,y,5,state:0);return;}
             await LocalEntryTests.List(client);await EnterTown(client,2,id,state:0);
-            AssertReturnPoint(f,new(town,area,x,y,5));
-            await LocalEntryTests.Send(client,1418,[],698);await ReadRoomReturn(client,698,id,x,y,town:town,area:area);
+            AssertReturnPoint(f,new(town,area,640,230,5));
+            await LocalEntryTests.Send(client,1418,[],698);await ReadRoomReturn(client,698,id,640,230,town:town,area:area);
         }
         using(var client=await Open(f))
         {
@@ -66,7 +66,7 @@ internal static partial class TownTransitionTests
         using(var client=await Open(f))
         {
             await EnterSaved(client,22,4,657,254);
-            AssertCharacter(f,22,4,657,254,5,8);await Heartbeat(client,719);
+            AssertCharacter(f,22,4,640,230,5,8);await Heartbeat(client,719);
         }
     }
 }

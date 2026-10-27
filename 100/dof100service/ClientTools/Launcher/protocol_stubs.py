@@ -216,6 +216,7 @@ jmp rax
 '''
 town_byte=asm('mov dword ptr [rcx],0; mov edx,1; mov rax,0x1111111111111111; jmp rax')
 items['SceneRaw71']=asm('mov edx,0x47; mov rax,0x1111111111111111; jmp rax')
+items['SceneRaw140']=asm('mov edx,0x8c; mov rax,0x1111111111111111; jmp rax')
 items['ActorRaw16']=asm('mov edx,16; mov rax,0x1111111111111111; jmp rax')
 items['Experience32']=asm('mov qword ptr [rcx],0; mov rax,0x1111111111111111; jmp rax')
 items['Absent8']=asm('mov byte ptr [rcx],0; mov eax,1; ret')

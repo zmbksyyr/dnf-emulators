@@ -4,7 +4,7 @@ namespace Serve100.Protocol;
 
 public sealed record LocalInventorySortRequest(uint List,uint Category,uint Order);
 
-/// <summary>Native100 SORT_ITEM command20 for the ordinary bag and personal cargo.</summary>
+/// <summary>Native100 SORT_ITEM command20 and bounded native inventory acknowledgements.</summary>
 public static class LocalInventorySortPackets
 {
     public static LocalInventorySortRequest Read(ReadOnlySpan<byte> body)
@@ -13,7 +13,8 @@ public static class LocalInventorySortPackets
             throw new ProtocolException("Inventory sort protobuf length is invalid");
         int at=4;
         uint list=Field(body,ref at,0x10),category=Field(body,ref at,0x18),order=Field(body,ref at,0x20);
-        if(at!=body.Length || list is not (0 or 2))throw new ProtocolException("Inventory sort inventory or protobuf fields are unsupported");
+        if(at!=body.Length)throw new ProtocolException("Inventory sort protobuf fields are unsupported");
+        ValidateList(list);
         return new(list,category,order);
     }
 
@@ -48,5 +49,5 @@ public static class LocalInventorySortPackets
         return new PacketWriter().U8(0).U16(0).U32((uint)payload.Length).Raw(payload).Bytes();
     }
     private static void ValidateList(uint list)
-    {if(list is not (0 or 2))throw new ProtocolException("Unsupported sort acknowledgement inventory");}
+    {if(list is not (0 or 1 or 2 or 7 or 46))throw new ProtocolException("Unsupported sort inventory");}
 }

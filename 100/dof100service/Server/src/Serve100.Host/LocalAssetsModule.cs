@@ -6,33 +6,56 @@ namespace Serve100.Host;
 /// <summary>Extends existing entry routes; lifecycle and the account owner remain LocalEntryModule's.</summary>
 public static class LocalAssetsModule
 {
-    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes)
+    public static IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> Routes(IEnumerable<KeyValuePair<RouteKey,IFrameHandler>> entryRoutes,Action<IEnumerable<LocalInventorySortSource>>? prepareSort=null)
     {
         foreach(var route in entryRoutes)
             yield return route.Key is {Transport:TransportKind.Game,Direction:PacketDirection.ClientToServer,Class:1,Opcode:143 or 120}
                 ? new(route.Key,new ProjectionHandler(route.Value)) : route;
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,19),new MoveHandler());
-        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler());
+        yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,20),new SortHandler(prepareSort));
     }
-    private sealed class SortHandler : IFrameHandler
+    private sealed class SortHandler(Action<IEnumerable<LocalInventorySortSource>>? prepareSort) : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
             var dto=LocalInventorySortPackets.Read(packet.Body);
-            var result=await context.Session.SubmitAsync(new LocalInventorySortCommand(dto.Category,dto.Order){List=dto.List},token);
+            var request=new LocalInventorySortCommand(dto.Category,dto.Order){List=dto.List};
+            if((dto.Order is 1 or 5 or 6 or 9 or 10 || dto.Order==3&&dto.List==0&&dto.Category==2)
+                &&context.Session.Snapshot.Get<LocalAccountSnapshot>() is {} account
+                &&context.Session.Snapshot.Get<LocalAssetsSnapshot>() is {} current)
+                prepareSort?.Invoke(LocalInventorySortRules.MetadataSources(account,current,request));
+            var result=await context.Session.SubmitAsync(request,token);
             var outcome=result.Outcome as LocalAssetsOutcome??throw new ProtocolException("Inventory sort omitted its result");
             await context.RecordResultAsync("LocalInventorySort"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
                 {dto.List,dto.Category,dto.Order,outcome.Reason,Revision=outcome.Account.Selected?.Revision,ClientUI="NOT_OBSERVED"}));
             if(outcome.Result==LocalAssetsStatus.LeaseLost)throw new ProtocolException("Inventory sort owner is retired");
             if(outcome.Result==LocalAssetsStatus.Sorted&&outcome.Assets is {} assets)
             {
-                var bag=dto.List==2?CargoPacket(assets,2):BagPacket(assets);var ack=LocalInventorySortPackets.Accepted(dto.List);
+                var character=outcome.Account.Selected!;
+                var bag=dto.List switch
+                {
+                    1=>LocalSpecialAssetsPackets.AvatarBag(character.Gameplay.SpecialAssets.Items.Where(r=>r.Location==1)
+                        .Select(LocalSpecialAssetsModule.ItemView).ToArray(),character.Gameplay.SpecialAssets.AvatarExpansion),
+                    7=>LocalSpecialAssetsModule.PetBagPacket(character,assets),
+                    2=>CargoPacket(assets,2),
+                    _=>BagPacket(assets)
+                };
+                var ack=LocalInventorySortPackets.Accepted(dto.List);
                 // Native ACK20 releases pending and refreshes the UI; make the committed bag visible first.
                 await Notice(context,packet.Sequence,13,bag,token);
+                if(dto.List==7)await Notice(context,packet.Sequence,105,LocalSpecialAssetsPackets.Creatures(
+                    character.Gameplay.SpecialAssets.Items.Where(r=>r.Pet is not null)
+                        .Select(r=>LocalSpecialAssetsModule.CreatureView(r,character.Gameplay.SpecialAssets.TownDisplay,context.PetNames)).ToArray()),token);
                 await Reply(ack);
             }
             else if(outcome.Result is LocalAssetsStatus.Rejected or LocalAssetsStatus.PersistenceFailure)
+            {
                 await Reply(LocalInventorySortPackets.Rejected(dto.List));
+                if(outcome.Reason?.StartsWith("Sort metadata is unavailable",StringComparison.Ordinal)==true)
+                    await Notice(context,packet.Sequence,488,LocalServerNoticePackets.Announcement("该栏位中有暂不支持排序的物品，位置未改变。"),token);
+                if(dto.List==46)await Notice(context,packet.Sequence,488,
+                    LocalServerNoticePackets.Announcement("当前服务端尚未接入护石、符文道具整理，物品未变更。"),token);
+            }
             else throw new ProtocolException("Unexpected inventory sort outcome");
             return new("LocalInventorySort"+outcome.Result,outcome.Reason);
             ValueTask Reply(byte[] body)=>context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,20,packet.Sequence,body),token);
