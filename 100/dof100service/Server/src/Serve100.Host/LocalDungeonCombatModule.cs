@@ -120,6 +120,14 @@ public static class LocalDungeonCombatModule
                 // after the death COMMIT; never wait inside117 for a future kill.
                 // The settlement executor consumes only a current bounded pending
                 // confirmation and revalidates permanent clear/death receipts.
+                if(outcome.Run.DungeonCleared&&LocalDungeonSettlementRules.CinematicClearSupported(outcome.Run))
+                {
+                    var clear=await context.Session.SubmitAsync(new LocalDungeonCinematicClearCommand(),token);
+                    var settlement=clear.Outcome as LocalDungeonSettlementOutcome
+                        ??throw new ProtocolException("Unexpected cinematic clear result");
+                    await context.RecordResultAsync("LocalDungeonCinematicClear"+settlement.Result,settlement.Reason);
+                    await LocalDungeonSettlementModule.ProjectConfirmationAsync(settlement,context,sequence,token);
+                }
                 var committed=context.Session.Snapshot;
                 if(outcome.Run.DungeonCleared && committed.Get<LocalAccountSnapshot>() is {} committedAccount
                     && committed.Get<LocalDungeonState>() is {} committedRun
