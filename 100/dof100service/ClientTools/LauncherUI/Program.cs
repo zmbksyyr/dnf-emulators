@@ -183,31 +183,43 @@ internal sealed class LauncherForm : Form
         if (busy) return;
         if (!authenticated) { Toast("请先进入本地模式。"); return; }
         if (!File.Exists(Path.Combine(client, "DNF.exe"))) { Toast("请先选择包含 DNF.exe 的客户端目录。"); return; }
-        var script = File.Exists(Path.Combine(root, "Start-Game.ps1"))
-            ? Path.Combine(root, "Start-Game.ps1")
-            : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
+        var sourceMode = File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
+        var script = sourceMode
+            ? Path.Combine(root, "Tool", "Local-Run.ps1")
+            : File.Exists(Path.Combine(root, "Start-Game.ps1"))
+                ? Path.Combine(root, "Start-Game.ps1")
+                : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
         if (!File.Exists(script)) { Toast("找不到 S9A1 的一键启动脚本：" + script); return; }
         busy = true; stage = "正在启动本地服务端和游戏"; SendState();
         try
         {
-            var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = false };
+            var logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "logs");
+            Directory.CreateDirectory(logDirectory);
+            var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true, RedirectStandardError = true };
             start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
             start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
+            if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
+            start.ArgumentList.Add("-NonInteractive");
             var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
             gameRunning = true;
             _ = Task.Run(async () =>
             {
                 try
                 {
+                    var stdout = process.StandardOutput.ReadToEndAsync();
+                    var stderr = process.StandardError.ReadToEndAsync();
                     await process.WaitForExitAsync();
                     var exitCode = process.ExitCode;
+                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stdout.log"), await stdout);
+                    File.WriteAllText(Path.Combine(logDirectory, "last-start.stderr.log"), await stderr);
                     if (!IsDisposed && IsHandleCreated)
                     {
                         BeginInvoke(() =>
                         {
                             gameRunning = false;
                             busy = false;
-                            stage = exitCode == 0 ? "游戏已退出" : "游戏启动失败，请查看 runtime 日志";
+                            stage = exitCode == 0 ? "游戏已退出" : "游戏启动失败，请查看本地启动日志";
+                            if (exitCode != 0) Reply("toast", stage);
                             SendState();
                         });
                     }
