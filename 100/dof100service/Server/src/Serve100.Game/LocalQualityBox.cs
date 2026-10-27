@@ -46,16 +46,21 @@ public static class LocalQualityBoxRules
         if(!before.Current(account))throw new LocalEntryLeaseException();
         LocalEquipmentCraftRules.RequireTown(account);
         var character=account.Selected!;
-        if(now<=0||request.Opcode is not (81 or 1733 or 1826)||request.Mode!=0||request.SourceSlot==request.TargetSlot
+        if(now<=0||request.Opcode is not (81 or 1733 or 1826)||request.SourceSlot==request.TargetSlot
             ||seed==0||seed>RandomSeedCount||(request.Opcode is 1733 or 1826)&&request.TargetTemplate!=0
             ||request.Opcode==1733&&request.Selection!=0)
-            throw new InvalidDataException("Quality box requires mode0, distinct slots, a supported opcode and a frozen valid random seed");
+            throw new InvalidDataException("Quality box requires distinct slots, a supported opcode and a frozen valid random seed");
         var rows=LocalItemRules.All(before);
         var source=rows.SingleOrDefault(x=>x.Location==0&&x.Slot==request.SourceSlot)??throw new InvalidDataException("Quality box source is absent");
         var target=rows.SingleOrDefault(x=>x.Location==0&&x.Slot==request.TargetSlot)??throw new InvalidDataException("Quality box target is absent");
         var mythologySource=catalog.MythologySource(source.Template.TemplateId);
         var material=mythologySource??catalog.Source(source.Template.TemplateId)??throw new InvalidDataException("Quality box source resource is unavailable");
         bool mythologyBox=mythologySource is not null;
+        // Ordinary and event grade boxes must not carry a request mode: the client's trailing U16
+        // stays the mythology attribute ordinal, so a non-zero mode there would otherwise change
+        // the target while still debiting the source.
+        if(!mythologyBox&&request.Mode!=0)
+            throw new InvalidDataException("Quality box requires mode 0 for ordinary and event sources");
         // The mythology box is the only source admitted for the dedicated mythology opcodes:
         // opcode81 selects inside the ten-byte request, opcode1826 carries a separate ordinal and
         // opcode1733 resets every attribute. Ordinary and event grade boxes stay on opcode81 so

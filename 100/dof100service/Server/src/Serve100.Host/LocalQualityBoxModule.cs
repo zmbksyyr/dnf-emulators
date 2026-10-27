@@ -14,7 +14,7 @@ public static class LocalQualityBoxModule
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
         {
-            ushort targetSlot,sourceSlot,selection=0;uint targetTemplate=0;
+            ushort targetSlot,sourceSlot,mode=0,selection=0;uint targetTemplate=0;
             if(opcode==LocalQualityBoxPackets.MythologySingleOpcode)
             {
                 var request=LocalQualityBoxPackets.ReadMythologySingle(packet.Body);
@@ -31,11 +31,14 @@ public static class LocalQualityBoxModule
             else
             {
                 var request=LocalQualityBoxPackets.Read(packet.Body);
-                targetSlot=request.TargetSlot;targetTemplate=request.TargetTemplate;sourceSlot=request.SourceSlot;selection=request.Selection;
+                // The trailing U16 is the request mode; on the mythology source's opcode81 request
+                // the same value is the attribute ordinal the rule layer consumes.
+                targetSlot=request.TargetSlot;targetTemplate=request.TargetTemplate;sourceSlot=request.SourceSlot;
+                mode=request.Mode;selection=request.Mode;
             }
             // The single-attribute box shares the mythology reset family's bare result byte.
             bool reset=opcode!=LocalQualityBoxPackets.Opcode;
-            var effect=await context.Session.SubmitAsync(new LocalQualityBoxCommand(packet.Sequence,targetSlot,targetTemplate,sourceSlot,0,opcode,selection),token);
+            var effect=await context.Session.SubmitAsync(new LocalQualityBoxCommand(packet.Sequence,targetSlot,targetTemplate,sourceSlot,mode,opcode,selection),token);
             var result=effect.Outcome as LocalQualityBoxOutcome??throw new ProtocolException("Quality box owner omitted outcome");
             if(result.Result==LocalQualityBoxStatus.LeaseLost)throw new ProtocolException("Quality box owner is retired");
             bool success=result.Result is LocalQualityBoxStatus.Used or LocalQualityBoxStatus.Replay;

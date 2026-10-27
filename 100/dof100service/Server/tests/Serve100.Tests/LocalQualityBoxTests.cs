@@ -61,6 +61,10 @@ internal static class LocalQualityBoxTests
         yield return("Quality81 and mythology1733 mythic attribute reroll grade preservation and guards",Mythology);
         yield return("Quality81 legacy mythology target without variant metadata grade preservation",Legacy);
         yield return("Quality81 event gold weapon silver and gold boxes target scope top grade",EventFamily);
+        yield return("Quality81 ordinary source rejects non-zero mode without asset changes",ModeGuard);
+        yield return("Quality81 three event sources reject non-zero mode without asset changes",EventModeGuard);
+        yield return("Quality81 mythology source accepts non-zero attribute ordinal and rejects out of range",MythologyMode);
+        yield return("Mythology1733 and1826 host frame order ACK and failed-send replay",MythologyHost);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {yield return("Actual100 quality and mythology sources full resource and target qualifiers",Actual);}
@@ -69,8 +73,8 @@ internal static class LocalQualityBoxTests
         var body=new byte[10];BinaryPrimitives.WriteUInt16LittleEndian(body,35);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),500000001);
         BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),69);
         var request=LocalQualityBoxPackets.Read(body);
-        Check.Equal((ushort)35,request.TargetSlot);Check.Equal(500000001u,request.TargetTemplate);Check.Equal((ushort)69,request.SourceSlot);Check.Equal((ushort)0,request.Selection);
-        body[8]=2;Check.Equal((ushort)2,LocalQualityBoxPackets.Read(body).Selection);
+        Check.Equal((ushort)35,request.TargetSlot);Check.Equal(500000001u,request.TargetTemplate);Check.Equal((ushort)69,request.SourceSlot);Check.Equal((ushort)0,request.Mode);
+        body[8]=2;Check.Equal((ushort)2,LocalQualityBoxPackets.Read(body).Mode);
         Check.Bytes(Convert.FromHexString("014500020000000200"),LocalQualityBoxPackets.Accepted(69,2));
         Check.Bytes(Convert.FromHexString("001300"),LocalQualityBoxPackets.Rejected());
         Check.Bytes(Convert.FromHexString("01"),LocalQualityBoxPackets.MythologyAccepted());
@@ -252,6 +256,131 @@ internal static class LocalQualityBoxTests
             Check.Throws<InvalidDataException>(()=>LocalQualityBoxRules.Plan(f.Account,before,
                 new LocalQualityBoxCommand(2,rows.Single(x=>x.Template.TemplateId==1002).Slot,0,
                     rows.Single(x=>x.Template.TemplateId==2683895).Slot,0,opcode),c,seconds,12345));
+    }
+    private static LocalItemAsset Item(LocalAssetsSnapshot a,uint template)=>LocalItemRules.All(a).Single(x=>x.Template.TemplateId==template);
+    private static byte[] Body81(ushort target,uint template,ushort source,ushort mode)
+    {
+        var body=new byte[10];BinaryPrimitives.WriteUInt16LittleEndian(body,target);BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(2),template);
+        BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(6),source);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(8),mode);return body;
+    }
+    private static byte[] Body1733(ushort target,ushort source)
+    {
+        var body=new byte[4];BinaryPrimitives.WriteUInt16LittleEndian(body,target);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),source);return body;
+    }
+    private static byte[] Body1826(ushort target,ushort source,byte option)
+    {
+        var body=new byte[5];BinaryPrimitives.WriteUInt16LittleEndian(body,target);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(2),source);body[4]=option;return body;
+    }
+    private static WirePacket Client(ushort opcode,ushort sequence,byte[] body)
+        =>PacketCodec.Decode(PacketCodec.EncodeGame(PacketDirection.ClientToServer,1,opcode,sequence,body),TransportKind.Game,PacketDirection.ClientToServer);
+    private static async Task<GameSession> OwnerOf(QuestCinematicTests.Fixture f,ILocalQualityBoxCatalog c)
+    {
+        var owner=new GameSession(8,new Bootstrap(f,new LocalQualityBoxExecutor(f.Store,c,new FoundationExecutor(),draw:_=>9)));
+        await f.Reconnect(owner.Id);await owner.SubmitAsync(new ObserveFrameCommand("QualityBoxBoot"));return owner;
+    }
+    private static async Task ModeGuard()
+    {
+        var(f,c)=await Create();await using var owner=await OwnerOf(f,c);
+        var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==81).Value;
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;var target=Item(before,1001);var source=Source(before);var seed=target.Attributes.QualitySeed;
+        foreach(ushort mode in new ushort[]{1,2})
+        {
+            var frames=new List<WirePacket>();
+            var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+            await handler.HandleAsync(Client(81,(ushort)(80+mode),Body81(target.Slot,1001,source.Slot,mode)),context,default);
+            Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+            var now=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+            Check.Equal(source.Count,Source(now).Count);Check.Equal(seed,Target(now).Attributes.QualitySeed);
+        }
+    }
+    private static async Task EventModeGuard()
+    {
+        var f=await QuestCinematicTests.Fixture.Create("event-quality-mode");var c=new EventCatalog();var now=DateTimeOffset.UtcNow;
+        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,
+            LocalGiftBoxRules.Grant(c.Weapon,1,now,8123),LocalGiftBoxRules.Grant(c.Armor,1,now,8124),
+            LocalGiftBoxRules.Grant(c.Title,1,now,8125),LocalGiftBoxRules.Grant(c.WeaponBox,2,now),
+            LocalGiftBoxRules.Grant(c.Silver,2,now),LocalGiftBoxRules.Grant(c.Gold,2,now));
+        using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+        {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
+        await using var owner=await OwnerOf(f,c);
+        var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==81).Value;
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;ushort sequence=90;
+        foreach((uint box,uint gear) in new[]{(2683895u,1001u),(490013009u,1001u),(490013699u,1002u)})
+            foreach(ushort mode in new ushort[]{1,2})
+            {
+                var frames=new List<WirePacket>();
+                var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+                var source=Item(before,box);var target=Item(before,gear);
+                await handler.HandleAsync(Client(81,sequence++,Body81(target.Slot,gear,source.Slot,mode)),context,default);
+                Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+                var after=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+                Check.Equal(source.Count,Item(after,box).Count);Check.Equal(target.Attributes.QualitySeed,Item(after,gear).Attributes.QualitySeed);
+            }
+    }
+    private static async Task<(QuestCinematicTests.Fixture F,MythicCatalog C)> MythicFixture(string name,uint boxes)
+    {
+        var f=await QuestCinematicTests.Fixture.Create(name);await f.Save(f.Account.Selected! with {Level=100});
+        var c=new MythicCatalog();var now=DateTimeOffset.UtcNow;var state=new LocalMythologyState(Hash,3,1,2,3);
+        var gear=LocalGiftBoxRules.Grant(c.Equipment,1,now,8123);
+        var raw=gear.Raw119.ToArray();state.Bytes().CopyTo(raw,114);
+        gear=gear with {Attributes=gear.Attributes with {Mythology=state},Raw119=raw.ToImmutableArray()};
+        var next=LocalAssetsRules.PlanGrant(f.Account,f.Assets,gear,LocalGiftBoxRules.Grant(c.Box,boxes,now));
+        using(var writer=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,next,default))
+        {writer.Commit();f.Account=writer.ProposedAccount;f.Assets=writer.ProposedAssets;}
+        return(f,c);
+    }
+    private static async Task MythologyMode()
+    {
+        var(f,c)=await MythicFixture("mythology-mode",2);await using var owner=await OwnerOf(f,c);
+        var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==81).Value;
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;var target=Item(before,1001);var box=Item(before,490017880);
+        var frames=new List<WirePacket>();
+        var context=new RouteContext(owner,(raw,_)=>{frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+        // On the mythology source the trailing U16 is the zero-based attribute ordinal, so mode1
+        // rerolls only the second attribute and keeps the other two.
+        await handler.HandleAsync(Client(81,20,Body81(target.Slot,1001,box.Slot,1)),context,default);
+        Check.Equal(3,frames.Count);Check.Equal((ushort)14,frames[0].Opcode);Check.Equal((ushort)81,frames[1].Opcode);Check.Equal((ushort)14,frames[2].Opcode);
+        Check.Bytes(LocalQualityBoxPackets.Accepted(box.Slot,1),frames[1].Body);
+        var after=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.Equal(new LocalMythologyState(Hash,3,1,8,3),Item(after,1001).Attributes.Mythology);Check.Equal(1u,Item(after,490017880).Count);
+        // An out-of-range ordinal is a normal rejection and must not consume the source.
+        frames.Clear();
+        await handler.HandleAsync(Client(81,21,Body81(target.Slot,1001,box.Slot,3)),context,default);
+        Check.Equal(1,frames.Count);Check.Equal((ushort)81,frames[0].Opcode);Check.Bytes(LocalQualityBoxPackets.Rejected(),frames[0].Body);
+        var rejected=owner.Snapshot.Get<LocalAssetsSnapshot>()!;
+        Check.Equal(1u,Item(rejected,490017880).Count);Check.Equal(new LocalMythologyState(Hash,3,1,8,3),Item(rejected,1001).Attributes.Mythology);
+    }
+    private static async Task MythologyHost()
+    {
+        var(f,c)=await MythicFixture("mythology-host",4);await using var owner=await OwnerOf(f,c);
+        var before=owner.Snapshot.Get<LocalAssetsSnapshot>()!;var target=Item(before,1001);var box=Item(before,490017880);
+        uint remaining=4;
+        foreach((ushort opcode,ushort sequence,byte[] body) in new[]
+        {
+            ((ushort)1826,(ushort)30,Body1826(target.Slot,box.Slot,1)),
+            ((ushort)1733,(ushort)31,Body1733(target.Slot,box.Slot)),
+        })
+        {
+            var handler=LocalQualityBoxModule.Routes([]).Single(x=>x.Key.Opcode==opcode).Value;
+            var frames=new List<WirePacket>();bool fail=true;
+            var context=new RouteContext(owner,(raw,_)=>{if(fail)throw new IOException("send failed");frames.Add(PacketCodec.Decode(raw,TransportKind.Game,PacketDirection.ServerToClient));return ValueTask.CompletedTask;},(_,_)=>ValueTask.CompletedTask);
+            var packet=Client(opcode,sequence,body);
+            await Check.ThrowsAsync<IOException>(async()=>await handler.HandleAsync(packet,context,default));
+            // Submission commits before the frames are emitted, so a send failure leaves the store
+            // and the session snapshot at the same revision with exactly one source debited.
+            var account=owner.Snapshot.Get<LocalAccountSnapshot>()!;
+            Check.True(LocalItemRules.SameAssets(owner.Snapshot.Get<LocalAssetsSnapshot>()!,await f.Store.ReadAssetsAsync(account,default)));
+            remaining--;
+            Check.Equal(remaining,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490017880).Count);
+            fail=false;
+            await handler.HandleAsync(packet,context,default);
+            // The reset family refreshes the target first, then the debit, then its bare result byte.
+            Check.Equal(3,frames.Count);Check.Equal((ushort)14,frames[0].Opcode);Check.Equal((ushort)14,frames[1].Opcode);Check.Equal(opcode,frames[2].Opcode);
+            Check.Bytes(LocalQualityBoxPackets.MythologyAccepted(),frames[2].Body);
+            // Replaying the committed request returns its ACK without a second debit.
+            Check.Equal(remaining,Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,490017880).Count);
+        }
+        Check.Equal(new LocalMythologyState(Hash,3,7,8,9),Item(owner.Snapshot.Get<LocalAssetsSnapshot>()!,1001).Attributes.Mythology);
     }
     private static async Task Mythology()
     {

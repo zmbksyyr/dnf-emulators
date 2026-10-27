@@ -6,9 +6,11 @@ public static class LocalQualityBoxPackets
     public const ushort MythologyOpcode=1733;
     // The single-attribute mythology box uses its own request/result opcode.
     public const ushort MythologySingleOpcode=1826;
-    // AF044 shared sender03B2D0C0 source15: U16 target/U32 template/U16 source/U16 selection.
-    // The live client sends the ten-byte plaintext body with no trailing padding.
-    public static (ushort TargetSlot,uint TargetTemplate,ushort SourceSlot,ushort Selection) Read(ReadOnlySpan<byte> body)
+    // AF044 shared sender03B2D0C0 source15: U16 target/U32 template/U16 source/U16 mode.
+    // The live client sends the ten-byte plaintext body with no trailing padding; the trailing
+    // U16 is the request mode (0 for ordinary grade boxes) and doubles as the mythology
+    // attribute ordinal on the mythology source's opcode81 request.
+    public static (ushort TargetSlot,uint TargetTemplate,ushort SourceSlot,ushort Mode) Read(ReadOnlySpan<byte> body)
     {
         if(body.Length!=10)throw new ProtocolException("Equipment modification81 requires ten bytes");
         return(BinaryPrimitives.ReadUInt16LittleEndian(body),BinaryPrimitives.ReadUInt32LittleEndian(body[2..]),
