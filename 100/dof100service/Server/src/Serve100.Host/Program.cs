@@ -66,11 +66,13 @@ public static class Program
             var options=builder.Configuration.GetSection("Server").Get<ServerOptions>() ?? new();options.Validate();
             var testModules=builder.Configuration.GetSection("TestModules").Get<TestModuleOptions>() ?? new();testModules.Validate(options);
             var gameplay=builder.Configuration.GetSection("Gameplay").Get<LocalEntryOptions>() ?? new();gameplay.Validate(testModules.CounterEnabled,options);
+            string? pvfSha256=null;
             if(gameplay.LocalAccountEnabled)
             {
                 options.ConfigureLocalGameChannels();
                 string? clientDirectory=string.IsNullOrWhiteSpace(gameplay.ClientDirectory)?null:Path.GetFullPath(gameplay.ClientDirectory,root);
                 var pvfIdentity=await PvfStartupIntegrity.CheckAsync(effective.PvfPath,clientDirectory,builder.Configuration["Resources:PvfSha256"]);
+                pvfSha256=pvfIdentity.Server.Sha256;
                 Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new {Kind="PvfStartupIdentity",Identity=pvfIdentity}));
             }
             string database=effective.OwnedRuntimePath("Storage:Database"),diagnostics=effective.OwnedRuntimePath("Diagnostics:Frames"),stop=effective.OwnedRuntimePath("Lifecycle:StopFile");
@@ -106,7 +108,8 @@ public static class Program
                 var testStore=new SqliteStateStore(testDatabase);builder.Services.AddSingleton<ICounterStore>(testStore);
                 if(testModules.SharedBoundaryEnabled)builder.Services.AddSingleton<IAdjustmentStore>(testStore);
             }
-            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath));
+            builder.Services.AddSingleton(_=>new PvfResourceProvider(pvf,effective.ClientProfilePath,
+                Path.Combine(root,"runtime","cache"),pvfSha256));
             builder.Services.AddSingleton<LocalAvatarCompoundCatalog>();
             builder.Services.AddSingleton<LocalAbsoluteAvatarCatalog>();
             builder.Services.AddSingleton<LocalUniqueAvatarCatalog>();
@@ -494,10 +497,18 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
         if(localStore!=null)
         {
             await localStore.InitializeLocalEntryAsync(cancellationToken);
-            int count=templates!.Prepare();
-            int townCount=towns!.Prepare();
-            int questCount=quests!.Prepare();
-            int arcadeCount=arcade?.Prepare()??0;
+            // These catalogs are read-only and share the thread-safe PVF provider.
+            // Prepare them together so a cold start is bounded by the slowest
+            // catalog instead of the sum of every independent scan.
+            var templateTask=Task.Run(()=>templates!.Prepare(),cancellationToken);
+            var townTask=Task.Run(()=>towns!.Prepare(),cancellationToken);
+            var questTask=Task.Run(()=>quests!.Prepare(),cancellationToken);
+            var arcadeTask=Task.Run(()=>arcade?.Prepare()??0,cancellationToken);
+            await Task.WhenAll(templateTask,townTask,questTask,arcadeTask);
+            int count=templateTask.Result;
+            int townCount=townTask.Result;
+            int questCount=questTask.Result;
+            int arcadeCount=arcadeTask.Result;
             log.LogInformation("LocalArcadeReady Definitions={Count} CombatSource=ClientDelegated Economy=RewardFree ClientUI=NOT_OBSERVED",arcadeCount);
             if(oculus is not null)
             {
@@ -559,7 +570,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                 log.LogInformation("LocalDungeonPaidCardsReady Policy=LocalNormalPaid/v1 Levels=1..100 Candidates={Candidates} Unsupported={Unsupported} Hash={Hash} ClientUI=NOT_OBSERVED",
                     pool,dungeonPaidCards.UnsupportedCount,dungeonPaidCards.Hash);
             }
-            byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates.Get(job) is not null).ToArray();
+            byte[] jobs=Enumerable.Range(0,16).Select(i=>(byte)i).Where(job=>templates!.Get(job) is not null).ToArray();
             int skillCount=skills!.Prepare(jobs);progression!.Prepare(jobs);
             int commerceCount=commerce!.Prepare();
             items!.RegisterGiftTemplates(commerce.NpcPurchaseTemplates);
@@ -590,7 +601,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
                     log.LogWarning("LocalAncientHeroLuckyBoxUnavailable Template={Template} Reason={Reason}",unavailable.Key,unavailable.Value);
                 log.LogInformation("LocalAncientHeroLuckyBoxReady Sources={Sources} Open=1829 Finish=1830 Gauge=1987 ClientUI=NOT_OBSERVED",luckyBoxCount);
             }
-            int giftBoxes=commerce.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
+            int giftBoxes=commerce.PrepareGiftBoxes(quests!.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds).Concat(dungeons?.RubyResources?.TreasureIds??[]),items);
             cashAvatars?.PrepareGiftBoxes(quests.RewardTemplateIds.Concat(commerce.TemplateIds).Concat(existingIds));
             commerce.PrepareDyes((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
             commerce.PrepareAvatarAbilityChanges((cashAvatars?.TemplateIds??[]).Concat(commerce.GiftTemplateIds).Concat(commerce.TemplateIds).Concat(existingIds),items);
@@ -638,7 +649,7 @@ internal sealed class FoundationService(TcpServer server,IStateStore store,IReso
             int carryCount=mailPolicy?.Prepare(items.PreparedTemplateIds.Concat(existingIds))??0;
             log.LogInformation("LocalMailCarryPolicyReady Templates={Templates} PlayerMail=SameAccount BagCapacity=Persisted ClientUI=NOT_OBSERVED",carryCount);
             cancellationToken.ThrowIfCancellationRequested();
-            foreach(var townResource in towns.ResourceProbes)
+            foreach(var townResource in towns!.ResourceProbes)
                 log.LogInformation("LocalTownResourceReady {Path} {Bytes} {Sha256}",townResource.Path,townResource.Bytes,townResource.Sha256);
             log.LogInformation("LocalEntryReady Account=local Templates={Count} Tutorial=LocalDirectTown OtherGameplay=PENDING ClientUI=NOT_OBSERVED",count);
             foreach(var gap in towns.CatalogGaps)

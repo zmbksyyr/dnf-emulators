@@ -17,6 +17,7 @@ public sealed class PvfResourceProvider : IResourceProvider
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string? _clientProfilePath;
+    private readonly PvfTextDiskCache? _textDiskCache;
     private readonly ResourceCacheSettings _settings;
     private readonly ResourceLoadObserver? _observer;
     private readonly ResourceReadCache<int, string> _texts;
@@ -29,14 +30,16 @@ public sealed class PvfResourceProvider : IResourceProvider
     private bool _closing;
     private bool _disposed;
 
-    public PvfResourceProvider(string path, string? clientProfilePath = null)
-        : this(path, clientProfilePath, ResourceCacheSettings.Default) { }
+    public PvfResourceProvider(string path, string? clientProfilePath = null, string? cacheDirectory = null, string? sourceSha256 = null)
+        : this(path, clientProfilePath, ResourceCacheSettings.Default, null, cacheDirectory, sourceSha256) { }
 
     internal PvfResourceProvider(string path, string? clientProfilePath, ResourceCacheSettings settings,
-        ResourceLoadObserver? observer = null)
+        ResourceLoadObserver? observer = null, string? cacheDirectory = null, string? sourceSha256 = null)
     {
         _path = path;
         _clientProfilePath = clientProfilePath;
+        _textDiskCache = string.IsNullOrWhiteSpace(cacheDirectory) || string.IsNullOrWhiteSpace(sourceSha256)
+            ? null : new PvfTextDiskCache(cacheDirectory, sourceSha256);
         _settings = settings;
         _observer = observer;
         _texts = new(settings.TextCharacters, settings.TextEntries, settings.TextLoads,
@@ -127,13 +130,16 @@ public sealed class PvfResourceProvider : IResourceProvider
         return bytes;
     }
 
-    private string Text(PvfArchive archive, int index)
+    private string Text(PvfArchive archive, int index, int maximumCharacters)
     {
         string result = _texts.Get(index, () =>
         {
+            if (_textDiskCache?.TryRead(index, maximumCharacters, out var cached) == true)
+                return cached;
             _observer?.Text?.Invoke(index);
             string text = archive.DecodeText(Raw(archive, index), archive.Items[index].DataType);
             SourceCurrent(archive);
+            _textDiskCache?.TryWrite(index, text, maximumCharacters);
             return text;
         });
         SourceCurrent(archive);
@@ -157,7 +163,7 @@ public sealed class PvfResourceProvider : IResourceProvider
     {
         Budget(maximumBytes);
         using var read = Acquire();
-        return Text(read.Archive, Entry(read.Archive, resourcePath, maximumBytes));
+        return Text(read.Archive, Entry(read.Archive, resourcePath, maximumBytes), maximumBytes);
     }
     internal string ReadDungeonMapText(string resourcePath,int maximumBytes)
     {
@@ -302,7 +308,7 @@ public sealed class PvfResourceProvider : IResourceProvider
             }
             else
             {
-                foreach(Match row in Regex.Matches(Text(archive,index),"(-?\\d+)\\s+`([^`]+)`"))
+                foreach(Match row in Regex.Matches(Text(archive,index,maximumBytes),"(-?\\d+)\\s+`([^`]+)`"))
                 {
                     long id=long.Parse(row.Groups[1].Value,CultureInfo.InvariantCulture);
                     if(id<0 && category.Equals("monster",StringComparison.OrdinalIgnoreCase))id=unchecked((uint)id);
