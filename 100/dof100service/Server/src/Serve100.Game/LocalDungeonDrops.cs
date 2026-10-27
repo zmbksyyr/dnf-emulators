@@ -365,7 +365,7 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
                     AmplificationType:drop.Reward.AmplificationType,AmplificationValue:drop.Reward.AmplificationValue,
                     Binding:template.InitialSealed?(byte)1:(byte)0,ExpiresAt:drop.Reward.ExpiresAt){Mythology=drop.Reward.Mythology,InitialAmplification=drop.Reward.AmplificationType!=0},
                     raw)]:[];
-            var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold));
+            var next=LocalAssetMutations.PlanChange(account,assets,[],grants,new(Gold:drop.Reward.Gold),preferQuickSlots:false);
             ushort slot=grants.IsEmpty?(ushort)0:LocalAssetMutations.Granted(assets,next)[0].Slot;
             ImmutableArray<LocalSpecialAsset> special=default;
             var nextCharacter=character;

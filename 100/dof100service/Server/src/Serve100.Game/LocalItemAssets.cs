@@ -343,7 +343,7 @@ public static class LocalAssetMutations
         =>LocalSpecialAssetsRules.PlanGrant(before,grants.ToImmutableArray());
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null)
+        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
     {
         if(!before.Current(account))throw new LocalEntryLeaseException();
         if(receipt is not null && before.Receipts.TryGetValue(receipt.Key,out var prior))
@@ -380,6 +380,26 @@ public static class LocalAssetMutations
                     throw new InvalidDataException("Identity-preserving grant must transfer an exact committed reserved asset");
             }
             LocalItemRules.Validate(sample,before,pending:true);uint left=grant.Count;
+            if(!preferQuickSlots&&grant.Template.Kind==LocalItemKind.Stackable
+                &&!grant.Template.AccountCommonInventory&&!shared&&LocalItemQuickSlots.Eligible(grant.Template))
+            {
+                // A ground pickup uses the canonical ordinary bag range. If
+                // an earlier grant put the same stack in a quick position,
+                // relocate that committed stack before applying the pickup so
+                // the durable row and the native pickup packets agree.
+                var quick=items.Where(x=>x.Location==destination&&LocalItemQuickSlots.Slot(x.Slot)
+                    &&LocalItemRules.Stack(x,sample)).OrderBy(x=>x.Slot).FirstOrDefault();
+                if(quick is not null)
+                {
+                    int canonical=Enumerable.Range(first,last-first+1)
+                        .FirstOrDefault(n=>items.All(x=>x.InstanceId==quick.InstanceId||x.Location!=destination||x.Slot!=n),-1);
+                    if(canonical>=0)
+                    {
+                        items.Remove(quick);
+                        items.Add(quick with {Slot=checked((ushort)canonical)});
+                    }
+                }
+            }
             if(grant.Template.Kind==LocalItemKind.Stackable && grant.PreserveIdentity==Guid.Empty)
                 foreach(var row in items.Where(x=>x.Location==destination
                     && (grant.Template.AccountCommonInventory ? x.Slot<LocalItemRules.CommonInventorySlotCount
@@ -388,8 +408,14 @@ public static class LocalAssetMutations
                 {uint take=Math.Min(left,capacity-row.Count);items[items.IndexOf(row)]=row with {Count=checked(row.Count+take)};left-=take;if(left==0)break;}
             while(left>0)
             {
+                // Ground pickups use the native first available bag slot.  Quick-slot
+                // placement is a client convenience for ordinary grants and must not
+                // change the slot carried by the native pickup result packet.  Medal
+                // templates also use a synthetic template first slot, so always use
+                // their actual medal range here.
+                bool useQuickSlots=preferQuickSlots&&!LocalMedalInventory.IsMedal(grant.Template);
                 int slot=shared?(items.Any(x=>x.Location==destination&&x.Slot==sharedSlot)?-1:sharedSlot):
-                    (grant.Template.AccountCommonInventory?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
+                    (grant.Template.AccountCommonInventory||!useQuickSlots?Enumerable.Range(first,last-first+1):LocalItemQuickSlots.AcquisitionSlots(grant.Template,before))
                     .FirstOrDefault(n=>items.All(x=>x.Location!=destination || x.Slot!=n),-1);
                 if(slot<0)throw new InvalidDataException(DestinationFullReason);
                 uint take=Math.Min(left,capacity);

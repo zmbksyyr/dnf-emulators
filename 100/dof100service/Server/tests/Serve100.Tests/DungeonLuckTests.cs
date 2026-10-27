@@ -161,7 +161,9 @@ internal static class DungeonLuckTests
             new LocalGameplayRulesTests.ProgressionCatalog(),new Experience(),new FoundationExecutor(),true,drops);
         var body=new byte[88];BinaryPrimitives.WriteUInt32LittleEndian(body,402);BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(4),f.Account.Selected.Id);body[30]=1;
         var command=new LocalDungeonDeathCommand(402,f.Account.Selected.Id,body.ToImmutableArray());
-        f.Sql("CREATE TRIGGER luck_death_abort BEFORE UPDATE OF receipts_json ON local_entry_characters BEGIN SELECT RAISE(ABORT,'death rollback'); END");
+        // Receipt history moved to the dedicated table in schema25. Trigger
+        // the same SQLite abort at the actual gameplay write boundary.
+        f.Sql("CREATE TRIGGER luck_death_abort BEFORE UPDATE OF receipts_json ON local_character_receipts BEGIN SELECT RAISE(ABORT,'death rollback'); END");
         var failed=await executor.ExecuteAsync(command,f.Context(),default);Check.True(failed.Prepared is null);
         Check.Equal(LocalDungeonCombatStatus.Rejected,((LocalDungeonCombatOutcome)failed.Outcome!).Result);
         var durable=await f.Store.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);

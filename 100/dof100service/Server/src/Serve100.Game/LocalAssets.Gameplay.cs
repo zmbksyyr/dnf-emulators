@@ -35,8 +35,8 @@ public static partial class LocalAssetsRules
         =>LocalAssetMutations.Consume(account,before,debits);
     public static LocalAssetsSnapshot PlanChange(LocalAccountSnapshot account,LocalAssetsSnapshot before,
         ImmutableArray<LocalAssetDebit> debits,ImmutableArray<LocalAssetGrant> grants,LocalWalletChange wallet,
-        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null)
-        =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter);
+        LocalRewardReceipt? receipt=null,LocalCharacter? nextCharacter=null,bool preferQuickSlots=true)
+        =>LocalAssetMutations.PlanChange(account,before,debits,grants,wallet,receipt,nextCharacter,preferQuickSlots);
 
     public static (LocalAssetsSnapshot Next,LocalAssetMoveResult Result) PlanContainerMove(LocalAccountSnapshot account,
         LocalAssetsSnapshot before,LocalAssetMove request,bool allowPremium=true)

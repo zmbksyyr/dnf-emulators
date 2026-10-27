@@ -52,7 +52,17 @@ public static class LocalDungeonDropsModule
             // Once the native object is gone, its gold reader falls back to a
             // 19-byte absent-object branch. Do not replay a55-byte gold update.
             if(outcome.Result==LocalDungeonPickupStatus.Accepted)
-                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??0)));
+            {
+                // The native pickup acknowledgement reports the ordinary
+                // category's first slot if a legacy committed stack remains
+                // in a client quick position (3..8). The inventory delta
+                // below still carries the committed real slot.
+                ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??0;
+                if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
+                    &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
+                    destination=LocalItemRules.BagFirstSlot(stackTemplate);
+                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
+            }
             packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
             if(drop.Reward.Artifact is not null)
                 packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));

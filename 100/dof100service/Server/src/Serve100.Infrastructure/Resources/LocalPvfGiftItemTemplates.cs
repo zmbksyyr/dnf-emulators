@@ -65,7 +65,8 @@ public static class LocalPvfGiftItemTemplates
             throw new InvalidDataException("Gift emblem socket target is unsupported");
         string tradeLimit=script.Section("trade limit");
         string stackableType=script.Section("stackable type");bool feed=stackableType=="`[feed]` 1";
-        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1";
+        bool monsterCard=!equipment&&stackableType=="`[material expert job]` 1"
+            &&script.Section("item category")=="`monster card`";
         if(monsterCard)RequireFreshMonsterCard(script);
         // These intact ordinary reward sources occur in the Battle Pass reward table.
         bool lotterySource=!equipment&&(battlePassSource||monsterSource)&&stackableType=="`[upgradable legacy]` 1";
