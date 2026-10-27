@@ -254,8 +254,10 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                     await Wallet();await Notice(24,LocalEntryPackets.Town(duel));
                     await Notice(41,LocalDuelEntryPackets.EmptyRooms());
                     await context.RecordResultAsync("DuelProjectionSent",$"channel={context.ChannelId}; UI=NOT_OBSERVED");break;
+                // Native actor mode3 is an inspect response and opens personal info.
+                // Use the ordinary full actor update for ready-time synchronization.
                 case LocalEntryStatus.DuelReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,DuelView()));break;
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,DuelView(),full:true));break;
                 case LocalEntryStatus.OculusLoading:
                 case LocalEntryStatus.TownLoading:
                     await Sync();var loading=outcome.Status==LocalEntryStatus.OculusLoading?OculusView():View(state.Selected!);
@@ -271,7 +273,7 @@ public sealed class LocalEntryModule(ILocalEntryStore store, byte[] channelScrip
                         "Awaiting subsequent client synchronization; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.OculusReady:
                 case LocalEntryStatus.TownReady:
-                    await Sync();await Notice(2,LocalActorProjection.Mode3(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!)));
+                    await Sync();await Notice(2,LocalActorProjection.Mode1(context,outcome.Status==LocalEntryStatus.OculusReady?OculusView():View(state.Selected!),full:true));
                     await context.RecordResultAsync("TownSynchronizationConfirmed","Native visual loading barrier PENDING; UI=NOT_OBSERVED");break;
                 case LocalEntryStatus.AlreadyTownReady:
                 case LocalEntryStatus.TownSyncIgnored:await Sync();break;
