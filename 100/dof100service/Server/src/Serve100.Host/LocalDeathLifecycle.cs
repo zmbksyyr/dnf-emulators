@@ -5,7 +5,8 @@ namespace Serve100.Host;
 
 // One cancellable clock per admitted local game connection. It submits through
 // the existing session queue and never owns or mutates a gameplay snapshot.
-public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null) : IConnectionLifecycle
+public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusCatalog? oculus=null,TimeProvider? timeProvider=null,
+    ILocalDungeonDropCatalog? dropSource=null) : IConnectionLifecycle
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     private sealed record Clock(CancellationTokenSource Cancellation,Task Task);
@@ -41,6 +42,15 @@ public sealed class LocalDeathLifecycle(IConnectionLifecycle inner,ILocalOculusC
             while(await timer.WaitForNextTickAsync(token))
             {
                 var snapshot=context.Session.Snapshot;
+                var luckClock=snapshot.Get<LocalDungeonLuckClock>();
+                var account=snapshot.Get<LocalAccountSnapshot>();
+                if(dropSource?.LuckPolicy is not null&&LocalDungeonLuckClock.Due(luckClock,account,_time))
+                {
+                    var tick=await context.Session.SubmitAsync(new LocalDungeonLuckTickCommand(account?.Selected?.Id??0,luckClock?.Timestamp??0),token);
+                    if(tick.Outcome is not LocalDungeonLuckTickOutcome outcome||outcome.Status=="RolledBack")
+                        throw new InvalidOperationException("Luck timer failed; retire rather than repeatedly retrying a write");
+                    snapshot=context.Session.Snapshot;
+                }
                 var party=snapshot.Get<LocalOculusState>();
                 var run=LocalOculusSceneRules.EffectiveRun(party,snapshot.Get<LocalDungeonState>());
                 bool ritualDue=oculus is not null&&run is {DungeonCleared:false}&&party is

@@ -13,9 +13,13 @@ public static class LocalDungeonDropsModule
         yield return new(new(TransportKind.Game,PacketDirection.ClientToServer,1,43),new Handler());
     }
     public static LocalDungeonWireDrop Wire(LocalDungeonGroundDrop drop)=>new(drop.ObjectKey,drop.SceneSlot,
-        drop.Reward.Template?.TemplateId??0,drop.Reward.Template is null?drop.Reward.Gold:drop.Reward.ItemCount,
-        drop.Reward.Template is null,drop.Reward.QualitySeed,drop.Reward.Durability)
-        {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable};
+        drop.Reward.Template?.TemplateId??drop.Reward.Artifact?.TemplateId??0,drop.Reward.IsGold?drop.Reward.Gold:drop.Reward.ItemCount,
+        drop.Reward.IsGold,drop.Reward.QualitySeed,drop.Reward.Durability)
+        {IsStackable=drop.Reward.Template?.Kind==LocalItemKind.Stackable,Reinforcement=drop.Reward.Reinforcement,
+            AmplificationType=LocalItemAmplificationRules.VisibleType(drop.Reward.AmplificationType),
+            AmplificationValue=LocalItemAmplificationRules.VisibleValue(drop.Reward.AmplificationType,drop.Reward.AmplificationValue),
+            ExpiresAt=drop.Reward.ExpiresAt is {} expiry?checked((int)expiry):null,
+            Binding=drop.Reward.Template?.InitialSealed==true||drop.Reward.Artifact?.InitialSealed==true?(byte)1:(byte)0};
     private sealed class Handler : IFrameHandler
     {
         public async ValueTask<RouteResult> HandleAsync(WirePacket packet,RouteContext context,CancellationToken token)
@@ -26,8 +30,8 @@ public static class LocalDungeonDropsModule
             await context.RecordResultAsync("LocalDungeonPickup"+outcome.Result,System.Text.Json.JsonSerializer.Serialize(new
             {
                 outcome.Run.RunId,dto.ObjectKey,outcome.Reason,Revision=outcome.Account.Selected?.Revision,
-                Template=outcome.Drop?.Reward.Template?.TemplateId,Gold=outcome.Drop?.Reward.Gold,Count=outcome.Drop?.Reward.ItemCount,
-                Instance=outcome.Granted?.InstanceId,Slot=outcome.Granted?.Slot,UI="NOT_OBSERVED"
+                Template=outcome.Drop?.Reward.Template?.TemplateId??outcome.Drop?.Reward.Artifact?.TemplateId,Gold=outcome.Drop?.Reward.Gold,Count=outcome.Drop?.Reward.ItemCount,
+                Instance=outcome.Granted?.InstanceId??outcome.SpecialGranted?.InstanceId,Slot=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot,UI="NOT_OBSERVED"
             }));
             if(outcome.Result==LocalDungeonPickupStatus.Rejected)
             {
@@ -48,8 +52,26 @@ public static class LocalDungeonDropsModule
             // Once the native object is gone, its gold reader falls back to a
             // 19-byte absent-object branch. Do not replay a55-byte gold update.
             if(outcome.Result==LocalDungeonPickupStatus.Accepted)
-                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,outcome.Granted?.Slot??0)));
-            packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.Template is null?checked((uint)assets.Gold):null,updates)));
+            {
+                // The native pickup acknowledgement reports the ordinary
+                // category's first slot if a legacy committed stack remains
+                // in a client quick position (3..8). The inventory delta
+                // below still carries the committed real slot.
+                ushort destination=outcome.Granted?.Slot??outcome.SpecialGranted?.Slot??0;
+                if(outcome.Granted is {} granted&&drop.Reward.Template is {Kind:LocalItemKind.Stackable,AccountCommonInventory:false} stackTemplate
+                    &&granted.Slot<LocalItemRules.BagFirstSlot(stackTemplate))
+                    destination=LocalItemRules.BagFirstSlot(stackTemplate);
+                packets.Add((0,39,LocalDungeonDropPackets.PickupResult(Wire(drop),outcome.Account.Selected!.Id,destination)));
+            }
+            packets.Add((0,14,LocalAssetsPackets.OrdinaryBagUpdate(drop.Reward.IsGold?checked((uint)assets.Gold):null,updates)));
+            if(drop.Reward.Artifact is not null)
+                packets.Add((0,13,LocalSpecialAssetsModule.PetBagPacket(outcome.Account.Selected!,assets)));
+            if(drop.Reward.Template is {} template&&LocalMedalInventory.IsMedal(template))
+            {
+                packets.Add((0,14,LocalMedalPackets.Inventory(assets.Items.Where(row=>row.Location==LocalMedalInventory.Location
+                    &&identities.Contains(row.InstanceId)).Select(LocalAssetsModule.ItemView).ToArray())));
+                packets.Add((0,13,LocalAssetsModule.MedalPacket(assets)));
+            }
             packets.Add((0,13,LocalAssetsModule.BagPacket(assets)));
             var frames=packets.Select(p=>PacketCodec.EncodeGame(PacketDirection.ServerToClient,p.Class,p.Opcode,packet.Sequence,p.Body)).ToArray();
             foreach(var frame in frames)await context.SendAsync(frame,token);

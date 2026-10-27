@@ -27,11 +27,28 @@ internal static partial class DungeonDropIntegrationTests
         yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
         yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
+        yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
+        yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
+        yield return("Native scalar skill weapon TCP pickup preserves full permission through rollback replay and reconnect",QualifiedWeaponDrops);
+        yield return("Object inline and external independent equipment TCP preserve core pickup and reconnect",GeneratedObjectEquipmentTcp);
+        yield return("Hostile APC independent TCP preserves owner proof zero XP rollback native core pickup replay and reconnect",()=>ApcIndependentTcp());
+        yield return("Hostile APC independent unknown COMMIT preserves durable source proof without publishing or duplicating drops",()=>ApcIndependentTcp(true));
+        yield return("Monster resource restrictions TCP gate independent and world rewards with rollback replay and unchanged experience",ResourceRestrictionTcp);
+        yield return("Independent flag5 base and challenge record pools TCP preserve flag1 rollback pickup and cold replay",IndependentRecordPoolsTcp);
+        yield return("Independent zero-weight pools TCP freeze empty deaths and retain subsequent positive card pickup and reconnect",ZeroWeightPoolsTcp);
+        yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
+        yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
+        yield return("Initial amplification complete acquisition rejects hidden-state loss and preserves visible sentinel without enabling rolls",AmplificationAcquisitionRules);
+        yield return("Amplified weapon and equipment TCP preserve hidden result death pickup rollback replay and reconnect",AmplificationDropsTcp);
+        yield return("Artifact TCP ground and pickup use native item fields and replace pet bag without replaying increments",ArtifactDrops);
         yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
         yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
         yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);
         yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
         yield return("A21 seals TCP multiple same-ID rewards ordinary boundaries zero wins and policy provenance",A21MultipleSeals);
+        yield return("World complete material recipe and emblem TCP preserves additive sources rollback UID replay and reconnect",CompleteWorldTcp);
+        yield return("First hunt TCP commits source index together with death preserves rollback pickup replay and reconnect",FirstHuntTransactions);
+        yield return("First hunt TCP unknown COMMIT stops owner and reloads committed qualification without repeating first reward",FirstHuntUnknownCommit);
     }
     private static readonly string Hash=new('A',64);
     private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
@@ -161,13 +178,92 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(reconnect,43,ItemPickup,34);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(reconnect,1,43,34)).Body);await Barrier(reconnect,35);
     }
 
+    private static async Task ConsumableDrops()
+    {
+        // Synthetic PVF vectors force one stackable channel. Actual catalog,
+        // death owner, packet builders, pickup and SQLite remain in the path.
+        const string rarity="1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
+        string ground="[drop prob count]\n1\n[drop prob]\n1 5 0 10000 0 0 0\n[basis of rarity dicision]\n"
+            +string.Join('\n',Enumerable.Repeat(rarity,4))+"\n[party member drop bonusrate]\n"
+            +string.Join(' ',Enumerable.Repeat("1",20))+"\n[dungeon difficulty drop bonusrate]\n"
+            +string.Join(' ',Enumerable.Repeat("1",25))+"\n[monster type drop bonusrate]\n"
+            +string.Join(' ',Enumerable.Repeat("1",20))+"\n[item drop ref table]\n5 0 1\n";
+        foreach(var (templateId,type,sourceKind) in new[]{(6001U,"`[throw]` 3",0),(10090091U,"`[recipe]` 1",0),
+            (6003U,"`[throw]` 1",1),(6004U,"`[material expert job]` 1",2),(6005U,"`[booster]` 0",3),
+            (6006U,"`[etc]` 1",4),(6007U,"`[etc]` 1",5),(6008U,"`[upgradable legacy]` 1",6),
+            (6009U,"`[only effect]` 0",7),(6010U,"`[material]` 3",8),(6011U,"`[material]` 3",9),
+            (10154434U,"`[material expert job]` 1",10),(10154436U,"`[material expert job]` 1",11)})
+        {
+            int expiry=sourceKind==3?checked((int)new DateTimeOffset(2030,1,1,6,0,0,TimeSpan.FromHours(8)).ToUnixTimeSeconds()):0;
+            string script="[grade]\n5\n[rarity]\n0\n[creation rate]\n100\n[minimum level]\n1\n"
+                +"[attach type]\n`[free]`\n[usable job]\n`[all]`\n[stack limit]\n100\n[stackable type]\n"+type+"\n";
+            if(sourceKind==3)script+="[expiration date]\n`2030-01-01 06:00:00`\n";
+            if(sourceKind is >=4 and <=7)script+=MonsterSourceAcquisitionTests.SourceFields(sourceKind-4);
+            if(sourceKind>=10)script=script.Replace("[attach type]\n`[free]`\n","",StringComparison.Ordinal)
+                +"[item category]\n`monster card`\n[sub type]\n1\n";
+            var row=LocalDungeonDropCatalog.ParseStackable(templateId,script,Hash);
+            if(sourceKind>=10)row=row with {Template=LocalPvfItemTemplates.Parse(templateId,false,script,Hash)};
+            else if(sourceKind>=2)row=row with {Template=LocalPvfGiftItemTemplates.Parse(templateId,false,script,Hash,monsterTemplateSource:true)};
+            var definition=new DungeonCatalog().Get(2,3,1)!;
+            var local=sourceKind==1?LocalMonsterTemplateDropCatalog.Parse(
+                definition.Start.Monsters.Select(m=>(m.Code,$"[item]\n{templateId} 10000\n[/item]\n")),[row.Template!]):null;
+            int independentFlag=sourceKind==8?0:sourceKind==9?1:2;
+            uint threshold=sourceKind>=8?1_000_000U:100_000_000U,quantity=sourceKind>=9?3U:1U;
+            string counts=sourceKind>=9?"7 14 21 28 3":"1 1 1 1 1";
+            var independent=sourceKind is >=2 and <=9?LocalIndependentDropCatalog.Parse("[independent drop]\n"
+                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {(independentFlag==1?0:templateId)} {string.Join(' ',Enumerable.Repeat(threshold,5))} {counts} 0 0 -1 {independentFlag}\n"
+                    +(independentFlag==1?$"[list]\n{templateId} 1\n[/list]\n":"")))
+                +"[/independent drop]",[row.Template!]):null;
+            var cards=sourceKind>=10?LocalIndependentCardDropCatalog.Parse("[independent drop]\n"
+                +string.Concat(definition.Start.Monsters.Select(m=>$"0 {m.Code} {(sourceKind==11?0:templateId)} 1000000 1000000 1000000 1000000 1000000 {counts} 0 0 -1 {(sourceKind==11?4:3)}\n"
+                    +(sourceKind==11?$"[list]\n{templateId} 1\n[/list]\n":"")))
+                +"[/independent drop]",[row.Template!]):null;
+            var drops=LocalDungeonDropCatalog.Parse("[gold drop ref table]\n5 10 0\n",
+                sourceKind!=0?ground.Replace("1 5 0 10000 0 0 0","1 5 0 0 0 0 0",StringComparison.Ordinal):ground,
+                [row],[definition],monsterTemplates:local,independentDrops:independent,independentCards:cards);
+            await using var f=await Fixture.Create(definition:definition,dropCatalog:drops);using var socket=await f.Open();
+            await LocalEntryTests.List(socket);ushort id=await LocalEntryTests.Create(socket,"CONSUME",2);
+            await SelectTown(f,socket,id,3);await Enter(f,socket,id,6);
+            AssertSealGround(await Kill(socket,Death(402,id),20,10),402,id,0x01920001,1,templateId,expiry,quantity);
+            var drop=f.Run.GroundDrops[0x01920001];Check.Equal(row.Template!.PvfGiftItem,drop.Reward.PvfDungeonReward);
+            var frozen=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(f.Assets.Receipts[drop.DeathKey].Result)!;
+            Check.Equal(drops.Hash,frozen.DropRuleHash);Check.Equal(row.Template,frozen.Drops.Single().Reward.Template);
+            Check.Equal((long)expiry,frozen.Drops.Single().Reward.ExpiresAt??0);
+            Check.True(f.Assets.Items.IsEmpty);long revision=f.Character.Revision;
+            SealFailure(f,true);
+            await LocalEntryTests.Send(socket,43,ItemPickup,22);Check.Bytes([0,4,0],(await LocalEntryTests.ReadExpected(socket,1,43,22)).Body);
+            await Barrier(socket,23);Check.Equal(revision,f.Character.Revision);Check.Equal(drop,f.Run.GroundDrops[drop.ObjectKey]);
+            Check.True((await f.Store.ReadAssetsAsync(f.Account,f.Token)).Items.IsEmpty);SealFailure(f,false);
+            ushort firstSlot=row.Template!.FirstBagSlot;
+            var picked=await PickupSeal(socket,ItemPickup,24,id,firstSlot,templateId,quantity,expiry:expiry);var item=f.Assets.Items.Single();
+            Guid uid=item.InstanceId;Check.True(uid!=Guid.Empty);Check.Equal(row.Template,item.Template);Check.Equal(119,item.Raw119.Length);
+            Check.Equal((byte)0,item.Attributes.Reinforcement);Check.Equal(0U,item.Attributes.Enchantment);Check.True(item.Detail.IsDefaultOrEmpty);
+            revision=f.Character.Revision;
+            var replay=await PickupSeal(socket,ItemPickup,26,id,firstSlot,templateId,quantity,replay:true,expiry:expiry);
+            Check.Bytes(picked.Update,replay.Update);Check.Bytes(picked.Bag,replay.Bag);Check.Equal(revision,f.Character.Revision);
+            Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+            AssertSealGround(await Kill(socket,Death(403,id),28,20),403,id,0x01930001,2,templateId,expiry,quantity);
+            await PickupSeal(socket,GoldPickup,30,id,firstSlot,templateId,quantity*2,expiry:expiry);
+            var durable=await f.Store.ReadAssetsAsync(f.Account,f.Token);
+            Check.Equal(quantity*2,durable.Items.Single().Count);Check.Equal(uid,durable.Items.Single().InstanceId);Check.Equal(4,durable.Receipts.Count);
+            Check.Equal(row.Template,durable.Items.Single().Template);
+            Check.Equal((long)expiry,durable.Items.Single().Attributes.ExpiresAt??0);
+            socket.Dispose();await Check.Eventually(()=>f.Server.ActiveConnections==0);
+            using var reconnect=await f.Open();await LocalEntryTests.List(reconnect);await SelectTown(f,reconnect,id,40);
+            Check.Equal(quantity*2,f.Assets.Items.Single().Count);Check.Equal(uid,f.Assets.Items.Single().InstanceId);
+            Check.Equal(row.Template,f.Assets.Items.Single().Template);Check.Equal(4,f.Assets.Receipts.Count);
+            Check.Equal((long)expiry,f.Assets.Items.Single().Attributes.ExpiresAt??0);
+            Check.Bytes(durable.Items.Single().Raw119.ToArray(),f.Assets.Items.Single().Raw119.ToArray());
+        }
+    }
+
     private static async Task<byte[]> Kill(Socket socket,byte[] body,ushort seq,ulong experience)
     {
         await LocalEntryTests.Send(socket,39,body,seq);byte[] notice=(await LocalEntryTests.ReadExpected(socket,0,38,seq)).Body;
         var exp=await LocalEntryTests.ReadExpected(socket,0,37,seq);Check.Equal(91,exp.Body.Length);
         Check.Equal(experience,BinaryPrimitives.ReadUInt64LittleEndian(exp.Body.AsSpan(1)));return notice;
     }
-    private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false)
+    private static async Task<(byte[] Update,byte[] Bag)> Pickup(Socket socket,byte[] body,ushort seq,ushort id,bool gold,uint balance,bool replay=false,byte[]? expectedItemCore=null)
     {
         await LocalEntryTests.Send(socket,43,body,seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,43,seq)).Body);
         if(!replay)
@@ -181,7 +277,7 @@ internal static partial class DungeonDropIntegrationTests
         }
         var update=(await LocalEntryTests.ReadExpected(socket,0,14,seq)).Body;
         Check.Equal(122,update.Length);Check.Equal((byte)0,update[0]);Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(update.AsSpan(1)));
-        var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true);return(update,bag);
+        var bag=(await LocalEntryTests.ReadExpected(socket,0,13,seq)).Body;AssertBag(bag,balance,true,expectedItemCore);return(update,bag);
     }
     private static byte[] Core(ushort slot,uint template,uint quality,ushort durability)
     {
@@ -196,13 +292,12 @@ internal static partial class DungeonDropIntegrationTests
         BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(127),ushort.MaxValue);BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(129),owner);expected[133]=255;
         Check.Bytes(expected,body);
     }
-    private static void AssertBag(byte[] body,uint gold,bool item)
+    private static void AssertBag(byte[] body,uint gold,bool item,byte[]? expectedItemCore=null)
     {
         Check.Equal((byte)0,body[0]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(1)));
         Check.Equal((ushort)(item?3:2),BinaryPrimitives.ReadUInt16LittleEndian(body.AsSpan(3)));Check.Equal(5+(item?3:2)*119,body.Length);
-        // Fresh characters retain the main repository's ten initial revival coins.
         Check.Bytes(Core(0,0,gold,0),body.AsSpan(5,119).ToArray());Check.Bytes(Core(1,1,10,0),body.AsSpan(124,119).ToArray());
-        if(item)Check.Bytes(Core(9,120,345678901,45),body.AsSpan(243,119).ToArray());
+        if(item)Check.Bytes(expectedItemCore??Core(9,120,345678901,45),body.AsSpan(243,119).ToArray());
     }
     private static void AssertFrozenDeath(Fixture f,ushort actor,LocalDungeonGroundDrop drop,byte[] body)
     {
@@ -234,15 +329,21 @@ internal static partial class DungeonDropIntegrationTests
         await LocalEntryTests.Send(socket,120,[],++seq);await LocalEntryTests.ReadExpected(socket,1,120,seq);await LocalEntryTests.ReadExpected(socket,0,2,seq);
         Check.Equal(LocalEntryPhase.TownReady,f.Account.Phase);return packets;
     }
-    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq)
+    private static async Task Enter(Fixture f,Socket socket,ushort id,ushort seq,bool atEntrance=false,byte difficulty=0)
     {
         await LocalEntryTests.Send(socket,1418,[],seq);await LocalEntryTests.ReadExpected(socket,1,1418,seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);
-        Check.Equal((byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
-        var gate=new PacketWriter(21).U32(38).U8(2).U16(1085).U16(249).U8(5).U32(38).U8(0).Raw(new byte[6]).Bytes();
-        await LocalEntryTests.Send(socket,36,gate,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        Check.Equal(atEntrance?(byte)2:(byte)0,(await LocalEntryTests.ReadExpected(socket,0,24,seq)).Body[1]);
+        // This alive reconnect returns directly to the saved entrance. There
+        // is no death recovery and no second area transition to acknowledge.
+        if(atEntrance)Check.True(f.Owner.Snapshot.Get<LocalTownRecovery>()?.Current(f.Account)!=true);
+        if(!atEntrance)
+        {
+            var gate=new PacketWriter(21).U32(38).U8(2).U16(1085).U16(249).U8(5).U32(38).U8(0).Raw(new byte[6]).Bytes();
+            await LocalEntryTests.Send(socket,36,gate,++seq);await LocalEntryTests.ReadExpected(socket,0,23,seq);await LocalEntryTests.ReadExpected(socket,0,24,seq);
+        }
         await LocalEntryTests.Send(socket,15,new byte[4],++seq);Check.Bytes([1],(await LocalEntryTests.ReadExpected(socket,1,15,seq)).Body);
         foreach(ushort op in new ushort[]{36,5,27})await LocalEntryTests.ReadExpected(socket,0,op,seq);
-        var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[9]=255;enter[10]=255;
+        var enter=new byte[21];BinaryPrimitives.WriteUInt32LittleEndian(enter,3);enter[4]=difficulty;enter[9]=255;enter[10]=255;
         await LocalEntryTests.Send(socket,16,enter,++seq);
         foreach(var (cls,op) in new (byte,ushort)[]{(0,9),(1,16),(0,5),(0,2),(0,2),(0,28),(0,29),(0,36),(0,2),(0,9),(0,120)})
         {var p=await LocalEntryTests.ReadExpected(socket,cls,op,seq);if(cls==1)Check.Bytes([1,3,(byte)id,(byte)(id>>8)],p.Body);}
@@ -278,9 +379,14 @@ internal static partial class DungeonDropIntegrationTests
         public Task<LocalAssetsSnapshot> ReadAssetsAsync(LocalAccountSnapshot expected,CancellationToken token)=>actual.ReadAssetsAsync(expected,token);
         public ValueTask<IPreparedLocalAssetsWrite> PrepareAssetsAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalAssetsSnapshot next,CancellationToken token)
             =>actual.PrepareAssetsAsync(expected,before,next,token);
-        public async ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
+            LocalCharacter character,LocalAssetsSnapshot next,LocalBattlePassCombatProof proof,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PrepareBattlePassCombatAsync(expected,before,character,next,proof,token));
+        public ValueTask<IPreparedLocalAssetsWrite> PrepareGameplayChangeAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,LocalCharacter character,LocalAssetsSnapshot next,CancellationToken token)
+            =>PrepareWithCommitFault(()=>actual.PrepareGameplayChangeAsync(expected,before,character,next,token));
+        private async ValueTask<IPreparedLocalAssetsWrite> PrepareWithCommitFault(Func<ValueTask<IPreparedLocalAssetsWrite>> prepare)
         {
-            var prepared=await actual.PrepareGameplayChangeAsync(expected,before,character,next,token);
+            var prepared=await prepare();
             if(!LoseNextCommit)return prepared;LoseNextCommit=false;return new CommitFaultWrite(prepared,Error);
         }
         public async ValueTask<IPreparedLocalAssetsWrite> PrepareBattlePassCombatAsync(LocalAccountSnapshot expected,LocalAssetsSnapshot before,
@@ -317,7 +423,8 @@ internal static partial class DungeonDropIntegrationTests
         public LocalAssetsSnapshot Assets=>Owner.Snapshot.Get<LocalAssetsSnapshot>()!;public LocalDungeonState Run=>Owner.Snapshot.Get<LocalDungeonState>()??LocalDungeonState.Empty;
         public CancellationToken Token=>_deadline.Token;
         public static async Task<Fixture> Create(int monsters=2,ILocalAwakeningMaterialDropCatalog? materials=null,
-            LocalDungeonDefinition? definition=null,bool ordinaryDrops=true,ILocalPotionCatalog? potions=null)
+            LocalDungeonDefinition? definition=null,bool ordinaryDrops=true,ILocalPotionCatalog? potions=null,
+            ILocalDungeonDropCatalog? dropCatalog=null)
         {
             string folder=Path.Combine(Program.Work,"dungeon-drop-tcp-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
             string path=Path.Combine(folder,"state.sqlite");var store=new SqliteStateStore(path);await store.InitializeLocalEntryAsync(default);
@@ -338,7 +445,7 @@ internal static partial class DungeonDropIntegrationTests
                 {
                     ICommandExecutor executor=new LocalEntryExecutor(store,templates,towns);
                     executor=new LocalDungeonExecutor(store,towns,new DungeonCatalog(monsters,definition),executor,store,quests,clientDelegatedCombat:true);
-                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,drops,materialDrops:materials);
+                    executor=new LocalDungeonCombatExecutor(faults,quests,progress,new Experience(),executor,true,dropCatalog??drops,materialDrops:materials,objectDrops:dropCatalog as ILocalDungeonObjectDropCatalog);
                     executor=new LocalAssetsExecutor(store,executor);executor=new LocalSkillsExecutor(store,skills,progress,executor);
                     executor=new LocalQuestsExecutor(store,quests,progress,_=>null,executor);executor=new LocalDungeonPickupExecutor(faults,executor);
                     executor=new LocalRevivalExecutor(store,executor);

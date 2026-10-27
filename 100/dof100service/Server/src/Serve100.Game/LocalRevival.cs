@@ -146,11 +146,11 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             assets=await store.ReadAssetsAsync(account,token);
             try
             {
-                if(LocalRubyCurse.Supported(run.Definition!.Id))_=LocalRubyCurse.RequireClear(account,assets,run);
+                if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,assets,run);
                 else LocalWisdomRules.RequireClear(account,assets,run);
             }
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
-            return Result(LocalRevivalStatus.Ignored,"Late player death after committed no-board clear");
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed special clear");
         }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))

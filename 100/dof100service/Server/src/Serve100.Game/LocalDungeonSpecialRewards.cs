@@ -106,20 +106,25 @@ public static class LocalDungeonSpecialRewardRules
             try{input=JsonSerializer.Deserialize<LocalDungeonFreeCardReceiptInput>(counter.Input)
                 ??throw new InvalidDataException("Special-card counter input is absent");}
             catch(JsonException error){throw new InvalidDataException("Special-card counter input is malformed",error);}
-            if(input.Version!=FreeVersion||input.CharacterId!=assets.CharacterId||input.RunId==Guid.Empty
-                ||input.Owner==Guid.Empty||input.Epoch<=0||input.Member!=0||input.Reward is null||input.Reward.Gold==0
+            if(input.CharacterId!=assets.CharacterId||input.RunId==Guid.Empty
+                ||input.Owner==Guid.Empty||input.Epoch<=0||input.Member!=0||input.Reward is null
                 ||input.SpecialReward is not {} plan||CounterDungeon(Dungeon(plan))!=dungeon||plan.Day!=day||plan.Ordinal!=ordinal
                 ||counter.Key!=key||counter.Revision<=0||counter.Revision>assets.Revision
                 ||JsonSerializer.Serialize(input)!=counter.Input)
                 throw new InvalidDataException("Special-card daily counter conflicts with its source");
             var source=LocalDungeonState.Empty with {Owner=input.Owner,Epoch=input.Epoch,CharacterId=input.CharacterId,RunId=input.RunId};
             string freeKey=LocalDungeonSettlementRules.FreeCardKey(source);
-            if(input.ResultKey!=LocalDungeonSettlementRules.ResultKey(source))
+            if(input.ResultKey!=LocalDungeonSettlementRules.ResultKey(source)
+                ||LocalDungeonSettlementRules.FreeCardReceipt(source,input.Reward,plan,input.CompletionReward).Input!=counter.Input)
                 throw new InvalidDataException("Special-card daily counter refers to a different settlement");
             if(!assets.Receipts.TryGetValue(freeKey,out var free)
                 ||!LocalItemRules.SameReceipt(counter with {Key=freeKey},free))
                 throw new InvalidDataException("Special-card daily counter lacks its jointly committed free card");
-            ValidateGrants(plan,counter.Grants);used++;
+            // This is the complete jointly committed free-card receipt. Its
+            // ordinary equipment/stackables and artifacts must be validated
+            // alongside the special/completion rows, never discarded as extras.
+            LocalDungeonSettlementRules.ValidateFreeGrants(input.Reward,plan,input.CompletionReward,counter.Grants);
+            LocalDungeonCardArtifactRules.ValidateReceipt(input.Reward,counter.SpecialGrants);used++;
         }
         return checked((byte)used);
     }

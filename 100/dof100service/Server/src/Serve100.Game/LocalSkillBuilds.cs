@@ -66,7 +66,7 @@ public static class LocalSkillBuilds
     public static LocalSkillBuild Capture(LocalGameplayProfile profile)=>new(profile.Skills,profile.Progression.Sp,profile.Progression.Tp){CommandLocks=profile.CommandLocks};
     public static void Validate(LocalGameplayProfile profile)
     {
-        LocalSkillStyles.Validate(profile);
+        LocalDungeonLuckRules.Validate(profile.Progression);
         LocalSkillCommandLocks.Validate(profile.CommandLocks);
         LocalSkillCommands.Validate(profile.SkillCommands);
         if(profile.DuelSkills is {} duel){LocalSkillsRules.Validate(duel.Skills);LocalSkillCommandLocks.Validate(duel.CommandLocks);}

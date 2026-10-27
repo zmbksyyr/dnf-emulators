@@ -21,8 +21,19 @@ internal static class LocalDungeonFlow
             Monsters=(outcome.Run.Room??outcome.Run.Definition?.Start)?.Monsters.Length,UI="NOT_OBSERVED"}));
         if(outcome.Result==LocalDungeonStatus.Rejected)
         {
-            if(packet.Opcode==16)await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
-                ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
+            if(packet.Opcode==16)
+            {
+                await Reply(16,outcome.Rejection==LocalDungeonRejection.FatigueUnavailable
+                    ?LocalDungeonPackets.EntryFatigueRejected():LocalDungeonPackets.EntryRejected());
+                // C16's generic error body only releases the pending entry
+                // request.  The matching client renders opcode 488 through
+                // its native right-side system-notice bar, so send the fame
+                // explanation through that existing server channel instead
+                // of inventing an unsupported C16 tail.
+                if(outcome.Rejection==LocalDungeonRejection.ChallengeFameUnavailable)
+                    await Notice(LocalServerNoticePackets.Opcode,LocalServerNoticePackets.Announcement(
+                        $"名望不足，挑战模式需要名望{LocalFarmingDungeonRules.ChallengeFameRequirement}。"));
+            }
             else if(packet.Opcode==15)await Reply(15,LocalEntryPackets.Failure(4));
             else if(packet.Opcode==45)await Reply(45,[0,4,0]);
             else if(packet.Opcode!=191)throw new ProtocolException("Loading completion rejected: "+outcome.Reason);
@@ -44,6 +55,12 @@ internal static class LocalDungeonFlow
                 if(context.NativePartyNotices)await Notice(9,LocalActorProjection.ActorDisplayAdd(context,actor,true));
                 if(outcome.Run.Gate==LocalAbaddonRules.Gate)await AbaddonAsync(context,packet.Sequence,token);
                 await Notice(36,LocalEntryPackets.Fatigue(actor));
+                // Keep the PVF challenge row native-selectable. The client
+                // must receive the ordinary permission bit so its native
+                // anti-evil/fame check can run when the row is clicked.
+                // C16 remains the authoritative server rejection path below;
+                // a zero permission bit only changes selector visibility and
+                // does not represent the 9885 warning.
                 await Notice(5,LocalDungeonPackets.Permissions(outcome.Run.Permissions));
                 await Notice(27,LocalDungeonPackets.SelectorPreparation47());break;
             case LocalDungeonStatus.EntryStarted:
@@ -112,8 +129,8 @@ internal static class LocalDungeonFlow
         var run=new LocalDungeonWireRun(definition.Id,definition.MazeIndex,definition.BossX,definition.BossY,
             room.X,room.Y,room.MapId,outcome.Run.Seed,room.Monsters.Select(m=>new LocalDungeonWireMonster(m.Code,m.Level,m.Type){AiScriptIndex=m.AiScriptIndex,NativeSpawnIndex=m.NativeSpawnIndex,HellPhase=m.HellPhase}).ToArray(),LocalDungeonNavigation.ActorBase(outcome.Run))
             {Companions=room.Companions.Select(c=>new LocalDungeonWireCompanion(c.Code,c.Level,c.Type,c.ScriptIndex)).ToArray(),
-                Difficulty=definition.Difficulty,
-                Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.Id==LocalWisdomRules.Dungeon?WisdomDropType(definition):(byte)0};
+                Difficulty=definition.Difficulty,ChallengeStage=definition.ChallengeStage,
+                Wisdom=definition.Id==LocalWisdomRules.Dungeon,HellType=definition.WisdomReward?.Pool switch {3=>6,2=>3,_=>(byte)0}};
         // The ordinary town N9 removes/replaces its self party. Oculus already
         // owns a real type6 party, which must survive through native loading.
         if(outcome.Oculus is null)await Notice(9,LocalActorProjection.ActorDisplayRemove(context,actor,context.NativePartyNotices));

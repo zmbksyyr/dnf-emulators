@@ -3,21 +3,18 @@ using System.Text.Json;
 
 namespace Serve100.Game;
 
-// Explicitly selected legacy compatibility policy. PVF equipment weights are
-// reused; the base trigger and material rules are not confirmed native rates.
+// Base trigger rates remain an explicit compatibility policy. Neither the
+// support-drop 20/50 pair nor the item weights prove original server rates.
 public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,byte Pool,LocalDungeonDropReward? Reward)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PillarRewards {get;init;}
-    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    public bool PillarTest403030 {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
 public interface ILocalWisdomEquipmentCatalog
 {
     string Hash {get;}
-    bool RewardsAvailable {get;}
     LocalWisdomReward Plan(uint seed);
 }
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
@@ -32,13 +29,8 @@ public static partial class LocalWisdomRules
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
     public static byte Pool(uint outcome)=>outcome>=Denominator?throw new InvalidDataException("Wisdom draw exceeds its bound"):
         outcome<Mythic?(byte)3:outcome<Mythic+Epic?(byte)2:outcome<Mythic+Epic+Product?(byte)1:(byte)0;
-    // Test presentation: 30% mythic, 30% epic, 40% ordinary. The product
-    // sub-pool remains 0.1%; no material probabilities are changed.
-    public static byte Pool(uint outcome,bool pillarTest403030)=>!pillarTest403030?Pool(outcome):
-        outcome>=Denominator?throw new InvalidDataException("Wisdom test draw exceeds its bound"):
-        outcome<300_000?(byte)3:outcome<600_000?(byte)2:outcome<601_000?(byte)1:(byte)0;
     public static bool Same(LocalWisdomReward a,LocalWisdomReward b)=>a.Policy==b.Policy&&a.Hash==b.Hash&&a.Outcome==b.Outcome
-        &&a.Pool==b.Pool&&a.PillarTest403030==b.PillarTest403030&&a.PillarRewards==b.PillarRewards&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
+        &&a.Pool==b.Pool&&a.Reward==b.Reward&&a.NormalMaterials.SequenceEqual(b.NormalMaterials)&&a.AdventureMaterials.SequenceEqual(b.AdventureMaterials);
     public static ushort RequireClear(LocalAccountSnapshot account,LocalAssetsSnapshot assets,LocalDungeonState run)
     {
         if(!run.Current(account)||run.Definition?.Id!=Dungeon||run.Phase!=LocalDungeonPhase.Ready||!run.DungeonCleared||run.Death is not null
@@ -73,34 +65,9 @@ public static partial class LocalWisdomRules
         if(count==0||input.Debits.Any(row=>row.Expected!.Template.TemplateId!=itemId)||input.Debits.Sum(row=>(long)row.Count)!=count)
             throw new InvalidDataException("Wisdom admission has an unsupported stone or native pass debit");
     }
-    // The item identity is shared with Oculus. A Wisdom ground row needs its
-    // own frozen admission and phase3 reward, never an Oculus weekly allowance.
-    public static void RequireTimeGuideStoneDrop(LocalAssetsSnapshot assets,LocalDungeonState run,LocalDungeonRoom room,
-        LocalDungeonDeathReceiptInput input,LocalDungeonDeathReceiptResult result)
-    {
-        if(run.Definition is not {Id:Dungeon,WisdomReward:{} reward} definition)
-            throw new InvalidDataException("Time Guide Stone ground reward lacks a supported dungeon source");
-        RequireEntry(assets,run);Validate(reward);
-        if(reward.PillarRewards)
-        {
-            RequirePillarDeathRewards(null,assets,run,room,input,result,long.MaxValue);
-            return;
-        }
-        int index=input.Actor-LocalDungeonNavigation.ActorBase(run with {Room=room});
-        if(index<0||index>=room.Monsters.Length||room.Monsters[index] is not {HellPhase:3,Type:3,Dummy:false} monster
-            ||monster.Code!=input.Code||input.ScriptTerminal is not null||input.CleanupBossActor!=0||input.CompanionActor!=0
-            ||!(input.Source==LocalDungeonCombatRules.Source&&input.Version==LocalDungeonCombatRules.Version
-                ||input.Source==LocalDungeonCombatRules.GmSource&&input.Version==LocalDungeonCombatRules.GmVersion))
-            throw new InvalidDataException("Wisdom Time Guide Stone drop is outside its admitted pillar Boss");
-        var planned=(definition.Difficulty==0?reward.NormalMaterials:reward.AdventureMaterials)
-            .Where(row=>row.Template?.TemplateId==Ticket).ToArray();
-        var actual=result.Drops.Where(row=>row.Reward.Template?.TemplateId==Ticket).ToArray();
-        if(planned.Length!=1||!planned[0].PvfDungeonReward||actual.Length!=1||JsonSerializer.Serialize(actual[0].Reward)!=JsonSerializer.Serialize(planned[0]))
-            throw new InvalidDataException("Wisdom Time Guide Stone drop differs from its frozen admission reward");
-    }
     public static void Validate(LocalWisdomReward reward)
     {
-        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome,reward.PillarTest403030)
+        if(reward.Policy!=Policy||reward.Hash.Length!=64||!reward.Hash.All(Uri.IsHexDigit)||reward.Pool!=Pool(reward.Outcome)
             ||(reward.Pool==0)!=(reward.Reward is null))throw new InvalidDataException("Wisdom reward lacks its frozen probability source");
         if(reward.Reward is {} item)
         {

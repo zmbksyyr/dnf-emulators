@@ -8,17 +8,16 @@ using Serve100.Game;
 
 namespace Serve100.Infrastructure.Resources;
 
-/// <summary>PVF area78 item weights with the explicitly selected legacy replica
-/// trigger and material policy. These rates are not confirmed native rules.</summary>
+/// <summary>Actual area78 item weights; explicitly inferred base triggers. No
+/// support-drop or party pity counters are fabricated from unrelated fields.</summary>
 public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,LocalPvfItemTemplates items,
-    LocalOculusBossEquipmentCatalog equipment,bool pillarTest403030=false):ILocalWisdomEquipmentCatalog
+    LocalOculusBossEquipmentCatalog equipment):ILocalWisdomEquipmentCatalog
 {
     private ImmutableArray<(LocalItemTemplate Template,uint Weight)> _products;
     private string? _hash;
     private int _count;
     private ImmutableDictionary<uint,LocalItemTemplate> _materials=ImmutableDictionary<uint,LocalItemTemplate>.Empty;
     internal static readonly ImmutableArray<uint> MaterialIds=[10313459,10312874,10158124,10313659,10313633,490020105];
-    public bool RewardsAvailable=>true;
     public string Hash=>_hash??throw new InvalidOperationException("Wisdom equipment is not prepared");
     public int Prepare()
     {
@@ -70,8 +69,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
         _hash=Sha(LocalWisdomRules.Policy+"\n"+equipment.Hash+"\n"+Sha(table)+"\n"+Sha(independent)+"\n"+
             string.Join('\n',_products.Select(p=>$"{p.Template.TemplateId}:{p.Weight}:{p.Template.ResourceHash}"))+"\n"+
             string.Join('\n',_materials.OrderBy(p=>p.Key).Select(p=>$"{p.Key}:{p.Value.ResourceHash}"))+
-            "\nReferenceMaterials:fragments=7,10;ticket=0,2+500000/1000000;soul=10000;remnant=1000;crystal=6000;equipment-fragments-stones=pillar8-single-rows/v2");
-        if(pillarTest403030)_hash=Sha(_hash+"\nUserAuthorizedPillarTest:ordinary=400000;epic=300000;mythic=300000;product-subpool=1000/v1");
+            "\nReferenceMaterials:fragments=7,10;ticket=0,2+500000/1000000;soul=10000;remnant=1000;crystal=6000");
         return _count=prepared+_products.Length;
     }
     public LocalWisdomReward Plan(uint seed)=>Plan(seed,null);
@@ -91,7 +89,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             }
             throw new InvalidDataException("Wisdom rejection draw exceeded its budget");
         }
-        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome,pillarTest403030);
+        uint outcome=Next(LocalWisdomRules.Denominator);byte selected=LocalWisdomRules.Pool(outcome);
         LocalDungeonDropReward? reward=null;
         if(selected is 2 or 3)
         {
@@ -125,7 +123,7 @@ public sealed class LocalWisdomEquipmentCatalog(PvfResourceProvider resources,Lo
             return rows.ToImmutable();
         }
         var plan=new LocalWisdomReward(LocalWisdomRules.Policy,Hash,outcome,selected,reward)
-            {PillarRewards=true,PillarTest403030=pillarTest403030,NormalMaterials=Materials(false),AdventureMaterials=Materials(true)};
+            {NormalMaterials=Materials(false),AdventureMaterials=Materials(true)};
         LocalWisdomRules.Validate(plan);return plan;
     }
     private static string Sha(string value)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
