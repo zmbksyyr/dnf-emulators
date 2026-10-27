@@ -22,6 +22,7 @@ internal static class Program
 internal sealed class LauncherForm : Form
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private const string DefaultUpdateManifestUrl = "https://codeberg.org/Ferromancy/DNFS7A1/raw/branch/main/latest.json";
     private readonly WebView2 view = new() { Dock = DockStyle.Fill };
     private readonly string uiPath = Path.Combine(AppContext.BaseDirectory, "wwwroot");
     private readonly string settingsPath = Path.Combine(
@@ -105,7 +106,9 @@ internal sealed class LauncherForm : Form
             if (json.TryGetProperty("multiClient", out var m)) multiClient = m.GetBoolean();
         }
         catch { }
-        updateUrl = Environment.GetEnvironmentVariable("S9A1_LAUNCHER_MANIFEST_URL")?.Trim() ?? updateUrl;
+        var environmentUpdateUrl = Environment.GetEnvironmentVariable("S9A1_LAUNCHER_MANIFEST_URL")?.Trim();
+        if (!string.IsNullOrWhiteSpace(environmentUpdateUrl)) updateUrl = environmentUpdateUrl;
+        if (string.IsNullOrWhiteSpace(updateUrl)) updateUrl = DefaultUpdateManifestUrl;
     }
 
     private void SaveSettings()

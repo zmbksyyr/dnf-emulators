@@ -27,7 +27,7 @@ dotnet publish .\ClientTools\LauncherUI\LauncherUI.csproj -c Release -r win-x64 
 
 ## 更新清单
 
-更新页面读取 `S9A1_LAUNCHER_MANIFEST_URL`，也可以写入 `%LOCALAPPDATA%\S9A1\LauncherUI\settings.json` 的 `updateUrl`。支持 HTTPS、`file://` 和本地文件路径，清单格式：
+更新页面默认读取 S9A1 Release 仓库的在线清单。也可以用 `S9A1_LAUNCHER_MANIFEST_URL` 环境变量，或写入 `%LOCALAPPDATA%\S9A1\LauncherUI\settings.json` 的 `updateUrl` 覆盖默认地址。支持 HTTPS、`file://` 和本地文件路径，清单格式：
 
 ```json
 {
