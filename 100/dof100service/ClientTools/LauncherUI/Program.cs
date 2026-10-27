@@ -62,7 +62,17 @@ internal sealed class LauncherForm : Form
         LoadSettings();
         Controls.Add(view);
         Shown += async (_, _) => await InitializeWebViewAsync();
-        FormClosed += (_, _) => { updateCancellation?.Cancel(); try { instanceMutex.ReleaseMutex(); } catch { } instanceMutex.Dispose(); };
+        FormClosed += (_, _) =>
+        {
+            updateCancellation?.Cancel();
+            try
+            {
+                if (launchProcess is { HasExited: false }) launchProcess.Kill(entireProcessTree: true);
+            }
+            catch { }
+            try { instanceMutex.ReleaseMutex(); } catch { }
+            instanceMutex.Dispose();
+        };
     }
 
     private static string ResolveRoot(string[] args)
