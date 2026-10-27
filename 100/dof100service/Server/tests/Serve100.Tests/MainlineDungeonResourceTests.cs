@@ -77,10 +77,14 @@ internal static partial class MainlineDungeonResourceTests
         var quests=new Quests();var catalog=Catalog(quests);var c=Character(quests);
         Check.True(catalog.Available(20,c).SequenceEqual(new uint[]{14,15}));
         Check.True(catalog.Available(21,c).IsEmpty);Check.True(!catalog.Issues.Any(i=>i.Dungeon==0));Check.True(catalog.Available(20,c with {Level=20}).IsEmpty);
+        Check.Equal((byte?)21,catalog.MinimumEntryLevel(20,14,c with {Level=20}));
+        Check.True(catalog.MinimumEntryLevel(21,14,c) is null);
+        Check.True(catalog.MinimumEntryLevel(20,15,Character(quests,false)) is null);
         Check.Equal((byte)1,catalog.Get(20,14,c,101,[101])!.MazeIndex);
         Check.Equal((byte)0,catalog.Get(20,14,Character(quests,false),0,[])!.MazeIndex);
         Check.True(catalog.Available(20,Character(quests,false)).SequenceEqual(new uint[]{14}));
         var lost=c with {Gameplay=c.Gameplay with {Quests=c.Gameplay.Quests with {Cleared=ImmutableDictionary<ushort,byte>.Empty}}};
+        Check.True(catalog.MinimumEntryLevel(20,14,lost) is null);
         Check.True(catalog.Available(20,lost).IsEmpty);Check.True(catalog.Get(20,14,lost,0,[]) is null);
         Check.Throws<InvalidDataException>(()=>catalog.Get(20,14,c,101,[]));
         quests.Rows[101]=quests.Rows[101] with {Hash=new string('E',64)};

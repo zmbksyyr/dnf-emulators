@@ -99,6 +99,9 @@ public static class LocalDungeonPackets
     // Native ACK16 error22 resolves the member slot and displays dstr49061.
     // Local solo entry uses slot0. This branch has no conditional packet tail.
     public static byte[] EntryFatigueRejected()=>[0,22,0,0];
+    // Native ACK16 error14 displays dstr46710 (party member level too low).
+    // The shared failure reader consumes member U8; this branch has no tail.
+    public static byte[] EntryLevelRejected()=>[0,14,0,0];
     public static byte[] EntryAccepted(ushort actor)=>new PacketWriter(4).U8(1).U8(3).U16(actor).Bytes();
     // Matched AF044 N27 callback34281C0 switches scene2 at342821D before
     // any body read. Twenty fixed reads cover47 bytes when every list count
