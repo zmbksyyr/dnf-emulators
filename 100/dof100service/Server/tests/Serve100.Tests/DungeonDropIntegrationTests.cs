@@ -21,11 +21,34 @@ internal static partial class DungeonDropIntegrationTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
+        yield return("Dungeon burst of 40 deaths retains 1600 historical receipts and drains complete TCP replies",DeathBurst);
+        yield return("Dungeon burst of 40 deaths retains 2458 large historical receipts and drains complete TCP replies",DeathBurstLargeHistory);
+        yield return("Dungeon burst of 40 deaths with 3349 receipts 2905 quests and 70 assets drains complete TCP replies",DeathBurstRichProfile);
+        yield return("Native APC summon TCP consumes C44 then confirms FFFF death once with rewards and rejects unbound actor",()=>SummonDeathTcp());
+        yield return("Native APC summon unknown COMMIT keeps durable debit but publishes no source or success callback",()=>SummonDeathTcp(true));
         yield return("Dungeon synthetic TCP death rollback frozen equipment gold pickup replay packet order and reconnect",DeathAndPickup);
         yield return("Native ground consumables TCP preserve full core pickup rollback stack UID and replay",ConsumableDrops);
         yield return("Native zero-durability medal TCP freezes equipment core and preserves pickup rollback replay and reconnect",MedalDrops);
+        yield return("Native scalar skill weapon TCP pickup preserves full permission through rollback replay and reconnect",QualifiedWeaponDrops);
+        yield return("Object inline and external independent equipment TCP preserve core pickup and reconnect",GeneratedObjectEquipmentTcp);
+        yield return("Hostile APC independent TCP preserves owner proof zero XP rollback native core pickup replay and reconnect",()=>ApcIndependentTcp());
+        yield return("Hostile APC independent unknown COMMIT preserves durable source proof without publishing or duplicating drops",()=>ApcIndependentTcp(true));
+        yield return("Monster resource restrictions TCP gate independent and world rewards with rollback replay and unchanged experience",ResourceRestrictionTcp);
+        yield return("Independent flag5 base and challenge record pools TCP preserve flag1 rollback pickup and cold replay",IndependentRecordPoolsTcp);
         yield return("Independent zero-weight pools TCP freeze empty deaths and retain subsequent positive card pickup and reconnect",ZeroWeightPoolsTcp);
+        yield return("Passive object ground equipment and gold TCP preserve source pickup rollback replay and reconnect",PassiveGroundPickupTcp);
+        yield return("Generated reinforced equipment TCP preserves native core frozen death pickup rollback replay and reconnect",ReinforcedEquipmentDrops);
+        yield return("Initial amplification complete acquisition rejects hidden-state loss and preserves visible sentinel without enabling rolls",AmplificationAcquisitionRules);
+        yield return("Amplified weapon and equipment TCP preserve hidden result death pickup rollback replay and reconnect",AmplificationDropsTcp);
+        yield return("Artifact TCP ground and pickup use native item fields and replace pet bag without replaying increments",ArtifactDrops);
+        yield return("Dungeon synthetic TCP unknown death COMMIT sends no ground notification and reloads frozen receipt",UnknownDeathCommit);
+        yield return("Awakening seals TCP death and pickup rollback replay preserve stack UID and durable quantity",AwakeningSealTransactions);
+        yield return("Awakening seals TCP full material bag retains ground reward",AwakeningSealFullBag);
+        yield return("Awakening seals TCP excludes disabled drops APC and dummy actors",AwakeningSealExclusions);
+        yield return("A21 seals TCP multiple same-ID rewards ordinary boundaries zero wins and policy provenance",A21MultipleSeals);
         yield return("World complete material recipe and emblem TCP preserves additive sources rollback UID replay and reconnect",CompleteWorldTcp);
+        yield return("First hunt TCP commits source index together with death preserves rollback pickup replay and reconnect",FirstHuntTransactions);
+        yield return("First hunt TCP unknown COMMIT stops owner and reloads committed qualification without repeating first reward",FirstHuntUnknownCommit);
     }
     private static readonly string Hash=new('A',64);
     private static readonly LocalItemTemplate Equipment=new(120,LocalItemKind.Equipment,9,64,14,1,45,1,1,Hash){WornSlotIsNative=true};
