@@ -76,6 +76,7 @@ public sealed record LocalDungeonCombatOutcome(LocalDungeonCombatStatus Result,L
 {
     public string Status=>Result.ToString();
     public bool QuestItemsChanged {get;init;}
+    public LocalPetGrowthNotification? PetGrowth {get;init;}
     public bool DungeonClearCommitted {get;init;}
     public uint? PassiveObjectCode {get;init;}
     public ImmutableArray<LocalDungeonGroundDrop> Drops { get; init; }=[];
@@ -393,7 +394,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
     ILocalAwakeningMaterialDropCatalog? materialDrops=null,ILocalOculusCatalog? oculus=null,
     TimeProvider? timeProvider=null,Func<uint,uint>? oculusRandom=null,ILocalOculusBossEquipmentCatalog? oculusEquipment=null,Func<long>? clock=null,
     bool legacyOculusRewards=true,bool enableServerQuestDropRolls=true,bool nativeDropOnly=false,
-    ILocalDungeonObjectDropCatalog? objectDrops=null) : ICommandExecutor
+    ILocalDungeonObjectDropCatalog? objectDrops=null,ILocalPetGrowthCatalog? petGrowth=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     public async ValueTask<CommandEffect> ExecuteAsync(SessionCommand command,CommandContext context,CancellationToken token)
@@ -578,7 +579,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
                     Apply:true,Reason:"Waiting for committed boss death"));
             }
         }
-        uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(monster.Level,run.RewardLevel,monster.Type,run.Definition.ExperienceMultiplier);
+        uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
         string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
@@ -713,7 +714,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         string result=JsonSerializer.Serialize(new LocalDungeonDeathReceiptResult(actor,actual,clear,dungeonClear,
             LocalDungeonCombatRules.RoomMaps(room),nextRun.ClearElapsedMilliseconds,nextRun.MonsterExperienceTotals)
             {Drops=ground,DropRuleHash=dropHash,QuestDrop=questDrop.Receipt,MaterialPolicy=materialProof,OculusBossPolicy=bossDrop?.Proof,Luck=dropPlan.Luck,FirstHunt=firstHunt,ApcIndependentPolicy=apcIndependent?LocalDungeonApcDropRules.Create(run,monster,dropHash,rewards):null});
-        LocalAssetsSnapshot nextAssets;
+        LocalAssetsSnapshot nextAssets;long abaddonMailId=0;
         try
         {
             nextAssets=LocalAssetMutations.PlanChange(account,assets,[],questDrop.Grants,new(),new(key,input,result),nextCharacter);

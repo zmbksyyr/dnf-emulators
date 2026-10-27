@@ -261,6 +261,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
     // bag and fresh-instance first-trade policy. Card use/upgrading is a separate
     // owner; this does not turn cards into directly usable enchant beads.
     internal static bool IsOculusMonsterCard(uint id)=>OculusMonsterCardIndex(id)!=0;
+    internal static bool IsRubyMonsterCard(uint id)=>id is 10320036 or 10320038 or 10320040;
     internal static bool IsMonsterCard(string definition)=>MonsterCard(definition);
     private static bool MonsterCard(string definition)
         =>CommerceResourceTexts.Section(definition,"item category").Trim()=="`monster card`"
@@ -269,6 +270,11 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
             &&CommerceResourceTexts.Section(definition,"attach type").Trim().Length==0;
     private static uint OculusMonsterCardIndex(uint id)=>id switch {10312955=>526,10312957=>527,10312959=>528,
         10312985=>530,10312987=>529,10312989=>532,10312991=>531,10312993=>533,10312995=>534,_=>0};
+    private static bool OculusMonsterCard(uint id,string definition,uint minimum,ushort jobs)
+    {
+        if(OculusMonsterCardIndex(id)==0)return false;
+        return PinnedMonsterCard(id,definition,minimum,jobs);
+    }
     private static bool PinnedMonsterCard(uint id,string definition,uint minimum,ushort jobs)
     {
         uint cardIndex=OculusMonsterCardIndex(id);

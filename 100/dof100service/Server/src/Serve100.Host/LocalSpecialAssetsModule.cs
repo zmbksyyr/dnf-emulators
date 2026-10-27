@@ -50,6 +50,8 @@ public static class LocalSpecialAssetsModule
             display&&remaining!=0,row.Core153.AsSpan(0,119).ToArray(),remaining);
     }
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row)=>ItemView(row,DateTimeOffset.UtcNow);
+    public static int AvatarRemainingSeconds(LocalSpecialAsset row,long now)=>row.Attributes.ExpiresAt is {} expiry
+        ?checked((int)Math.Clamp(expiry-now,0,int.MaxValue)):0;
     public static LocalSpecialItemView ItemView(LocalSpecialAsset row,DateTimeOffset now)=>new(row.Slot,row.Template.TemplateId,row.Attributes.QualitySeed,row.Attributes.Durability,row.Core153.ToArray(),
         row.Avatar is {} avatar?new(avatar.Sockets.ToArray(),avatar.Colors.ToArray(),avatar.Option):null,row.Pet is null?null:CreatureView(row),
         row.Attributes.Reinforcement,row.Attributes.Forge,row.Attributes.VisibleAmplificationType,row.Attributes.VisibleAmplificationValue,row.Attributes.Binding);

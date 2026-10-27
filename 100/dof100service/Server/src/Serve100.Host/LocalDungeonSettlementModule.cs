@@ -185,7 +185,8 @@ public static class LocalDungeonSettlementModule
                         if(receipt.FreeCardReward?.Artifact is {} artifact)
                             freeItems=freeItems.Append(new(artifact.Template.TemplateId,1));
                         await Notice(35,LocalDungeonSettlementPackets.ClearReward(totals[0],totals[1],totals[2],totals[3],receipt.FreeCardReward?.Gold ?? 0,receipt.PaidCardReward?.Cost ?? 0,
-                            freeItems.Concat(clearItems).ToArray()));
+                            freeItems.Concat(clearItems).ToArray(),receipt.ClearExperienceAward,receipt.RankExperienceAward,
+                            receipt.NamedExperience?.Select(row=>new LocalDungeonNamedExperienceView(row.Code,row.Experience)).ToArray()));
                         if(receipt.PaidCardReward is {Surprise:true}&&outcome.Settlement?.PaidCardRevealed!=true)
                             await Notice(LocalDungeonSettlementPackets.SurpriseCardNotification,LocalDungeonSettlementPackets.SurpriseCard());
                         await Notice(36,LocalEntryPackets.Fatigue(LocalEntryModule.View(character)));break;

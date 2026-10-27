@@ -49,6 +49,12 @@ public sealed record LocalItemAttributes(uint QualitySeed,ushort Durability,byte
     byte AmplificationType=0,ushort AmplificationValue=0,uint Enchantment=0,byte Binding=0,long? ExpiresAt=null,bool Locked=false)
 {
     public byte EnchantUpgradeCount {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool EpicExchangeInstance {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DisjointRestricted {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool BanTransportStone {get;init;}
     // Opt in only complete new acquisition. Existing opaque attributes may
     // share these bits and must not be reinterpreted or rewritten on load.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

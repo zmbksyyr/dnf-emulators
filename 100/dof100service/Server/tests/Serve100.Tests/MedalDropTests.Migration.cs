@@ -64,8 +64,8 @@ internal static partial class MedalDropTests
             string before=Image(db);
             if(mode=="failure")
             {
-                var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var original=steps[24];
-                steps[24]=original with {Apply=async(c,t,k)=>{await original.Apply(c,t,k);throw new InvalidOperationException("after medal migration");}};
+                var steps=SqliteSchemaMigrations.Migrations(NextSchemaModule.LocalEntry).ToArray();var original=steps[32];
+                steps[32]=original with {Apply=async(c,t,k)=>{await original.Apply(c,t,k);throw new InvalidOperationException("after medal migration");}};
                 await Check.ThrowsAsync<InvalidOperationException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,steps,default));
             }
             else if(mode!="success")await Check.ThrowsAsync<InvalidDataException>(()=>SqliteSchemaMigrations.InitializeAsync(db,NextSchemaModule.LocalEntry,default));

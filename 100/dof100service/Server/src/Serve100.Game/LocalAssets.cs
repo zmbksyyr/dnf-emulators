@@ -207,10 +207,19 @@ public static partial class LocalAssetsRules
         && account.Phase==LocalEntryPhase.TownReady
         && (run is null || !run.Current(account) || run.Phase is LocalDungeonPhase.Idle or LocalDungeonPhase.Selecting);
     public static bool CanMoveEquipment(LocalAccountSnapshot account,LocalDungeonState? run,LocalAssetMove move,LocalTownRecovery? recovery=null)
-        =>CanMove(account,run,recovery)
-            || ((move.SourceList is 0 or 38 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList is 0 or 38))
-                && run is {InCinematicLayer:false}
-                && LocalDungeonCommerceRules.CurrentRoom(account,run,recovery) is not null;
+    {
+        if(CanMove(account,run,recovery))return true;
+        // Equipment may be exchanged while a loaded dungeon room is active;
+        // other containers remain town-only and still use the normal gate.
+        if(!((move.SourceList==0 && move.DestinationList==3) || (move.SourceList==3 && move.DestinationList==0))
+            || !LocalEntryRules.Owns(account,account.OwnerGuid) || recovery?.Current(account)==true
+            || run is null || !run.Current(account) || run.Phase!=LocalDungeonPhase.Ready || run.RunId==Guid.Empty
+            || run.InCinematicLayer || run.Death is not null || !account.Selected!.Gameplay.Initialized
+            || account.Selected.Gameplay.Progression.Hp==0 || run.Definition is not {} definition
+            || string.IsNullOrWhiteSpace(definition.ResourceHash) || run.Room is not {} room
+            || !run.InitializedRooms.Contains((room.X,room.Y)))return false;
+        return LocalDungeonNavigation.OrderedRooms(definition).SingleOrDefault(r=>r.X==room.X && r.Y==room.Y)==room;
+    }
     public static void Validate(LocalAssetsSnapshot assets,LocalAccountSnapshot account)
     {
         LocalFateExchangeRules.ValidateState(account.Exchange,account.AssetRevision);

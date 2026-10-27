@@ -166,7 +166,15 @@ internal static partial class SqliteSchemaMigrations
                 ALTER TABLE local_entry_accounts ADD COLUMN treasure_gauge INTEGER NOT NULL DEFAULT 0 CHECK(treasure_gauge BETWEEN 0 AND 2147483647);
                 """),
              new(24, "保存洞察引导模式账号周绑定", UpgradeOculusBindingsAsync),
-             new(25, "恢复原生勋章容器并保留旧实例", UpgradeMedalInventoryAsync)])
+             new(25, "支持武器快捷栏及兑换实际快捷格", UpgradeItemQuickSlotsAsync),
+             new(26, "支持资源声明的无耐久武器", UpgradeZeroDurabilityAsync),
+             Sql(27,"保存账号神器装扮升级能量","ALTER TABLE local_entry_accounts ADD COLUMN unique_avatar_gauge INTEGER NOT NULL DEFAULT 0 CHECK(unique_avatar_gauge BETWEEN 0 AND 1000);"),
+             new(28, "保存账号晶之契约截止时间", UpgradeCrystalPremiumAsync),
+             new(29, "保存账号角色栏扩展并开放原生角色容量", UpgradeCharacterSlotsAsync),
+             new(30, "保存流浪武士副武器槽并保留完整武器身份", UpgradeOffhandWeaponAsync),
+             Sql(31,"保存账号金库共享金币余额","ALTER TABLE local_entry_accounts ADD COLUMN cargo_gold INTEGER NOT NULL DEFAULT 0 CHECK(typeof(cargo_gold)='integer' AND cargo_gold BETWEEN 0 AND 2147483647);"),
+             new(32,"分离永久回执与频繁更新的角色状态",UpgradeCharacterReceiptsAsync),
+             new(33,"恢复原生勋章容器并保留旧实例",UpgradeMedalInventoryAsync)])
     ];
 
     private static SqliteSchemaMigration Sql(int version, string name, string sql) =>

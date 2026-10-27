@@ -7,6 +7,8 @@ namespace Serve100.Game;
 // support-drop 20/50 pair nor the item weights prove original server rates.
 public sealed record LocalWisdomReward(string Policy,string Hash,uint Outcome,byte Pool,LocalDungeonDropReward? Reward)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PillarRewards {get;init;}
     public ImmutableArray<LocalDungeonDropReward> NormalMaterials {get;init;}=[];
     public ImmutableArray<LocalDungeonDropReward> AdventureMaterials {get;init;}=[];
 }
@@ -18,11 +20,12 @@ public interface ILocalWisdomEquipmentCatalog
 public sealed record LocalWisdomEntryInput(string Policy,Guid Owner,long Epoch,ushort Character,Guid Run,uint Dungeon,
     string ResourceHash,uint Variant,byte Difficulty,uint TicketCount,uint Seed,LocalWisdomReward Reward,ImmutableArray<LocalAssetDebit> Debits);
 public sealed record LocalWisdomPass(uint Item,uint Count);
-public static class LocalWisdomRules
+public static partial class LocalWisdomRules
 {
     public const uint Dungeon=100000151,Ticket=10312874;
     public const int Gate=182;
     public const string Policy="Wisdom/explicit-replica-equipment-and-material-reference;not-native-probability/v1";
+    public const string RewardsUnavailable="智慧引导掉落资源不可用，当前禁止入场，不会扣除门票和疲劳。";
     public const uint Denominator=1_000_000,Mythic=600,Epic=100_000,Product=1_000;
     public static byte Pool(uint outcome)=>outcome>=Denominator?throw new InvalidDataException("Wisdom draw exceeds its bound"):
         outcome<Mythic?(byte)3:outcome<Mythic+Epic?(byte)2:outcome<Mythic+Epic+Product?(byte)1:(byte)0;

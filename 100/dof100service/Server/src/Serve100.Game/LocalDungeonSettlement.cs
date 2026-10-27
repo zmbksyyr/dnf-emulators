@@ -69,6 +69,14 @@ public sealed record LocalDungeonSettlementReceiptResult(uint ElapsedMillisecond
     public LocalOculusClearRewardPlan? OculusReward { get; init; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
     public LocalDungeonCompletionRewardPlan? CompletionReward { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonClearExperienceProof? ClearExperience { get; init; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalAbaddonFixedReward? AbaddonReward {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalAbaddonMail? AbaddonMail {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalAbaddonClearTimes? AbaddonTimes {get;init;}
 }
 public sealed record LocalDungeonFreeCardReceiptInput(string Version,Guid Owner,long Epoch,ushort CharacterId,Guid RunId,
     string ResultKey,byte Member,LocalDungeonCardRewardPlan Reward)
@@ -577,7 +585,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
     ILocalDungeonCardRewardCatalog? cardRewards=null,ILocalDungeonPaidCardRewardCatalog? paidCardRewards=null,
     ILocalDungeonSpecialRewardCatalog? specialRewards=null,TimeProvider? timeProvider=null,
     ILocalOculusCatalog? oculus=null,ILocalOculusRewardCatalog? oculusRewards=null,
-    ILocalDungeonCompletionRewardCatalog? completionRewards=null,ILocalDungeonLuckPolicy? luck=null) : ICommandExecutor
+    ILocalDungeonCompletionRewardCatalog? completionRewards=null,ILocalDungeonLuckPolicy? luck=null,
+    ILocalDungeonClearExperienceCatalog? clearExperience=null,ILocalProgressionCatalog? progression=null,
+    ILocalSkillCatalog? skills=null) : ICommandExecutor
 {
     private readonly TimeProvider _time=timeProvider??TimeProvider.System;
     // One plan under this executor's existing serial session owner, no assets
@@ -813,11 +823,13 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     }
                     result=replay ? LocalDungeonSettlementRules.ReadResult(assets,run,entry)
                         : new(entry.ElapsedMilliseconds,play.RankPoint,entry.MonsterExperienceTotals,FreeCardReward:freeCard,PaidCardReward:paidCard)
-                        {SpecialReward=run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:
+                        {NamedExperience=entry.NamedExperience,
+                         SpecialReward=run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards||rewardWeight==0?null:
                             specialRewards?.Plan(account,assets,run,_time.GetUtcNow()),
                           CompletionReward=run.Definition.DisableClearReward||!run.Definition.UsesOrdinaryRewards?null:
                             completionRewards?.Plan(run,rewardWeight==0?1:rewardWeight),
-                          OculusReward=oculusPlan};
+                          OculusReward=oculusPlan,
+                          AbaddonReward=run.Definition.Abaddon?LocalAbaddonRules.Reward(assets,run):null};
                     if((run.Definition!.DisableClearReward||!run.Definition.UsesOrdinaryRewards)&&(result.FreeCardReward is not null||result.PaidCardReward is not null
                         ||result.SpecialReward is not null||result.CompletionReward is not null))
                         throw new InvalidDataException("Settlement violates the dungeon clear-reward restriction");
@@ -887,6 +899,15 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         account,run,state,assets,result,true));
                 }
             }
+            var resultCharacter=nextCharacter;
+            if(result.AbaddonReward is {} fixedMaterial)
+            {
+                var row=run.Definition!.AbaddonMailRewards.Single(row=>row.Floor==0);
+                var delivery=LocalAbaddonMailRules.Deliver(resultCharacter,row,LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day),_time.GetUtcNow());
+                resultCharacter=delivery.Character;result=result with {AbaddonMail=delivery.Mail};
+            }
+            if(command is LocalDungeonPlayResultCommand&&run.Definition!.Abaddon)
+                result=result with {AbaddonTimes=LocalAbaddonMailRules.Times(await assetsStore.ReadAbaddonHistoryAsync(account,token),run,result.ElapsedMilliseconds)};
             var receipt=new LocalRewardReceipt(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result));
             if(replay)
             {
@@ -909,8 +930,9 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             // it still reaches the bag exactly once and remains replay-fenced.
             var immediateGrants=!replay&&result.FreeCardReward is null&&result.CompletionReward is {} completion
                 ?LocalDungeonCompletionRewardRules.Grants(completion):ImmutableArray<LocalAssetGrant>.Empty;
-            var planned=LocalAssetMutations.PlanChange(account,assets,[],immediateGrants,new(),receipt);
-            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,account.Selected!,planned,token);
+            var planned=LocalAssetMutations.PlanChange(account,assets,[],immediateGrants,new(),receipt,resultCharacter);
+            if(result.AbaddonReward is {} awardedMaterial)planned=LocalAbaddonRules.AttachReward(planned,run,key,awardedMaterial,true);
+            var write=await assetsStore.PrepareGameplayChangeAsync(account,assets,resultCharacter,planned,token);
             try
             {
                 if(result.AbaddonMail is null)LocalPreparedGameplayProof.Validate(write,account,assets,resultCharacter,planned);

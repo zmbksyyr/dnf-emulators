@@ -329,7 +329,6 @@ public sealed class LocalDungeonPickupExecutor(ILocalAssetsStore store,ICommandE
             if(drop is null)return Reject("The object is not a reward of this room's committed ground source");
             // Both source readers validate their actual permanent receipt and
             // quest-grant proof. Such prior grants do not consume ground loot.
-            string key=LocalDungeonDropRules.PickupKey(run,room,pickup.ObjectKey);
             string input=LocalDungeonDropRules.PickupInput(account,run,room,drop,source.DropRuleHash,source.Receipt,pickup);
             if(assets.Receipts.TryGetValue(key,out var prior))
             {

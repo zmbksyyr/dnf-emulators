@@ -39,6 +39,10 @@ public sealed record LocalDungeonRoom(byte X, byte Y, uint MapId, ImmutableArray
 }
 public sealed record LocalDungeonDefinition(uint Id, byte MinimumLevel, byte MazeIndex, byte BossX, byte BossY, LocalDungeonRoom Start)
 {
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public LocalDungeonStoryExperience? StoryExperience {get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableArray<uint>? NamedMonsterCodes {get;init;}
     // PVF dungeon basis, separate from admission, player and generated monster
     // levels. Zero retains compatibility for definitions without this source.
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
@@ -185,7 +189,7 @@ public sealed record LocalDungeonState(Guid Owner, long Epoch, ushort CharacterI
     public bool Current(LocalAccountSnapshot account) => Owner == account.OwnerGuid && Epoch == account.Epoch
         && CharacterId == account.Selected?.Id && account.Phase == LocalEntryPhase.TownReady && Phase != LocalDungeonPhase.Idle;
 }
-public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed }
+public enum LocalDungeonStatus { SelectorOpened, EntryStarted, EntryReplay, RoomStarted, RoomReplay, Loaded, LoadReplay, Sync, Rejected, SelectorAcknowledged, EntryResumed, SceneControl }
 public enum LocalDungeonRejection { None, FatigueUnavailable, ChallengeFameUnavailable }
 public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccountSnapshot Account,
     LocalDungeonState Run, bool Apply=false, string? Reason=null) : IModuleOutcome
@@ -214,7 +218,7 @@ public sealed record LocalDungeonOutcome(LocalDungeonStatus Result, LocalAccount
     }
 }
 public sealed record LocalDungeonSelectCommand(uint Target) : SessionCommand;
-public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint) : SessionCommand
+public sealed record LocalDungeonEnterCommand(uint Dungeon, bool NormalOptions, uint QuestHint, bool TrainingOptions=false) : SessionCommand
 { public byte Difficulty { get; init; } public ushort ChallengeStage {get;init;} }
 public sealed record LocalDungeonLoadedCommand : SessionCommand;
 public sealed record LocalDungeonSceneControlCommand(byte State,byte Kind) : SessionCommand;
@@ -250,6 +254,10 @@ public static class LocalDungeonNavigation
     {
         if(run.Definition is not {} definition||!MemoryLand(definition.Id)
             ||room.X!=definition.BossX||room.Y!=definition.BossY)return room;
+        // Synthetic/legacy definitions may expose the Memory Land dungeon id
+        // without its three native boss pairs. Leave those resources untouched;
+        // the one-survivor rule applies when the PVF actually declares the pair set.
+        if(!room.Monsters.Any(monster=>MemoryLandBossPairs.Any(pair=>pair.Boss==monster.Code)))return room;
         var remaining=MemoryLandBossPairs.Where(pair=>!NamedBossDefeated(run,pair.Named)).ToArray();
         if(remaining.Length!=1)
             throw new InvalidDataException("Memory Land final Boss requires exactly two named Bosses defeated");
@@ -443,14 +451,35 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(hint!=0&&!eligible.Contains((ushort)hint))hint=0;
                 LocalDungeonDefinition? definition;
                 uint seed=BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4));
-                try{definition=catalog.GetForCharacter(run.Gate,enter.Dungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
+                uint selectedDungeon=enter.Dungeon;
+                LocalAssetsSnapshot? stormAssets=null;
+                LocalAssetsSnapshot? rubyAssetsEntry=null;
+                if(LocalRubyCurse.Supported(enter.Dungeon))
+                {
+                    if(assetsStore is null||run.Gate!=LocalRubyCurse.Gate||!LocalRubyCurse.Allowed(character)||enter.Difficulty!=2)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Ruby requires its qualified durable fixed-difficulty entrance");
+                    rubyAssetsEntry=await assetsStore.ReadAssetsAsync(account,token);
+                    try{selectedDungeon=LocalRubyCurse.Next(rubyAssetsEntry,enter.Dungeon,DateTimeOffset.UtcNow);}
+                    catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                }
+                if(LocalStormLaneRules.Supported(enter.Dungeon))
+                {
+                    if(assetsStore is null||run.Gate!=LocalStormLaneRules.Gate||!LocalStormLaneRules.Allowed(character)||enter.Difficulty!=4)
+                        return Result(LocalDungeonStatus.Rejected,run,reason:"Storm Lane requires its qualified durable fixed-difficulty entrance");
+                    stormAssets=await assetsStore.ReadAssetsAsync(account,token);
+                    try{selectedDungeon=LocalStormLaneRules.Choose(catalog.AvailableForCharacter(run.Gate,character)
+                        .Where(run.Permissions.Contains).ToImmutableArray(),stormAssets,seed);}
+                    catch(Exception error) when(error is InvalidDataException or JsonException)
+                    {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                }
+                try{definition=catalog.GetForCharacter(run.Gate,selectedDungeon,character,hint,eligible,enter.Difficulty,seed,enter.ChallengeStage);}
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(definition.Id==LocalWisdomRules.Dungeon&&assetsStore is null)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Wisdom requires the durable ticket and fatigue transaction");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
-                if(definition.Id!=enter.Dungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
+                if(definition.Id!=selectedDungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
                     return Result(LocalDungeonStatus.Rejected,run,reason:"The selected maze has no current accepted quest qualification");
                 if(definition.Tournament is not null)
                 {
