@@ -88,7 +88,9 @@ public static class LocalDungeonCombatModule
                     // Wisdom disables the result board, but native NOTI31 still
                     // advances the cleared scene. Only the new clear COMMIT
                     // projects this transition; a death replay cannot reopen it.
-                    if(outcome.DungeonClearCommitted&&outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon)
+                    if(outcome.DungeonClearCommitted&&LocalRubyCurse.Supported(outcome.Run.Definition!.Id))
+                        bodies.AddRange(LocalRubyProjection.Packets(outcome.Assets!,outcome.Run));
+                    if(outcome.DungeonClearCommitted&&(outcome.Run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(outcome.Run.Definition?.Id??0)))
                         bodies.Add((31,LocalDungeonSettlementPackets.Entry()));
                 }
                 if(outcome.QuestItemsChanged)

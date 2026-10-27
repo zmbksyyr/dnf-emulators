@@ -169,7 +169,7 @@ public sealed partial class LocalPvfItemTemplates : ILocalItemTemplates, ILocalM
         // 10313057 entry.  Keep all three PVF dungeon materials in this
         // ordinary template owner so the PVF completion catalog can prepare
         // them from secretshop.etc instead of silently dropping the rows.
-        bool craftMaterial=id is 3242 or 10313056 or 10313057 or 10313058;
+        bool craftMaterial=id is 3242 or 10313056 or 10313057 or 10313058 or 10313060;
         bool oculusCard=!equipment&&OculusMonsterCard(id,definition,minimum,jobs);
         string? awakeningMaterialGroup=id switch {3150=>"`mineral stuff`",3155=>"`stuff etc`",_=>null};
         if(awakeningMaterialGroup is not null && (equipment || minimum!=1 || jobs!=ushort.MaxValue

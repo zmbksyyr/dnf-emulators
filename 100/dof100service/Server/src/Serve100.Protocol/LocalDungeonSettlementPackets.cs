@@ -84,8 +84,8 @@ public static class LocalDungeonSettlementPackets
         // when its frozen reward is empty. This is UI data, never an asset grant.
         // Native04D3ABF0/04D3AE07 renders item icons from vector index1;
         // index0 is reserved for gold even when its amount is zero.
-        bool goldRow=true;
-        int ownCount=(goldRow?1:0)+freeItems.Count;
+        bool goldRow=includeFreeCard&&(freeGold!=0||freeItems.Count==0);
+        int ownCount=includeFreeCard?(goldRow?1:0)+freeItems.Count:0;
         // This native U32 is a display total; durable cumulative EXP is U64.
         uint monsterTotal=(uint)Math.Min(uint.MaxValue,(ulong)normal+champion+superChampion+boss);
         // Native033D34E4..033D35A2: base clear EXP followed by rank bonus.

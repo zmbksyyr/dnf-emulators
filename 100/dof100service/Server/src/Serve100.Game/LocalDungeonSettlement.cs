@@ -881,7 +881,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         throw new InvalidDataException("Play result conflicts with its frozen settlement");
                     status=replay?LocalDungeonSettlementStatus.ResultReplay:LocalDungeonSettlementStatus.Completed;
                     bool immediateCompletion=!replay&&result.FreeCardReward is null&&result.CompletionReward is not null;
-                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||immediateCompletion
+                    state=state with {ResultSent=true,EmptyCardRevealed=state.EmptyCardRevealed||run.Definition.Abaddon||immediateCompletion
                         || (result.OculusReward is null||replay)&&LocalDungeonSettlementRules.HasFreeCardClaim(assets,run,result)};
                 }
                 else
@@ -910,15 +910,6 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                         account,run,state,assets,result,true));
                 }
             }
-            var resultCharacter=nextCharacter;
-            if(result.AbaddonReward is {} fixedMaterial)
-            {
-                var row=run.Definition!.AbaddonMailRewards.Single(row=>row.Floor==0);
-                var delivery=LocalAbaddonMailRules.Deliver(resultCharacter,row,LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day),_time.GetUtcNow());
-                resultCharacter=delivery.Character;result=result with {AbaddonMail=delivery.Mail};
-            }
-            if(command is LocalDungeonPlayResultCommand&&run.Definition!.Abaddon)
-                result=result with {AbaddonTimes=LocalAbaddonMailRules.Times(await assetsStore.ReadAbaddonHistoryAsync(account,token),run,result.ElapsedMilliseconds)};
             var receipt=new LocalRewardReceipt(key,JsonSerializer.Serialize(input),JsonSerializer.Serialize(result));
             if(replay)
             {
@@ -935,6 +926,16 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                     {ConfirmationActor=confirmation?.Actor??0,Oculus=input.Oculus is not null&&party?.Phase==LocalOculusPhase.Cleared?party:null,
                         PendingConfirmation=confirmation is not null && pending is {Confirmations.IsDefaultOrEmpty:false}?LocalDungeonPendingConfirmationState.Empty:null});
             }
+            var resultCharacter=nextCharacter;
+            if(result.AbaddonReward is {} fixedMaterial)
+            {
+                var row=run.Definition!.AbaddonMailRewards.Single(row=>row.Floor==0);
+                var delivery=LocalAbaddonMailRules.Deliver(resultCharacter,row,LocalAbaddonMailRules.FinalKey(run.AbaddonEntry!.Day),_time.GetUtcNow());
+                resultCharacter=delivery.Character;result=result with {AbaddonMail=delivery.Mail};
+            }
+            if(command is LocalDungeonPlayResultCommand&&run.Definition!.Abaddon)
+                result=result with {AbaddonTimes=LocalAbaddonMailRules.Times(await assetsStore.ReadAbaddonHistoryAsync(account,token),run,result.ElapsedMilliseconds)};
+            receipt=receipt with {Result=JsonSerializer.Serialize(result)};
             // A clear reward must not depend on the optional free-card gold plan.
             // If the kill weight is zero (for example a fully scripted cleanup),
             // the PVF completion material is committed with the result receipt so

@@ -137,6 +137,7 @@ internal static class LocalDungeonFlow
         if(acknowledgeEntry)await context.SendAsync(PacketCodec.EncodeGame(PacketDirection.ServerToClient,1,16,sequence,
             LocalDungeonPackets.EntryAccepted(actor.Id)),token);
         if(definition.Id==LocalWisdomRules.Dungeon&&outcome.Assets is {} assets)await Notice(13,LocalAssetsModule.BagPacket(assets));
+        if(definition.Abaddon)await AbaddonAsync(context,sequence,token);
         await Notice(5,LocalDungeonPackets.Permissions([definition.Id]));
         await Notice(2,LocalActorProjection.Mode0(context,actor));
         await Notice(2,LocalActorProjection.Mode1(context,actor));
