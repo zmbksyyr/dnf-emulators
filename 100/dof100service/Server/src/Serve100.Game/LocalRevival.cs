@@ -138,14 +138,19 @@ public sealed class LocalRevivalExecutor(ILocalAssetsStore store,ICommandExecuto
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
             return Result(LocalRevivalStatus.Ignored,"Late player death after committed settlement");
         }
-        if(run.Definition?.Id==LocalWisdomRules.Dungeon&&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
+        if((run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
+            &&run.DungeonCleared&&command is LocalPlayerDeathCommand wisdomDeath)
         {
             if(wisdomDeath.RelatedActor!=0&&wisdomDeath.RelatedActor!=account.Selected!.Id)
                 return Result(LocalRevivalStatus.Rejected,"Unsupported related actor");
             assets=await store.ReadAssetsAsync(account,token);
-            try{LocalWisdomRules.RequireClear(account,assets,run);}
+            try
+            {
+                if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,assets,run);
+                else LocalWisdomRules.RequireClear(account,assets,run);
+            }
             catch(InvalidDataException ex){return Result(LocalRevivalStatus.Rejected,ex.Message);}
-            return Result(LocalRevivalStatus.Ignored,"Late player death after committed Wisdom clear");
+            return Result(LocalRevivalStatus.Ignored,"Late player death after committed special clear");
         }
         long now=(clock??Stopwatch.GetTimestamp)();
         if(command is LocalDeathExpiryCommand expiry && (expiry.Run!=run.RunId||expiry.Cycle!=run.DeathCycle||!LocalRevivalRules.Due(run,now,Stopwatch.Frequency)))

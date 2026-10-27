@@ -640,32 +640,43 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
                 return Fail(LocalDungeonSettlementStatus.Rejected,"Tournament uses its dedicated four-round reward owner");
             if(command is LocalDungeonSettlementExitCommand exit)
                 return await ExitAsync(exit,context,account,run,old,token);
-            if(run.Definition?.Id==LocalWisdomRules.Dungeon)
+            if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
             {
-                if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Wisdom has no result-board confirmation queue");
+                if(tryPending)return Fail(LocalDungeonSettlementStatus.ConfirmationSkipped,"Special dungeon has no result-board confirmation queue");
                 if(command is LocalDungeonBossConfirmationCommand or LocalDungeonPlayResultCommand)
                 {
                     if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
                     var current=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
                     if(current.Selected?.Id!=account.Selected?.Id||current.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
                     var currentAssets=await assetsStore.ReadAssetsAsync(account,token);
-                    LocalWisdomRules.RequireEntry(currentAssets,run);
+                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))LocalRubyCurse.RequireEntry(currentAssets,run);
+                    else LocalWisdomRules.RequireEntry(currentAssets,run);
                     if(command is LocalDungeonBossConfirmationCommand objectConfirmation)
                     {
                         LocalDungeonSettlementRules.ConfirmationTarget(account,currentAssets,run,objectConfirmation);
                         return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.ObjectConfirmed,
                             account,run,old,currentAssets){ConfirmationActor=objectConfirmation.Actor});
                     }
-                    var wisdomResult=(LocalDungeonPlayResultCommand)command;
-                    int length=wisdomResult.CompleteBody.Length;
-                    if(length<42||length>46+7*byte.MaxValue||(length-42)%7!=0&&(length-46)%7!=0||wisdomResult.CompleteBody[10]!=wisdomResult.RankPoint)
+                    var specialResult=(LocalDungeonPlayResultCommand)command;
+                    int length=specialResult.CompleteBody.Length;
+                    if(length<42||length>46+7*byte.MaxValue||(length-42)%7!=0&&(length-46)%7!=0||specialResult.CompleteBody[10]!=specialResult.RankPoint)
                         return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom C46 shape is unsupported");
-                    LocalWisdomRules.RequireClear(account,currentAssets,run);
+                    if(LocalRubyCurse.Supported(run.Definition?.Id??0))_=LocalRubyCurse.RequireClear(account,currentAssets,run);
+                    else LocalWisdomRules.RequireClear(account,currentAssets,run);
                     // Native clear can send C46 even with result-board=0.
                     // Consume only: no unproved ACK, result/card entitlement or clear EXP.
-                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,old,currentAssets));
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.NoResult,account,run,old,currentAssets)
+                        {NoResultRankPoint=specialResult.RankPoint});
                 }
-                return Fail(LocalDungeonSettlementStatus.Rejected,"Wisdom PVF disables the result board and reward cards");
+                if(run.Definition?.Id==LocalWisdomRules.Dungeon&&old?.Current(account,run)==true&&old.ResultSent
+                    &&command is LocalDungeonCardScrollCommand or LocalDungeonCardLayoutCommand)
+                {
+                    var currentAssets=await assetsStore.ReadAssetsAsync(account,token);LocalWisdomRules.RequireClear(account,currentAssets,run);
+                    return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
+                        command is LocalDungeonCardScrollCommand?LocalDungeonSettlementStatus.Scroll:LocalDungeonSettlementStatus.Layout,
+                        account,run,old,currentAssets));
+                }
+                return Fail(LocalDungeonSettlementStatus.Rejected,"Special PVF disables the result board and reward cards");
             }
             if(!LocalEntryRules.Owns(account,context.SessionId))throw new LocalEntryLeaseException();
             // Native C42 can finish returning before the old result window's
@@ -1083,7 +1094,7 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
             || command.CompleteBody[0]!=command.Action || command.CompleteBody[1]!=command.Option
             || command.Action==2 && (command.CompleteBody.Length!=3 || command.CompleteBody[2]!=1))
             return Reject("Unsupported native settlement exit");
-        if(run.Definition?.Id==LocalWisdomRules.Dungeon)
+        if(run.Definition?.Id==LocalWisdomRules.Dungeon||LocalRubyCurse.Supported(run.Definition?.Id??0))
             return await ExitWisdomAsync(command,context,account,run,old,token);
         if(command.Action==2)
         {
@@ -1148,19 +1159,20 @@ public sealed class LocalDungeonSettlementExecutor(ILocalEntryStore entryStore,I
         var durable=await entryStore.ReadLocalEntryAsync(context.SessionId,account.Epoch,token);
         if(durable.Selected?.Id!=account.Selected?.Id||durable.Selected?.Revision!=account.Selected?.Revision)throw new LocalEntryLeaseException();
         var before=await assetsStore.ReadAssetsAsync(account,token);
-        ushort boss=LocalWisdomRules.RequireClear(account,before,run);
+        ushort boss=LocalRubyCurse.Supported(run.Definition?.Id??0)
+            ?LocalRubyCurse.RequireClear(account,before,run):LocalWisdomRules.RequireClear(account,before,run);
         if(command.Option==0&&LocalProgressionRules.RefreshFatigue(account.Selected!.Gameplay.Progression,_time.GetUtcNow()).Fatigue==0)
-            return Reject("No fatigue available for a Wisdom retry");
+            return Reject("No fatigue available for a special dungeon retry");
         if(command.Action==2)return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(
             LocalDungeonSettlementStatus.ChoicePreview,account,run,old,before));
         // This is an exit projection, never a fabricated result/card receipt.
         var state=new LocalDungeonSettlementState(run.Owner,run.Epoch,run.CharacterId,run.RunId,boss)
-            {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=LocalWisdomRules.Dungeon,ExitGate=run.Gate};
+            {ExitOption=command.Option,ExitBody=Convert.ToBase64String(command.CompleteBody.AsSpan()),ExitDungeon=run.Definition!.Id,ExitGate=run.Gate};
         var inner=await next.ExecuteAsync(new LocalDungeonReturnCommand(),context,token);
         CommandEffect Project(CommandEffect effect)
         {
             if(effect.Outcome is not LocalRevivalOutcome returned||returned.Result!=LocalRevivalStatus.Returned)
-                return Reject("The Wisdom town return did not commit");
+                return Reject("The special dungeon town return did not commit");
             if(command.Option is 0 or 1)returned=returned with {Recovery=null};
             return new("LocalDungeonSettlement",new LocalDungeonSettlementOutcome(LocalDungeonSettlementStatus.Exited,
                 returned.Account,returned.Run,state,returned.Assets,Apply:true){Return=returned});
