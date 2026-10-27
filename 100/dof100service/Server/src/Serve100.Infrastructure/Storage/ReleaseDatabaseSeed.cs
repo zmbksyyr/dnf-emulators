@@ -69,6 +69,18 @@ public static class ReleaseDatabaseSeed
                 command.Parameters.AddWithValue("$receipt",receipt);
                 if(Convert.ToInt64(await command.ExecuteScalarAsync(token))!=1)throw new InvalidDataException("Release seed readback failed");
             }
+            // The runtime store enables WAL for normal gameplay. A standalone
+            // release seed must be reduced to one portable database file before
+            // it is moved into the package.
+            using(var cleanup=Connection(staging,false))
+            {
+                await cleanup.OpenAsync(token);
+                using var command=cleanup.CreateCommand();
+                command.CommandText="PRAGMA wal_checkpoint(TRUNCATE)";
+                await command.ExecuteNonQueryAsync(token);
+                command.CommandText="PRAGMA journal_mode=DELETE";
+                await command.ExecuteScalarAsync(token);
+            }
             foreach(string suffix in new[]{"-wal","-shm","-journal"})
                 if(File.Exists(staging+suffix))throw new IOException("Release seed has unresolved SQLite side files");
             string hash;
