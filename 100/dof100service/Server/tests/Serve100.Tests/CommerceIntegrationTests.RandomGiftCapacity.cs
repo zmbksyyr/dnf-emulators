@@ -10,7 +10,6 @@ internal static partial class CommerceIntegrationTests
         yield return("Gift random pre-draw full pet category and fixed bonus wallet reject without filtering the lottery",RandomGiftSpecialCapacity);
         yield return("Gift random pre-draw source material release compatible stacks and shared slots retain usable capacity",RandomGiftOrdinaryCapacity);
         yield return("Gift random pre-draw coin gold level weight and legacy reduction budgets",RandomGiftWalletWeightCapacity);
-        yield return("Gift medal pre-draw native38 capacity is independent of ordinary equipment and rejects before sampling",RandomGiftMedalCapacity);
     }
     private sealed class GiftCapacityPolicy(long gold=uint.MaxValue,long unitWeight=1) : ILocalAssetCarryPolicy
     {
@@ -39,26 +38,6 @@ internal static partial class CommerceIntegrationTests
             {Usage=new(){AccumulatedRewards=[new(1,[GiftCoins(2)])]}};
         RejectRandomBeforeDraw(account,before with {Coin=uint.MaxValue-1},ordinary);
         Check.Equal(0,account.Selected.Gameplay.GiftBoxUses.Count);
-        return Task.CompletedTask;
-    }
-    private static Task RandomGiftMedalCapacity()
-    {
-        var (account,before)=GiftState();var medal=MedalDropTests.Template;
-        var definition=RandomGift(new LocalGiftBoxRandomPool(56,[new(1,new(medal.TemplateId,1,medal))]));
-        var weapons=Enumerable.Range(9,56).Select(slot=>new LocalItemAsset(Guid.NewGuid(),GiftTemplate(20),1,0,(ushort)slot,
-            new(77,45),new byte[119].ToImmutableArray(),[]));
-        var ordinaryFull=LocalItemRules.WithItems(before,[before.Items.Single(),..weapons]);int calls=0;
-        var granted=LocalGiftBoxRules.Plan(account,ordinaryFull,65,[],definition,GiftNow,random:_=>{calls++;return 0;});
-        Check.Equal(56,calls);Check.Equal(56,granted.Assets.Items.Count(row=>row.Location==38));
-        Check.True(granted.Assets.Items.Where(row=>row.Location==38).Select(row=>row.Slot)
-            .SequenceEqual(Enumerable.Range(0,56).Select(n=>(ushort)n)));
-        var medals=Enumerable.Range(0,56).Select(slot=>new LocalItemAsset(Guid.NewGuid(),medal,1,38,(ushort)slot,
-            new(77,0),new byte[119].ToImmutableArray(),[]));
-        var medalFull=before with {Items=[before.Items.Single(),..medals]};
-        RejectRandomBeforeDraw(account,medalFull,definition with {RandomPools=[new(1,[new(1,new(medal.TemplateId,1,medal))])]});
-        // The eligible pool is kept intact: one full native destination blocks
-        // the draw even if another possible reward has an available container.
-        RejectRandomBeforeDraw(account,medalFull,definition with {RandomPools=[new(1,[new(1,new(medal.TemplateId,1,medal)),new(1,RandomReward(1))])]});
         return Task.CompletedTask;
     }
     private static Task RandomGiftOrdinaryCapacity()

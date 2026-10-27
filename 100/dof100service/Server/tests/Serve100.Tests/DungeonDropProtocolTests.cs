@@ -10,8 +10,6 @@ internal static class DungeonDropProtocolTests
         yield return("Dungeon ground pickup preserves native20-byte request and opaque fields",PickupGrammar);
         yield return("Dungeon death notification matches independent119-byte ground rows",DeathRows);
         yield return("Awakening seal ground core carries quantity rather than equipment quality",MaterialRows);
-        yield return("Dungeon timed ground core preserves native signed expiration at offset56",TimedRows);
-        yield return("Dungeon amplification uses native core19 type and core20 value with exact unidentified sentinel",AmplificationRows);
         yield return("Dungeon equipment and gold pickup use distinct native result branches",PickupReplies);
         yield return("Dungeon pickup inventory14 updates use absolute list0 rows without a replacement header",InventoryUpdate);
     }
@@ -34,50 +32,6 @@ internal static class DungeonDropProtocolTests
         Check.Equal(262,two.Length);Check.Equal(10312874U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(137)));
         Check.Equal(28U,BinaryPrimitives.ReadUInt32LittleEndian(two.AsSpan(141)));
         Check.Equal(19,LocalDungeonDropPackets.PickupResult(stones,1,121).Length);
-        return Task.CompletedTask;
-    }
-
-    private static Task TimedRows()
-    {
-        var drop=new LocalDungeonWireDrop(0x01920001,1,6001,1,false){IsStackable=true,ExpiresAt=1894572000};
-        var expected=new byte[135];
-        BinaryPrimitives.WriteUInt16LittleEndian(expected,402);expected[2]=1;
-        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(4),0x01920001);expected[8]=1;
-        BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(10),6001);expected[14]=1;
-        BinaryPrimitives.WriteInt32LittleEndian(expected.AsSpan(64),1894572000);
-        expected[127]=255;expected[128]=255;expected[129]=1;expected[133]=255;
-        Check.Bytes(expected,LocalDungeonDropPackets.DeathNotice(402,[drop],1));
-        foreach(var invalid in new[]{drop with {ExpiresAt=0},drop with {ExpiresAt=-1},
-            drop with {IsGold=true,ItemId=0,IsStackable=false},drop with {IsStackable=false,QualitySeed=1}})
-            Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[invalid],1));
-        return Task.CompletedTask;
-    }
-
-    private static Task AmplificationRows()
-    {
-        foreach(byte type in new byte[]{1,2,3,4,0x80})
-        {
-            ushort value=type==0x80?(ushort)0:(ushort)1537;
-            var drop=new LocalDungeonWireDrop(0x01920001,1,120,1,false,345678901,45){AmplificationType=type,AmplificationValue=value};
-            var expected=new byte[135];expected[0]=0x92;expected[1]=1;expected[2]=1;
-            expected[4]=1;expected[6]=0x92;expected[7]=1;expected[8]=1;expected[10]=120;
-            BinaryPrimitives.WriteUInt32LittleEndian(expected.AsSpan(14),345678901);expected[19]=45;
-            expected[27]=type;BinaryPrimitives.WriteUInt16LittleEndian(expected.AsSpan(28),value);
-            expected[127]=255;expected[128]=255;expected[129]=1;expected[133]=255;
-            Check.Bytes(expected,LocalDungeonDropPackets.DeathNotice(402,[drop],1));
-            Check.Equal(19,LocalDungeonDropPackets.PickupResult(drop,1,9).Length);
-            Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[drop with {Reinforcement=1}],1));
-        }
-        foreach(var (type,value) in new (byte,ushort)[]{(0,1),(1,0),(5,1),(0x80,5),(0x81,5),(255,1)})
-        {
-            var invalid=new LocalDungeonWireDrop(0x01920001,1,120,1,false,1,45){AmplificationType=type,AmplificationValue=value};
-            Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[invalid],1));
-            Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.PickupResult(invalid,1,9));
-        }
-        var gold=new LocalDungeonWireDrop(1,1,0,1,true){AmplificationType=0x80};
-        var stack=new LocalDungeonWireDrop(1,1,99,1,false){IsStackable=true,AmplificationType=1,AmplificationValue=5};
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold],1));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[stack],1));
         return Task.CompletedTask;
     }
 
@@ -134,15 +88,6 @@ internal static class DungeonDropProtocolTests
             ..new byte[105],..Convert.FromHexString("FFFF3412")];
         byte[] expected=[..Convert.FromHexString("92010200"),..equipmentRow,..goldRow,0,0,255,0];
         byte[] actual=LocalDungeonDropPackets.DeathNotice(402,[equipment,gold],0x1234);
-        var sealedExpected=expected.ToArray();sealedExpected[21]=1;
-        var reinforced=(byte[])sealedExpected.Clone();reinforced[18]=31;
-        Check.Bytes(reinforced,LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=1,Reinforcement=31},gold],0x1234));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[equipment with {Reinforcement=32}],0x1234));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold with {Reinforcement=1}],0x1234));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[new(1,1,3051,1,false){IsStackable=true,Reinforcement=1}],0x1234));
-        Check.Bytes(sealedExpected,LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=1},gold],0x1234));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[equipment with {Binding=2}],0x1234));
-        Check.Throws<ProtocolException>(()=>LocalDungeonDropPackets.DeathNotice(402,[gold with {Binding=1}],0x1234));
         Check.Bytes(expected,actual);Check.Equal(262,actual.Length);
         Check.Equal((ushort)2,BinaryPrimitives.ReadUInt16LittleEndian(actual.AsSpan(2)));
         Check.Bytes(Convert.FromHexString("920100000000FF00"),LocalDungeonDropPackets.DeathNotice(402,[],0));

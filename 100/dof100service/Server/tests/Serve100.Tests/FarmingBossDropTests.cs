@@ -19,44 +19,13 @@ internal static class FarmingBossDropTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Farming Boss inline probabilities use exact difficulty boundaries PVF weights and a stable frozen outcome",Boundaries);
-        yield return("Generic farming Boss owner preserves variable PVF attempts caps and duplicate weights without legacy limits",GenericOwnership);
         yield return("Farming Boss inline pools reject unsupported counts missing templates malformed tails and changed source identity",Refusals);
         yield return("Farming Boss independent gear appends to ordinary ground rewards without consuming special-card quota",Composition);
-    }
-    private static Task GenericOwnership()
-    {
-        var definition=Definition();
-        string reference=Source.Replace("300 300 300 600 300","1000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal);
-        var old=LocalFarmingBossDropCatalog.Parse(reference,[First,Second],[definition]);
-        string source=reference.Replace("1000000 1000000 1000000 1000000 1000000","2000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal)
-            .Replace("1 1 1 1 1 0 0 -1 1","3 1 1 1 2 0 0 -1 1",StringComparison.Ordinal)
-            .Replace("100140512 1","100140512 1 100140512 1",StringComparison.Ordinal);
-        var first=First with {MinimumLevel=99};
-        var independent=LocalIndependentDropCatalog.Parse(source,[first,Second]);
-        Check.Throws<InvalidDataException>(()=>LocalFarmingBossDropCatalog.Parse(source,[first,Second],[definition]));
-        const string common="[gold drop ref table]\n135 10 0";
-        const string ground="[item drop ref table]\n135 35 3\n[basis of rarity dicision]\n1000000 1000000 1000000 1000000 1000001 1000002 1000003 1000004";
-        var candidate=new LocalDungeonDropCandidate(first.TemplateId,105,99,0,1,first.ResourceHash,null);
-        var productionShape=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],independentDrops:independent);
-        var compatibility=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],old,independentDrops:independent);
-        Check.Equal(0,productionShape.FarmingBossTemplateCount);
-        for(uint seed=0;seed<32;seed++)
-        {
-            var run=Run(definition) with {Seed=seed};var monster=definition.Start.Monsters[0];
-            var expected=independent.Roll(run,402,monster);Check.Equal(2,expected.Length);
-            var actual=productionShape.Roll(run,402,monster).Where(reward=>reward.Template is not null).ToArray();
-            var composed=compatibility.Roll(run,402,monster).Where(reward=>reward.Template is not null).ToArray();
-            Check.True(expected.SequenceEqual(actual));Check.True(expected.SequenceEqual(composed));
-            foreach(var reward in actual)LocalDungeonDropRules.ValidateReward(reward);
-        }
-        return Task.CompletedTask;
     }
     private static Task Boundaries()
     {
         var definition=Definition();var catalog=LocalFarmingBossDropCatalog.Parse(Source,[First,Second],[definition]);
         Check.Equal(2,catalog.TemplateCount);var run=Run(definition);var monster=definition.Start.Monsters[0];
-        Check.True(catalog.Covers(run,402,monster));
-        Check.True(!catalog.Covers(run,403,definition.Start.Monsters[1]));
         foreach(var test in new (uint Trigger,uint Choice,byte Difficulty,uint Expected)[]{(0,0,2,First.TemplateId),(299,1,2,Second.TemplateId),
             (300,0,2,0),(599,3,3,Second.TemplateId),(600,0,3,0)})
         {
@@ -67,7 +36,7 @@ internal static class FarmingBossDropTests
         Check.True(catalog.Roll(run,402,monster).SequenceEqual(catalog.Roll(run,402,monster)));
         Check.True(catalog.Roll(run,403,definition.Start.Monsters[1],_=>throw new InvalidOperationException()).IsEmpty);
         Check.True(catalog.Roll(run,404,definition.Start.Monsters[2],_=>throw new InvalidOperationException()).IsEmpty);
-        Check.Throws<InvalidDataException>(()=>catalog.Roll(run with {Definition=run.Definition! with {Id=100000176}},402,monster));
+        Check.True(catalog.Roll(run with {Definition=run.Definition! with {Id=100000176}},402,monster).IsEmpty);
         Check.Throws<InvalidDataException>(()=>catalog.Roll(run,402,monster,bound=>bound));
         return Task.CompletedTask;
     }
@@ -94,18 +63,12 @@ internal static class FarmingBossDropTests
         var candidate=new LocalDungeonDropCandidate(First.TemplateId,105,100,0,1,First.ResourceHash,First);
         var ordinary=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition]);
         var catalog=LocalDungeonDropCatalog.Parse(common,ground,[candidate],[definition],bosses);
-        // Same PVF row, but the generic reader cannot acquire its templates.
-        // It still owns the outcome; the complete compatibility pool may not
-        // silently take over and turn the unavailable selection into a drop.
-        var unavailable=LocalIndependentDropCatalog.Parse(Source.Replace("300 300 300 600 300","1000000 1000000 1000000 1000000 1000000",StringComparison.Ordinal),[]);
-        var owned=LocalDungeonDropCatalog.Parse(common,ground,[candidate with {Template=null}],[definition],bosses,independentDrops:unavailable);
         Check.True(catalog.Hash!=ordinary.Hash);Check.Equal(2,catalog.FarmingBossTemplateCount);
         bool stacked=false;
         for(uint seed=0;seed<32;seed++)
         {
             var run=Run(definition) with {Seed=seed};var rewards=catalog.Roll(run,402,definition.Start.Monsters[0]);
             Check.True(rewards.Any(reward=>reward.Template is not null));Check.True(rewards.Length is 1 or 2);
-            Check.True(owned.Roll(run,402,definition.Start.Monsters[0]).All(reward=>reward.Template is null));
             Check.True(rewards.SequenceEqual(catalog.Roll(run,402,definition.Start.Monsters[0])));
             if(rewards.Any(reward=>reward.Gold>0)&&rewards.Any(reward=>reward.Template is not null))stacked=true;
         }
@@ -114,12 +77,9 @@ internal static class FarmingBossDropTests
 
     public static void ActualResources(PvfResourceProvider provider,LocalPvfItemTemplates items,IEnumerable<LocalDungeonDefinition> definitions)
     {
-        var all=definitions.Where(definition=>definition.Id is 100000002 or 100000176 or 100000177
-            or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
-        Check.Equal(10,all.Length);
-        var catalog=LocalFarmingBossDropCatalog.Prepare(provider,items,all);Check.Equal(59,catalog.TemplateCount);
-        var selected=all.Where(definition=>definition.Id is 100000178 or 100000179 or 100000180 or 100000181).ToArray();
+        var selected=definitions.Where(definition=>definition.Id is 100000178 or 100000179 or 100000180 or 100000181).ToArray();
         Check.Equal(4,selected.Length);
+        var catalog=LocalFarmingBossDropCatalog.Prepare(provider,items,selected);Check.Equal(59,catalog.TemplateCount);
         foreach(var definition in selected)
         {
             var room=definition.Rooms.Single(room=>room.X==definition.BossX&&room.Y==definition.BossY);

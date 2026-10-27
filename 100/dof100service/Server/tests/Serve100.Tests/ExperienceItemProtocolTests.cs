@@ -134,7 +134,7 @@ internal static class ExperienceItemProtocolTests
         {
             owner.Status=status;owner.InDungeon=dungeon;frames.Clear();await handler.HandleAsync(packet,context,default);
             (byte,ushort)[] expected=dungeon?[(1,44),(0,37),(0,13)]:
-                [(1,44),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53),(0,13)];
+                [(1,44),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53)];
             Check.True(frames.Select(f=>(f.Class,f.Opcode)).SequenceEqual(expected));
             Check.Bytes(status==LocalExperienceItemStatus.Used?Accepted:Rejected,frames[0].Body);
             if(dungeon)
@@ -146,7 +146,6 @@ internal static class ExperienceItemProtocolTests
             {
                 Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
                 Check.Equal(5317313722UL,BinaryPrimitives.ReadUInt64LittleEndian(frames[2].Body.AsSpan(23)));
-                Check.Bytes([38,0,0],frames[^1].Body);
             }
             Check.True(frames.All(f=>f.Compressed?f.Opcode==356&&f.Sequence==0:f.Sequence==Sequence));
         }

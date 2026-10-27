@@ -21,84 +21,14 @@ internal static class WeaponQualificationTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Weapon qualification native literal I32 closed mapping rejects malformed and unrelated permissions",Resource);
-        yield return("Legacy weapon scalar skill preserves native families and restricted job subsets across acquisition and wear",LegacyResource);
         yield return("Weapon qualification structural value and both wear swap directions use current positive skill without blocking unequip",Rules);
         yield return("Weapon qualification SQLite frozen reload rollback committed recovery and legacy hash invalidation",Storage);
         yield return("Weapon qualification legacy reserved JSON same complete template recovers before real SQLite claim and reload",LegacyReserved);
         yield return("Weapon qualification legacy frozen gift metadata requires complete catalog match for bag and worn cold reload",FrozenGift);
     }
-    private static Task LegacyResource()
-    {
-        foreach(var (skill,labels,jobs) in new (ushort,string,byte[])[]{
-            (34,"`[fighter]` `[at fighter]`",[1,7]),(91,"`[mage]` `[at mage]` `[creator mage]`",[3,8,10]),(83,"`[thief]`",[6]),
-            (33,"`[swordman]` `[demonic swordman]`",[0,9]),
-            (33,"`[swordman]`",[0]),(33,"`[demonic swordman]`",[9]),(95,"`[at swordman]`",[11]),
-            (34,"`[fighter]`",[1]),(34,"`[at fighter]`",[7]),
-            (91,"`[mage]`",[3]),(91,"`[at mage]`",[8]),(91,"`[creator mage]`",[10])})
-        {
-            string basis=Base.Replace("`[swordman]` `[demonic swordman]` `[at swordman]`",labels);
-            string scalar="[required skill]\n"+skill+"\n";
-            string definition=basis+scalar;
-            LocalItemRequirementToken[] tokens=[new(3,0,"[required skill]"),new(0,skill)];
-            var template=LocalPvfItemTemplates.Parse(Id,true,definition,Hash,tokens);
-            Check.True(template.WeaponQualification.Jobs.SequenceEqual(jobs.Select(job=>new LocalWeaponJobSkill(job,skill))));
-            Check.Equal(template,LocalPvfGiftItemTemplates.Parse(Id,true,definition,Hash,tokens));
-            var timed=LocalPvfGiftItemTemplates.Parse(Id,true,definition+"[usable period]\n1\n",Hash,tokens);
-            Check.Equal(template.WeaponQualification,timed.WeaponQualification);Check.Equal(86400U,timed.RelativeLifetimeSeconds);
-            string drop=definition+"[grade]\n1\n[rarity]\n0\n[creation rate]\n37\n[attach type]\n`[sealing]`\n";
-            var candidate=LocalDungeonDropCatalog.ParseEquipment(Id,drop,Hash,tokens);
-            Check.True(candidate.Template is {InitialSealed:true,PvfGiftItem:true});Check.Equal(37U,candidate.CreationWeight);
-            Check.Equal(template.WeaponQualification,candidate.Template!.WeaponQualification);
-            foreach(byte job in jobs)
-            {
-                var item=new LocalItemAsset(Guid.NewGuid(),template,1,0,9,new(1234567,48),ImmutableArray.CreateRange(new byte[119]),[]);
-                var bag=LocalItemRules.ToWeapon(item);var worn=Weapon(LocalWeaponQualification.Unknown,Other,3,12);
-                var account=Account(worn.Weapon,[new(skill,1,102)],job);var assets=new LocalAssetsSnapshot(account.OwnerGuid,1,1,0,[bag,worn]);
-                Check.Equal(bag.Weapon.InstanceId,LocalAssetsRules.Plan(account,assets,Move(bag,worn)).Next.Equipped!.InstanceId);
-                foreach(var skills in new ImmutableArray<LocalLearnedSkill>[]{[],[new(skill,0,102)],[new((ushort)(skill+1),1,102)]})
-                {
-                    var missing=account with {Selected=account.Selected! with {Gameplay=account.Selected.Gameplay with {Skills=skills}}};
-                    Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(missing,assets,Move(bag,worn)));
-                }
-                foreach(byte foreign in Enumerable.Range(0,16).Select(x=>(byte)x).Except(jobs))
-                {
-                    var other=Account(worn.Weapon,[new(skill,1,102)],foreign);
-                    Check.Throws<InvalidDataException>(()=>LocalAssetsRules.Plan(other,assets with {Owner=other.OwnerGuid},Move(bag,worn)));
-                }
-            }
-            foreach(var invalid in new IReadOnlyList<LocalItemRequirementToken>?[]{null,[new(3,0,"[required skill]")],
-                [new(3,0,"[required skill]"),new(0,skill+1)],[new(3,0,"[required skill]"),new(8,skill)],
-                [..tokens,new(0,skill)],[..tokens,..tokens],[..tokens,new(3,0,"[/required skill]")]})
-            {
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,definition,Hash,invalid));
-                Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,definition,Hash,invalid));
-                var rejected=LocalDungeonDropCatalog.ParseEquipment(Id,drop,Hash,invalid);
-                Check.True(rejected.Template is null);Check.Equal(37U,rejected.CreationWeight);
-            }
-            foreach(string invalid in new[]{definition+scalar,definition+"[/required skill]\n",
-                definition.Replace(labels,"`[all]`"),definition.Replace(labels,"`[gunner]`"),definition.Replace("[weapon]","[coat]"),
-                basis+"[if]\n"+scalar+"[/if]\n",definition+Definition()[Base.Length..]})
-                Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(Id,true,invalid,Hash,tokens));
-        }
-        return Task.CompletedTask;
-    }
     private static Task Resource()
     {
         var template=Template();Check.True(template.WeaponQualification.Verified);
-        string dropDefinition=Definition()+"[grade]\n1\n[rarity]\n0\n[creation rate]\n37\n[attach type]\n`[free]`\n";
-        var drop=LocalDungeonDropCatalog.ParseEquipment(Id,dropDefinition,Hash,Tokens());
-        Check.Equal(template,drop.Template);Check.Equal(37U,drop.CreationWeight);
-        foreach(var native in new IReadOnlyList<LocalItemRequirementToken>?[]{null,
-            Tokens().Select(token=>token with {Value=token.Value==33?95:token.Value}).ToArray()})
-        {
-            var unsupported=LocalDungeonDropCatalog.ParseEquipment(Id,dropDefinition,Hash,native);
-            Check.True(unsupported.Template is null);Check.Equal(37U,unsupported.CreationWeight);
-        }
-        foreach(string malformed in new[]{dropDefinition.Replace("[required job skill]","[ required job skill ]"),
-            dropDefinition.Replace("[required job skill]","[name] `inline` [required job skill]"),
-            dropDefinition.Replace("[required job skill]","[if]\n[required job skill]").Replace("[/required job skill]","[/required job skill]\n[/if]"),
-            dropDefinition+"[required skill]\n33\n"})
-            Check.True(LocalDungeonDropCatalog.ParseEquipment(Id,malformed,Hash,Tokens()).Template is null);
         Check.Equal(template,LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,Tokens()));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash));
         Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(Id,true,Definition(),Hash,

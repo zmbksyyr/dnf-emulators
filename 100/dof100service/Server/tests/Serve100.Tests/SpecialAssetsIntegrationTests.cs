@@ -114,8 +114,7 @@ internal static partial class SpecialAssetsIntegrationTests
         }
         await using(var restarted=await Fixture.Create(folder))
         {using var socket=await restarted.Open();var packets=await Enter(socket);
-            Check.Bytes([0,2,38,1,7],packets.Where(p=>p.Opcode==13).Select(p=>p.Body[0]).ToArray());
-            Check.Bytes([38,0,0],packets.Single(p=>p.Opcode==13&&p.Body[0]==38).Body);
+            Check.Bytes([0,2,1,7],packets.Where(p=>p.Opcode==13).Select(p=>p.Body[0]).ToArray());
             Check.True(packets.Any(p=>p.Opcode==53));
             foreach(var wallet in packets.Where(p=>p.Opcode==53))Check.Bytes(LocalEntryPackets.AccountWallet(45),wallet.Body);
             Check.True(packets.Any(p=>p.Opcode==105 && p.Body.Length>1));

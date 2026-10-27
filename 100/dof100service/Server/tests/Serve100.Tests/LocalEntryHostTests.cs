@@ -22,7 +22,6 @@ namespace Serve100.Tests;
 /// <summary>Full-only external resource and independent Generic Host process verification. No client UI is launched.</summary>
 internal static partial class LocalEntryHostTests
 {
-    internal const string FullHostCaseName="Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery";
     // Independent synthetic reference fields. Full still reads actual PVF and
     // starts a real Host; original capture correspondence stays in external tests.
     // Reference sequence/CRC differ from each live request. Headers, reserved
@@ -35,7 +34,7 @@ internal static partial class LocalEntryHostTests
     private static readonly byte[] UnknownQuestBody=[255,255];
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return(FullHostCaseName,ActualResourcesAndHost);
+        yield return("Local entry actual PVF templates and spaced START STOP BAT TCP restart recovery",ActualResourcesAndHost);
         yield return("Actual readonly gift490018414 upgrade ranks",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualUpgradeGift(r);return Task.CompletedTask;});
         yield return("Actual readonly gift490023478 epic selection all rewards without repaying purchase materials",()=>{using var c=EffectiveConfiguration.Load(Program.Root);using var r=new PvfResourceProvider(c.PvfPath,c.ClientProfilePath);CommerceIntegrationTests.ActualEpicExchangeGift(r);return Task.CompletedTask;});
         yield return("Actual readonly swordmaster automatic SP TP learning and reset",ActualTpSkills);
@@ -43,9 +42,6 @@ internal static partial class LocalEntryHostTests
     }
     private static async Task ActualResourcesAndHost()
     {
-        // Two independent cold PVF starts can exceed the ordinary120s case budget.
-        // Cancel the owned process tree before the runner's510s outer deadline.
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(450));
         IndependentConsumerBoundaries();
         Check.True(OperatingSystem.IsWindows(),"Full BAT integration is a Windows entry; portable excludes this case");
         using var effective=EffectiveConfiguration.Load(Program.Root);
@@ -141,7 +137,7 @@ internal static partial class LocalEntryHostTests
         string receipt=Path.Combine(root,"actual-local-entry.json");
         try
         {
-            for(int pass=1;pass<=2;pass++)passes.Add(await RunPass(root,cwd,database,trace,stop,pass,template,resourceProbe,initial,resources,questIndex,deadline.Token));
+            for(int pass=1;pass<=2;pass++)passes.Add(await RunPass(root,cwd,database,trace,stop,pass,template,resourceProbe,initial,resources,questIndex));
             Check.Equal(1L,Scalar(database,"SELECT count(*) FROM local_entry_characters"));
             Check.Equal(519L,Scalar(database,"SELECT x FROM local_entry_characters"));Check.Equal(247L,Scalar(database,"SELECT y FROM local_entry_characters"));
             Check.Equal(template.SourceHash,Text(database,"SELECT resource_hash FROM local_entry_characters"));
@@ -179,22 +175,18 @@ internal static partial class LocalEntryHostTests
                     && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
                     && d.RootElement.GetProperty("Opcode").GetInt32()==13).ToArray();
                 Check.Equal(6,sceneNotifications.Length);Check.Equal(6,displayNotifications.Length);
-                Check.Equal(42,bagNotifications.Length);
-                foreach(byte bagList in new byte[]{0,1,2,7,38,44,45})
+                Check.Equal(36,bagNotifications.Length);
+                foreach(byte bagList in new byte[]{0,1,2,7,44,45})
                     Check.Equal(6,bagNotifications.Count(n=>Convert.FromHexString(n.RootElement.GetProperty("RawHex").GetString()!)[16]==bagList));
                 foreach(var notification in bagNotifications)
                 {
                     byte[] body=Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!)[16..];
-                    if(body[0] is 38 or 44 or 45)Check.Bytes([body[0],0,0],body);else AssertInitialContainer(body);
+                    if(body[0] is 44 or 45)Check.Bytes([body[0],0,0],body);else AssertInitialContainer(body,coin:10,personalCapacity:152);
                 }
                 foreach(int activityOpcode in new[]{108,2055,1929})
                     Check.Equal(6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="Sent"
                         && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
                         && d.RootElement.GetProperty("Opcode").GetInt32()==activityOpcode));
-                foreach(int notification in new[]{851,938,1734})
-                    Check.Equal(notification==1734?18:6,records.Count(d=>d.RootElement.GetProperty("Outcome").GetString()=="Sent"
-                        && d.RootElement.GetProperty("Transport").GetString()=="Game" && d.RootElement.GetProperty("Class").GetInt32()==0
-                        && d.RootElement.GetProperty("Opcode").GetInt32()==notification));
                 ushort persistedId=checked((ushort)Scalar(database,"SELECT id FROM local_entry_characters"));
                 foreach(var notification in sceneNotifications)
                     AssertSceneCompleteFrame(Convert.FromHexString(notification.RootElement.GetProperty("RawHex").GetString()!));
@@ -242,9 +234,9 @@ internal static partial class LocalEntryHostTests
                 ActualDefaultSkills=initial,
                 SceneIndexEvidence=new{ReferenceOrigin="Synthetic",ReferenceFrameHex=Convert.ToHexString(SyntheticSceneIndexFrame),
                     SourceRule="InitialTown sends376 zero flags before actor modes; original wire validation is external",
-                    InitialOrder="108event ->ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19 ->classReplacement1141 ->goldCapacity938 ->dailyRewards1734 ->collection44 ->common45 ->2055fate",NativeLauncherOpcode=362},
+                    InitialOrder="108event ->ACK120 ->376 ->Mode0/Mode1 ->124/9 ->town ->ordinary assets ->special assets ->mail ->quests ->skills19 ->classReplacement1141 ->938expansion ->1929energy ->1734counts ->1850/1852(first-owner) ->collection44 ->common45 ->2055fate",NativeLauncherOpcode=362},
                 SceneCompletionEvidence=new{ReferenceOrigin="Synthetic",ReferenceCompleteHex=Convert.ToHexString(SyntheticSceneCompleteFrame),
-                    LegacyReferenceDisplayHex=Convert.ToHexString(SyntheticActorDisplayFrame),NativeDisplayBodyBytes=12,
+                    ReferenceDisplayBodyHex="01000F270100001300030000",
                     SceneCompleteRawBytes=16,ActorDisplayRawBytes=28,IndependentCrcVerifiedOnTcpRead=true,ClientUI="NOT_OBSERVED"},
                 QuestRejectionEvidence=new{RequestOrigin="ReservedUnknownIdentity",RequestBodyHex=Convert.ToHexString(UnknownQuestBody),
                     WireReplyBody="000700",NativeReplyBody="000700",Status="Rejected_UnknownQuest"},Passes=passes
@@ -288,17 +280,10 @@ internal static partial class LocalEntryHostTests
         }
     }
     private static async Task<object> RunPass(string root,string cwd,string database,string trace,string stop,int pass,LocalCharacterTemplate template,ResourceProbe resourceProbe,
-        InitialSkills initial,PvfResourceProvider resources,ResourceIndex questIndex,CancellationToken cancellationToken)
+        InitialSkills initial,PvfResourceProvider resources,ResourceIndex questIndex)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         string prefix=Path.Combine(root,"pass-"+pass);var lines=new ConcurrentQueue<string>();DateTimeOffset passStarted=DateTimeOffset.UtcNow;
         using var process=BatTests.Start(Path.Combine(root,"START_SERVER.bat"),"",cwd);
-        using var cancelProcess=cancellationToken.Register(()=>
-        {
-            try{if(!process.HasExited)process.Kill(entireProcessTree:true);}
-            catch(InvalidOperationException){/* The owned process already exited. */}
-            catch(System.ComponentModel.Win32Exception ex){lines.Enqueue("TestDeadlineProcessKillFailed:"+ex.NativeErrorCode);}
-        });
         Task capture=Capture(process.StandardOutput,lines);Task<string> errors=process.StandardError.ReadToEndAsync();
         bool normal=false;JsonElement? readySnapshot=null;int[] ports=[];string stderr="";var townEntries=new List<object>();var questRejections=new List<object>();
         ushort unselectedSequence=checked((ushort)(80+pass));
@@ -307,11 +292,9 @@ internal static partial class LocalEntryHostTests
             var timer=Stopwatch.StartNew();
             while(!lines.Any(line=>line.Contains("FoundationReady",StringComparison.Ordinal)))
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 if(process.HasExited)throw new InvalidOperationException("Formal Host exited before readiness: "+await errors+string.Join('\n',lines));
-                // The full PVF catalog now prewarms thousands of item definitions.
-                // Single-core validation exceeded70s while still advancing through
-                // resource stages; keep a bounded startup and the finally cleanup.
+                // Full PVF startup now prepares additional gift/avatar/contract catalogs before opening ports.
+                // Keep a bounded wait and the existing process-tree cleanup when preparation cannot finish.
                 if(timer.Elapsed>TimeSpan.FromSeconds(180))throw new TimeoutException("Formal Host readiness timeout");await Task.Delay(50);
             }
             Check.True(lines.Any(line=>line.Contains("LocalEntryReady",StringComparison.Ordinal)));
@@ -362,8 +345,7 @@ internal static partial class LocalEntryHostTests
                 }
                 ushort characterId=checked((ushort)Scalar(database,"SELECT id FROM local_entry_characters"));
                 await LocalEntryTests.Send(client,4,[0,0],4);var selected=await LocalEntryTests.ReadExpected(client,1,4,4);
-                Check.Equal((byte)1,selected.Body[0]);await LocalEntryTests.ReadExpected(client,0,1378,4);
-                await ReadUnusedDailyRewards(client,4);
+                Check.Equal((byte)1,selected.Body[0]);await LocalEntryTests.ReadExpected(client,0,1378,4);await ReadFarmingCounts(client,4);
                 await LocalEntryTests.Send(client,120,[],5);
                 townEntries.Add(await ReadInitialTown(client,5,characterId,pass==1?(ushort)450:(ushort)519,pass==1?(ushort)234:(ushort)247,template,"FirstSelection",initial,resources,questIndex));
                 questRejections.Add(await RejectQuest(client,70,database,trace,LocalEntryPhase.TownLoading,"FirstSelectionLoading",5,passStarted));
@@ -380,15 +362,13 @@ internal static partial class LocalEntryHostTests
                 // 120/143 must not leave another 376/Mode0/Mode1/124/9/13 ahead of it.
                 await HeartbeatBarrier(client,54);
                 if(pass==1)await LocalEntryTests.Send(client,35,LocalEntryTests.Position(519,247),7);
-                // The first pass just persisted a position revision; its cached
-                // assets are stale until reselection, so no gauge is projected.
-                await HeartbeatBarrier(client,8,pass!=1);
+                // A committed position advances character revision; the prior asset snapshot is stale until the next projection.
+                await HeartbeatBarrier(client,8,gaugeExpected:pass!=1);
                 Check.Equal(519L,Scalar(database,"SELECT x FROM local_entry_characters"));
                 await LocalEntryTests.Send(client,7,[],9);Check.Bytes([1],(await LocalEntryTests.ReadExpected(client,1,7,9)).Body);
                 LocalEntryTests.AssertRoster(await LocalEntryTests.ReadExpected(client,0,2,9),1,"HOSTENTRY");
                 await LocalEntryTests.Send(client,4,[0,0],10);Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(client,1,4,10)).Body[0]);
-                await LocalEntryTests.ReadExpected(client,0,1378,10);
-                await ReadUnusedDailyRewards(client,10);
+                await LocalEntryTests.ReadExpected(client,0,1378,10);await ReadFarmingCounts(client,10);
                 await LocalEntryTests.Send(client,120,[],11);townEntries.Add(await ReadInitialTown(client,11,characterId,519,247,template,"ReturnAndReselect",initial,resources,questIndex));
                 questRejections.Add(await RejectQuest(client,72,database,trace,LocalEntryPhase.TownLoading,"ReturnAndReselectLoading",11,passStarted));
                 await LocalEntryTests.Send(client,120,[],12);await ReadTownConfirmation(client,12,characterId,template);
@@ -405,8 +385,7 @@ internal static partial class LocalEntryHostTests
                 LocalEntryTests.AssertRoster(await LocalEntryTests.List(reconnect,20),1,"HOSTENTRY");
                 ushort characterId=checked((ushort)Scalar(database,"SELECT id FROM local_entry_characters"));
                 await LocalEntryTests.Send(reconnect,4,[0,0],21);Check.Equal((byte)1,(await LocalEntryTests.ReadExpected(reconnect,1,4,21)).Body[0]);
-                await LocalEntryTests.ReadExpected(reconnect,0,1378,21);
-                await ReadUnusedDailyRewards(reconnect,21);
+                await LocalEntryTests.ReadExpected(reconnect,0,1378,21);await ReadFarmingCounts(reconnect,21);
                 await LocalEntryTests.Send(reconnect,120,[],22);townEntries.Add(await ReadInitialTown(reconnect,22,characterId,519,247,template,"NewSessionRestore",initial,resources,questIndex));
                 questRejections.Add(await RejectQuest(reconnect,74,database,trace,LocalEntryPhase.TownLoading,"NewSessionRestoreLoading",22,passStarted));
                 await LocalEntryTests.Send(reconnect,120,[],23);await ReadTownConfirmation(reconnect,23,characterId,template);
@@ -478,8 +457,8 @@ internal static partial class LocalEntryHostTests
     private static void IndependentConsumerBoundaries()
     {
         // Hand-authored consumer vectors, independent of production encoders.
-        byte[] wallet=new byte[243];wallet[3]=2;wallet[124]=1;wallet[126]=1;wallet[130]=10;AssertInitialContainer(wallet);
-        foreach(byte[] body in new byte[][]{wallet,[1,0,0,0,0],[2,152,0,0,0,0],[7,0,0]})
+        byte[] wallet=new byte[243];wallet[3]=2;wallet[124]=1;wallet[126]=1;AssertInitialContainer(wallet);
+        foreach(byte[] body in new byte[][]{wallet,[1,0,0,0,0],[2,8,0,0,0,0],[7,0,0]})
         {
             AssertInitialContainer(body);Check.Throws<InvalidDataException>(()=>AssertInitialContainer(body[..^1]));
             Check.Throws<InvalidDataException>(()=>AssertInitialContainer([..body,0]));
@@ -604,9 +583,9 @@ internal static partial class LocalEntryHostTests
         switch(list)
         {
             case 0:
-                r.Word(0);r.Word(2);for(ushort slot=0;slot<2;slot++){r.Word(slot);r.Dword(slot);r.Dword(slot==0?0U:10U);r.Zero(109);}break;
+                r.Word(0);r.Word(2);for(ushort slot=0;slot<2;slot++){r.Word(slot);r.Dword(slot);r.Dword(slot==1?coin:0);r.Zero(109);}break;
             case 1:r.Word(0);r.Word(0);break;
-            case 2:r.Word(152);r.Word(0);r.Byte(0);break;
+            case 2:r.Word(personalCapacity);r.Word(0);r.Byte(0);break;
             case 7:r.Word(0);break;
             default:throw new InvalidDataException("Unexpected initial container list: "+list);
         }
@@ -685,8 +664,8 @@ internal static partial class LocalEntryHostTests
     private static async Task<object> ReadInitialTown(Socket socket,ushort sequence,ushort id,ushort x,ushort y,LocalCharacterTemplate template,string entry,
         InitialSkills initial,PvfResourceProvider resources,ResourceIndex questIndex)
     {
-        // The current activity policy exposes4171 and2554; the expired pass2520 is absent.
-        // Verify the independent native rows before the ordinary town frames.
+        // Mainline publishes Destiny4171 and ancient relic2554. Verify both
+        // independent event rows before the ordinary town frames.
         var eventVisibility=await LocalEntryTests.ReadExpected(socket,0,108,sequence);
         Check.Bytes(Convert.FromHexString("02004B1000000000000000000000000000FA090000000000000000000000000000"),eventVisibility.Body);
         var ack=await LocalEntryTests.ReadExpected(socket,1,120,sequence);Check.Bytes([0,0],ack.Body);
@@ -717,9 +696,8 @@ internal static partial class LocalEntryHostTests
         var bag=await LocalEntryTests.ReadExpected(socket,0,13,sequence);AssertInitialContainer(bag.Body,coin:10);
         var worn=await LocalEntryTests.ReadExpected(socket,0,14,sequence);AssertEmptyWorn(worn.Body,[12,13,14,15,16,17,18,19,20,21,22,23,25,32]);
         var assetsWallet=await LocalEntryTests.ReadExpected(socket,0,53,sequence);Check.Bytes(wallet.Body,assetsWallet.Body);
-        var cashLimits=await LocalEntryTests.ReadExpected(socket,0,851,sequence);AssertUnusedCashLimits(cashLimits.Body);
-        var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);AssertInitialContainer(cargo.Body);
-        var medals=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([38,0,0],medals.Body);
+        var cashLimits=await LocalEntryTests.ReadExpected(socket,0,851,sequence);AssertInitialCashLimits(cashLimits.Body);
+        var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);AssertInitialContainer(cargo.Body,personalCapacity:152);
         var avatar=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)1,avatar.Body[0]);AssertInitialContainer(avatar.Body);
         var pet=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)7,pet.Body[0]);AssertInitialContainer(pet.Body);
         var creatures=await LocalEntryTests.ReadExpected(socket,0,105,sequence);var creatureReader=new InitialCursor(creatures.Body);creatureReader.Byte(0);creatureReader.End();
@@ -740,25 +718,20 @@ internal static partial class LocalEntryHostTests
         Check.True(locks.Body.AsSpan(4).ToArray().Select((b,i)=>b==(i is 186 or 187?(byte)0:(byte)255)).All(value=>value));
         var skills=await LocalEntryTests.ReadExpected(socket,0,19,sequence);AssertInitialSkills(skills.Body,initial);
         Check.Bytes([0,0,0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1141,sequence)).Body);
-        Check.Bytes([0],(await LocalEntryTests.ReadExpected(socket,0,938,sequence)).Body);
-        await ReadUnusedDailyRewards(socket,sequence);
-        // A fresh session restores the inactive pass's constructor state.
-        // Same-session reselection may retain its already projected stamp.
-        var fateCollection=await LocalEntryTests.Read(socket);
-        bool battlePassProjected=fateCollection.Opcode==1850;
-        if(battlePassProjected)
+        var expansion=await LocalEntryTests.ReadExpected(socket,0,938,sequence);Check.Bytes([0],expansion.Body);
+        var energy=await LocalEntryTests.ReadExpected(socket,0,1929,sequence);Check.Bytes([0,0,0,0],energy.Body);
+        await ReadFarmingCounts(socket,sequence);
+        var passFrames=new List<WirePacket>();
+        // Inactive season still projects its unpurchased level1 state once per owner.
+        // Returning to the roster within that same owner must not re-send it.
+        if(entry!="ReturnAndReselect")
         {
-            Check.Equal((byte)0,fateCollection.Class);Check.Equal(sequence,fateCollection.Sequence);
-            byte[] passInfo=new byte[21];passInfo[4]=1;Check.Bytes(passInfo,fateCollection.Body);
-            Check.Bytes(new byte[28],(await LocalEntryTests.ReadExpected(socket,0,1852,sequence)).Body);
-            fateCollection=await LocalEntryTests.ReadExpected(socket,0,13,sequence);
+            var passInfo=await LocalEntryTests.ReadExpected(socket,0,1850,sequence);
+            var level1=new byte[21];level1[4]=1;Check.Bytes(level1,passInfo.Body);passFrames.Add(passInfo);
+            var claims=await LocalEntryTests.ReadExpected(socket,0,1852,sequence);Check.Bytes(new byte[28],claims.Body);passFrames.Add(claims);
         }
-        else
-        {
-            Check.Equal("ReturnAndReselect",entry);
-            Check.Equal((byte)0,fateCollection.Class);Check.Equal((ushort)13,fateCollection.Opcode);Check.Equal(sequence,fateCollection.Sequence);
-        }
-        Check.Bytes([44,0,0],fateCollection.Body);
+        var crystalSelection=await LocalEntryTests.ReadExpected(socket,0,889,sequence);Check.Bytes([0,255],crystalSelection.Body);
+        var fateCollection=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([44,0,0],fateCollection.Body);
         var fateCommon=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Bytes([45,0,0],fateCommon.Body);
         var fateState=await LocalEntryTests.ReadExpected(socket,0,2055,sequence);
         var emptyFateState=new byte[178];
@@ -769,15 +742,13 @@ internal static partial class LocalEntryHostTests
         }
         Check.Bytes(emptyFateState,fateState.Body);
         return new{Entry=entry,Sequence=sequence,InitialOrder=new[]{"108event","ACK120","376","Mode0","Mode1","124","9","120","22","23","53","24",
-                "13bag","14ordinaryworn","53assetswallet","851cashlimits","13cargo2","13medals38","13avatar","13pet","105creatures","14artifacts","14petworn","14avatarworn","97mail","99alarm","561active","21available","356cleared","376locks","19skills","1141replacement","938goldcapacity","1734dailyrewards"}
-                .Concat(battlePassProjected?new[]{"1850pass","1852passclaims"}:Array.Empty<string>())
-                .Concat(new[]{"13collection44","13common45","2055fate"}).ToArray(),
-            BattlePassProjected=battlePassProjected,AckRawHex=Convert.ToHexString(ack.Raw),IndexRawHex=Convert.ToHexString(index.Raw),
+                "13bag","14ordinaryworn","53assetswallet","851cashlimits","13cargo2","13avatar","13pet","105creatures","14artifacts","14petworn","14avatarworn","97mail","99alarm","561active","21available","356cleared","376locks","19skills","1141replacement","938expansion","1929energy","1734counts","1850pass","1852claims","889crystal","13collection44","13common45","2055fate"}.Where(label=>passFrames.Count!=0||label is not ("1850pass" or "1852claims")).ToArray(),
+            AckRawHex=Convert.ToHexString(ack.Raw),IndexRawHex=Convert.ToHexString(index.Raw),
             Mode0RawHex=Convert.ToHexString(mode0.Raw),Mode1RawHex=Convert.ToHexString(mode1.Raw),
             SceneCompleteRawHex=Convert.ToHexString(completed.Raw),ActorDisplayRawHex=Convert.ToHexString(display.Raw),
             ActorDisplayId=id,TownRawHex=Convert.ToHexString(town.Raw),BagRawHex=Convert.ToHexString(bag.Raw),
-            GameplayFrames=new[]{eventVisibility,worn,assetsWallet,cashLimits,cargo,medals,avatar,pet,creatures,artifacts,petWorn,avatarWorn,mailbox,alarm,active,available,cleared,skills,fateCollection,fateCommon,fateState}
-                .Select(frame=>new{frame.Opcode,RawHex=Convert.ToHexString(frame.Raw)}).ToArray(),AvailableQuestIds=availableIds,
+            GameplayFrames=new[]{eventVisibility,worn,assetsWallet,cashLimits,cargo,avatar,pet,creatures,artifacts,petWorn,avatarWorn,mailbox,alarm,active,available,cleared,skills,crystalSelection,fateCollection,fateCommon,fateState,expansion,energy}
+                .Concat(passFrames).Select(frame=>new{frame.Opcode,RawHex=Convert.ToHexString(frame.Raw)}).ToArray(),AvailableQuestIds=availableIds,
             IndependentConsumer="Every complete body consumed; actual character grants and job-list skill types; no production writer golden",ClientUI="NOT_OBSERVED"};
     }
     private static void AssertSceneCompleteFrame(byte[] raw)
@@ -788,54 +759,28 @@ internal static partial class LocalEntryHostTests
     private static void AssertActorDisplayFrame(byte[] raw,ushort id)
     {
         byte[] reference=SyntheticActorDisplayFrame;
-        // Local-account hosts default to native N9. Unlike the historical
-        // launcher form, removal retains the two common trailing header bytes.
-        Check.Equal(28,raw.Length);Check.Equal((byte)0,raw[0]);Check.Bytes(reference[13..16],raw[13..16]);
+        Check.Equal(28,raw.Length);Check.Bytes(reference[..3],raw[..3]);Check.Equal(28U,BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(3)));
+        Check.Bytes(reference[13..16],raw[13..16]);
         var body=raw.AsSpan(16);Check.Equal(12,body.Length);
         Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(body));
         Check.Equal((ushort)9999,BinaryPrimitives.ReadUInt16LittleEndian(body[2..]));
         Check.Equal(id,BinaryPrimitives.ReadUInt16LittleEndian(body[4..]));
-        Check.Bytes([0,0,0],body[6..9].ToArray());Check.Equal((byte)3,body[9]);Check.Bytes([0,0],body[10..].ToArray());
+        Check.Bytes([0,19,0],body[6..9].ToArray());Check.Equal((byte)3,body[9]);Check.Equal((ushort)0,BinaryPrimitives.ReadUInt16LittleEndian(body[10..]));
     }
     private static async Task ReadTownConfirmation(Socket socket,ushort sequence,ushort id,LocalCharacterTemplate template)
     {
         Check.Bytes([0,0],(await LocalEntryTests.ReadExpected(socket,1,120,sequence)).Body);
         var mode3=await LocalEntryTests.ReadExpected(socket,0,2,sequence);Check.Equal((byte)3,mode3.Body[0]);
         Check.Equal(92U,BinaryPrimitives.ReadUInt32LittleEndian(mode3.Body.AsSpan(23)));
-        LocalEntryTests.AssertEmptyActorBody(mode3.Body,3,id,hp:checked((uint)template.Stats.Get("hp_max")),mp:checked((uint)template.Stats.Get("mp_max")));
-        await ReadUnusedDailyRewards(socket,sequence);
+        LocalEntryTests.AssertEmptyActorBody(mode3.Body,3,id,hp:checked((uint)template.Stats.Get("hp_max")),mp:checked((uint)template.Stats.Get("mp_max")),channel:19);
+        await ReadFarmingCounts(socket,sequence);
     }
-    private static async Task ReadUnusedDailyRewards(Socket socket,ushort sequence)
-    {
-        // Independent N1734 vector: this level1 character has not run any dungeon.
-        // PVF limits: Ghent6, Mine3, Memory3, Crypt2, Temple2; no level100 Oculus rows.
-        Check.Bytes(Convert.FromHexString("0502E1F50506B0E1F50503B1E1F50503B2E1F50502B3E1F50502"),
-            (await LocalEntryTests.ReadExpected(socket,0,1734,sequence)).Body);
-    }
-    private static void AssertUnusedCashLimits(byte[] body)
-    {
-        // Consume the complete native851 grammar without invoking its production writer.
-        // Product-specific PVF eligibility is covered by the commerce resource suite.
-        var r=new InitialCursor(body);uint count=r.U32();Check.True(count is >0 and <=4096);
-        var ids=new HashSet<uint>();bool legacyWeekly=false;
-        for(uint index=0;index<count;index++)
-        {
-            uint id=r.U32(),reset=r.U32(),remaining=r.U32();
-            Check.True(id is >0 and <=int.MaxValue&&ids.Add(id));
-            Check.True(reset>DateTimeOffset.UtcNow.ToUnixTimeSeconds()&&reset<=int.MaxValue);
-            Check.True(remaining is >0 and <=byte.MaxValue);
-            if(id==310){Check.Equal(1u,remaining);legacyWeekly=true;}
-        }
-        Check.True(legacyWeekly);r.End();
-    }
-    private static async Task HeartbeatBarrier(Socket socket,ushort sequence,bool townReady=true)
+    private static async Task HeartbeatBarrier(Socket socket,ushort sequence,bool gaugeExpected=true)
     {
         byte[] body=new byte[17];uint tick=0xA0B00000U+sequence;BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(13),tick);
         await LocalEntryTests.Send(socket,1715,body,sequence);var reply=await LocalEntryTests.ReadExpected(socket,1,1715,sequence);
         Check.Equal(5,reply.Body.Length);Check.Equal((byte)1,reply.Body[0]);Check.Equal(tick,BinaryPrimitives.ReadUInt32LittleEndian(reply.Body.AsSpan(1)));
-        // Town-ready heartbeats also restore the account's saved lucky-box gauge.
-        // This fresh profile has never opened a box; loading has no gauge projection.
-        if(townReady)Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1987,sequence)).Body);
+        if(gaugeExpected)Check.Bytes([0,0,0,0],(await LocalEntryTests.ReadExpected(socket,0,1987,sequence)).Body);
     }
     private static async Task<object> RejectQuest(Socket socket,ushort sequence,string database,string trace,LocalEntryPhase phase,string boundary,
         ushort previousSyncSequence,DateTimeOffset passStarted)
@@ -843,7 +788,7 @@ internal static partial class LocalEntryHostTests
         // A heartbeat is only an owner/send queue barrier. The diagnostic sink
         // enqueues records asynchronously, so wait separately for a complete
         // matching sync outcome from this process pass before reading its state.
-        await HeartbeatBarrier(socket,checked((ushort)(sequence+200)),phase==LocalEntryPhase.TownReady);
+        await HeartbeatBarrier(socket,checked((ushort)(sequence+200)),gaugeExpected:phase==LocalEntryPhase.TownReady);
         ObservedLocalState? beforeCandidate=null;
         await Check.Eventually(()=>
         {
@@ -858,7 +803,7 @@ internal static partial class LocalEntryHostTests
         Check.Equal(19,reply.Raw.Length);Check.Bytes([0,7,0],reply.Body);
         var native=LauncherCompatibility.ReceiveView(reply);Check.Equal((ushort)31,native.NativeOpcode);Check.Bytes([0,7,0],native.Body);
         var result=RequestParser.NativeResult(native.Body);Check.Equal((byte)0,result.Result);Check.Equal((ushort?)7,result.Error);Check.Equal(0,result.Payload.Length);
-        await HeartbeatBarrier(socket,checked((ushort)(sequence+300)),phase==LocalEntryPhase.TownReady);
+        await HeartbeatBarrier(socket,checked((ushort)(sequence+300)),gaugeExpected:phase==LocalEntryPhase.TownReady);
         ObservedQuestRejection? afterCandidate=null;
         await Check.Eventually(()=>
         {

@@ -236,7 +236,6 @@ internal static partial class CommerceIntegrationTests
         await ReadQuestProjection(socket,62,3145);
         await Expected(socket,0,19,62);await Expected(socket,0,2,62);
         AssertBag((await Expected(socket,0,13,62)).Body,500,0);await Expected(socket,0,14,62);await Expected(socket,0,53,62);await Expected(socket,0,13,62);
-        Check.Bytes([38,0,0],(await Expected(socket,0,13,62)).Body);
         var saved=await fixture.Store.ReadLocalEntryAsync(fixture.Account.OwnerGuid,fixture.Account.Epoch,default);
         Check.Equal((byte)1,saved.Selected!.Gameplay.Quests.Cleared[3145]);Check.Equal(0,saved.Selected.Gameplay.Quests.Active.Count);
     }
@@ -293,7 +292,7 @@ internal static partial class CommerceIntegrationTests
         var wallet=await Expected(socket,0,53,11);Check.Equal(13,wallet.Body.Length);
         if(cashLimits)AssertCashLimitSnapshot((await Expected(socket,0,851,11)).Body);
         var cargo=await Expected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
-        Check.Bytes([38,0,0],(await Expected(socket,0,13,11)).Body);
+        if(commonInventory)Check.Equal((byte)45,(await Expected(socket,0,13,11)).Body[0]);
         if(quests)
         {
             await ReadQuestProjection(socket,11,null);

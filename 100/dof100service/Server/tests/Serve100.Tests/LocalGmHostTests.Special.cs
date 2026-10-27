@@ -26,7 +26,6 @@ internal static partial class LocalGmHostTests
         var ordinary=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)0,ordinary.Body[0]);
         await LocalEntryTests.ReadExpected(socket,0,14,sequence);await LocalEntryTests.ReadExpected(socket,0,53,sequence);
         var cargo=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)2,cargo.Body[0]);
-        Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,sequence)).Body);
         var avatar=await LocalEntryTests.ReadExpected(socket,0,13,sequence);Check.Equal((byte)1,avatar.Body[0]);
         if(granted==LocalGmSpecialTests.Avatar||granted==1000000)
         {Check.Equal((ushort)1,BinaryPrimitives.ReadUInt16LittleEndian(avatar.Body.AsSpan(3)));Check.Equal(granted,BinaryPrimitives.ReadUInt32LittleEndian(avatar.Body.AsSpan(7)));}

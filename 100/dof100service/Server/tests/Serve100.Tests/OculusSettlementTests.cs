@@ -19,7 +19,7 @@ internal static partial class OculusSettlementTests
         yield return("Oculus automatic free-card projection opens native exit UI after committed rewards and preserves the clear",AutomaticExitProjection);
         yield return("Oculus native movie close gates result handoff without a timer, duplicate notification or asset write",MovieHandoff);
         yield return("Oculus special count projects all three weekly aliases with five daily rows before and after the actual claim without writes",WeeklyCountDisplay);
-        yield return("Oculus legacy reward templates without false card or pet flags retain weekly counts and reject incomplete or altered history",LegacyRewardTemplateHistory);
+        yield return("Oculus legacy reward templates without the false pet-consumable field retain weekly counts and reject incomplete or altered history",LegacyRewardTemplateHistory);
         yield return("Oculus claimed reward announcement reads zero after commit in all modes and does not repeat on claim replay",WeeklyClaimAnnouncement);
         yield return("Oculus formal two-room clear freezes independent resource rounds and claims one shared weekly reward with exact replays",Success);
         yield return("Oculus weekly reward exhaustion frozen empty card cross-week claim and clock rollback retain original qualification",Periods);
@@ -77,12 +77,6 @@ internal static partial class OculusSettlementTests
     }
     private static async Task LegacyRewardTemplateHistory()
     {
-        foreach(string[] fields in new[]{new[]{",\"PetConsumable\":false"},new[]{",\"MonsterCard\":false"},
-            new[]{",\"PetConsumable\":false",",\"MonsterCard\":false"}})
-            await LegacyRewardTemplateHistory(fields);
-    }
-    private static async Task LegacyRewardTemplateHistory(string[] fields)
-    {
         await using var f=await OculusPartyTests.Fixture.Create(admission:true,delegatedCombat:true,settlementRooms:true);
         Configure(f);f.WrapGameplay=inner=>new LocalDungeonSpecialRewardCountExecutor(f.Store,new DisplayDaily(),inner,
             new DisplayClock(f),oculusRewards:f.Rewards);
@@ -90,13 +84,10 @@ internal static partial class OculusSettlementTests
         var good=(await Cold(f)).Assets;var run=Run(f);
         string result=LocalDungeonSettlementRules.ResultKey(run),free=LocalDungeonSettlementRules.FreeCardKey(run),
             counter=LocalOculusRewardEntitlements.Key(plan.Week,1);
-        string Prior(string value)
-        {
-            foreach(string field in fields){Check.True(value.Contains(field));value=value.Replace(field,"");}
-            return value;
-        }
-        var legacy=good.Receipts.SetItem(result,good.Receipts[result] with {Result=Prior(good.Receipts[result].Result)});
-        foreach(string key in new[]{free,counter})legacy=legacy.SetItem(key,legacy[key] with {Input=Prior(legacy[key].Input)});
+        const string field=",\"PetConsumable\":false";
+        Check.True(good.Receipts[result].Result.Contains(field)&&good.Receipts[free].Input.Contains(field));
+        var legacy=good.Receipts.SetItem(result,good.Receipts[result] with {Result=good.Receipts[result].Result.Replace(field,"")});
+        foreach(string key in new[]{free,counter})legacy=legacy.SetItem(key,legacy[key] with {Input=legacy[key].Input.Replace(field,"")});
         SaveReceipts(f.Database,legacy);string before=Image(f.Database);var cold=(await Cold(f)).Assets;
         Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(cold,f.Clock));
         Check.True(LocalOculusRewardEntitlements.HasClaim(cold,run,plan));
@@ -110,7 +101,6 @@ internal static partial class OculusSettlementTests
         RejectResult(legacy[result].Result.Replace("\"CashPackage\":false,",""));
         RejectResult(legacy[result].Result.Replace("\"AccountCommonInventory\":false","\"AccountCommonInventory\":false,\"UnknownFlag\":false"));
         RejectResult(legacy[result].Result.Replace("\"Count\":3","\"Count\":4"));
-        RejectResult(legacy[result].Result.Replace("\"AccountAfterFirstTrade\":false","\"AccountAfterFirstTrade\":false,\"MonsterCard\":true"));
         Check.Equal(before,Image(f.Database));
         Check.Equal((byte)1,LocalOculusRewardEntitlements.Used(good,f.Clock));
     }
@@ -483,13 +473,12 @@ internal static partial class OculusSettlementTests
         var movie=await client.Request(1645,[1]);Check.Bytes([0],Only(movie,0,31).Body);Check.Equal(1,movie.Count);
         Check.Equal(0,(await client.Request(1645,[1])).Count);
         var result=await client.Request(46,PlayBody());Check.True(result.Select(frame=>(frame.Class,frame.Opcode)).SequenceEqual(new (byte,ushort)[]{(0,34),(0,37),(0,35),(0,36)}));
-        var reward=Only(result,0,35).Body;Check.Equal(spent?269:285,reward.Length);Check.Equal(spent?(byte)1:(byte)3,reward[159]);
-        Check.Bytes(new byte[8],reward.AsSpan(160,8).ToArray());
+        var reward=Only(result,0,35).Body;Check.Equal(spent?269:277,reward.Length);Check.Equal(spent?(byte)1:(byte)2,reward[159]);
         if(spent)Check.Bytes(new byte[8],reward.AsSpan(160,8).ToArray());
         if(!spent)
         {
-            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
-            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(176)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(180)));
+            Check.Equal(500U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160)));Check.Equal(3U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)));
+            Check.Equal(501U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)));Check.Equal(5U,BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172)));
         }
         // The native [result board]0 state10 free-card input has no C70 guard.
         // Send the actual manual body immediately after N35; do not synthesize

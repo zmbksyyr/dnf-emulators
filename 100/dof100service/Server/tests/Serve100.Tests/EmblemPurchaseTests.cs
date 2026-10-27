@@ -103,7 +103,7 @@ internal static class EmblemPurchaseTests
             ["itemshop/daphne.shp"]="[NPC]\n30\n[type]\n`[etc shop]`\n[sell info]\n[use category]\n`basic job`\n[category entry]\n[id]\n0\n[item list]\n"+string.Join(" ",Ids)+" 2500005\n[/item list]\n[/category entry]\n[/sell info]\n",
             ["stackable/filler.stk"]="[price]\n1\n[value]\n1\n[stackable type]\n`[waste]` 0\n[minimum level]\n1\n[usable job]\n`[all]`\n",
             ["etc/(r)cerashop.etc"]="[recoveryitem]\n99 10 1 0 0 1 `filler` 0 0\n[/recoveryitem]\n",
-            ["etc/chn_coupon.etc"]="",["etc/chn_cerashop_multibonus.etc"]="",["etc/disjoint.etc"]="",["equipment/pricetable.tbl"]="[rate]\n200\n"
+            ["etc/chn_cerashop_multibonus.etc"]="",["etc/disjoint.etc"]="",["equipment/pricetable.tbl"]="[rate]\n200\n"
         };
         for(int i=0;i<phases.Length;i++)texts["map/"+phases[i]]=i==0?texts["map/west/default.map"]:"[NPC]\n[/NPC]\n";
         var stackable=new Dictionary<long,string>{{10,"stackable/filler.stk"}};

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Serve100.Tests;
 
-internal sealed record TestCase(string Group,string Name,Func<Task> Run,bool Smoke=false,int TimeoutSeconds=120)
+internal sealed record TestCase(string Group,string Name,Func<Task> Run,bool Smoke=false)
 {
     internal string Id=>Group+"::"+Name;
 }

@@ -302,7 +302,6 @@ internal static partial class AssetsTests
         var initialBag=await Until(socket,0,13);
         await LocalEntryTests.ReadExpected(socket,0,14,11);await LocalEntryTests.ReadExpected(socket,0,53,11);
         var cargo=await LocalEntryTests.ReadExpected(socket,0,13,11);Check.Equal((byte)2,cargo.Body[0]);
-        Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(socket,0,13,11)).Body);
         if(repeatLoading)
             for(ushort sequence=14;sequence<=15;sequence++)
             {

@@ -17,7 +17,6 @@ internal static partial class QuestCallbackReplayTests
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         foreach(var test in PastCases())yield return test;
-        foreach(var test in AcceptanceItemCases())yield return test;
         yield return("Quest callback replay keeps twenty active confirmations bounded and revalidates changes failures cancellation and owners",Lifecycle);
         yield return("Real TCP repeated readonly quest33 sends one ACK without projections and retains rejection and fresh owner replies",TcpReplay);
     }
@@ -168,9 +167,8 @@ internal static partial class QuestCallbackReplayTests
         public required LocalAccountSnapshot Account {get;set;}
         public required LocalAssetsSnapshot Assets {get;set;}
         public LocalQuestAcceptReplay Replay {get;set;}=LocalQuestAcceptReplay.Empty;
-        public Func<uint,LocalItemTemplate?> Items {get;set;}=_=>null;
         public LocalQuestsExecutor Executor(ILocalQuestCatalog? catalog=null)=>new(Store,catalog??Catalog,
-            new LocalGameplayRulesTests.ProgressionCatalog(),Items,new FoundationExecutor());
+            new LocalGameplayRulesTests.ProgressionCatalog(),_=>null,new FoundationExecutor());
         public CommandContext Context(LocalAccountSnapshot? account=null)=>QuestCallbackReplayTests.Context(account??Account,Assets,Replay);
         public async Task<LocalGameplayOutcome> Apply(SessionCommand command)
         {

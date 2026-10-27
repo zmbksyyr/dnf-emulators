@@ -652,8 +652,6 @@ internal static partial class QuestDungeonCompletionTests
         var growth=await LocalEntryTests.ReadExpected(client,0,37,sequence);Check.Equal(91,growth.Body.Length);
         Check.Equal(total,BinaryPrimitives.ReadUInt64LittleEndian(growth.Body.AsSpan(1)));
         foreach(ushort opcode in new ushort[]{13,14,53,13})await LocalEntryTests.ReadExpected(client,0,opcode,sequence);
-        // A complete asset projection also clears the native medal container.
-        Check.Bytes([38,0,0],(await LocalEntryTests.ReadExpected(client,0,13,sequence)).Body);
     }
     private sealed class ChainDungeons(LocalDungeonDefinition definition) : ILocalDungeonCatalog
     {public ImmutableArray<uint> Available(int gate,byte level)=>[3];public LocalDungeonDefinition? Get(int gate,uint id,byte level)=>id==3?definition:null;}

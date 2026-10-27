@@ -171,14 +171,7 @@ internal static class OculusRewardResourceTests
                 text+"[weekly delete item]\n0\n",text+"[trade limit max]\n1\n"})
                 Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(id,false,changed,Hash));
         }
-        // Generic monster-card acquisition has existed since c5acf5a. The
-        // nine pinned Oculus IDs retain their strict identity checks above;
-        // other complete cards are not rejected solely for a different ID.
-        var ordinary=LocalPvfGiftItemTemplates.Parse(10312954,false,Card(526),Hash);
-        Check.Equal((ushort)233,ordinary.FirstBagSlot);Check.Equal((ushort)288,ordinary.LastBagSlot);
-        Check.True(ordinary.PvfGiftItem&&ordinary.AccountAfterFirstTrade);
-        var complete=LocalGiftBoxRules.Grant(ordinary,1,Now);
-        Check.Equal(10312954U,complete.Template.TemplateId);Check.True(complete.Raw119.All(value=>value==0));
+        Check.Throws<InvalidDataException>(()=>LocalPvfGiftItemTemplates.Parse(10312954,false,Card(526),Hash));
         return Task.CompletedTask;
     }
 

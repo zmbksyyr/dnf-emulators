@@ -106,9 +106,9 @@ internal static partial class LocalDungeonSettlementTests
             {
                 await LocalEntryTests.Send(client,71,[1,0],seq);
                 var response=(await LocalEntryTests.ReadExpected(client,1,71,seq)).Body;
-                var vector=new byte[49];vector[0]=1;vector[1]=255;vector[3]=2;
-                BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(12),materialId);BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(16),3);
-                for(int member=1;member<8;member++){vector[17+member*4]=255;vector[18+member*4]=255;}
+                var vector=new byte[41];vector[0]=1;vector[1]=255;vector[3]=1;
+                BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(4),materialId);BinaryPrimitives.WriteUInt32LittleEndian(vector.AsSpan(8),3);
+                for(int member=1;member<8;member++){vector[9+member*4]=255;vector[10+member*4]=255;}
                 Check.Bytes(vector,response);
                 var update=(await LocalEntryTests.ReadExpected(client,0,14,seq)).Body;
                 Check.Equal(remaining,BinaryPrimitives.ReadUInt32LittleEndian(update.AsSpan(9)));

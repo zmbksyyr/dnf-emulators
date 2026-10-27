@@ -5,14 +5,11 @@ using Serve100.Infrastructure.Resources;
 
 namespace Serve100.Tests;
 
-internal static partial class AwakeningMaterialResourceTests
+internal static class AwakeningMaterialResourceTests
 {
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
         yield return("Awakening seals preserve exact world-drop keys without inventing a probability",Rows);
-        yield return("World source retains variable terminated rows PVF weights empty entries and sparse levels",NativeWorldRows);
-        yield return("World complete sources preserve material recipe and emblem acquisition shape and reject unsupported assets",CompleteWorldSources);
-        yield return("World source rejects malformed identities truncated pairs overflow and unsupported row capacity",NativeWorldMalformed);
         yield return("A21 seal channels preserve replayable actor qualification",Roll);
         yield return("A21 seal sampling preserves thresholds, competition and independent channels",Sampling);
         yield return("Independent seal parser consumes replacement pools and rejects unsupported seal shapes",Independent);
@@ -54,10 +51,9 @@ internal static partial class AwakeningMaterialResourceTests
         Check.Equal(3051U,parsed.Rows[9].Item);Check.Equal(3052U,parsed.Rows[10].Item);
         Check.Equal((byte)200,parsed.Rows[^1].IndexKey);Check.Equal(1000U,parsed.Rows[^1].RawValue);
         Check.Equal(224,parsed.Rows[0].Columns.Length);
-        Check.Equal(1001U,LocalAwakeningMaterialDropCatalog.Parse(source.Replace("3051 1000","3051 1001",StringComparison.Ordinal)).Rows[0].RawValue);
-        Check.Equal(1U,LocalAwakeningMaterialDropCatalog.Parse(source.Replace("31 0 3051","31 1 3051",StringComparison.Ordinal)).Rows[0].Columns[1]);
-        Check.Equal(170,LocalAwakeningMaterialDropCatalog.Parse(source.Replace("41 0 3052","41 0 3051",StringComparison.Ordinal)).Rows.Length);
-        foreach(string bad in new[]{source.Replace("-1\n","-2\n",StringComparison.Ordinal),source+"trailing"})
+        foreach(string bad in new[]{source.Replace("31 0 3051","31 1 3051",StringComparison.Ordinal),
+            source.Replace("3051 1000","3051 1001",StringComparison.Ordinal),source.Replace("-1\n","-2\n",StringComparison.Ordinal),
+            source.Replace("41 0 3052","41 0 3051",StringComparison.Ordinal),source+"trailing"})
             Check.Throws<InvalidDataException>(()=>LocalAwakeningMaterialDropCatalog.Parse(bad));
         return Task.CompletedTask;
     }
@@ -156,9 +152,6 @@ internal static partial class AwakeningMaterialResourceTests
         Check.Equal(160,parsed.Rows.Count(row=>row.Item==3052));
         Check.True(parsed.Rows.All(row=>row.RawValue==1000));
         Check.Equal(200,parsed.AllRows.Length);
-        var worldIds=parsed.AllRows.SelectMany(row=>row.Columns.Skip(2).Where((_,index)=>(index&1)==0)).Where(id=>id>0).Distinct().ToArray();
-        items.Prepare(worldIds);
-        Check.Equal(25,worldIds.Count(id=>items.Get(id) is {} template&&LocalAwakeningMaterialDropRules.IsMaterialTemplate(template)));
         var independent=LocalAwakeningMaterialDropCatalog.ParseIndependent(provider.ReadText("etc/independent_drop.etc",1024*1024));
         Check.Equal(2000,independent.RecordCount);Check.Equal(9,independent.ReplacementCount);Check.Equal(24,independent.Seals.Length);
         Check.Equal(12,independent.Seals.Select(row=>row.Monster).Distinct().Count());

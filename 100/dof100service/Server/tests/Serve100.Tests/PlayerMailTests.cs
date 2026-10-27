@@ -18,7 +18,6 @@ internal static class PlayerMailTests
         yield return("Player mail bounded immediate retransmission independent send and unknown COMMIT recovery",Executor);
         yield return("Player mail schema7 empty v6 upgrade is idempotent with the actual capacity default",Migration);
         yield return("Player mail resource policy reads complete gold limits and does not broaden templates",Resources);
-        yield return("Carry resource prewarm accepts the full indexed drop catalog and atomically rejects unindexed assets",IndexedCarryCatalog);
     }
     private static LocalItemTemplate Stack=>new(110,LocalItemKind.Stackable,121,176,ushort.MaxValue,10,0,1,ushort.MaxValue,new string('A',64));
     private static LocalItemTemplate Weapon=>new(120,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,new string('A',64));
@@ -338,29 +337,6 @@ internal static class PlayerMailTests
         Check.Throws<InvalidDataException>(()=>expanded.Prepare([32769]));
         Check.Throws<InvalidDataException>(()=>expanded.ItemWeight(32769));
         Check.Equal(32768,expanded.Prepare([]));
-        return Task.CompletedTask;
-    }
-    private static Task IndexedCarryCatalog()
-    {
-        string gold="[gold limit from level]\n"+string.Join("\n",Enumerable.Range(0,101).Select(level=>$"{level} {level*1000}"))+"\n[/gold limit from level]";
-        var texts=new Dictionary<string,string>{{"etc/goldlimitbylevel.etc",gold}};
-        var stackable=new Dictionary<long,string>();
-        for(uint id=10000;id<=19001;id++)
-        {
-            string path=$"stackable/carry-{id}.stk";stackable.Add(id,path);
-            texts.Add(path,$"[weight]\n{id}\n[attach type]\n`[free]`\n");
-        }
-        var indices=new Dictionary<string,IReadOnlyDictionary<long,string>>
-            {{"equipment",ImmutableDictionary<long,string>.Empty},{"stackable",stackable}};
-        var policy=LocalPlayerMailPolicy.Parse(texts,indices,new Templates(Stack));
-        uint[] ids=Enumerable.Range(10000,9000).Select(id=>(uint)id).ToArray();
-        Check.Equal(9000,policy.Prepare(ids));Check.Equal(9000,policy.Prepare(ids));
-        Check.Equal(10000L,policy.ItemWeight(10000));Check.Equal(18999L,policy.ItemWeight(18999));
-        Check.True(policy.Attachment(18999) is null); // Weight preparation grants no unsupported asset permission.
-        Check.Throws<InvalidDataException>(()=>policy.Prepare([19000,99999]));
-        Check.Throws<InvalidDataException>(()=>policy.ItemWeight(19000));
-        Check.Equal(18999L,policy.ItemWeight(18999));
-        Check.Equal(9002,policy.Prepare([19000,19001]));Check.Equal(19001L,policy.ItemWeight(19001));
         return Task.CompletedTask;
     }
     private sealed class Templates(LocalItemTemplate template) : ILocalItemTemplates

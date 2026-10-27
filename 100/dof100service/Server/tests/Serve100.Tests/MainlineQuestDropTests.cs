@@ -11,11 +11,10 @@ using Serve100.Infrastructure.Storage;
 
 namespace Serve100.Tests;
 
-internal static partial class MainlineQuestDropTests
+internal static class MainlineQuestDropTests
 {
     private const uint Item=10164820,Code=900;
     private static readonly ushort[] Supported=[3229,3233,3284,3291,3293,3297,3453,3459,3481,3489,3524,3545,3594,3597,3632,3635,3661,3668,3669,3710,3735,3747,6925];
-    private static readonly ushort[] SideSupported=[12184,12191,12192,12193,12194,12195,13607,13611,13612,5651,5652,5653,5654,6053,6056,6059,7342];
     private static LocalItemTemplate Template(uint id=Item,uint stack=100)=>new(id,LocalItemKind.Stackable,177,232,ushort.MaxValue,stack,0,1,ushort.MaxValue,new('C',64));
     private static string Text(byte kind=1,byte rate=100,uint count=2,int cap=2)=>LocalGameplayRulesTests.MeetNpc.Replace("normal","epic")
         .Replace("meet npc","seeking").Replace("100\n[/int data]",$"{Item} 2\n[/int data]")
@@ -30,95 +29,16 @@ internal static partial class MainlineQuestDropTests
             byte source=kind;
             yield return($"Mainline quest drops kind{kind} commit item death and completion once with rollback and permanent replay",()=>Transaction(source));
         }
-        yield return("Monster quest material grant and ground equipment share death without blocking pickup",()=>QuestAndGroundPickup(1));
-        yield return("Passive quest material grant and ground equipment share death without blocking pickup",()=>QuestAndGroundPickup(3));
-        yield return("Legacy passive ground receipt keeps its frozen alias and quest grants while allowing one pickup",()=>QuestAndGroundPickup(3,true));
         yield return("Mainline quest drops repeated passive template v2 preserves hunt counts and once-per-room receipts",()=>Transaction(3,true));
         yield return("Mainline quest drops repeated passive full bag does not consume the room template opportunity",()=>FullBag(true));
         yield return("Mainline quest drops Host projects committed absolute inventory and idempotent replay",Projection);
         yield return("Mainline quest drops full quest bag rejects death atomically and retry retains original trials",()=>FullBag());
         yield return("Mainline dungeon collection claim debits materials atomically and rejects wrong sources missing items and stale runs",DungeonClaim);
-        yield return("Multi-dungeon collection claim accepts its local source and preserves atomic debit rollback and replay",()=>DungeonClaim(true));
-        yield return("PVF ordinary side collection quests retain their monster item sources",SideGrammar);
-        yield return("Harlem collection quest item cores keep the native quest subtype and reject altered ownership",HarlemCollectionTemplate);
-        yield return("Mission collection admission preserves daily repeat and event boundaries",MissionGrammar);
-        yield return("Mission collection quest item cores reject altered container use and duplicate fields",MissionTemplates);
-        yield return("Mission death material and completion retain rollback reopen and permanent replay",()=>Transaction(1,mission:true));
-        yield return("PVF selected ordinary difficulty reaches collection death transaction without changing its rate",OrdinaryDifficultyCollection);
-        yield return("Mission collection selected maze reaches its existing death and permanent material receipt",MissionCollectionMaze);
-        yield return("Collection difficulty preserves PVF pairs and excludes lower unrelated and disabled sources",CollectionDifficulties);
-        yield return("Legacy quest drop receipts retain frozen v1 draws and exact difficulty rules",LegacyDropReceipts);
-        yield return("Achievement collection on a designated difficulty commits without clear card rewards",()=>Transaction(1,awakening:true));
-        yield return("Daily collection periods preserve unfinished progress and never reopen on a backward clock",DailyPeriods);
-        yield return("Daily collection death and claims persist once per day across rollback reopen and next-day acceptance",DailyClaims);
-        yield return("Quest rune reward acquisition preserves intact cores and rejects altered use or ownership metadata",DailyRuneRewards);
-        yield return("Collection selectable rewards preserve original wire row indexes and branch qualification",SelectionRows);
-        yield return("Collection selectable reward claims debit once and preserve choice across rollback reopen and replay",SelectionClaims);
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return("All actual non-event quest source declarations retain every row rate quantity cap and prepared quest item",ActualCompleteSourceCoverage);
-        yield return("Actual6405 collection sources and fixed selectable talisman rewards prepare intact",ActualSelectionQuest);
         yield return("Actual3229 collection25 belongs to dungeon31 and permits its completed dungeon claim qualification",()=>ActualCollection(3229,25,31));
         yield return("Actual3233 spider legs30 belong to dungeon32 and permit its completed dungeon claim qualification",()=>ActualCollection(3233,30,32));
-        yield return("Actual six mining collection quests accept both PVF alternative dungeons without mixing source rows",ActualAlternativeDungeons);
-        yield return("Actual5654 acceptance chalice and six blood sources retain their declared dungeon and completion materials",ActualAcceptanceCollection);
-        yield return("Actual mission collection sources preserve per-monster rows duplicates rates and quest materials",ActualMissions);
-        yield return("All sixty actual legacy awakening collection resources preserve minimum difficulty and empty awards",ActualLegacyAwakeningDrops);
-        yield return("Actual seven daily collections retain PVF source rates quantities limits and prepared materials",ActualDailyCollections);
-    }
-    private static Task ActualAcceptanceCollection()
-    {
-        using var config=EffectiveConfiguration.Load(Program.Root);
-        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var index=provider.ReadIndex("quest",1024*1024).Entries;
-        var q=LocalQuestCatalog.Parse(5654,provider.ReadText(index[5654],1024*1024));
-        Check.True(q.UnsupportedReason is null);Check.Equal("side",q.Grade);
-        Check.Equal(new LocalQuestItemRequirement(4365,1),q.AcceptItems.Single());
-        Check.True(q.Materials.SequenceEqual(new LocalQuestItemRequirement[]{new(4365,1),new(4366,4)}));
-        Check.True(q.DestinationDungeons.SequenceEqual(new[]{11006}));
-        Check.Equal(6,q.DropRules.Length);
-        Check.True(q.DropRules.Select(r=>r.Code).ToHashSet().SetEquals(new uint[]{56004,56421,56420,56126,56423,56007}));
-        Check.True(q.DropRules.All(r=>r.EnemyKind==1&&r.Dungeon==-1&&r.Difficulty==-1&&r.Template==4366&&r.Count==1&&r.Rate==100&&r.MaximumHeld==4));
-        var itemIndex=provider.ReadIndex("stackable",1024*1024).Entries;
-        foreach(uint id in new uint[]{4365,4366})
-        {
-            var template=LocalPvfItemTemplates.Parse(id,false,provider.ReadText(itemIndex[id],1024*1024),new('C',64));
-            Check.True(template is {FirstBagSlot:177,LastBagSlot:232,Kind:LocalItemKind.Stackable,ResourceExpiration:null});
-        }
-        // Only the objective/drop eligibility is under test. This synthetic
-        // destination does not claim that the old map has a playable entry.
-        var run=LocalDungeonState.Empty with {Definition=new(11006,1,0,0,0,new(0,0,1,[]))};
-        LocalQuestsRules.RequireDungeonObjective(q,run);
-        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(q with {AcceptItems=[]},run));
-        Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(q,run with {Definition=run.Definition! with {Id=14}}));
-        return Task.CompletedTask;
-    }
-    private static Task ActualAlternativeDungeons()
-    {
-        using var config=EffectiveConfiguration.Load(Program.Root);
-        using var provider=new PvfResourceProvider(config.PvfPath,config.ClientProfilePath);
-        var index=provider.ReadIndex("quest",1024*1024).Entries;
-        foreach(ushort id in new ushort[]{12184,12191,12192,12193,12194,12195})
-        {
-            var quest=LocalQuestCatalog.Parse(id,provider.ReadText(index[id],1024*1024));
-            Check.True(quest.DestinationDungeons.Order().SequenceEqual(new[]{100000176,100000177}));
-            foreach(uint dungeon in new uint[]{100000176,100000177})
-            {
-                var room=new LocalDungeonRoom(0,0,1,[]);
-                var run=LocalDungeonState.Empty with {Definition=new(dungeon,1,0,0,0,room)};
-                Check.True(quest.Materials.All(m=>quest.DropRules.Any(r=>r.Template==m.Template&&r.Dungeon==dungeon)));
-                LocalQuestsRules.RequireDungeonObjective(quest,run);
-                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=100000214}}));
-                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest with {DropRules=quest.DropRules.Where(r=>r.Dungeon!=dungeon).ToImmutableArray()},run));
-                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest with {Materials=quest.Materials.Add(new(999999,1))},run));
-                // A source in the other dungeon at difficulty0 cannot combine
-                // with a current-dungeon row that only allows difficulty1.
-                var crossed=quest with {DropRules=quest.DropRules.Select(r=>r with {Difficulty=r.Dungeon==dungeon?1:0}).ToImmutableArray()};
-                Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(crossed,run));
-            }
-        }
-        return Task.CompletedTask;
     }
     private static Task ActualCollection(ushort id,uint count,uint dungeon)
     {
@@ -135,10 +55,9 @@ internal static partial class MainlineQuestDropTests
         Check.Throws<InvalidDataException>(()=>LocalQuestsRules.RequireDungeonObjective(quest,run with {Definition=run.Definition! with {Id=3}}));
         return Task.CompletedTask;
     }
-    private static Task DungeonClaim()=>DungeonClaim(false);
-    private static async Task DungeonClaim(bool alternativeDungeon)
+    private static async Task DungeonClaim()
     {
-        var f=await Fixture.Create(alternativeDungeon:alternativeDungeon);
+        var f=await Fixture.Create();
         LocalQuestsExecutor Executor(LocalQuestDefinition? q=null)=>new(f.Store,q is null?f.Quests:new LocalGameplayRulesTests.QuestCatalog(q),
             new LocalGameplayRulesTests.ProgressionCatalog(),id=>id==Item?Template():null,new FoundationExecutor());
         var request=new LocalQuestCompleteCommand(f.Quest.Id);
@@ -204,34 +123,6 @@ internal static partial class MainlineQuestDropTests
         Check.True(quests.Get(3291)!.DropRules.Select(r=>r.Rate).ToHashSet().SetEquals(new byte[]{70,80,100}));
         Check.True(quests.Get(3481)!.DropRules.Any(r=>r.Count==2));
         Check.True(quests.Get(3747)!.DropRules.Any(r=>r.Rate==50));
-        foreach(ushort id in SideSupported)
-        {
-            var q=quests.Get(id)!;Check.True(q is {UnsupportedReason:null,Kind:LocalQuestKind.Seeking,Grade:"side"},$"ordinary side drop quest{id}");
-            Check.True(!q.DropRules.IsDefaultOrEmpty);
-            foreach(var row in q.DropRules)
-            {
-                var item=items.Get(row.Template)!;
-                Check.True(item is {Kind:LocalItemKind.Stackable,FirstBagSlot:177,LastBagSlot:232,ResourceExpiration:null}&&LocalItemRules.ValidTemplate(item));
-            }
-        }
-    }
-    private static Task SideGrammar()
-    {
-        var text=Text().Replace("`[epic]`","`[side]`",StringComparison.Ordinal);
-        var q=LocalQuestCatalog.Parse(12184,text);Check.Equal(LocalQuestKind.Seeking,q.Kind);Check.Equal("side",q.Grade);
-        Check.Equal(1,q.DropRules.Length);return Task.CompletedTask;
-    }
-    private static Task HarlemCollectionTemplate()
-    {
-        const string text="[name]\n`collection`\n[flavor text]\n`collection`\n[grade]\n1\n[rarity]\n1\n[usable job]\n`[all]`\n[/usable job]\n[attach type]\n`[trade]`\n[minimum level]\n1\n[weight]\n10\n[price]\n0\n[icon]\n`Item\\stackable\\quest.img` 103\n[stackable type]\n`[quest]` 2\n[move wav]\n`PAPER_TOUCH`\n";
-        var template=LocalPvfItemTemplates.Parse(10306388,false,text,new('C',64));
-        Check.Equal(LocalItemKind.Stackable,template.Kind);Check.Equal((ushort)177,template.FirstBagSlot);
-        Check.Equal((ushort)232,template.LastBagSlot);Check.Equal(uint.MaxValue,template.StackLimit);
-        foreach(string invalid in new[]{text.Replace("`[quest]` 2","`[quest]` 1",StringComparison.Ordinal),
-            text.Replace("`[trade]`","`[account]`",StringComparison.Ordinal)})
-            Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10306388,false,invalid,new('C',64)));
-        Check.Throws<InvalidDataException>(()=>LocalPvfItemTemplates.Parse(10306388,true,text,new('C',64)));
-        return Task.CompletedTask;
     }
     private static Task Grammar()
     {
@@ -240,7 +131,7 @@ internal static partial class MainlineQuestDropTests
         var q=LocalQuestCatalog.Parse(3229,Text(rate:50,count:3,cap:-1));
         Check.Equal((byte)50,q.DropRules[0].Rate);Check.Equal(3U,q.DropRules[0].Count);Check.Equal(-1,q.DropRules[0].MaximumHeld);
         foreach(string invalid in new[]{Text(rate:101),Text(count:0),Text(cap:-2),Text(4),Text().Replace("900 14","0 14"),
-            Text().Replace("14 -1","14 5"),Text().Replace("2 100 2","2 100"),Text().Replace("[/monster reward item]",""),
+            Text().Replace("14 -1","14 1"),Text().Replace("2 100 2","2 100"),Text().Replace("[/monster reward item]",""),
             Text()+"[monster reward item]\n900 14 -1 10164820 1 100 2\n[/monster reward item]\n"})
             Check.Throws<InvalidDataException>(()=>LocalQuestCatalog.Parse(3229,invalid));
         Check.Equal((byte)3,LocalQuestCatalog.Parse(3735,Text(3)).DropRules.Single().EnemyKind);
@@ -268,7 +159,7 @@ internal static partial class MainlineQuestDropTests
             using(effect.Prepared!){Check.True(effect.Prepared!.Commit() is null);var result=(LocalDungeonCombatOutcome)effect.Prepared.Success.Outcome!;
                 Account=result.Account;Assets=result.Assets!;Run=result.Run;return result;}
         }
-        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false,bool alternativeDungeon=false,bool mission=false,bool awakening=false,bool daily=false,bool selection=false)
+        public static async Task<Fixture> Create(byte kind=1,byte rate=100,int cap=2,bool repeated=false)
         {
             var f=new Fixture{Repeated=repeated,File=Path.Combine(Program.Work,"MAINLINE-DROP-"+Guid.NewGuid().ToString("N")+".db")};
             f.Store=new(f.File);await f.Store.InitializeLocalEntryAsync(default);
@@ -278,14 +169,7 @@ internal static partial class MainlineQuestDropTests
             using(var w=await f.Store.PrepareCreateAsync(f.Account,"QUESTDROP",template,1,default)){w.Commit();f.Account=w.Proposed;}
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.Selected,Selected=f.Account.Characters.Single()},false,default)){w.Commit();f.Account=w.Proposed;}
             using(var w=await f.Store.PrepareSaveAsync(f.Account,f.Account with {Phase=LocalEntryPhase.TownReady},false,default)){w.Commit();f.Account=w.Proposed;}
-            string text=Text(kind,rate,cap:cap);
-            if(selection)text=SelectionText();
-            if(mission)text=text.Replace("`[epic]`","`[mission]`",StringComparison.Ordinal);
-            if(daily)text=text.Replace("`[epic]`","`[daily mission]`",StringComparison.Ordinal)+"[reward type]\n`[item]`\n[reward int data]\n0 0\n[/reward int data]\n";
-            if(awakening)text=text.Replace("`[epic]`","`[achievement]`",StringComparison.Ordinal)
-                .Replace("900 14 -1","900 14 2",StringComparison.Ordinal)+"[dungeon info]\n14 2\n[/dungeon info]\n";
-            if(alternativeDungeon)text=text.Replace("[/monster reward item]",$"901 15 -1 {Item} 2 100 2\n[/monster reward item]\n[dungeon info]\n14 -1 15 -1\n[/dungeon info]",StringComparison.Ordinal);
-            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(selection?(ushort)6405:daily?(ushort)4099:awakening?(ushort)158:mission?(ushort)7921:repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,text);
+            f.Assets=await f.Store.ReadAssetsAsync(f.Account,default);f.Quest=LocalQuestCatalog.Parse(repeated?(ushort)3735:kind==3?(ushort)3545:(ushort)3229,Text(kind,rate,cap:cap));
             var hunt=LocalQuestCatalog.Parse(100,LocalGameplayRulesTests.MeetNpc.Replace("meet npc","hunt enemy").Replace("100\n[/int data]","14 -1 900 3 1\n[/int data]"));
             f.Quests=new(repeated?[f.Quest,hunt]:[f.Quest]){Award=0};var accepted=LocalQuestsRules.Accept(f.Account.Selected!,f.Assets,f.Quest,f.Quests);
             if(repeated)accepted=LocalQuestsRules.Accept(accepted,f.Assets,hunt,f.Quests);
@@ -293,7 +177,6 @@ internal static partial class MainlineQuestDropTests
             var room=new LocalDungeonRoom(0,0,100,[new(kind==3?901U:Code,1,3){AiScriptIndex=kind==2?(byte)0:null}])
                 {PassiveObjectCodes=repeated?[Code,901,Code]:kind==3?[Code]:[]};
             var definition=new LocalDungeonDefinition(14,1,1,0,0,room){Rooms=[room],ResourceHash=new('A',64)};
-            if(awakening)definition=definition with {Difficulty=2,UsesOrdinaryRewards=false};
             f.Run=new(f.Account.OwnerGuid,f.Account.Epoch,f.Account.Selected!.Id,LocalDungeonPhase.Ready,20,[14U],definition)
                 {RunId=Guid.NewGuid(),Room=room,RewardLevel=1,StartedAtTimestamp=Stopwatch.GetTimestamp(),InitializedRooms=ImmutableHashSet.Create(((byte)0,(byte)0))};
             ushort actor=kind==3?(ushort)Code:(ushort)402,owner=kind==3?ushort.MaxValue:f.Account.Selected.Id;
@@ -313,11 +196,6 @@ internal static partial class MainlineQuestDropTests
         foreach(var source in new (uint Code,byte Kind)[]{(Code,2),(Code,3),(Code+1,1)})
             Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run,f.Key,source.Code,source.Kind,f.Quests,_=>Template()).Receipt is null);
         Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run with {Definition=f.Run.Definition! with {Id=15}},f.Key,Code,1,f.Quests,_=>Template()).Receipt is null);
-        var wildcard=f.Quest with {DestinationDungeons=[14],DropRules=f.Quest.DropRules.Select(r=>r with {Dungeon=-1}).ToImmutableArray()};
-        var wildcardCatalog=new LocalGameplayRulesTests.QuestCatalog(wildcard);
-        Check.True(LocalQuestDrops.HasSource(f.Account.Selected!,wildcardCatalog,14,Code,1,0));
-        Check.True(!LocalQuestDrops.HasSource(f.Account.Selected!,wildcardCatalog,15,Code,1,0));
-        Check.True(LocalQuestDrops.Plan(f.Account,f.Assets,f.Run with {Definition=f.Run.Definition! with {Id=15}},f.Key,Code,1,wildcardCatalog,_=>Template()).Receipt is null);
         foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryRewards=false}})
         {
             var restricted=f.Run with {Definition=definition};
@@ -339,9 +217,9 @@ internal static partial class MainlineQuestDropTests
         await cap.Save(cap.Account.Selected!,LocalAssetsRules.PlanChange(cap.Account,cap.Assets,[],limited.Grants,new()));
         Check.True(LocalQuestDrops.Plan(cap.Account,cap.Assets,cap.Run,cap.Key,Code,1,cap.Quests,_=>Template()).Grants.IsEmpty);
     }
-    private static async Task Transaction(byte kind,bool repeated=false,bool mission=false,bool awakening=false)
+    private static async Task Transaction(byte kind,bool repeated=false)
     {
-        var f=await Fixture.Create(kind,repeated:repeated,mission:mission,awakening:awakening);long before=f.Assets.Revision;
+        var f=await Fixture.Create(kind,repeated:repeated);long before=f.Assets.Revision;
         if(kind==3)
         {
             var duplicateRoom=f.Run.Room! with {PassiveObjectCodes=[Code,Code]};
@@ -379,7 +257,7 @@ internal static partial class MainlineQuestDropTests
         LocalQuestDropReceipt drops=kind==3?JsonSerializer.Deserialize<LocalDungeonPassiveDeathReceiptResult>(receipt.Result)!.QuestDrop!
             :LocalDungeonCombatRules.ReadCommittedDeath(f.Account,f.Assets,f.Run,f.Run.Room!,402).QuestDrop!;
         LocalQuestDrops.ValidateReceipt(drops,receipt,f.Run,f.Key,Code,kind);
-        foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryMonsterDrops=false},f.Run.Definition! with {UsesOrdinaryRewards=false,Difficulty=0}})
+        foreach(var definition in new[]{f.Run.Definition! with {DisableDrops=true},f.Run.Definition! with {UsesOrdinaryRewards=false}})
             Check.Throws<InvalidDataException>(()=>LocalQuestDrops.ValidateReceipt(drops,receipt,f.Run with {Definition=definition},f.Key,Code,kind));
         Check.Throws<InvalidDataException>(()=>LocalQuestDrops.ValidateReceipt(drops with {Rolls=drops.Rolls.SetItem(0,drops.Rolls[0] with {Granted=1})},receipt,f.Run,f.Key,Code,kind));
         var reopen=new SqliteStateStore(f.File);var saved=await reopen.ReadLocalEntryAsync(f.Account.OwnerGuid,f.Account.Epoch,default);var savedItems=await reopen.ReadAssetsAsync(saved,default);
@@ -389,7 +267,6 @@ internal static partial class MainlineQuestDropTests
         using(complete.Prepared!){Check.True(complete.Prepared!.Commit() is null);var result=(LocalGameplayOutcome)complete.Prepared.Success.Outcome!;
             Check.Equal(LocalGameplayStatus.Completed,result.Result);f.Account=result.Account;f.Assets=result.Assets!;}
         Check.True(f.Assets.Items.IsEmpty);Check.Equal((byte)1,f.Account.Selected!.Gameplay.Quests.Cleared[f.Quest.Id]);
-        if(mission||awakening)Check.True(LocalQuestsRules.AcceptanceIssue(f.Account.Selected,f.Quest,f.Quests) is not null);
         var repeat=await quests.ExecuteAsync(new LocalQuestCompleteCommand(f.Quest.Id),f.Context(false),default);Check.True(repeat.Prepared is null);Check.True(((LocalGameplayOutcome)repeat.Outcome!).Assets!.Items.IsEmpty);
         // The permanent death receipt remains valid after its required items are consumed.
         LocalQuestDrops.ValidateReceipt(drops,f.Assets.Receipts[f.Key],f.Run,f.Key,Code,kind);

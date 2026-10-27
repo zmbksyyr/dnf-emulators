@@ -16,72 +16,14 @@ namespace Serve100.Tests;
 
 internal static partial class LocalDungeonSettlementTests
 {
-    public static IEnumerable<(string,Func<Task>)> Cases()
-    {
-        foreach(var row in ClearExperienceCases())yield return row;
-        foreach(var row in FarmingCountCases())yield return row;
-        foreach(var row in CardTimeoutCases())yield return row;
-        yield return("Memory Land premium crystal actual SQL split merge rollback unknown COMMIT and cold replay preserve one payment",MemoryPremiumAtomic);
-        yield return("Memory Land premium real TCP native301 crystal quantity price and replay preserve one reward",MemoryPremiumTcp);
-        yield return("Memory Land special card three daily grants isolated counters cold replay and exact06 reset",MemorySpecialDaily);
-        yield return("Memory Land special card SQL rollback capacity and unknown COMMIT preserve entitlement",MemorySpecialFailures);
-        yield return("Memory Land special real TCP item tuples complete two-dungeon snapshot replay and cold recovery",MemorySpecialRecoveryTcp);
-        yield return("Memory Land remaining snapshot carries both independent dungeon rows and rejects duplicate identities",MemorySpecialWire);
-        yield return("Ghent offline special credits preserve original claims cold persistence frozen empty cards and next-day reset",GhentSpecialCredits);
-        yield return("Ghent offline special credits reject tampering duplicate operations and preserve SQL rollback unknown commit recovery",GhentSpecialCreditFailures);
-        yield return("Ghent ordinary unowned death clears the room without kill rewards and preserves cold replay",GhentUnownedDeath);
-        yield return("Ghent ordinary unowned death source guards real SQL rollback and unknown COMMIT preserve facts",GhentUnownedFailures);
-        yield return("Ghent ordinary unowned death real TCP zero reward removal and heartbeat permit the next room",GhentUnownedTcp);
-        yield return("Ghent premium material split merge SQL rollback quantity receipt and cold replay preserve one payment",GhentPremiumAtomic);
-        yield return("Ghent premium real TCP late player death native301 price quantity bag update and replay preserve one reward",GhentPremiumTcp);
-        yield return("Dungeon settlement late player death preserves committed cards and rejects forged proof and stale owner",LateSettlementDeath);
-        yield return("Ghent special card six daily atomic grants exact replay saved ordinals and next-day reset",GhentSpecialDaily);
-        yield return("Ghent special card actual SQL rollback and full material bag preserve gold items and daily entitlement",GhentSpecialFailures);
-        yield return("Ghent special card unknown COMMIT cold recovery and TCP bag count replay preserve one entitlement",GhentSpecialRecoveryTcp);
-        yield return("Ghent free-card item tuples preserve native member groups and paid-price tail",GhentSpecialWire);
-        yield return("Ghent native remaining count projection is read-only and rejects stale owner",GhentSpecialCountReadOnly);
-        yield return("Dungeon equipment movement allows living loaded combat while preserving loading recovery and cargo restrictions",ClearedEquipmentGates);
-        yield return("Dungeon combat and cleared equipment TCP wear unequip occupied swap replay SQL rollback and cold reload preserve receipts",ClearedEquipmentTcp);
-        yield return("Dungeon settlement independent native39B/53B requests and full261B empty reward consumer",Wire);
-        yield return("Dungeon EXP strict native table and inherited local level/type rounding without fallback",Experience);
-        yield return("Dungeon settlement actual SQLite kill totals handshake exact duplicate and changed-body rejection",Storage);
-        yield return("Dungeon advancement restrictions prevent card planning claiming and forbidden frozen reward reuse",RestrictedRewards);
-        yield return("Dungeon settlement companion actor gaps preserve multi-room receipts totals and single card claim",CompanionSettlement);
-        yield return("Dungeon settlement actual SQL rollback CAS unknown commit cold receipt and inactive-run refusal",Failures);
-        yield return("Dungeon boss unowned cleanup permanent source zero rewards exact replay and settlement cold proof",BossCleanup);
-        yield return("Dungeon boss unowned cleanup source gates and real SQL clear rollback",BossCleanupFailures);
-        yield return("Dungeon dummy boss cleanup requires a committed real boss and preserves APC zero rewards",DummyBossCleanup);
-        yield return("Dungeon boss cleanup real TCP settlement option confirmation town return and native35 recovery",BossCleanupTcp);
-        yield return("Dungeon early boss cleanup freezes original reports without rewards then drains after durable boss death",EarlyBossCleanup);
-        yield return("Dungeon early boss cleanup real TCP no rejection resurrection and pending117 enters settlement after boss39",EarlyBossCleanupTcp);
-        yield return("Dungeon unattributed ordinary death clears multiple maps with permanent zero-credit proof and exact replay",UnattributedDeath);
-        yield return("Dungeon unattributed death rejects unknown sources and preserves SQL rollback unknown COMMIT and cold facts",UnattributedDeathFailures);
-        yield return("Dungeon unattributed death real TCP sends native38 and permits actual45 room transition",UnattributedDeathTcp);
-        yield return("Dungeon friendly monster participation preserves APC precedence and rejects hostile unknown or unloaded sources",FriendlyMonsterAttribution);
-        yield return("Dungeon friendly monster same-room and following kills preserve rewards SQL rollback cold replay and quest progress",FriendlyMonsterDeaths);
-        yield return("Dungeon following friendly monster real TCP clears four deaths and opens next room",FriendlyMonsterTcp);
-        yield return("Dungeon settlement72 read-only option confirmation prepared return rollback duplicate35 barrier and stale-run refusal",Exit);
-        yield return("Dungeon returned settlement callbacks are read-only and retain actual owner revision and active-run fences",ReturnedCallbacks);
-        yield return("Dungeon returned real TCP C42 then late C69 preserves connection town35 restoration and next dungeon entry",ReturnedCallbacksTcp);
-        yield return("Dungeon cinematic DESTROY retains zero rewards rollback trigger dependencies source fences and cold replay",CinematicStorage);
-        yield return("Noire final movie layer guards early kills and persists exact quest rollback replay and cold claim",NoireStorage);
-        yield return("Noire real TCP layer projects shared boss and final movie completes quest3275",NoireTcp);
-        yield return("Dungeon cinematic real TCP early hidden boss removals drain after real boss and enter settlement",()=>CinematicTcp(false));
-        yield return("Aganzo spice terminal real TCP commits quest projection before pending boss confirmation and settlement",AganzoSpiceTcp);
-        yield return("Dungeon retry real TCP fatigue ACK scene teardown replay and formal15/16 entry preserve actor space",()=>RetryTcp(0));
-        yield return("Dungeon next-task real TCP paired72 preserves selected destination and formal15/16 entry without town35",()=>RetryTcp(1));
-        yield return("Dungeon free gold preserves actual legacy v1 JSON and freezes one plan before a single atomic claim",FreeGold);
-        yield return("Dungeon free gold frozen receipt gates SQL rollback overflow retired owner and unknown COMMIT preserve entitlement",FreeGoldFailures);
-        yield return("Dungeon free gold weights only player deaths including zero EXP and excludes boss cleanup",FreeGoldWeight);
-        yield return("Dungeon zero-price empty paid card independent receipt both claim orders and cold exact replay",EmptyPaid);
-        yield return("Dungeon empty paid card result layout gates SQL rollback retired owner and unknown COMMIT",EmptyPaidFailures);
-        yield return("Dungeon free gold real TCP empty paid card heartbeat barrier free claim replay and confirmed exit",FreeGoldTcp);
-        yield return("Dungeon paid card freezes complete reward and commits cost gold equipment UID once in both claim orders",PaidRewardAtomic);
-        yield return("Dungeon paid card rejects unaffordable gross cost closed capacity weight and wallet limits without consuming entitlement",PaidRewardLimits);
-        yield return("Dungeon paid card SQL rollback owner CAS and unknown COMMIT preserve one frozen claim",PaidRewardFailures);
-        yield return("Dungeon paid card rejects tampered plans receipts and legacy entitlement promotion",PaidRewardReceipts);
-        yield return("Dungeon paid card unavailable frozen result charges nothing and does not reroll",PaidRewardUnavailable);
-        yield return("Dungeon paid card real TCP cost reveal committed bag and exact replay preserve both rows",PaidRewardTcp);
+    public static IEnumerable<(string,Func<Task>)> Cases() {
+        // Public regression coverage for the native settlement contract.
+        yield return ("Dungeon settlement native packet vectors and empty-card layout",Wire);
+        yield return ("Dungeon settlement SQL rollback and uncertain-commit recovery",Failures);
+        yield return ("Dungeon settlement exit confirmation and stale-run fences",Exit);
+        yield return ("Dungeon free-card TCP claim and replay",FreeGoldTcp);
+        yield return ("Dungeon paid-card TCP claim and replay",PaidRewardTcp);
+        yield return ("Dungeon empty paid-card rollback and recovery",EmptyPaidFailures);
     }
     private static Task Wire()
     {

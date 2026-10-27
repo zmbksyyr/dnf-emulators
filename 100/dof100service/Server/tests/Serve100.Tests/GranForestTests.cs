@@ -41,8 +41,7 @@ internal static partial class GranForestTests
     private const string Entrance="[town movable area]\n1 193 80 160 -1 -1 1040 157 90 185 38 0\n[/town movable area]";
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return("Farming challenge real TCP seven native identities preserve stage1 and2 N28 fatigue rollback replay and reconnect",FarmingChallengeEntryLoops);
-        yield return("Farming challenge low fame selector keeps native permission and rejects C16",FarmingChallengeLowFameSelector);
+        yield return("Gran real TCP scene control191 restores kind0 synchronization without granting progress or stale owner access",SceneControlLoop);
         yield return("Ghent real TCP both difficulties preserve eight-fatigue SQL rollback entry replay room travel and reconnect",GhentEntryLoop);
         yield return("Memory Land real TCP normal1 adventure2 preserve fatigue rollback replay room travel and reconnect",MemoryLandEntryLoop);
         yield return("Los Chest Farming real TCP Mine Pain and all Dark aliases preserve difficulties rollback fatigue replay rooms and reconnect",LosChestFarmingEntryLoops);
@@ -100,8 +99,6 @@ internal static partial class GranForestTests
         Check.Equal((ushort)403,BinaryPrimitives.ReadUInt16LittleEndian(map.AsSpan(46)));Check.Equal(2U,BinaryPrimitives.ReadUInt32LittleEndian(map.AsSpan(48)));
         Check.Equal((byte)3,map[53]);Check.Bytes([0,0,0,255],map[61..]);
         Check.Bytes([1,3,7,0],LocalDungeonPackets.EntryAccepted(7));Check.Bytes([0,4,0,0],LocalDungeonPackets.EntryRejected());
-        Check.Bytes(Convert.FromHexString("0100D6E1F50501"),LocalDungeonPackets.Permissions([100000214]));
-        Check.Bytes(Convert.FromHexString("0100D6E1F50500"),LocalDungeonPackets.Permissions([100000214],static _=>false));
         Check.Bytes([0,22,0,0],LocalDungeonPackets.EntryFatigueRejected());
         Check.Equal(91,LocalDungeonPackets.Loaded(1,0).Length);
         Check.True(LocalDungeonPackets.NormalOptions(RequestParser.Enter(EntryBody())));

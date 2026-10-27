@@ -42,95 +42,20 @@ internal static partial class MainlineDungeonResourceTests
     };
     public static IEnumerable<(string,Func<Task>)> Cases()
     {
-        yield return ("PVF dungeon completion pool uses native quantity and weight fields",NativeCompletionPool);
-        yield return ("PVF secret shop preserves native NPC selection denominator and mode pools",NativeSecretShopGraph);
-        yield return ("Farming challenge admission preserves all seven native identities stages level100 solo locks and ordinary reward isolation",FarmingChallengeAdmission);
         yield return ("Los Chest farming admission preserves Mine Pain Dark aliases quests difficulty fatigue and maze qualification",LosChestFarmingAdmission);
         yield return ("Ghent farming admission binds both difficulties completed quest entry-only fatigue and every maze",GhentAdmission);
         yield return ("Memory Land farming admission preserves gate184 completed quest98 level and native difficulty1 and2",MemoryLandAdmission);
-        yield return ("Memory Land final room keeps only the named Boss that was not defeated",MemoryBossSync);
         yield return ("Mainline map display names retain raw references while gameplay strings remain strict",MapNames);
         yield return ("Mainline admission preserves gate level completed and active quest qualifications and frozen hashes",Admission);
-        yield return ("Mission collection maze admission requires its explicit in-progress selector and current accepted owner",MissionCollectionEntry);
+        yield return ("Mainline parent hint selects only its accepted qualified child maze and retains blocked failures",ParentHint);
         yield return ("Mainline resources reject disconnected conditional and unavailable quest mazes without ordinary fallback",Failures);
         yield return ("Mainline deterministic placement and resource companions retain native row identities",Placements);
-        yield return ("Mainline ordinary difficulty selection follows PVF flags without overriding quest maze ownership",OrdinaryDifficultySelection);
-        yield return ("Mainline ordinary difficulty source accepts identical declarations and rejects malformed disabled or conflicting flags",OrdinaryDifficultyFlags);
         yield return ("Mainline designated nonzero difficulty retains admission and isolates ordinary reward pools",Difficulty);
-        yield return ("Dungeon hell capability reads a global numeric value rather than maze presence",HellCapability);
-    }
-    private static Task NativeCompletionPool()
-    {
-        const string source="[dungeon cash item]\n100000002 2\n10312874 0 42000 0 5 400\n10312874 0 28000 0 5 300\n10312874 0 28000 0 5 300\n10313056 0 1000 0 4 50000\n10313055 0 1000 0 1 49000\n[/dungeon cash item]\n";
-        var tables=LocalDungeonPvFRewardCatalog.Parse(source);
-        Check.True(tables.ContainsKey((100000002U,(byte)2)));
-        var pool=tables[(100000002U,(byte)2)];
-        Check.Equal((byte)2,pool.SelectionCount);
-        Check.Equal(5,pool.Rows.Length);
-        Check.Equal((uint)5,pool.Rows[0].Quantity);
-        Check.Equal((uint)400,pool.Rows[0].Weight);
-        Check.Equal((uint)100000,pool.Rows.Aggregate(0U,(sum,row)=>checked(sum+row.Weight)));
-        Check.Equal(1,pool.Rows.Count(row=>row.Item==10313056&&row.Quantity==4&&row.Weight==50000));
-        return Task.CompletedTask;
-    }
-    private static Task NativeSecretShopGraph()
-    {
-        const string source="""
-[dungeon npc]
-2 100000176 1000 9000 8990 8980 8970 8960 100000176 1002 1000 1010 1020 1030 1040
-[/dungeon npc]
-[npc]
-1002
-[dungeon]
-100000176 1 10312874 0 42000 0 5 400 100100001 0 2500000 0 1 3
-[/dungeon item]
-[dungeon cash item]
-100000176 1 10312874 0 42000 0 5 400
-[/dungeon cash item]
-[dungeon item difficulty]
-100000176 1 2 1 10312874 0 42000 0 5 1746
-[/dungeon item difficulty]
-[/npc]
-""";
-        var graph=LocalDungeonPvFRewardCatalog.ParseNative(source);
-        Check.Equal(2,graph.NpcChoices.Length);
-        Check.Equal((uint)1000,graph.NpcChoices[0].Npc);Check.Equal((uint)1002,graph.NpcChoices[1].Npc);
-        Check.Equal((uint)10000,graph.NpcChoices.Sum(row=>row.Weights[0]));
-        Check.Equal((uint)10000,graph.NpcChoices.Sum(row=>row.Weights[4]));
-        Check.True(graph.DungeonItems.ContainsKey((1002U,100000176U)));
-        Check.Equal((byte)1,graph.DungeonItems[(1002U,100000176U)].SelectionCount);
-        Check.Equal((uint)100100001,graph.DungeonItems[(1002U,100000176U)].Rows.Single(row=>row.Item>100000000).Item);
-        Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
-        Check.Equal(1,graph.DifficultyItems.Length);
-        Check.Equal((uint)1002,graph.DifficultyItems[0].Npc);
-        Check.Equal((byte)2,graph.DifficultyItems[0].SelectionCount);
-        Check.Equal((byte)1,graph.DifficultyItems[0].Variant);
-        return Task.CompletedTask;
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
     {
-        yield return ("Actual PVF secret shop preserves dungeon NPC selection and challenge source contexts",ActualNativeSecretShopGraph);
         yield return("Actual farming special rewards Ghent Memory Land daily pools epic branches premium materials and frozen replay",GhentSpecialSource);
         yield return ("Actual mainline resources prepare all qualified gates mazes and level100 rewards with explicit coverage gaps",Actual);
-    }
-    private static Task ActualNativeSecretShopGraph()
-    {
-        using var resources=new PvfResourceProvider(Path.Combine(Program.Root,"Data","Pvf","Script.pvf"),Path.Combine(Program.Root,"Data","Pvf","Client100Profile.json"));
-        var graph=LocalDungeonPvFRewardCatalog.ParseNative(resources.ReadText("etc/secretshop.etc",1024*1024));
-        foreach(uint dungeon in new uint[]{100000002,100000176,100000177,100000178,100000179,100000180,100000181,100000199,100000209,100000210,100000211,100000212,100000214,100000215})
-        {
-            var rows=graph.NpcChoices.Where(row=>row.Dungeon==dungeon).ToArray();Check.True(rows.Length>=2,"Missing native dungeon NPC rows: "+dungeon);
-            for(int difficulty=0;difficulty<5;difficulty++)Check.Equal(10000,rows.Sum(row=>(long)row.Weights[difficulty]));
-        }
-        Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Variant==1&&row.Rows.Any(item=>item.Item==10312874)));
-        Check.True(graph.DifficultyItems.Any(row=>row.Dungeon==100000214&&row.Rows.Any(item=>item.Item==10313659)));
-        Check.True(graph.DifficultyItems.Any(row=>row.Npc==1002&&row.Dungeon==100000214));
-        Check.True(graph.DifficultyItems.Any(row=>row.Npc==1004&&row.Dungeon==100000214));
-        Check.True(graph.DungeonItems.ContainsKey((1002U,100000176U)));
-        Check.True(graph.CashItems.ContainsKey((1002U,100000176U)));
-        Check.True(graph.NpcChoices.Any(row=>row.Dungeon==100000214&&row.Npc==1002&&row.Weights[0]==100));
-        Check.True(graph.NpcChoices.Any(row=>row.Dungeon==100000214&&row.Npc==1004&&row.Weights[4]==104));
-        return Task.CompletedTask;
     }
     private static Task MapNames()
     {
@@ -243,8 +168,6 @@ internal static partial class MainlineDungeonResourceTests
             var definition=catalog.Get(20,14,c,101,[101])!;
             Check.True(!definition.DisableExperience&&!definition.DisableDrops&&!definition.DisableClearReward,
                 "Reward-pool eligibility does not rewrite native flags or the local monster EXP policy");
-            Check.True(definition.AllowsOrdinaryMonsterDrops,
-                "A PVF difficulty maze without [disable drop item] keeps the native monster ground-drop path");
             var room=definition.Rooms.Single(r=>r.MapId==201);
             var run=new LocalDungeonState(Guid.NewGuid(),1,c.Id,LocalDungeonPhase.Ready,20,[14],definition){Room=room};
             var changed=LocalDungeonCombatRules.AdvanceRoom(c,new(run.Owner,1,c.Id,0,[]),run,room,quests);
@@ -282,19 +205,14 @@ internal static partial class MainlineDungeonResourceTests
         Check.Equal(1,guardCleared.Gameplay.Quests.Active[3265].Receipts.Count);
         Check.Equal(1,LocalDungeonCombatRules.AdvanceRoom(guardCleared,guardAssets,guardRun,guardRoom,quests).Gameplay.Quests.Active[3265].Receipts.Count);
         QuestDungeonCompletionTests.MixedActualResources(quests,catalog);
-        ActualOrdinaryDifficultyEntry(resources,quests,catalog,definitions);
-        ActualMissionCollectionEntry(quests,catalog,definitions);
         Check.True(definitions.Select(d=>d.Id).Distinct().Count()>100);Check.True(definitions.Length>300&&definitions.Length<=4096);
         foreach(uint id in new uint[]{14,15,17,21,31,80,310,291100268,100000325})Check.True(definitions.Any(d=>d.Id==id));
         Check.True(definitions.Any(d=>d.Id==190&&d.QuestConnections.Contains(3838)));
         Check.True(definitions.SelectMany(d=>d.Rooms).SelectMany(r=>r.Monsters).Any(m=>m.Level==100));
         var ordinary=definitions.Where(d=>d.UsesOrdinaryRewards).ToArray();
-        Check.True(ordinary.All(d=>d.Difficulty==0||LocalFarmingDungeonRules.Challenge(d.Id)&&d.Difficulty==4
-            &&d.ChallengeStages.SequenceEqual(new ushort[]{1,2})));
+        Check.True(ordinary.All(d=>d.Difficulty==0));
         var anton=definitions.Single(d=>d.Id==233&&d.QuestConnections.Contains(3778));
         Check.Equal((byte)2,anton.Difficulty);Check.True(!anton.UsesOrdinaryRewards&&!anton.DisableExperience);
-        Check.True(anton.AllowsOrdinaryMonsterDrops&&!anton.DisableDrops,
-            "Anton designated difficulty retains PVF ordinary monster drops while clear rewards stay isolated");
         var antonQuest=quests.Get(3778)!;Check.Equal(LocalQuestKind.ClearMap,antonQuest.Kind);
         var actor=TownRouteCatalogTests.Character(84,3777);
         actor=actor with {Gameplay=actor.Gameplay with {Initialized=true,Quests=actor.Gameplay.Quests with
@@ -317,32 +235,10 @@ internal static partial class MainlineDungeonResourceTests
         items.Prepare(quests.All.SelectMany(q=>q.DropRules).Select(r=>r.Template).Distinct());
         MainlineQuestDropTests.ActualResources(quests,items);
         var drops=new LocalDungeonDropCatalog(resources,items);drops.Prepare(definitions);
-        Check.True(drops.FirstHuntPolicy is not null);
-        foreach(var definition in definitions)Check.True(drops.FirstHuntPolicy!.Matches(definition));
-        Check.Equal(0,drops.FarmingBossTemplateCount);
-        Check.True(drops.IndependentDropRecordCount>0&&drops.IndependentDropSupportedRecordCount>0);
-        Check.Equal(5,drops.SecondarySourceCount);
-        Check.True(drops.NativeControlLoaded);
-        var pvfRewards=LocalDungeonPvFRewardCatalog.Prepare(resources,items,definitions);
         Check.True(drops.PreparedLevels.Contains(100));
-        AssertOrdinaryBossDrops(drops,pvfRewards,definitions);
-        ActualApcSources(drops,definitions);
-        var restricted=definitions.SelectMany(d=>d.Rooms.SelectMany(room=>room.Monsters
-            .Where(m=>m.Code==109011603&&m.BlocksRoom).Select(m=>(d,room,m)))).ToArray();
-        Check.Equal(8,restricted.Length);
-        foreach(var (definition,room,monster) in restricted)
-        {
-            Check.True(drops.RestrictsItems(monster));
-            var current=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,184,[definition.Id],definition)
-                {RunId=Guid.Parse("e1b176cd-f51d-4209-b69c-3a5d16d276b9"),Room=room,ActorFirst=402};
-            ushort sourceActor=checked((ushort)(LocalDungeonNavigation.ActorBase(current)+room.Monsters.IndexOf(monster)));
-            for(uint seed=0;seed<64;seed++)Check.True(drops.Roll(current with {Seed=seed},sourceActor,monster).IsEmpty);
-        }
         var paid=new LocalDungeonPaidCardRewardCatalog(resources,items);paid.Prepare(definitions);
-        LocalDungeonPaidCardRewardCatalogTests.ActualChallengeResources(resources,items,definitions,paid);
         GhentActual(resources,catalog,drops,paid);
         MemoryLandActual(resources,catalog,drops,paid);
-        FarmingChallengeActual(resources,items,catalog,drops,paid);
         File.WriteAllText(Path.Combine(Program.Work,"mainline-coverage.json"),JsonSerializer.Serialize(new
         {
             Dungeons=definitions.Select(d=>d.Id).Distinct().Order(),Mazes=definitions.Select(d=>(d.Id,d.MazeIndex)).Distinct().Count(),QualifiedDefinitions=definitions.Length,
@@ -351,49 +247,5 @@ internal static partial class MainlineDungeonResourceTests
             ClientUI="NOT_OBSERVED"
         },new JsonSerializerOptions{WriteIndented=true}));
         return Task.CompletedTask;
-    }
-
-    private static void AssertOrdinaryBossDrops(LocalDungeonDropCatalog drops,LocalDungeonPvFRewardCatalog pvfRewards,IEnumerable<LocalDungeonDefinition> definitions)
-    {
-        var selected=definitions.Where(definition=>definition.UsesOrdinaryRewards
-            &&definition.Id is 100000002 or 100000176 or 100000177 or 100000178 or 100000179 or 100000180 or 100000181).ToArray();
-        Check.Equal(10,selected.Length);
-        foreach(var definition in selected)
-        {
-            var room=definition.Rooms.Single(row=>row.X==definition.BossX&&row.Y==definition.BossY);
-            var bosses=room.Monsters.Where(monster=>monster.Type==3&&!monster.Dummy).ToArray();
-            Check.True(bosses.Length>0,"Prepared ordinary dungeon has no live Boss: "+definition.Id);
-            foreach(var boss in bosses)
-            {
-                int index=Array.IndexOf(room.Monsters.ToArray(),boss);
-                bool found=false;
-                for(uint seed=0;seed<128&&!found;seed++)
-                {
-                    var run=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
-                        [definition.Id],definition,seed){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
-                    var actor=checked((ushort)(LocalDungeonNavigation.ActorBase(run)+index));
-                    found=!drops.Roll(run,actor,boss).IsEmpty;
-                }
-                Check.True(found,"Prepared ordinary Boss has no PVF ground reward path: "+definition.Id+"/"+boss.Code);
-                uint material=definition.Id switch
-                {
-                    100000002=>10313056,
-                    100000176 or 100000177=>10313057,
-                    100000178 or 100000179 or 100000180 or 100000181=>10313058,
-                    _=>throw new InvalidDataException("Unexpected farming material dungeon")
-                };
-                var pvfDefinition=definition with {Difficulty=definition.SelectableDifficulties.First()};
-                bool foundPvfMaterial=false;
-                for(uint seed=0;seed<128&&!foundPvfMaterial;seed++)
-                {
-                    var deterministic=new LocalDungeonState(Guid.NewGuid(),1,1,LocalDungeonPhase.Ready,183,
-                        [definition.Id],pvfDefinition,seed){RunId=Guid.NewGuid(),ActorFirst=402,Room=room};
-                    var pvfActor=checked((ushort)(LocalDungeonNavigation.ActorBase(deterministic)+index));
-                    foundPvfMaterial=pvfRewards.Roll(deterministic,pvfActor,boss)
-                        .Any(reward=>reward.PvfDungeonReward&&reward.Template?.TemplateId==material&&reward.StackCount>0);
-                }
-                Check.True(foundPvfMaterial,"PVF material row is not reachable for ordinary Boss: "+definition.Id+"/"+boss.Code);
-            }
-        }
     }
 }

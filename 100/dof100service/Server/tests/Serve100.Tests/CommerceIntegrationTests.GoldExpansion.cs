@@ -118,7 +118,6 @@ internal static partial class CommerceIntegrationTests
         await Send(socket,8,[255,255,2],1);await Expected(socket,0,2,1);await Send(socket,4,[0,0],10);await Until(socket,0,1378);
         await Send(socket,143,Convert.FromHexString("002400000001"),11);var bag=await Until(socket,0,13);AssertBag(bag.Body,gold,0);
         await Expected(socket,0,14,11);await Expected(socket,0,53,11);await Expected(socket,0,13,11);
-        Check.Bytes([38,0,0],(await Expected(socket,0,13,11)).Body);
         Check.Bytes([stage],(await Expected(socket,0,938,11)).Body);
         await Send(socket,120,[],12);await Expected(socket,1,120,12);await Expected(socket,0,2,12);
     }

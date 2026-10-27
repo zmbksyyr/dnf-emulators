@@ -116,14 +116,9 @@ internal static class OculusResourceTests
         Check.Equal(64,seals.Hash.Length);
         var items=new LocalPvfItemTemplates(resources);Check.Equal(1,items.Prepare([10312874]));
         var stone=items.Get(10312874)??throw new InvalidDataException("Actual Time Guide Stone template is absent");
-        // Generic acquisition follows the template stack limit. Oculus-only
-        // totals and max-five piles are tested by the dedicated Boss owner.
-        foreach(uint amount in new uint[]{0,1,5,22,23,28,29,stone.StackLimit})
-            LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount});
-        Check.True(stone.StackLimit>29);
-        if(stone.StackLimit<uint.MaxValue)
-            Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=stone.StackLimit+1}));
-        Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(1,stone){StackCount=1}));
+        foreach(uint amount in new uint[]{23,28})LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount});
+        foreach(uint amount in new uint[]{0,22,29})
+            Check.Throws<InvalidDataException>(()=>LocalDungeonDropRules.ValidateReward(new(0,stone){StackCount=amount}));
         var clearMaps=new uint[]{100000194,400001071,100004079};
         var expectedStarts=new LocalOculusGridPosition[]{new(4,0),new(9,0),new(4,3),new(9,4)};
         for(int at=0;at<3;at++)

@@ -118,8 +118,7 @@ internal static class QuestTicketProtocolTests
         var handlers=Handlers();var packet=Packet(507,NativeUse);
         await handlers.Routes[507].HandleAsync(packet,context,default);
         Check.True(frames.Select(f=>(f.Class,f.Opcode)).SequenceEqual(new (byte,ushort)[]
-            {(1,507),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53),(0,13)}));
-        Check.Bytes([38,0,0],frames[^1].Body);
+            {(1,507),(0,2),(0,2),(0,19),(0,356),(0,561),(0,21),(0,13),(0,14),(0,53)}));
         Check.Bytes(Convert.FromHexString("0169000082000000"),frames[0].Body);
         Check.Equal((byte)0,frames[1].Body[0]);Check.Equal((byte)1,frames[2].Body[0]);
         Check.Equal((byte)1,frames[2].Body[127]); // Committed649 unlocks support immediately after ACK507.

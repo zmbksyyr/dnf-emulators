@@ -248,17 +248,18 @@ internal static class Program
                 .Concat(Group(nameof(InputPreflightTests),InputPreflightTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(InputPreflightTests),InputPreflightTests.WindowsCases()):[])
                 .Concat(Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.Cases())).Concat(OperatingSystem.IsWindows() && suite!="portable"?Group(nameof(ClientSourcePackageTests),ClientSourcePackageTests.WindowsCases()):[])
                 .Concat(Group(nameof(TownTransitionTests),TownTransitionTests.Cases())).Concat(Group(nameof(TownProtocolTests),TownProtocolTests.Cases())).Concat(Group(nameof(LocalTownResourceTests),LocalTownResourceTests.Cases()))
-                .Concat(Group(nameof(GranForestTests),GranForestTests.Cases())).Concat(Group(nameof(DungeonCombatTests),DungeonCombatTests.Cases())).Concat(Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.Cases())).Concat(Group(nameof(LocalDungeonCompletionRewardTests),LocalDungeonCompletionRewardTests.Cases())).Concat(Group(nameof(LocalDungeonSelectionReturnTests),LocalDungeonSelectionReturnTests.Cases())).Concat(Group(nameof(GameplayFullFlowTests),GameplayFullFlowTests.Cases())).Concat(Group(nameof(LocalWeaponTests),LocalWeaponTests.Cases())).Concat(suite=="full"?Group(nameof(GranForestTests),GranForestTests.FullCases()):[])
-                .Concat(Group(nameof(DungeonLuckTests),DungeonLuckTests.Cases())).Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropResourceTests),DungeonDropResourceTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
-                .Concat(Group(nameof(FarmingBossDropTests),FarmingBossDropTests.Cases()))
+                .Concat(Group(nameof(GranForestTests),GranForestTests.Cases())).Concat(Group(nameof(DungeonCombatTests),DungeonCombatTests.Cases())).Concat(Group(nameof(LocalDungeonSettlementTests),LocalDungeonSettlementTests.Cases())).Concat(Group(nameof(LocalDungeonSelectionReturnTests),LocalDungeonSelectionReturnTests.Cases())).Concat(Group(nameof(GameplayFullFlowTests),GameplayFullFlowTests.Cases())).Concat(Group(nameof(LocalWeaponTests),LocalWeaponTests.Cases())).Concat(suite=="full"?Group(nameof(GranForestTests),GranForestTests.FullCases()):[])
+                .Concat(Group(nameof(DungeonDropProtocolTests),DungeonDropProtocolTests.Cases())).Concat(Group(nameof(DungeonDropTests),DungeonDropTests.Cases())).Concat(Group(nameof(DungeonDropIntegrationTests),DungeonDropIntegrationTests.Cases()))
+                .Concat(Group(nameof(DungeonLuckTests),DungeonLuckTests.Cases()))
                 .Concat(Group(nameof(IndependentDropTests),IndependentDropTests.Cases()))
                 .Concat(Group(nameof(IndependentCardDropTests),IndependentCardDropTests.Cases()))
-                .Concat(suite=="full"?Group(nameof(IndependentCardDropTests),IndependentCardDropTests.FullCases()):[])
-                .Concat(suite=="full"?Group(nameof(IndependentDropTests),IndependentDropTests.FullCases()):[])
-                .Concat(Group(nameof(MonsterTemplateDropTests),MonsterTemplateDropTests.Cases()))
-                .Concat(Group(nameof(MonsterSourceAcquisitionTests),MonsterSourceAcquisitionTests.Cases()))
                 .Concat(Group(nameof(MedalDropTests),MedalDropTests.Cases()))
-                .Concat(suite=="full"?Group(nameof(MonsterTemplateDropTests),MonsterTemplateDropTests.FullCases()):[])
+                .Concat(Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.Cases()))
+                .Concat(Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.Cases()))
+                .Concat(Group(nameof(NativeSecondaryDropSourceTests),NativeSecondaryDropSourceTests.Cases()))
+                .Concat(Group(nameof(MonsterSourceAcquisitionTests),MonsterSourceAcquisitionTests.Cases()))
+                .Concat(Group(nameof(LocalDungeonCompletionRewardTests),LocalDungeonCompletionRewardTests.Cases()))
+                .Concat(Group(nameof(FarmingBossDropTests),FarmingBossDropTests.Cases()))
                 .Concat(Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.Cases()))
                 .Concat(suite=="full"?Group(nameof(QuestDungeonCompletionTests),QuestDungeonCompletionTests.FullCases()):[])
                 .Concat(Group(nameof(LocalDungeonCardRewardCatalogTests),LocalDungeonCardRewardCatalogTests.Cases()))
@@ -331,13 +332,6 @@ internal static class Program
             tests=tests.Concat(suite=="full"?Group(nameof(CommerceIntegrationTests),CommerceIntegrationTests.FullAuraGiftCases()):[]).ToArray();
             tests=tests.Concat(suite=="full"?Group(nameof(Level100ResourceTests),Level100ResourceTests.FullCases()):[]).ToArray();
             tests=tests.Concat(Group(nameof(OculusProtocolTests),OculusProtocolTests.Cases()))
-                .Concat(Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.Cases()))
-                .Concat(suite=="full"?Group(nameof(NativeClearRewardResourceTests),NativeClearRewardResourceTests.FullCases()):[])
-                .Concat(Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.Cases()))
-                .Concat(suite=="full"?Group(nameof(NativeDungeonSpecialRewardResourceTests),NativeDungeonSpecialRewardResourceTests.FullCases()):[])
-                .Concat(Group(nameof(NativeSecondaryDropSourceTests),NativeSecondaryDropSourceTests.Cases()))
-                .Concat(Group(nameof(LocalAreaMonsterCardGroupingTests),LocalAreaMonsterCardGroupingTests.Cases()))
-                .Concat(suite=="full"?Group(nameof(LocalAreaMonsterCardGroupingTests),LocalAreaMonsterCardGroupingTests.FullCases()):[])
                 .Concat(Group(nameof(OculusChannelTests),OculusChannelTests.Cases()))
                 .Concat(Group(nameof(OculusPartyTests),OculusPartyTests.Cases()))
                 .Concat(Group(nameof(OculusEntryTests),OculusEntryTests.Cases()))
@@ -385,7 +379,10 @@ internal static class Program
             foreach(var test in selected)
             {
                 var watch=Stopwatch.StartNew();string? error=null;
-                try { await test.Run().WaitAsync(TimeSpan.FromSeconds(test.TimeoutSeconds)); }
+                // The actual-PVF entry group includes two isolated cold Host starts, each with its own
+                // readiness deadline and process-tree cleanup. Allow both passes to finish within one case.
+                int timeoutSeconds=test.Group==nameof(LocalEntryHostTests)?420:120;
+                try { await test.Run().WaitAsync(TimeSpan.FromSeconds(timeoutSeconds)); }
                 catch(Exception ex) { failed++;error=ex.ToString(); }
                 results.Add(new {test.Id,test.Group,test.Name,Passed=error==null,Milliseconds=watch.ElapsedMilliseconds,Error=error});
                 Console.WriteLine($"{(error==null?"PASS":"FAIL")} {test.Name} ({watch.ElapsedMilliseconds} ms)");
@@ -414,8 +411,7 @@ internal static class Program
                 ||group==nameof(TcpTests)&&name is "Real TCP split/coalesced requests and no fake gameplay ACK"
                     or "Real TCP bounded send path using independent synthetic reply"
                     or "Real TCP normal stop joins tasks and releases both ports"
-                    or "Startup bind failure releases earlier listener",
-                group==nameof(LocalEntryHostTests)&&name==LocalEntryHostTests.FullHostCaseName?510:120);
+                    or "Startup bind failure releases earlier listener");
     }
 }
 internal static class Check
