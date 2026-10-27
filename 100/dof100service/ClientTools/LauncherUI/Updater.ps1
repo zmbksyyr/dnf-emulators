@@ -12,6 +12,7 @@ function Get-Full([string]$Path) { return [IO.Path]::GetFullPath($Path).TrimEnd(
 function Is-Preserved([string]$Relative) {
     $p = $Relative.Replace('\','/').TrimStart('/')
     return $p -eq 'runtime' -or $p.StartsWith('runtime/', [StringComparison]::OrdinalIgnoreCase) -or
+        $p -eq 'Data/Pvf/Script.pvf' -or
         $p -eq 'config/local.json' -or $p -eq 'config/client.local.json' -or
         $p -eq 'Server/runtime' -or $p.StartsWith('Server/runtime/', [StringComparison]::OrdinalIgnoreCase) -or
         $p -eq 'Server/config/local.json' -or $p -eq 'Server/config/client.local.json' -or
