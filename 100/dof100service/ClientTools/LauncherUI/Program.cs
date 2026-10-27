@@ -211,7 +211,7 @@ internal sealed class LauncherForm : Form
                 ? Path.Combine(root, "Start-Game.ps1")
                 : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
         if (!File.Exists(script)) { Toast("找不到 S9A1 的一键启动脚本：" + script); return; }
-        busy = true; stage = "正在启动本地服务端和游戏"; SendState();
+        busy = true; stage = sourceMode ? "正在准备本地服务端资源，首次启动可能需要几分钟" : "正在启动本地服务端和游戏"; SendState();
         try
         {
             var logDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "logs");
@@ -220,6 +220,7 @@ internal sealed class LauncherForm : Form
             start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
             start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
             if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
+            start.ArgumentList.Add("-ReadyTimeoutSeconds"); start.ArgumentList.Add("300");
             start.ArgumentList.Add("-NonInteractive");
             var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
             launchProcess = process;
