@@ -421,16 +421,36 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     return Result(LocalDungeonStatus.Rejected,run,
                         reason:$"Challenge requires fame {LocalFarmingDungeonRules.ChallengeFameRequirement}",
                         rejection:LocalDungeonRejection.ChallengeFameUnavailable);
-                if(loading)
+                bool rubyContinue=loading&&run.DungeonCleared&&LocalRubyCurse.Supported(run.Definition?.Id??0)
+                    &&LocalRubyCurse.Supported(enter.Dungeon);
+                if(loading&&!rubyContinue)
                 {
-                    if(run.Phase!=LocalDungeonPhase.Loading||run.Definition?.Id!=enter.Dungeon||run.Definition.Difficulty!=enter.Difficulty
-                        ||run.Definition.ChallengeStage!=enter.ChallengeStage)
+                    bool conflicting=run.Phase!=LocalDungeonPhase.Loading
+                        ||(run.RequestedDungeon==0?run.Definition?.Id:run.RequestedDungeon)!=enter.Dungeon
+                        ||run.Definition?.Difficulty!=enter.Difficulty
+                        ||run.Definition.ChallengeStage!=enter.ChallengeStage;
+                    if(conflicting)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Conflicting entry during an active run");
                     if(enter.Dungeon==LocalWisdomRules.Dungeon&&assetsStore is not null)
                     {
                         try{LocalWisdomRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
                         catch(Exception error) when(error is InvalidDataException or JsonException)
                         {return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    if(LocalStormLaneRules.Supported(enter.Dungeon)&&assetsStore is not null)
+                    {
+                        try{LocalStormLaneRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    if(LocalRubyCurse.Supported(enter.Dungeon)&&assetsStore is not null)
+                    {
+                        try{LocalRubyCurse.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
+                    }
+                    if(LocalAbaddonRules.Supported(enter.Dungeon)&&assetsStore is not null)
+                    {
+                        try{LocalAbaddonRules.RequireEntry(await assetsStore.ReadAssetsAsync(account,token),run);}
+                        catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                     }
                     return Result(LocalDungeonStatus.EntryReplay,run);
                 }
@@ -459,7 +479,11 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(assetsStore is null||run.Gate!=LocalRubyCurse.Gate||!LocalRubyCurse.Allowed(character)||enter.Difficulty!=2)
                         return Result(LocalDungeonStatus.Rejected,run,reason:"Ruby requires its qualified durable fixed-difficulty entrance");
                     rubyAssetsEntry=await assetsStore.ReadAssetsAsync(account,token);
-                    try{selectedDungeon=LocalRubyCurse.Next(rubyAssetsEntry,enter.Dungeon,DateTimeOffset.UtcNow);}
+                    try
+                    {
+                        if(rubyContinue)_=LocalRubyCurse.RequireClear(account,rubyAssetsEntry,run);
+                        selectedDungeon=LocalRubyCurse.Next(rubyAssetsEntry,enter.Dungeon,DateTimeOffset.UtcNow);
+                    }
                     catch(InvalidDataException error){return Result(LocalDungeonStatus.Rejected,run,reason:error.Message);}
                 }
                 if(LocalStormLaneRules.Supported(enter.Dungeon))
@@ -477,6 +501,9 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 if(definition is null)return Result(LocalDungeonStatus.Rejected,run,reason:"No ordinary PVF maze is available");
                 if(definition.Id==LocalWisdomRules.Dungeon&&assetsStore is null)
                     return Result(LocalDungeonStatus.Rejected,run,reason:"Wisdom requires the durable ticket and fatigue transaction");
+                if(LocalAbaddonRules.Supported(enter.Dungeon)
+                    &&(assetsStore is null||!definition.Abaddon||!LocalAbaddonRules.Allowed(character,enter.Dungeon)))
+                    return Result(LocalDungeonStatus.Rejected,run,reason:"Abaddon requires its durable qualified solo entrance");
                 if(enter.Difficulty!=definition.Difficulty)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested difficulty differs from the frozen PVF dungeon");
                 if(enter.ChallengeStage!=definition.ChallengeStage)return Result(LocalDungeonStatus.Rejected,run,reason:"Requested challenge stage differs from the frozen PVF dungeon");
                 if(definition.Id!=selectedDungeon||!definition.QuestConnections.IsEmpty&&!definition.QuestConnections.Any(eligible.Contains))
@@ -521,7 +548,7 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                             ushort cost=started.AbaddonEntry?.Fatigue??definition.EntryFatigueCost;
                             if(cost!=0&&progress.Fatigue==0)return Result(LocalDungeonStatus.Rejected,run,
                                 reason:"No fatigue available for a new dungeon",rejection:LocalDungeonRejection.FatigueUnavailable);
-                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:definition.EntryFatigueCost,
+                            progress=LocalProgressionRules.ChargeFatigue(progress,now,true,cost:cost,
                                 luck:definition.AllowsOrdinaryMonsterDrops?luck:null);
                         }
                     }
@@ -530,6 +557,16 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                     if(assets is null||!assets.Current(account))assets=await assetsStore.ReadAssetsAsync(account,token);
                     var next=character with {Gameplay=character.Gameplay with {Progression=progress}};
                     LocalAssetsSnapshot nextAssets=assets;
+                    if(started.AbaddonEntry is {} abaddonAdmission)
+                        nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
+                            new(LocalAbaddonRules.EntryKey(started.RunId),JsonSerializer.Serialize(abaddonAdmission),"admitted"),next);
+                    if(started.RubyEntry is not null)
+                        nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
+                            new(LocalRubyCurse.EntryKey(started.RunId),JsonSerializer.Serialize(started.RubyEntry),"admitted"),next);
+                    if(stormAssets is not null)
+                        nextAssets=LocalAssetMutations.PlanChange(account,assets,[],[],new(),
+                            new(LocalStormLaneRules.EntryKey(started.RunId),JsonSerializer.Serialize(new LocalStormLaneEntryInput(
+                                LocalStormLaneRules.Policy,character.Id,started.RunId,enter.Dungeon,definition.Id,seed,definition.ResourceHash)),"admitted"),next);
                     if(definition.Id==LocalWisdomRules.Dungeon)
                     {
                         try
@@ -581,8 +618,8 @@ public sealed class LocalDungeonExecutor(ILocalEntryStore store, ILocalTownRoute
                 LocalDungeonRoom destination;
                 try
                 {
-                    destination=LocalDungeonNavigation.Destination(run,move.X,move.Y);
-                    destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
+                    destination=scriptExit?LocalDungeonScriptTransfers.Destination(run,room,move.X,move.Y):LocalDungeonNavigation.Destination(run,move.X,move.Y);
+                    if(!scriptExit)destination=LocalDungeonNavigation.PrepareMemoryLandBossRoom(run,destination);
                 }
                 catch(InvalidDataException ex){return Result(LocalDungeonStatus.Rejected,run,reason:ex.Message);}
                 var changed=run with {Room=destination,InCinematicLayer=false,TransitionMode=0,Phase=LocalDungeonPhase.Loading,Visited=run.Visited.Add((destination.X,destination.Y)),PendingBossCleanup=ImmutableDictionary<ushort,LocalDungeonPendingCleanup>.Empty,AbaddonClock=null};

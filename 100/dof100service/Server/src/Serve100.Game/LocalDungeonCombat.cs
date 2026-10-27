@@ -296,6 +296,9 @@ public static partial class LocalDungeonCombatRules
         try
         {
             if(run.Definition?.Id==LocalWisdomRules.Dungeon)LocalWisdomRules.RequireEntry(assets,run);
+            if(LocalStormLaneRules.Supported(run.Definition!.Id))LocalStormLaneRules.RequireEntry(assets,run);
+            if(LocalRubyCurse.Supported(run.Definition!.Id))LocalRubyCurse.RequireEntry(assets,run);
+            if(run.Definition.Abaddon)LocalAbaddonRules.RequireEntry(assets,run);
             var input=JsonSerializer.Deserialize<LocalDungeonDeathReceiptInput>(receipt.Input)??throw new InvalidDataException("Death input is absent");
             if(!SupportedDeathSource(input))throw new InvalidDataException("Committed death source is invalid");
             var result=JsonSerializer.Deserialize<LocalDungeonDeathReceiptResult>(receipt.Result)??throw new InvalidDataException("Death result is absent");
@@ -423,11 +426,16 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             return Result(LocalDungeonCombatStatus.Rejected,reason:"Report identity or complete body is invalid");
         var room=run.Room??run.Definition!.Start;
         if(!run.InitializedRooms.Contains((room.X,room.Y)))return Result(LocalDungeonCombatStatus.Rejected,reason:"The current room was not confirmed loaded");
-        if(room.PassiveObjectCodes.Contains(report.ActorKey))
+        if(context.Snapshot.Get<LocalDungeonSettlementState>() is {} settlement&&settlement.Current(account,run)
+            &&(settlement.ExitOption is not null||!run.DungeonCleared||!LocalDungeonCombatRules.IsSettlementAltar(run,room,report.ActorKey)))
+            return Result(LocalDungeonCombatStatus.Rejected,reason:"The run is already in settlement");
+        if(!run.InCinematicLayer&&room.PassiveObjectCodes.Contains(report.ActorKey))
             return await LocalDungeonPassiveCombat.ExecuteAsync(store,quests,report,account,assets,run,room,token,questItems,
                 nativeDropOnly?false:enableServerQuestDropRolls,objectDrops);
         if(report.ActorKey>=ushort.MaxValue)return Result(LocalDungeonCombatStatus.Rejected,reason:"Generated actor exceeds its native identity range");
         ushort actor=checked((ushort)report.ActorKey);
+        if(run.InCinematicLayer&&actor!=LocalDungeonNavigation.ActorBase(run))
+            return Result(LocalDungeonCombatStatus.Rejected,actor,"Only the shared script terminal belongs to this layer");
         if(run.Definition?.Id==LocalWisdomRules.Dungeon)
         {
             int wisdomIndex=actor-LocalDungeonNavigation.ActorBase(run);
@@ -479,6 +487,21 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             try{LocalWisdomRules.RequireEntry(assets,run);}
             catch(Exception error) when(error is InvalidDataException or JsonException)
             {return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
+        if(run.Definition?.Abaddon==true)
+        {
+            try{LocalAbaddonRules.RequireEntry(assets,run);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
+        if(LocalStormLaneRules.Supported(run.Definition!.Id))
+        {
+            try{LocalStormLaneRules.RequireEntry(assets,run);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
+        }
+        if(LocalRubyCurse.Supported(run.Definition!.Id))
+        {
+            try{LocalRubyCurse.RequireEntry(assets,run);}
+            catch(InvalidDataException error){return Result(LocalDungeonCombatStatus.Rejected,actor,error.Message);}
         }
         LocalDungeonSummonKill? summoned=null;
         if(!removal&&companion==0&&report.ReportedOwnerKey==ushort.MaxValue&&!report.GmAuthorized)
@@ -580,7 +603,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             }
         }
         uint award=removal||run.Definition.DisableExperience||monster.AiScriptIndex is not null||monster.HellPhase==8?0:experience.Reward(run.Definition,monster,run.RewardLevel);
-        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned);
+        string input=LocalDungeonCombatRules.Input(account,run,room,actor,monster,report,experience.Hash,award,cleanupBoss,scriptProof,unattributed,summoned,stormProof);
         if(assets.Receipts.TryGetValue(key,out var prior))
         {
             if(!run.DeadActors.Contains(actor))
@@ -749,7 +772,7 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
             var accepted=new CommandEffect("LocalDungeonCombat",new LocalDungeonCombatOutcome(LocalDungeonCombatStatus.Accepted,
                 write.ProposedAccount,write.ProposedAssets,nextRun,actor,actual,questChanged,change.Level!=character.Level,true)
                 {Drops=ground,DropRuleHash=dropHash,QuestItemsChanged=!questDrop.Grants.IsEmpty,DungeonClearCommitted=dungeonClear,
-                    ProvenanceVersion=summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
+                    ProvenanceVersion=stormCleanup?LocalStormLaneRules.SourceVersion(stormProof!):summoned is not null?LocalDungeonSummonRules.Version:unattributed?LocalDungeonCombatRules.UnattributedVersion:terminal?LocalDungeonScriptTerminal.SourceVersion(scriptProof!):report.GmAuthorized?LocalDungeonCombatRules.GmVersion:cleanup?LocalDungeonCombatRules.BossCleanupVersion:companion!=0?LocalDungeonCombatRules.CompanionVersion:LocalDungeonCombatRules.Version});
             return new("LocalDungeonCombat",Prepared:new LocalDungeonPreparedEffect(write,accepted,
                 Result(LocalDungeonCombatStatus.Rejected,actor,"Commit rolled back")));
         }

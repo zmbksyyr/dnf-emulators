@@ -64,6 +64,9 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         ids.AddRange(snapshot.Mainline?.Available(gate,character)??[]);
         ids.AddRange(snapshot.Farming.Where(row=>row.Gate==gate&&FarmingAllowed(row,character)).Select(row=>row.Dungeon.Id));
         if(gate==LocalWisdomRules.Gate&&!snapshot.Wisdom.IsEmpty&&WisdomAllowed(character))ids.Add(LocalWisdomRules.Dungeon);
+        if(gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character))ids.AddRange(snapshot.StormLane.Select(row=>row.Id));
+        if(gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character))ids.AddRange(snapshot.Ruby.Select(row=>row.Id));
+        if(gate==LocalAbaddonRules.Gate)ids.AddRange(snapshot.Abaddon.Where(row=>LocalAbaddonRules.Allowed(character,row.Id)).Select(row=>row.Id));
         return ids.Distinct().Order().ToImmutableArray();
     }
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests)
@@ -74,6 +77,21 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         =>GetForCharacter(gate,id,character,questHint,eligibleQuests,difficulty,seed,0);
     public LocalDungeonDefinition? GetForCharacter(int gate,uint id,LocalCharacter character,uint questHint,ImmutableArray<ushort> eligibleQuests,byte difficulty,uint seed,ushort challengeStage)
     {
+        if(LocalAbaddonRules.Supported(id))
+        {
+            var prison=Current().Abaddon.SingleOrDefault(row=>row.Id==id);
+            return gate==LocalAbaddonRules.Gate&&LocalAbaddonRules.Allowed(character,id)
+                &&prison?.SelectableDifficulties.Contains(difficulty)==true?prison with {Difficulty=difficulty}:null;
+        }
+        if(LocalRubyCurse.Supported(id))
+        {
+            var floors=Current().Ruby.Where(row=>row.Id==id).ToArray();
+            return gate==LocalRubyCurse.Gate&&LocalRubyCurse.Allowed(character)&&difficulty==2&&floors.Length!=0
+                ?floors[seed%(uint)floors.Length]:null;
+        }
+        if(LocalStormLaneRules.Supported(id))
+            return gate==LocalStormLaneRules.Gate&&LocalStormLaneRules.Allowed(character)&&difficulty==4
+                ?Current().StormLane.SingleOrDefault(row=>row.Id==id):null;
         if(id==LocalWisdomRules.Dungeon&&gate==LocalWisdomRules.Gate)
         {
             if(!WisdomAllowed(character)||challengeStage!=0||difficulty>1||Current().Wisdom.IsEmpty||wisdomEquipment is null)return null;
@@ -547,6 +565,13 @@ public sealed partial class LocalDungeonCatalog(PvfResourceProvider resources,IL
         string body=Block(text,"difficulty dropitem list",optional:true);
         if(string.IsNullOrWhiteSpace(body))return [];
         long[] enabled=Numbers(Section(text,"difficulty level",optional:true));
+        // These two fixed-difficulty PVF families carry an item-info row but
+        // omit the generic five-slot difficulty-level declaration. Preserve
+        // that native slot selection without inventing a probability rule.
+        if(enabled.Length==0&&Match(text,@"^\[storm lane dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==4)
+            enabled=[0,0,0,0,1];
+        if(enabled.Length==0&&Match(text,@"^\[curse of bloodyfruit dungeon\]").Success&&Scalar(text,"designate dungeon difficulty",-1)==2)
+            enabled=[0,0,1,0,0];
         if(enabled.Length!=5||enabled.Any(value=>value is not (0 or 1)))
             throw new InvalidDataException("Dungeon difficulty drop list requires five native difficulty flags");
         var rows=LocalGameplayResourceText.Blocks(body,"item info");
