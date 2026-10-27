@@ -29,6 +29,7 @@ internal sealed class LauncherForm : Form
         "S9A1", "LauncherUI", "settings.json");
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly string root;
+    private readonly Mutex instanceMutex;
     private string client = "";
     private string updateUrl = "";
     private bool authenticated = true;
@@ -40,6 +41,7 @@ internal sealed class LauncherForm : Form
     private string stage = "本地单机模式已就绪";
     private UpdateState update = new();
     private CancellationTokenSource? updateCancellation;
+    private Process? launchProcess;
 
     public LauncherForm(string[] args)
     {
@@ -49,10 +51,18 @@ internal sealed class LauncherForm : Form
         ClientSize = new Size(1280, 760);
         MinimumSize = new Size(900, 600);
         root = ResolveRoot(args);
+        var mutexName = "Local\\S9A1LauncherUI_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(root.ToLowerInvariant())))[..24];
+        instanceMutex = new Mutex(true, mutexName, out var ownsMutex);
+        if (!ownsMutex)
+        {
+            MessageBox.Show(this, "S9A1 登录器已经在运行。", "S9A1 登录器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Shown += (_, _) => Close();
+            return;
+        }
         LoadSettings();
         Controls.Add(view);
         Shown += async (_, _) => await InitializeWebViewAsync();
-        FormClosed += (_, _) => updateCancellation?.Cancel();
+        FormClosed += (_, _) => { updateCancellation?.Cancel(); try { instanceMutex.ReleaseMutex(); } catch { } instanceMutex.Dispose(); };
     }
 
     private static string ResolveRoot(string[] args)
@@ -181,6 +191,7 @@ internal sealed class LauncherForm : Form
     private async Task LaunchGameAsync()
     {
         if (busy) return;
+        if (launchProcess is { HasExited: false }) { Toast("已经有一个启动任务在进行，请等待它完成。"); return; }
         if (!authenticated) { Toast("请先进入本地模式。"); return; }
         if (!File.Exists(Path.Combine(client, "DNF.exe"))) { Toast("请先选择包含 DNF.exe 的客户端目录。"); return; }
         var sourceMode = File.Exists(Path.Combine(root, "Tool", "Local-Run.ps1"));
@@ -201,6 +212,7 @@ internal sealed class LauncherForm : Form
             if (sourceMode) { start.ArgumentList.Add("-Mode"); start.ArgumentList.Add("Start"); start.ArgumentList.Add("-NoCapture"); }
             start.ArgumentList.Add("-NonInteractive");
             var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
+            launchProcess = process;
             gameRunning = true;
             _ = Task.Run(async () =>
             {
@@ -228,7 +240,7 @@ internal sealed class LauncherForm : Form
                 {
                     if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { gameRunning = false; busy = false; stage = "启动脚本异常：" + error.Message; SendState(); });
                 }
-                finally { process.Dispose(); }
+                finally { process.Dispose(); if (ReferenceEquals(launchProcess, process)) launchProcess = null; }
             });
         }
         catch (Exception ex) { busy = false; stage = "启动失败"; Reply("error", ex.Message); SendState(); }
