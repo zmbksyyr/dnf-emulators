@@ -231,6 +231,19 @@ public static partial class LocalDungeonCombatRules
     }
     public static bool IsBossCleanupReport(LocalDungeonDeathCommand report,LocalDungeonMonster monster)=>
         BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody[30]==0&&(monster.Type<3||monster.Dummy);
+    // dungeon164 树精繁殖地 boss room map91638: the Flare-worm adds 61601/61603 are
+    // removed by the native boss script with a zero-row reason7 report (owner=FFFF)
+    // while the Type3 木本植物 boss dies normally. Without binding these cleanup
+    // rows the blocking room never clears and settlement stays pending.
+    public static bool TreantBreedingRoom(LocalDungeonRoom room)=>room is {MapId:91638,Monsters.Length:8}
+        &&room.Monsters.Select(m=>m.Code).SequenceEqual(new uint[]{107000183,61601,61601,61601,61601,61604,63395,61603})
+        &&room.Monsters[0] is {Type:3,Dummy:false};
+    public static bool IsTreantBreedingCleanup(LocalDungeonRoom room,int index,uint dungeonId)
+        =>dungeonId==164&&TreantBreedingRoom(room)&&index is >0 and <8
+            &&room.Monsters[index] is {Type:0,Dummy:false,AiScriptIndex:null};
+    public static bool IsTreantBreedingRemoval(LocalDungeonDeathCommand report)
+        =>BodyMatches(report)&&report.ReportedOwnerKey==ushort.MaxValue&&report.CompleteBody.Length==74
+            &&report.CompleteBody[30]==0&&report.CompleteBody[68]==7;
     // Native 03CE2ACE keeps FFFF when no associated attacker exists; it is
     // independent of the reason byte written at 03CE33F9. Observed ordinary
     // room reports have reason0, not cinematic DESTROY reason7. Accept the
@@ -347,7 +360,8 @@ public static partial class LocalDungeonCombatRules
             }
             else
             {
-                if(!IsBossCleanupReport(report,room.Monsters[index])||input.ExperienceAward!=0||result.ExperienceAward!=0
+                bool treant=input.Dungeon==164&&IsTreantBreedingCleanup(room,index,input.Dungeon)&&IsTreantBreedingRemoval(report);
+                if(!(IsBossCleanupReport(report,room.Monsters[index])||treant)||input.ExperienceAward!=0||result.ExperienceAward!=0
                     ||result.Drops.IsDefault||!LocalWisdomRules.IsPillarRewardActor(run,room.Monsters[index])
                         &&(!result.Drops.IsEmpty||result.DropRuleHash.Length!=0))
                     throw new InvalidDataException("Uncredited cleanup cannot grant experience or drops");
@@ -477,7 +491,11 @@ public sealed class LocalDungeonCombatExecutor(ILocalAssetsStore store,ILocalQue
         bool unattributed=companion==0&&!terminal&&!stormCleanup&&LocalDungeonCinematicDestroy.Rule(room,index) is null
             &&(room.X!=run.Definition!.BossX||room.Y!=run.Definition.BossY)&&LocalDungeonCombatRules.IsUnattributedDeath(report,monster)
             &&LocalDungeonCombatRules.UnattributedParticipantsInRoom(run,room,report);
-        bool cleanup=!terminal&&!stormCleanup&&!unattributed&&LocalDungeonCombatRules.IsBossCleanupReport(report,monster);
+        bool treantCleanup=!terminal&&!stormCleanup&&!unattributed
+            &&run.Definition?.Id==164&&LocalDungeonCombatRules.IsTreantBreedingCleanup(room,index,run.Definition.Id)
+            &&LocalDungeonCombatRules.IsTreantBreedingRemoval(report);
+        bool cleanup=!terminal&&!stormCleanup&&!unattributed
+            &&(LocalDungeonCombatRules.IsBossCleanupReport(report,monster)||treantCleanup);
         bool removal=terminal||stormCleanup||cleanup||unattributed;
         string key=LocalDungeonCombatRules.DeathKey(run,room,actor);
         if(removal || assets is null || !assets.Current(account) || assets.Receipts.ContainsKey(key))
