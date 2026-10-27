@@ -204,17 +204,18 @@ C2S/Game/class1/op44为完整15B：`slot U16 / list U8 / nativeReference U32 / t
 
 同一44入口也承载 `[etc] 0` 的固定、百分比及等级表直接经验道具，字节和完整失败尾不变。匹配原生kind为0B：资源052F2905→052F3D01，工厂039E8050默认构造03B038E0，资格03B0BE00，经03B34836..03B34935发送44。ACK033CAB43→03B38080对该kind仅释放pending并在03B387BF..03B3885F扣除旧来源，不执行本地加经验。因此服务端必须共同提交扣源与成长，再ACK44；城镇沿已提交Actor2 Mode0/Mode1、技能19、任务和库存投影，副本沿37等级/U64经验/SP/TP及库存13，避免战斗中重建actor。即时重放使用失败尾加已提交投影，不能再次触发原生扣源。本服包序依据消费者设计，未声称原服整链抓包；已证字节、三类公式与待验边界见[经验道具](Modules/ExperienceItems.md)。本轮复用上述同SHA256研究映像，REA6.5.0/Ghidra12.1.4成功分析了与原字节一致的定向合成切片，保留VA/RVA和缺失外部上下文说明；UI仍为NOT_OBSERVED。
 
-## 装备打造80、430与272
+## 装备打造80、1734、430与272
 
 [打造包体](../Server/src/Serve100.Protocol/LocalEquipmentCraftPackets.cs)使用匹配100客户端的解码应用层包体；字符串为U32字节长度+GBK，编码错误、NUL、超512字节和多余尾均拒绝。线上加密对齐不是应用字段，不能照参考服务端的分发视图补零。
 
 | C2S Game/class1 | 完整字段 | 长度 |
 | --- | --- | --- |
 | 80 | method U8,list U8,slot U16,itemId U32,material I16,protection I16,name DSTR,npc I16,npcMaterial I16 | 20+nameBytes |
+| 1734 | space U8,slot U16,itemId U32,material I16，其后为零对齐尾 | 9或12 |
 | 430 | list U8,slot U16,itemId U32,material I16,name DSTR,mode U8 | 14+nameBytes |
 | 272 | sourceList U8,sourceSlot U16,targetList U8,targetSlot U16,selection I32 | 10 |
 
-80本轮接method0标准强化、1标准增幅；430接普通mode0；升级券、保护券、NPC额外材料和高级模式须由自己的资格规则接入，不能只改method让其成功。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。
+80本轮接method0标准强化、1标准增幅；430接普通mode0；升级券、保护券、NPC额外材料和高级模式须由自己的资格规则接入，不能只改method让其成功。272本轮接确定单颗宝珠，selection=-1/0；593原生13B是附魔师店铺的owner U16/recipe U32/count U8/equipmentList U8/equipmentSlot U16/cardList U8/cardSlot U16，不等于普通卡片直接使用，本轮不挂该店铺路由。1734是智慧产物装备改造：space 0背包/3穿戴，material为材料所在普通背包槽，包体在9字节应用字段后按加密块补0，故9/12字节两种形式都接受，非零尾拒绝；不带NPC字段。改造阶段复用物品核心raw119[10]（与强化等级同址），客户端按装备资源显示为改造阶段。1734成功回包与80完全相同（method0、consumableKind0），损坏result3同样追加返还清单，因此可复用80的ACK编码与差异投影，但必须发送在class1/1734上。
 
 80成功ACK为`01,method U8,materialSlot I16,materialRemaining I32,protectionSlot I16,consumableKind U8,old U8,result U8,new U8,list U8,slot U16,extraSlot I16,[destroyRewards],npcMaterialSlot I16,npcMaterialRemaining I32,extra0 U8,extra1 U8`。固定27B；仅result3追加`count U8`及每条`slot I16,itemId U32,count I32`10B，因此损坏形式28+10×N。其他result没有这个count。未使用的extraSlot/npcMaterialSlot默认FFFF，末两字节保留0；不将未知字段命名成已证实业务。普通模式consumableKind0，未消费保护券时FFFF；余额取已提交的实际来源槽，不回显客户端自报数量。
 

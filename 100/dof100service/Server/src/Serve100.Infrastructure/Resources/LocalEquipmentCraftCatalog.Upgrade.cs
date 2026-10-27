@@ -12,21 +12,23 @@ public sealed partial class LocalEquipmentCraftCatalog
     private UpgradeRules? _reinforcementRules;
     private UpgradeRules? _amplificationRules;
     private ForgeRules? _forgeRules;
+    private RemodelRules? _remodelRules;
     private ImmutableArray<ushort> _amplificationBonuses=[];
 
     // One bounded startup snapshot; request handlers only consult these immutable rules.
     private void PrepareUpgradeRules()
     {
         if(_reinforcementRules is not null)return;
-        const string normal="etc/upgrade.etc",amplify="etc/amplifyupgrade.etc",forge="etc/upgrade_separate.etc";
+        const string normal="etc/upgrade.etc",amplify="etc/amplifyupgrade.etc",forge="etc/upgrade_separate.etc",remodel="etc/upgrade_remodel.etc";
         var reinforcement=ParseUpgradeRules(_resources.Text(normal),"normal",_resources.Hash(normal));
         var amplification=ParseUpgradeRules(_resources.Text(amplify),"amplify",_resources.Hash(amplify),true);
         var forging=ParseForgeRules(_resources.Text(forge),_resources.Hash(forge));
+        var remodelling=ParseRemodelRules(_resources.Text(remodel),_resources.Hash(remodel));
         var bonuses=CraftNumbers(CraftField(new GiftResourceScript(_resources.Text(amplify)),"amplification const"));
         if(bonuses.Length<32*4 || bonuses.Length>256*4 || bonuses.Length%4!=0)
             throw new InvalidDataException("Amplification constants require four columns for each supported level");
         var bonusValues=bonuses.Select(v=>checked((ushort)CraftInt(v,ushort.MaxValue))).ToImmutableArray();
-        _reinforcementRules=reinforcement;_amplificationRules=amplification;_forgeRules=forging;_amplificationBonuses=bonusValues;
+        _reinforcementRules=reinforcement;_amplificationRules=amplification;_forgeRules=forging;_remodelRules=remodelling;_amplificationBonuses=bonusValues;
     }
 
     public ImmutableArray<uint> UpgradeResourceItems
@@ -34,15 +36,21 @@ public sealed partial class LocalEquipmentCraftCatalog
         get
         {
             var normal=_reinforcementRules??throw new InvalidOperationException("Craft rules are not prepared");
-            var amplify=_amplificationRules!;var forge=_forgeRules!;
+            var amplify=_amplificationRules!;var forge=_forgeRules!;var remodel=_remodelRules!;
+            var remodelItems=new List<uint>();
+            foreach(var rows in remodel.Groups.Values)foreach(var item in rows)remodelItems.Add(item.MaterialId);
+            foreach(var reward in remodel.BreakRewards.Values)remodelItems.Add(reward.ItemId);
             return normal.Rows.Select(r=>r.MaterialId).Concat(amplify.Rows.Select(r=>r.MaterialId))
                 .Concat(forge.ByGrade.Values.Select(r=>r.ItemId)).Concat(forge.ByMinimumLevel.Values.Select(r=>r.ItemId))
+                .Concat(remodelItems)
                 .Append(normal.BonusId).Append(amplify.BonusId).Where(id=>id!=0).Distinct().Order().ToImmutableArray();
         }
     }
 
     public LocalEquipmentCraftQuote QuoteUpgrade(LocalEquipmentCraftEquipmentDefinition equipment,byte currentLevel,LocalEquipmentCraftMethod method)
     {
+        if(method==LocalEquipmentCraftMethod.Remodel)
+            return (_remodelRules??throw new InvalidOperationException("Craft rules are not prepared")).Quote(equipment,currentLevel);
         if(method is not (LocalEquipmentCraftMethod.Reinforce or LocalEquipmentCraftMethod.Amplify))
             throw new InvalidDataException("Unsupported equipment upgrade method");
         var normal=_reinforcementRules??throw new InvalidOperationException("Craft rules are not prepared");
@@ -74,6 +82,7 @@ public sealed partial class LocalEquipmentCraftCatalog
     {
         LocalEquipmentCraftMethod.Reinforce=>(_reinforcementRules??throw new InvalidOperationException("Craft rules are not prepared")).NoticeLevel,
         LocalEquipmentCraftMethod.Amplify=>(_amplificationRules??throw new InvalidOperationException("Craft rules are not prepared")).NoticeLevel,
+        LocalEquipmentCraftMethod.Remodel=>(_remodelRules??throw new InvalidOperationException("Craft rules are not prepared")).NoticeLevel,
         _=>throw new InvalidDataException("Unsupported upgrade notice method")
     };
 

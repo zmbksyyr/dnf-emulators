@@ -16,9 +16,11 @@ internal static class EquipmentCraftResourceTests
         yield return("Equipment craft forging grammar rejects duplicate materials and invalid probability dimensions",()=>Run(ForgeMalformed));
         yield return("Equipment craft native100 destruction preserves cube floor selection fractional souls and independent capacity options",()=>Run(Destruction));
         yield return("Equipment craft destruction rejects weighted dedicated and epic-piece wallet recipes",()=>Run(DestructionRestrictions));
+        yield return("Equipment craft wisdom product remodel tables key groups select weighted failure penalties",()=>Run(RemodelQuotes));
+        yield return("Equipment craft remodel grammar rejects invalid weights losses and duplicate groups",()=>Run(RemodelMalformed));
     }
     public static IEnumerable<(string,Func<Task>)> FullCases()
-    {yield return("Equipment craft actual100 beamsword101040585 prices materials penalties and forging limits",ActualResources);}
+    {yield return("Equipment craft actual100 beamsword101040585 and wisdom sword101040708 prices materials penalties and forging limits",ActualResources);}
     private static Task Run(Action action){action();return Task.CompletedTask;}
 
     private static LocalEquipmentCraftEquipmentDefinition Equipment(short slot=12,int level=100,int grade=50,int rarity=4)
@@ -29,7 +31,7 @@ internal static class EquipmentCraftResourceTests
         using var effective=EffectiveConfiguration.Load(Program.Root);
         using var provider=new PvfResourceProvider(effective.PvfPath,effective.ClientProfilePath);
         var commerce=new LocalCommerceCatalog(provider);commerce.Prepare();
-        var catalog=new LocalEquipmentCraftCatalog(provider,commerce);catalog.Prepare([101040585]);
+        var catalog=new LocalEquipmentCraftCatalog(provider,commerce);catalog.Prepare([101040585,101040708]);
         var character=new LocalCharacter(1,0,"catalog",0,100,0,0,new(ImmutableDictionary<string,long>.Empty),2,2,0,0,0,0,"");
         commerce.RequireCraft(character,LocalEquipmentCraftMethod.Reinforce,17);
         commerce.RequireCraft(character with {Area=6},LocalEquipmentCraftMethod.Amplify,26);
@@ -78,6 +80,19 @@ internal static class EquipmentCraftResourceTests
         Check.Throws<InvalidDataException>(()=>catalog.QuoteUpgrade(equipment,31,LocalEquipmentCraftMethod.Reinforce));
         Check.Throws<InvalidDataException>(()=>catalog.QuoteForge(equipment,8));
         Check.Throws<InvalidDataException>(()=>catalog.QuoteForge(equipment with{TargetEquipmentSlot=14},0));
+        var wisdom=catalog.FindEquipment(101040708)??throw new InvalidDataException("Actual wisdom sword crafting definition missing");
+        Check.True(wisdom.CanRemodel);Check.Equal(1,wisdom.RemodelGroup);Check.True(!wisdom.CanReinforce);
+        var stage0=catalog.QuoteUpgrade(wisdom,0,LocalEquipmentCraftMethod.Remodel);
+        Check.Equal(921960L,stage0.Gold);Check.Equal(10313659u,stage0.MaterialId);Check.Equal(5u,stage0.MaterialCount);
+        Check.Equal(35000,stage0.FailureWeight);Check.Equal(0,stage0.RemodelPenalties.Length);
+        Check.Equal(3u,stage0.DestroyRewards[10313659]);
+        var stage1=catalog.QuoteUpgrade(wisdom,1,LocalEquipmentCraftMethod.Remodel);
+        Check.Equal(1028340L,stage1.Gold);Check.Equal(10u,stage1.MaterialCount);Check.Equal(55000,stage1.FailureWeight);
+        Check.True(stage1.RemodelPenalties.SequenceEqual(new[]{(0,80000),(1,20000)}));
+        var stage5=catalog.QuoteUpgrade(wisdom,5,LocalEquipmentCraftMethod.Remodel);
+        Check.True(stage5.RemodelPenalties.SequenceEqual(new[]{(-1,50000),(0,50000)}));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteUpgrade(wisdom,31,LocalEquipmentCraftMethod.Remodel));
+        Check.Throws<InvalidDataException>(()=>catalog.QuoteUpgrade(equipment,0,LocalEquipmentCraftMethod.Remodel));
         for(int seed=0;seed<20;seed++)
         {
             var returns=catalog.DestructionRewards(equipment,seed);
@@ -163,6 +178,50 @@ internal static class EquipmentCraftResourceTests
             text.Replace("[table]\n","[table]\n1 "),text+"[level]\n8\n"})
             Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseForgeRules(invalid,"bad"));
     }
+
+    private static void RemodelQuotes()
+    {
+        var rules=LocalEquipmentCraftCatalog.ParseRemodelRules(RemodelText(),"synthetic-remodel");
+        var equipment=Equipment() with{CanRemodel=true,RemodelGroup=1};
+        var first=rules.Quote(equipment,0);
+        Check.Equal(120L,first.Gold);Check.Equal(3037u,first.MaterialId);Check.Equal(5u,first.MaterialCount);
+        Check.Equal(35000,first.FailureWeight);Check.Equal(0,first.RemodelPenalties.Length);
+        Check.Equal(3u,first.DestroyRewards[3037]);Check.Equal("synthetic-remodel",first.ResourceHash);
+        var second=rules.Quote(equipment,1);
+        Check.Equal(10u,second.MaterialCount);Check.Equal(55000,second.FailureWeight);
+        Check.True(second.RemodelPenalties.SequenceEqual(new[]{(0,80000),(1,20000)}));
+        var third=rules.Quote(equipment,2);
+        Check.True(third.RemodelPenalties.SequenceEqual(new[]{(-1,50000),(0,50000)}));
+        Check.Equal(5u,rules.Quote(equipment with{RemodelGroup=2},0).MaterialCount);
+        Check.Throws<InvalidDataException>(()=>rules.Quote(equipment with{RemodelGroup=0},0));
+        Check.Throws<InvalidDataException>(()=>rules.Quote(equipment with{RemodelGroup=3},0));
+        Check.Throws<InvalidDataException>(()=>rules.Quote(equipment,3));
+    }
+
+    private static void RemodelMalformed()
+    {
+        string text=RemodelText();
+        foreach(string invalid in new[]{
+            text.Replace("35000 3037 5 0","100001 3037 5 0"),
+            text.Replace("0 80000 1 20000","0 80000 1 20001"),
+            text.Replace("0 80000 1 20000","-2 80000 1 20000"),
+            text.Replace("55000 3037 10 2","55000 3037 10 9"),
+            text.Replace("[group key index]\n1","[group key index]\n9"),
+            text.Replace("2 35000 3037 5 0","2 35000"),
+            text+"[table for remodel]\n1 35000 3037 5 0\n[/table for remodel]\n",
+            text.Replace("[cost weight by upgrade level]\n0 1 1","[cost weight by upgrade level]\n0 1")})
+            Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftCatalog.ParseRemodelRules(invalid,"bad"));
+    }
+
+    private static string RemodelText()=>"[table for remodel]\n"+
+        "1 35000 3037 5 0 55000 3037 10 2 0 80000 1 20000 85000 3037 24 2 -1 50000 0 50000\n[/table for remodel]\n"+
+        "[table for remodel]\n2 35000 3037 5 0\n[/table for remodel]\n"+
+        "[remodel group info]\n[remodel group]\n[group key index]\n1\n[item break bonus]\n3037 3\n[/remodel group]\n"+
+        "[remodel group]\n[group key index]\n2\n[item break bonus]\n3038 4\n[/remodel group]\n[/remodel group info]\n"+
+        "[notice]\n5\n[type]\n1.2 0 1 1 1 1 1 1 1 1 1 1 1\n"+
+        "[cost weights by rarity]\n1 1 1 1 1 1 1 1\n[cost weights by rarity 100lv]\n1 1 1 1 1 1 1 1\n"+
+        "[cost]\n0 1 1\n[cost 100lv]\n100 100 100 100 100\n"+
+        "[cost weight by upgrade level]\n0 1 1 1 1 1 5 1 1\n";
 
     private static void Destruction()
     {

@@ -8,12 +8,12 @@ internal static class EquipmentCraftTests
 {
     private static readonly string Hash=new('A',64),OtherHash=new('B',64);
     internal const uint Weapon=7101,Armor=7102,Material=7103,Reward=7104,Bead=7105,Card=7106,AmplifyTicket=7107,BookTicket=7108,Mythic=7109,
-        InvestBook=7110,TwistBook=7111,RandomBook=7112;
+        InvestBook=7110,TwistBook=7111,RandomBook=7112,Wise=7113;
     internal sealed class Templates : ILocalItemTemplates
     {
         public LocalItemTemplate? Get(uint id)=>id switch
         {
-            Weapon=>new(id,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash){WeaponQualification=LocalWeaponQualification.None},
+            Weapon or Wise=>new(id,LocalItemKind.Weapon,9,64,12,1,45,1,ushort.MaxValue,Hash){WeaponQualification=LocalWeaponQualification.None},
             Armor=>new(id,LocalItemKind.Equipment,9,64,17,1,50,1,ushort.MaxValue,Hash){WornSlotIsNative=true},
             Mythic=>new(id,LocalItemKind.Equipment,9,64,17,1,50,100,ushort.MaxValue,Hash)
                 {WornSlotIsNative=true,MythologyHash=Hash,MythologyOptions=3},
@@ -30,8 +30,14 @@ internal static class EquipmentCraftTests
         public string EquipmentHash {get;init;}=Hash;
         public LocalEquipmentEnchantDefinition Enchant {get;init;}=new(Bead,Card,[0,1,2],["[weapon]","[shoes]"],[],[],Hash,OtherHash);
         public ImmutableDictionary<uint,LocalEquipmentTicketDefinition> Tickets {get;init;}=ImmutableDictionary<uint,LocalEquipmentTicketDefinition>.Empty;
-        public LocalEquipmentCraftEquipmentDefinition? FindEquipment(uint id)=>id is Weapon or Armor or Mythic
-            ?new(id,EquipmentHash,id==Weapon?"[weapon]":"[shoes]",id==Weapon?(short)12:(short)17,id==Mythic?100:60,1,id==Mythic?7:4):null;
+        public bool WiseRemodel {get;init;}=true;
+        public LocalEquipmentCraftEquipmentDefinition? FindEquipment(uint id)=>id switch
+        {
+            Weapon=>new(id,EquipmentHash,"[weapon]",12,60,1,4),
+            Armor or Mythic=>new(id,EquipmentHash,"[shoes]",17,id==Mythic?100:60,1,id==Mythic?7:4),
+            Wise=>new(id,EquipmentHash,"[weapon]",12,100,106,4){CanRemodel=WiseRemodel,RemodelGroup=1},
+            _=>null
+        };
         public LocalEquipmentTicketDefinition? FindEquipmentTicket(uint id)=>Tickets.GetValueOrDefault(id);
         public LocalEquipmentEnchantDefinition? FindEnchant(uint id)=>id==Bead?Enchant:null;
         public LocalEquipmentCraftQuote QuoteUpgrade(LocalEquipmentCraftEquipmentDefinition equipment,byte currentLevel,LocalEquipmentCraftMethod method)
@@ -50,6 +56,7 @@ internal static class EquipmentCraftTests
         yield return ("Equipment tickets consume their own slot and the book applies the selected attribute",Tickets);
         yield return ("Amplification book keeps mythology variant tail on a mythic target",MythicBook);
         yield return ("Amplification books invest twist and random upgrade according to their registration",BookActions);
+        yield return ("Wisdom product remodeling keeps custom detail advances stages and applies weighted downgrade or destruction",Remodel);
         foreach(var test in CommerceIntegrationTests.EquipmentCraftCases())yield return test;
     }
     private static LocalItemAsset Item(LocalAssetsSnapshot assets,uint id)=>LocalItemRules.All(assets).Single(x=>x.Template.TemplateId==id);
@@ -274,6 +281,51 @@ internal static class EquipmentCraftTests
             randomUse with {Selection=5},catalog,templates,0));
         Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,f.Assets,
             Use(f.Assets,TwistBook,2,2),catalog,templates,0));
+    }
+    private static async Task Remodel()
+    {
+        var f=await Seed("remodel");var templates=new Templates();var catalog=new Catalog();
+        var grants=new[]{new LocalAssetGrant(templates.Get(Wise)!,1,new(123457,45))};
+        var granted=LocalAssetMutations.PlanChange(f.Account,f.Assets,[],grants.ToImmutableArray(),new(Gold:0));
+        using(var write=await f.Store.PrepareGameplayChangeAsync(f.Account,f.Assets,f.Account.Selected!,granted,default))
+        {write.Commit();f.Account=write.ProposedAccount;f.Assets=write.ProposedAssets;}
+        // Wisdom products carry an opaque five-byte custom ability that remodeling must preserve.
+        var detail=ImmutableArray.Create((byte)1,(byte)2,(byte)3,(byte)4,(byte)5);
+        var wise=Replace(f.Assets,Wise,row=>row with {Detail=detail});
+        var command=Command(wise,LocalEquipmentCraftMethod.Remodel,Wise);
+        var plan=LocalEquipmentCraftRules.Plan(f.Account,wise,command,catalog,templates,99999);
+        var target=Item(plan.Assets,Wise);
+        Check.True(plan.Result.Succeeded);Check.Equal((byte)0,plan.Result.ResultCode);
+        Check.Equal((byte)1,target.Attributes.Reinforcement);Check.True(target.Detail.SequenceEqual(detail));
+        Check.Equal(9900L,plan.Assets.Gold);Check.Equal(18U,Item(plan.Assets,Material).Count);
+        Check.Equal(1,plan.Assets.Receipts.Count(x=>x.Key.StartsWith("equipment-craft:",StringComparison.Ordinal)));
+        var level3=Replace(wise,Wise,row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=3}));
+        var keepCatalog=new Catalog{Cost=catalog.Cost with {FailureWeight=100000,
+            RemodelPenalties=ImmutableArray.Create((0,80000),(1,20000))}};
+        var kept=LocalEquipmentCraftRules.Plan(f.Account,level3,command,keepCatalog,templates,0);
+        Check.True(!kept.Result.Succeeded);Check.Equal((byte)1,kept.Result.ResultCode);
+        Check.Equal((byte)3,Item(kept.Assets,Wise).Attributes.Reinforcement);
+        Check.Equal(9900L,kept.Assets.Gold);Check.Equal(18U,Item(kept.Assets,Material).Count);
+        var lost=LocalEquipmentCraftRules.Plan(f.Account,level3,command,keepCatalog,templates,0,rewardSeed:80000);
+        Check.True(!lost.Result.Succeeded);Check.Equal((byte)2,lost.Result.ResultCode);
+        Check.Equal((byte)2,Item(lost.Assets,Wise).Attributes.Reinforcement);
+        Check.True(Item(lost.Assets,Wise).Detail.SequenceEqual(detail));
+        var destroyCatalog=new Catalog{Cost=catalog.Cost with {FailureWeight=100000,
+            RemodelPenalties=ImmutableArray.Create((-1,50000),(0,50000)),
+            DestroyRewards=ImmutableDictionary<uint,uint>.Empty.Add(Reward,3)}};
+        var destroyed=LocalEquipmentCraftRules.Plan(f.Account,level3,command,destroyCatalog,templates,0);
+        Check.Equal((byte)3,destroyed.Result.ResultCode);
+        Check.True(LocalItemRules.All(destroyed.Assets).All(row=>row.Template.TemplateId!=Wise));
+        Check.Equal(3U,Item(destroyed.Assets,Reward).Count);
+        Check.Equal(9900L,destroyed.Assets.Gold);Check.Equal(18U,Item(destroyed.Assets,Material).Count);
+        foreach(var mutate in new Func<LocalItemAsset,LocalItemAsset>[]
+        {
+            row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {Reinforcement=31}),
+            row=>LocalEquipmentCraftRules.WithAttributes(row,row.Attributes with {AmplificationType=1,AmplificationValue=5}),
+            row=>row with {Detail=ImmutableArray.Create((byte)1)}
+        })Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,Replace(wise,Wise,mutate),command,catalog,templates,99999));
+        Check.Throws<InvalidDataException>(()=>LocalEquipmentCraftRules.Plan(f.Account,wise,command,
+            new Catalog{WiseRemodel=false},templates,99999));
     }
     private static async Task Storage()
     {
