@@ -193,9 +193,31 @@ internal sealed class LauncherForm : Form
             var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = false };
             start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
             start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
-            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
+            var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
             gameRunning = true;
-            _ = Task.Run(async () => { await process.WaitForExitAsync(); BeginInvoke(() => { gameRunning = false; busy = false; stage = process.ExitCode == 0 ? "游戏已退出" : "游戏启动失败，请查看 runtime 日志"; SendState(); }); });
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await process.WaitForExitAsync();
+                    var exitCode = process.ExitCode;
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        BeginInvoke(() =>
+                        {
+                            gameRunning = false;
+                            busy = false;
+                            stage = exitCode == 0 ? "游戏已退出" : "游戏启动失败，请查看 runtime 日志";
+                            SendState();
+                        });
+                    }
+                }
+                catch (Exception error)
+                {
+                    if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { gameRunning = false; busy = false; stage = "启动脚本异常：" + error.Message; SendState(); });
+                }
+                finally { process.Dispose(); }
+            });
         }
         catch (Exception ex) { busy = false; stage = "启动失败"; Reply("error", ex.Message); SendState(); }
     }
