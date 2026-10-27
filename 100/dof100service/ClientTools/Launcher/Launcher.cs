@@ -57,6 +57,7 @@ internal static partial class Program
   if(args.Length==1 && args[0]=="--self-test-chat-paste")return ChatPasteSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-scene-layout")return SceneCompatLayoutSelfTests.Run();
   if(args.Length==1 && args[0]=="--self-test-chat-enter")return ChatEnterSelfTests.Run();
+  if(args.Length==1 && args[0]=="--self-test-slash-priority")return SlashPrioritySelfTests.Run();
   var owned=new Dictionary<int,Target>();bool complete=false;bool check=args.Contains("--check")||args.Contains("--check-fast"), profile=args.Contains("--profile-startup");
   using var mutex=new Mutex(false,@"Local\DNF100LocalLauncher_97925648");bool locked=false;
   try{
@@ -166,6 +167,7 @@ internal static partial class Program
      if(target.SceneCompat&&!target.QuestNavigation)TryPatchQuestNavigation(target);
      if(target.SceneCompat)TryPatchChatPaste(target);
      if(target.SceneCompat)TryPatchChatEnter(target);
+     if(target.SceneCompat)TryPatchSlashPriority(target);
      if(target.SceneCompat&&!target.QuestDungeonCompletion)TryPatchQuestDungeonCompletion(target);
      if(LocalGmCommands&&target.GameCodec&&target.SceneCompat&&!target.Seen.Contains("LOCAL_GM_TEXT_V1_READY"))TryPatchLocalGm(target);
      if(target.SceneCompat&&!target.DungeonVisibility)TryPatchDungeonVisibility(target);
