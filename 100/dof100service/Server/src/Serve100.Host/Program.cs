@@ -381,7 +381,8 @@ public static class Program
         executor=new LocalAssetsExecutor(assets,executor,services.GetRequiredService<ILocalItemTemplates>(),services.GetRequiredService<LocalInventorySortCatalog>());
         executor=new LocalLotteryExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>(),executor,towns:services.GetRequiredService<ILocalTownRoutes>());
         executor=new LocalQualityBoxExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().QualityBoxes,executor);
-        executor=new LocalAvatarAbilityChangeExecutor(assets,services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges,executor);
+        executor=new LocalAvatarAbilityChangeExecutor(assets,new LocalAvatarAbilityChangeSkillCatalog(
+            services.GetRequiredService<LocalCommerceCatalog>().AvatarAbilityChanges,services.GetRequiredService<ILocalSkillCatalog>()),executor);
         executor=new LocalEquipmentDurabilityExecutor(assets,executor);
         executor=new LocalSpecialAssetsExecutor(assets,executor,services.GetRequiredService<LocalAvatarCloneCatalog>());
         executor=new LocalSkillsExecutor(assets,services.GetRequiredService<ILocalSkillCatalog>(),services.GetRequiredService<ILocalProgressionCatalog>(),executor,quests:quests,delegatedCombat:delegatedCombat);

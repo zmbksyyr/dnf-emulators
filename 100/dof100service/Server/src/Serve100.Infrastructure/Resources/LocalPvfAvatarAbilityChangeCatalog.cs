@@ -127,13 +127,13 @@ public sealed class LocalPvfAvatarAbilityChangeCatalog : ILocalAvatarAbilityChan
         else selected=script.Fields.Last(f=>f.Name=="avatar select ability").Value;
         // Native0387A6CF distinguishes type43 and0387A6E8 checks the local
         // player's skill through virtual+1B38. Preserve the exact option->skill
-        // mapping; Game conservatively permits the current character's learned
-        // skills. This does not grant, train, or add a permanent skill rank.
+        // mapping; Game checks prepared class / advancement availability rather
+        // than allocated points. This never trains or grants a skill rank.
         var skills=ImmutableDictionary.CreateBuilder<byte,ushort>();
         foreach(Match match in Regex.Matches(selected,@"(\d+)\s+`\[SKILL_LEVEL\]`\s+`\[[^\]]+\]`\s+(-?\d+(?:\.\d+)?)\s+\d+",RegexOptions.CultureInvariant,TimeSpan.FromSeconds(1)))
         {
             if(!byte.TryParse(match.Groups[1].Value,NumberStyles.None,CultureInfo.InvariantCulture,out byte option)
-                ||!ushort.TryParse(match.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)||skill==0
+                ||!ushort.TryParse(match.Groups[2].Value,NumberStyles.None,CultureInfo.InvariantCulture,out ushort skill)||skill is 0 or >=512
                 ||!choices.ContainsKey(option)||!skills.TryAdd(option,skill))
                 throw new InvalidDataException("Avatar skill choice has an invalid option or skill identity");
         }

@@ -13,6 +13,15 @@ public interface ILocalAvatarAbilityChangeCatalog
 {
     LocalAvatarAbilityChangeDefinition? GetSource(uint template);
     LocalAvatarAbilityChangeTarget? GetTarget(uint template);
+    LocalSkillDefinition? GetSkill(byte job,ushort skill)=>null;
+}
+// Composes already-prepared skill definitions with the resource-only option
+// catalog. It owns no player state, cache, or persistence.
+public sealed class LocalAvatarAbilityChangeSkillCatalog(ILocalAvatarAbilityChangeCatalog options,ILocalSkillCatalog skills):ILocalAvatarAbilityChangeCatalog
+{
+    public LocalAvatarAbilityChangeDefinition? GetSource(uint template)=>options.GetSource(template);
+    public LocalAvatarAbilityChangeTarget? GetTarget(uint template)=>options.GetTarget(template);
+    public LocalSkillDefinition? GetSkill(byte job,ushort skill)=>skills.Get(job,skill);
 }
 public sealed record LocalAvatarAbilityChangeCommand(ushort Sequence,ushort SourceSlot,uint SourceTemplate,ushort AvatarSlot,uint AvatarTemplate,byte Ability):SessionCommand;
 public sealed record LocalAvatarAbilityChangePlan(LocalAvatarAbilityChangeCommand Request,long UsedAt,LocalCharacter Character,
@@ -55,7 +64,7 @@ public static class LocalAvatarAbilityChangeRules
             ||rule.ResourceHash!=target.Template.ResourceHash||!rule.Abilities.Contains(request.Ability)
             ||(target.Template.UsableJobs&(1<<character.Job))==0
             ||!rule.Jobs.IsEmpty&&(!rule.Jobs.TryGetValue(request.Ability,out ushort jobs)||(jobs&(1<<character.Job))==0)
-            ||rule.Skills.TryGetValue(request.Ability,out ushort skill)&&!character.Gameplay.Skills.Any(x=>x.Id==skill&&x.Level>0)
+            ||rule.Skills.TryGetValue(request.Ability,out ushort skill)&&!SkillAvailable(character,catalog,skill)
             ||definition.Grade!=0&&(definition.Inclusive?rule.Grade>definition.Grade:rule.Grade!=definition.Grade)
             ||target.Attributes.Durability==request.Ability
             ||BinaryPrimitives.ReadUInt16LittleEndian(target.Core153.AsSpan(11,2))!=target.Attributes.Durability)
@@ -69,6 +78,16 @@ public static class LocalAvatarAbilityChangeRules
         var nextCharacter=character with {Gameplay=profile};
         var next=LocalAssetsRules.PlanChange(account,before,[new(source.InstanceId,1,source)],[],new(),nextCharacter:nextCharacter);
         return new(request,now,nextCharacter,next,catalog);
+    }
+    private static bool SkillAvailable(LocalCharacter character,ILocalAvatarAbilityChangeCatalog catalog,ushort skill)
+    {
+        var definition=catalog.GetSkill(character.Job,skill);
+        // Selecting an avatar option is not skill training. Check the class /
+        // advancement cap independently of allocated points or current level.
+        if(definition is not null)return definition.Cap(byte.MaxValue,character.Gameplay.Progression.GrowType)>0;
+        // Old resource-only callers retain their independently known learned
+        // choices; missing metadata never authorizes a new unlearned skill.
+        return character.Gameplay.Skills.Any(x=>x.Id==skill&&x.Level>0);
     }
     public static LocalCharacter RestoreDetails(LocalCharacter changed,LocalCharacter original)=>changed with
         {Gameplay=changed.Gameplay with {SpecialAssets=original.Gameplay.SpecialAssets}};
