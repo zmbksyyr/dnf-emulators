@@ -1,0 +1,325 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace S9A1.LauncherUI;
+
+internal static class Program
+{
+    [STAThread]
+    private static void Main(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        Application.Run(new LauncherForm(args));
+    }
+}
+
+internal sealed class LauncherForm : Form
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private readonly WebView2 view = new() { Dock = DockStyle.Fill };
+    private readonly string uiPath = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+    private readonly string settingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "S9A1", "LauncherUI", "settings.json");
+    private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly string root;
+    private string client = "";
+    private string updateUrl = "";
+    private bool authenticated = true;
+    private bool remember = true;
+    private bool multiClient;
+    private bool busy;
+    private bool gameRunning;
+    private string currentPanel = "";
+    private string stage = "本地单机模式已就绪";
+    private UpdateState update = new();
+    private CancellationTokenSource? updateCancellation;
+
+    public LauncherForm(string[] args)
+    {
+        Text = "S9A1 本地登录器";
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(1280, 760);
+        MinimumSize = new Size(900, 600);
+        root = ResolveRoot(args);
+        LoadSettings();
+        Controls.Add(view);
+        Shown += async (_, _) => await InitializeWebViewAsync();
+        FormClosed += (_, _) => updateCancellation?.Cancel();
+    }
+
+    private static string ResolveRoot(string[] args)
+    {
+        for (var i = 0; i + 1 < args.Length; i++)
+            if (args[i].Equals("--root", StringComparison.OrdinalIgnoreCase))
+                return Path.GetFullPath(args[i + 1]);
+        var env = Environment.GetEnvironmentVariable("S9A1_ROOT");
+        if (!string.IsNullOrWhiteSpace(env)) return Path.GetFullPath(env);
+        var candidate = new DirectoryInfo(AppContext.BaseDirectory);
+        while (candidate is not null)
+        {
+            if (File.Exists(Path.Combine(candidate.FullName, "Tool", "Release", "Start-Game.ps1"))) return candidate.FullName;
+            if (File.Exists(Path.Combine(candidate.FullName, "Start-Game.ps1")) && File.Exists(Path.Combine(candidate.FullName, "Serve100.Host.exe"))) return candidate.FullName;
+            candidate = candidate.Parent;
+        }
+        return AppContext.BaseDirectory;
+    }
+
+    private void LoadSettings()
+    {
+        try
+        {
+            if (!File.Exists(settingsPath)) return;
+            using var doc = JsonDocument.Parse(File.ReadAllText(settingsPath));
+            var json = doc.RootElement;
+            if (json.TryGetProperty("client", out var c)) client = c.GetString() ?? "";
+            if (json.TryGetProperty("updateUrl", out var u)) updateUrl = u.GetString() ?? "";
+            if (json.TryGetProperty("remember", out var r)) remember = r.GetBoolean();
+            if (json.TryGetProperty("multiClient", out var m)) multiClient = m.GetBoolean();
+        }
+        catch { }
+        updateUrl = Environment.GetEnvironmentVariable("S9A1_LAUNCHER_MANIFEST_URL")?.Trim() ?? updateUrl;
+    }
+
+    private void SaveSettings()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+        File.WriteAllText(settingsPath, JsonSerializer.Serialize(new { client, updateUrl, remember, multiClient }, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private async Task InitializeWebViewAsync()
+    {
+        try
+        {
+            var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "S9A1", "LauncherUI", "WebView2");
+            var env = await CoreWebView2Environment.CreateAsync(null, userData);
+            await view.EnsureCoreWebView2Async(env);
+            var core = view.CoreWebView2;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDevToolsEnabled = true;
+            core.SetVirtualHostNameToFolderMapping("launcher.local", uiPath, CoreWebView2HostResourceAccessKind.DenyCors);
+            core.NavigationStarting += (_, e) =>
+            {
+                if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) || uri.Scheme != "https" || uri.Host != "launcher.local") e.Cancel = true;
+            };
+            core.WebMessageReceived += OnWebMessageReceived;
+            core.Navigate("https://launcher.local/index.html");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "WebView2 初始化失败：" + ex.Message, "S9A1 登录器", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+        }
+    }
+
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            var message = doc.RootElement;
+            var action = Read(message, "action");
+            switch (action)
+            {
+                case "ready": SendState(); SendPanelState(); break;
+                case "close": Close(); break;
+                case "minimize": WindowState = FormWindowState.Minimized; break;
+                case "maximize": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; SendState(); break;
+                case "drag": BeginDrag(); break;
+                case "resize": ResizeFromEdge(Read(message, "edge")); break;
+                case "browse": BrowseClient(); break;
+                case "check": CheckClient(); break;
+                case "setting": ApplySetting(message); SendState(); SendPanelState(); break;
+                case "render-mode": SendState(); break;
+                case "panel": currentPanel = Read(message, "page"); SendPanelState(); break;
+                case "login": LocalLogin(); break;
+                case "logout": authenticated = false; stage = "已退出本地模式"; SendState(); break;
+                case "launch": await LaunchGameAsync(); break;
+                case "cancel": updateCancellation?.Cancel(); break;
+                case "panel-command": await HandlePanelCommandAsync(message); break;
+                default: Toast("暂未接入：" + action); break;
+            }
+        }
+        catch (Exception ex) { Reply("error", ex.Message); }
+    }
+
+    private void LocalLogin()
+    {
+        authenticated = true;
+        stage = "本地单机模式已就绪";
+        Send(new { type = "account-ready", message = "本地模式" });
+        SendState();
+    }
+
+    private void BrowseClient()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "选择完整客户端目录（包含 DNF.exe）", SelectedPath = Directory.Exists(client) ? client : "" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        client = dialog.SelectedPath;
+        SaveSettings();
+        stage = "已选择客户端目录";
+        SendState(); SendPanelState();
+    }
+
+    private void CheckClient()
+    {
+        var exe = string.IsNullOrWhiteSpace(client) ? "" : Path.Combine(client, "DNF.exe");
+        var ok = File.Exists(exe);
+        stage = ok ? "客户端检查通过" : "未找到 DNF.exe，请重新选择客户端目录";
+        Toast(stage);
+        SendState(); SendPanelState();
+    }
+
+    private async Task LaunchGameAsync()
+    {
+        if (busy) return;
+        if (!authenticated) { Toast("请先进入本地模式。"); return; }
+        if (!File.Exists(Path.Combine(client, "DNF.exe"))) { Toast("请先选择包含 DNF.exe 的客户端目录。"); return; }
+        var script = File.Exists(Path.Combine(root, "Start-Game.ps1"))
+            ? Path.Combine(root, "Start-Game.ps1")
+            : Path.Combine(root, "Tool", "Release", "Start-Game.ps1");
+        if (!File.Exists(script)) { Toast("找不到 S9A1 的一键启动脚本：" + script); return; }
+        busy = true; stage = "正在启动本地服务端和游戏"; SendState();
+        try
+        {
+            var start = new ProcessStartInfo("powershell.exe") { WorkingDirectory = root, UseShellExecute = false };
+            start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass");
+            start.ArgumentList.Add("-File"); start.ArgumentList.Add(script); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ClientDirectory"); start.ArgumentList.Add(client);
+            using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 S9A1 启动脚本。");
+            gameRunning = true;
+            _ = Task.Run(async () => { await process.WaitForExitAsync(); BeginInvoke(() => { gameRunning = false; busy = false; stage = process.ExitCode == 0 ? "游戏已退出" : "游戏启动失败，请查看 runtime 日志"; SendState(); }); });
+        }
+        catch (Exception ex) { busy = false; stage = "启动失败"; Reply("error", ex.Message); SendState(); }
+    }
+
+    private void ApplySetting(JsonElement message)
+    {
+        var key = Read(message, "key");
+        var enabled = message.TryGetProperty("enabled", out var value) && value.ValueKind == JsonValueKind.True;
+        if (key == "remember") remember = enabled;
+        if (key == "multiClient") multiClient = enabled;
+        SaveSettings();
+    }
+
+    private async Task HandlePanelCommandAsync(JsonElement message)
+    {
+        var command = Read(message, "command");
+        switch (command)
+        {
+            case "update-check": await CheckUpdateAsync(); break;
+            case "update-download": await DownloadUpdateAsync(); break;
+            case "update-install": InstallUpdate(); break;
+            case "open-logs": OpenFolder(Path.Combine(root, "Server", "runtime", "logs")); break;
+            case "open-saves": OpenFolder(Path.Combine(root, "Server", "runtime", "data")); break;
+            case "refresh-saves": SendPanelState(); break;
+            default: Toast("该功能暂未接入：" + command); break;
+        }
+    }
+
+    private async Task CheckUpdateAsync()
+    {
+        if (busy) return;
+        if (string.IsNullOrWhiteSpace(updateUrl)) { update = new UpdateState { Supported = false, Status = "未配置更新清单地址", Notes = "设置 S9A1_LAUNCHER_MANIFEST_URL，或编辑本机 LauncherUI 配置。" }; SendPanelState(); return; }
+        try
+        {
+            busy = true; update = new UpdateState { Supported = true, Status = "正在检查更新…", CanCancel = true }; SendState(); SendPanelState();
+            var json = await ReadRemoteTextAsync(updateUrl, CancellationToken.None);
+            using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
+            var version = Read(r, "version"); var package = Read(r, "packageUrl"); var sha = Read(r, "sha256");
+            var current = new Version("0.1.0"); var remote = Version.TryParse(version.TrimStart('v'), out var parsed) ? parsed : current;
+            var available = remote > current;
+            update = new UpdateState { Supported = true, Available = available, Version = version, PackageUrl = package, Sha256 = sha, Status = available ? "发现新版本 " + version : "当前已是最新版本", Notes = Read(r, "notes"), CanCheck = true, CanDownload = available && !string.IsNullOrWhiteSpace(package) };
+        }
+        catch (Exception ex) { update = new UpdateState { Supported = true, Status = "检查更新失败", Notes = ex.Message, CanCheck = true }; }
+        finally { busy = false; update.CanCancel = false; SendState(); SendPanelState(); }
+    }
+
+    private async Task DownloadUpdateAsync()
+    {
+        if (busy || !update.Available || string.IsNullOrWhiteSpace(update.PackageUrl)) return;
+        updateCancellation = new CancellationTokenSource(); var token = updateCancellation.Token;
+        var temp = Path.Combine(Path.GetTempPath(), "S9A1", "updates", Guid.NewGuid().ToString("N") + ".zip");
+        try
+        {
+            busy = true; update.Status = "正在下载更新…"; update.CanCancel = true; SendState(); SendPanelState(); Directory.CreateDirectory(Path.GetDirectoryName(temp)!);
+            using var response = await http.GetAsync(update.PackageUrl, HttpCompletionOption.ResponseHeadersRead, token); response.EnsureSuccessStatusCode();
+            var total = response.Content.Headers.ContentLength; await using var input = await response.Content.ReadAsStreamAsync(token); await using var output = File.Create(temp); var buffer = new byte[128 * 1024]; long read = 0; int count;
+            while ((count = await input.ReadAsync(buffer, token)) > 0) { await output.WriteAsync(buffer.AsMemory(0, count), token); read += count; update.Percent = total > 0 ? (int)(read * 100 / total.Value) : null; SendState(); SendPanelState(); }
+            await output.FlushAsync(token);
+            if (!string.IsNullOrWhiteSpace(update.Sha256)) { using var stream = File.OpenRead(temp); var hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token)); if (!hash.Equals(update.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("更新包 SHA-256 校验失败。"); }
+            update.DownloadedPath = temp; update.Status = "更新包已下载并通过校验"; update.Percent = 100; update.CanInstall = true; update.CanDownload = false;
+        }
+        catch (OperationCanceledException) { update.Status = "已取消下载"; if (File.Exists(temp)) File.Delete(temp); }
+        catch (Exception ex) { update.Status = "下载失败"; update.Notes = ex.Message; if (File.Exists(temp)) File.Delete(temp); }
+        finally { busy = false; update.CanCancel = false; updateCancellation?.Dispose(); updateCancellation = null; SendState(); SendPanelState(); }
+    }
+
+    private void InstallUpdate()
+    {
+        if (busy || string.IsNullOrWhiteSpace(update.DownloadedPath) || !File.Exists(update.DownloadedPath)) return;
+        var script = Path.Combine(AppContext.BaseDirectory, "Updater.ps1");
+        if (!File.Exists(script)) { Toast("缺少 Updater.ps1"); return; }
+        var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, WorkingDirectory = root };
+        start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-ExecutionPolicy"); start.ArgumentList.Add("Bypass"); start.ArgumentList.Add("-File"); start.ArgumentList.Add(script);
+        start.ArgumentList.Add("-Package"); start.ArgumentList.Add(update.DownloadedPath); start.ArgumentList.Add("-Target"); start.ArgumentList.Add(root); start.ArgumentList.Add("-ProcessId"); start.ArgumentList.Add(Environment.ProcessId.ToString()); start.ArgumentList.Add("-Restart"); start.ArgumentList.Add(Environment.ProcessPath ?? ""); start.ArgumentList.Add("-Root"); start.ArgumentList.Add(root);
+        Process.Start(start); Close();
+    }
+
+    private async Task<string> ReadRemoteTextAsync(string address, CancellationToken token)
+    {
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeFile) return await File.ReadAllTextAsync(uri.LocalPath, token);
+        if (File.Exists(address)) return await File.ReadAllTextAsync(address, token);
+        return await http.GetStringAsync(address, token);
+    }
+
+    private void SendState()
+    {
+        if (view.CoreWebView2 is null) return;
+        Send(new { type = "state", preview = false, authenticated, account = "local", accountReady = authenticated, remember, hasSavedPassword = false, savedAccount = "local", client, version = "S9A1 LauncherUI 0.1.0", serverUp = File.Exists(Path.Combine(root, "runtime", "next-ready.json")) || File.Exists(Path.Combine(root, "Server", "runtime", "next-ready.json")), busy, game = gameRunning, multiClient, renderMode = "d3d11", maximized = WindowState == FormWindowState.Maximized, stage, releases = Array.Empty<object>(), mods = new { } });
+    }
+
+    private void SendPanelState()
+    {
+        if (view.CoreWebView2 is null || string.IsNullOrEmpty(currentPanel)) return;
+        Send(new { type = "panel-state", page = currentPanel, preview = false, busy, client, version = "S9A1 LauncherUI 0.1.0", settings = new { multiClient, remember, canRemember = true }, update, assist = new { accounts = Array.Empty<object>(), canLaunchAlt = false }, wallpaper = new { mode = "image", customPath = "", fileName = "", builtinAvailable = false, problem = "" }, saves = new { summary = "本地服务端存档", path = Path.Combine(root, "Server", "runtime", "data"), rows = Array.Empty<object>(), canBackup = false, canRestore = false, canDelete = false }, patches = Array.Empty<object>(), logs = new { text = "", details = false, server = "本地服务端", up = true, canToggle = false }, cache = new { status = "未建立", percent = (int?)null, stage = "", canBuild = false, canCancel = false } });
+    }
+
+    private void Toast(string message) => Reply("toast", message);
+    private void Reply(string type, string message) => Send(new { type, message });
+    private void Send(object value) => view.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(value, JsonOptions));
+    private static string Read(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+    private void OpenFolder(string path) { Directory.CreateDirectory(path); Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true }); }
+    private void BeginDrag() { NativeMethods.ReleaseCapture(); NativeMethods.SendMessage(Handle, 0xA1, (nint)2, 0); }
+    private void ResizeFromEdge(string edge) { var hit = edge switch { "left" => 10, "right" => 11, "top" => 12, "top-left" => 13, "top-right" => 14, "bottom" => 15, "bottom-left" => 16, "bottom-right" => 17, _ => 0 }; if (hit != 0) { NativeMethods.ReleaseCapture(); NativeMethods.SendMessage(Handle, 0xA1, (nint)hit, 0); } }
+
+    private sealed class UpdateState
+    {
+        public bool Supported { get; set; }
+        public bool Available { get; set; }
+        public string Version { get; set; } = "";
+        public string PackageUrl { get; set; } = "";
+        public string Sha256 { get; set; } = "";
+        public string Status { get; set; } = "尚未检查";
+        public string Notes { get; set; } = "";
+        public int? Percent { get; set; }
+        public bool CanCheck { get; set; } = true;
+        public bool CanDownload { get; set; }
+        public bool CanInstall { get; set; }
+        public bool CanCancel { get; set; }
+        public string DownloadedPath { get; set; } = "";
+    }
+
+    private static class NativeMethods
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ReleaseCapture();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern nint SendMessage(nint hWnd, uint msg, nint wParam, nint lParam);
+    }
+}

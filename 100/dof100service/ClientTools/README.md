@@ -1,6 +1,6 @@
 # 放在客户端目录的启动工具
 
-将本目录的START_CLIENT.bat、INIT_CLIENT_CONFIG.bat、Start-Client.ps1、Resource-Launcher.ps1、QuickTest-Plugin.ps1与client-launch.example.json复制到完整客户端根目录，即DNF.exe旁边。使用仓库一键启动时不需要复制这些脚本。仓库自带 [DNF100Launcher](Launcher/README.md) 和 [ResourceCompatibility](ResourceCompatibility/README.md) 的完整源码，工具需要 Windows x64 .NET 10 运行时；二进制由本机编译，不随Git提供。
+将本目录的START_CLIENT.bat、INIT_CLIENT_CONFIG.bat、Start-Client.ps1、Resource-Launcher.ps1、QuickTest-Plugin.ps1与client-launch.example.json复制到完整客户端根目录，即DNF.exe旁边。使用仓库一键启动时不需要复制这些脚本。仓库自带 [DNF100Launcher](Launcher/README.md)、[ResourceCompatibility](ResourceCompatibility/README.md) 和试用版 [LauncherUI](LauncherUI/README.md) 的完整源码，工具需要 Windows x64 .NET 10 运行时；二进制由本机编译，不随Git提供。
 
 ## 首次编译与安装
 

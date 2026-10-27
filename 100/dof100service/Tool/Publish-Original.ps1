@@ -47,15 +47,19 @@ try {
     # Ship the paired client tools as self-contained programs: recipients need no SDK/runtime.
     $taskLauncherOutput=Join-Path $taskOutput 'ClientTools/Launcher'
     $taskResourceOutput=Join-Path $taskOutput 'ClientTools/ResourceCompatibility'
+    $taskLauncherUiOutput=Join-Path $taskOutput 'LauncherUI'
     & dotnet publish (Join-Path $taskRoot 'ClientTools/Launcher/DNF100Launcher.csproj') -c Release -r $Rid --self-contained true --nologo -o $taskLauncherOutput
     if($LASTEXITCODE -ne 0){throw 'Release client launcher publish failed'}
     $taskLauncherHash=(Get-FileHash -LiteralPath (Join-Path $taskLauncherOutput 'DNF100Launcher.exe') -Algorithm SHA256).Hash
     & dotnet publish (Join-Path $taskRoot 'ClientTools/ResourceCompatibility/DNF100ResourceLauncher.csproj') -c Release -r $Rid --self-contained true --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true "-p:DelegateLauncherSHA256=$taskLauncherHash" -p:DelegateResourcePathsExternal=true -o $taskResourceOutput
     if($LASTEXITCODE -ne 0){throw 'Release resource compatibility publish failed'}
+    & dotnet publish (Join-Path $taskRoot 'ClientTools/LauncherUI/LauncherUI.csproj') -c Release -r $Rid --self-contained true --nologo -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $taskLauncherUiOutput
+    if($LASTEXITCODE -ne 0){throw 'Release launcher UI publish failed'}
     & (Join-Path $taskRoot 'Tool/Publish-QuickTest.ps1') -Root $taskRoot -Output (Join-Path $taskOutput 'Plugins/QuickTest100') -Compiler $PluginCompiler
     Copy-Item -LiteralPath (Join-Path $taskRoot 'ClientTools/QuickTest-Plugin.ps1') -Destination (Join-Path $taskOutput 'ClientTools/QuickTest-Plugin.ps1')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.ps1') -Destination $taskOutput
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Tool/Release/Start-Game.bat') -Destination (Join-Path $taskOutput '一键启动.bat')
+    [IO.File]::WriteAllText((Join-Path $taskOutput '启动登录器.bat'),("@echo off`r`nsetlocal`r`nstart `"`" `"%~dp0LauncherUI\S9A1LauncherUI.exe`" --root `"%~dp0.`"`r`nexit /b 0`r`n"),[Text.UTF8Encoding]::new($true))
     Copy-Item -LiteralPath (Join-Path $taskRoot 'Docs/PublishedReadme.md') -Destination (Join-Path $taskOutput 'README.md')
     Copy-Item -LiteralPath (Join-Path $taskRoot 'LICENSE_STATUS.md') -Destination $taskOutput
     [IO.Directory]::CreateDirectory((Join-Path $taskOutput 'Licenses'))|Out-Null

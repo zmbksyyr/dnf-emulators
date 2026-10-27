@@ -1,0 +1,43 @@
+# S9A1 本地登录器 UI（试用版）
+
+这是从复刻启动器布局迁入的独立 WebView2 宿主。它默认进入 `local` 本地单机模式，不调用远程账号接口；点击“启动游戏”时复用发布包的 `Start-Game.ps1`，因此现有服务端、客户端兼容启动器和退出监视仍由 S9A1 负责。
+
+## 源码运行
+
+从仓库根目录执行：
+
+```powershell
+dotnet run --project .\ClientTools\LauncherUI\LauncherUI.csproj -- --root (Resolve-Path .)
+```
+
+首次运行需要安装 WebView2 Runtime。客户端目录也可以预先设置：
+
+```powershell
+$env:S9A1_ROOT = (Resolve-Path .).Path
+dotnet run --project .\ClientTools\LauncherUI\LauncherUI.csproj
+```
+
+## 发布试用版
+
+```powershell
+dotnet publish .\ClientTools\LauncherUI\LauncherUI.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o .\Work\LauncherUI
+```
+
+发布后运行 `Work\LauncherUI\S9A1LauncherUI.exe`。发布目录的上级目录需要包含 S9A1 发布包的 `Serve100.Host.exe`、`Start-Game.ps1`、`ClientTools` 和 `Server`；源码运行时用 `--root` 指定仓库根目录。
+
+## 更新清单
+
+更新页面读取 `S9A1_LAUNCHER_MANIFEST_URL`，也可以写入 `%LOCALAPPDATA%\S9A1\LauncherUI\settings.json` 的 `updateUrl`。支持 HTTPS、`file://` 和本地文件路径，清单格式：
+
+```json
+{
+  "version": "0.2.0",
+  "packageUrl": "https://example.invalid/S9A1-win-x64-0.2.0.zip",
+  "sha256": "填入 ZIP 的 SHA-256",
+  "notes": "更新说明"
+}
+```
+
+下载后会进行 SHA-256 校验，再调用 `Updater.ps1` 等待登录器退出、解压并更新文件。`runtime`、本地配置和 `Server/Data/Pvf/Script.pvf` 会保留。
+
+这是第一版试用宿主，更新协议和发布包接入仍在完善；原生 `DNF100Launcher.exe` 与 `ResourceCompatibility` 必须来自同一发布构建。
